@@ -37,7 +37,8 @@ const Container = styled.section`
         grid-row: 1;
         min-width: 0;
         overflow: hidden;
-        padding: 8px 16px 12px;
+        padding: 4px 16px;
+        margin-bottom: 8px;
     }
 
     .session-title-slot:empty {

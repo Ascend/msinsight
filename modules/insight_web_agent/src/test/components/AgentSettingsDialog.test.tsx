@@ -16,6 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { message } from 'antd';
 import '@testing-library/jest-dom';
 import i18n from '@insight/lib/i18n';
 import { ApiRequestError } from '../../api';
@@ -193,7 +194,7 @@ test('save is disabled until config changes, and disabled again when edits are r
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
 });
 
-test('an untouched new agent is clean, and session-only save does not create an empty agent', async () => {
+test('requires a valid new agent before saving session changes', async () => {
     await openSettings();
     fireEvent.click(screen.getByRole('button', { name: 'Add agent' }));
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
@@ -201,8 +202,27 @@ test('an untouched new agent is clean, and session-only save does not create an 
     fireEvent.change(screen.getByLabelText('Request timeout'), { target: { value: '40000' } });
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(mockSaveAgentSessionConfig).toHaveBeenCalledTimes(1));
+    expect(mockSaveAgentSessionConfig).not.toHaveBeenCalled();
     expect(mockSaveAgentServersConfig).not.toHaveBeenCalled();
+    expect(screen.getByText('New agent name is required.')).toBeVisible();
+    expect(screen.getByText('Command cannot be empty.')).toBeVisible();
+
+    fireEvent.change(screen.getByLabelText('Request timeout'), { target: { value: '50000' } });
+    fireEvent.click(screen.getByRole('button', { name: /OpenCode/ }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save changes' }));
+    expect(mockSaveAgentSessionConfig).not.toHaveBeenCalled();
+    expect(mockSaveAgentServersConfig).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Agent name')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Request timeout')).toHaveValue(50000);
+
+    fireEvent.change(screen.getByLabelText('Agent name'), { target: { value: 'Claude' } });
+    fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'claude' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockSaveAgentServersConfig).toHaveBeenCalledTimes(1));
+    expect(mockSaveAgentSessionConfig).toHaveBeenCalledWith(expect.objectContaining({ requestTimeoutMs: 50000 }));
+    expect(mockSaveAgentServersConfig.mock.calls[0][0].agentServers).toContainEqual(
+        expect.objectContaining({ name: 'Claude', command: 'claude' }),
+    );
 });
 
 test.each(['MS Insight_Native', 'Add agent'])('asks before %s and can cancel or discard the edits', async (destination) => {
@@ -559,6 +579,19 @@ test.each([true, false])('failed save-and-switch tracks whether the draft was pe
     fireEvent.click(screen.getByRole('button', { name: 'Close drawer' }));
     fireEvent.click(await screen.findByRole('button', { name: "Don't save" }));
     expect(screen.queryByLabelText('Agent Settings')).not.toBeInTheDocument();
+});
+
+test('the save error toast can be dismissed while settings remain open', async () => {
+    (message.error as jest.Mock).mockImplementationOnce(jest.requireActual('antd').message.error);
+    mockSaveAgentServersConfig.mockRejectedValueOnce(new Error('Save failed'));
+    await openSettings();
+    fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'updated' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    const closeToast = await screen.findByRole('button', { name: 'Close' });
+    fireEvent.click(closeToast);
+    await waitFor(() => expect(closeToast).not.toBeInTheDocument());
+    expect(screen.getByLabelText('Command')).toHaveValue('updated');
 });
 
 test('persisted invalid agent can be corrected and saved as an existing configuration', async () => {

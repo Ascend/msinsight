@@ -17,7 +17,7 @@
  */
 import { QuestionCircleOutlined } from '@ant-design/icons';
 import styled from '@emotion/styled';
-import { Drawer, type InputProps, message, Modal } from 'antd';
+import { Drawer, type InputProps, Modal } from 'antd';
 import { isEqual } from 'lodash';
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -31,6 +31,7 @@ import { uniqueCopiedAgentName } from '../copiedAgentName';
 import { apiErrorMessage } from '../apiErrorMessage';
 import { ApiRequestError, fetchAgentConfig, fetchBuiltinAgentModels, isBackendUnavailableError, saveAgentServersConfig, saveAgentSessionConfig, saveBuiltinAgentConfig } from '../api';
 import { useChatState } from '../hooks/useChatState';
+import { showMessage } from './feedback/showMessage';
 import { isSecretEnvKey, SECRET_PLACEHOLDER } from '../secretFields';
 import type { AgentConfigSaveResult, AgentConfigSnapshot } from '../types';
 import addIcon from '../icons/add.svg';
@@ -130,6 +131,15 @@ const Container = styled.div`
         padding: 0;
         background: ${(props): string => props.theme.bgColor};
         overflow: hidden;
+    }
+
+    .settings-drawer .ant-alert {
+        padding: 10px 16px;
+    }
+
+    .settings-drawer .ant-alert-icon {
+        align-self: flex-start;
+        margin-top: 3px;
     }
 
     .settings-layout {
@@ -302,7 +312,8 @@ const Container = styled.div`
         white-space: nowrap;
     }
 
-    .agent-card.unavailable {
+    .agent-card.unavailable:not(.selected),
+    .agent-card.unavailable.selected > * {
         opacity: 0.72;
     }
 
@@ -361,7 +372,7 @@ const Container = styled.div`
     .config-tab {
         height: 28px;
         border: 0;
-        border-radius: 7px;
+        border-radius: ${(props): string => props.theme.borderRadiusLarge};
         padding: 0 12px;
         background: transparent;
         color: ${(props): string => props.theme.textColorSecondary};
@@ -504,13 +515,11 @@ const Container = styled.div`
         font-weight: 400;
     }
 
-    .settings-password {
+    .settings-input,
+    .settings-password,
+    .session-number {
         width: 100%;
-        font-size: 14px;
-    }
-
-    .settings-input {
-        width: 100%;
+        border-radius: ${(props): string => props.theme.borderRadiusLarge};
         font-size: 14px;
     }
 
@@ -524,7 +533,7 @@ const Container = styled.div`
         height: 32px;
         box-sizing: border-box;
         border: 1px solid ${(props): string => props.theme.borderColorLighter};
-        border-radius: ${(props): string => props.theme.borderRadiusBase};
+        border-radius: ${(props): string => props.theme.borderRadiusLarge};
         padding: 4px 11px;
         background: ${(props): string => props.theme.bgColor};
     }
@@ -552,11 +561,6 @@ const Container = styled.div`
         grid-template-columns: minmax(0, 1fr) auto;
         align-items: center;
         gap: 8px;
-    }
-
-    .session-number {
-        width: 100%;
-        font-size: 14px;
     }
 
     .number-unit {
@@ -625,7 +629,11 @@ const Container = styled.div`
         display: grid;
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 28px;
         align-items: center;
-        gap: 8px;
+        gap: 4px 8px;
+    }
+
+    .env-row > .error {
+        grid-column: 1 / -1;
     }
 
     .env-row.readonly {
@@ -1243,7 +1251,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
         }));
         let activeAgentName = saveAndSwitchSelected && selectedAgentName ? selectedAgentName : snapshot.activeAgentName;
         const agentServers = [...normalizedActive];
-        if (draftAgent && draftChanged) {
+        if (draftAgent) {
             const newAgent = {
                 name: draftAgent.name.trim(),
                 command: draftAgent.command.trim(),
@@ -1287,7 +1295,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
             setSnapshot((current) => current && isEqual(current.builtinAgent, requested)
                 ? { ...current, builtinAgent } : current);
             if (configMode === 'script') setScriptValue(JSON.stringify(getBuiltinScriptConfig(builtinAgent), null, 2));
-            if (result.truncated) message.warning(t('modelListTruncated'));
+            if (result.truncated) showMessage('warning', t('modelListTruncated'));
         } catch (nextError) {
             if (requestId === modelRequestRef.current) {
                 setError(nextError instanceof ApiRequestError ? nextError
@@ -1381,7 +1389,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
             await applyAgentConfigSnapshot(savedSnapshot);
             setDraftAgent(null);
             navigate(destination, savedSnapshot);
-            message.success(t('settingsSaved'));
+            showMessage('success', t('settingsSaved'));
         } catch (nextError) {
             if (isBackendUnavailableError(nextError)) {
                 return;
@@ -1389,7 +1397,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
             const errorMessage = nextError instanceof ApiRequestError ? apiErrorMessage(nextError.body)
                 : nextError instanceof Error ? nextError.message : String(nextError);
             setError(nextError instanceof Error ? nextError : errorMessage);
-            message.error(errorMessage);
+            showMessage('error', errorMessage);
         } finally {
             savingRef.current = false;
             setSaving(false);
@@ -1704,7 +1712,6 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                     {!envEntries.length ? <div className="path-empty">{t('noEnvEntries')}</div> : null}
                                     {envEntries.map(([key, value], index) => (
                                         <div className={`env-row${isReadOnlyAgent ? ' readonly' : ''}`} key={`env-${index}`}>
-                                            <div className="field-control">
                                             <Input
                                                 aria-label={t('envKeyLabel', { index: index + 1 })}
                                                 {...fieldProps(`agent-env-${index}`)}
@@ -1717,8 +1724,6 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                                 type="text"
                                                 value={key}
                                             />
-                                            {renderFieldError(`agent-env-${index}`)}
-                                            </div>
                                             <Input
                                                 aria-label={t('envValueLabel', { index: index + 1 })}
                                                 className="settings-input"
@@ -1731,6 +1736,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                             {isReadOnlyAgent ? null : <button aria-label={t('removeEnv', { index: index + 1 })} className="path-remove" onClick={() => updateEditingEnv(envEntries.filter((_, currentIndex) => currentIndex !== index))} title={t('removeEnv', { index: index + 1 })} type="button">
                                                 <span aria-hidden="true" className="path-remove-icon" />
                                             </button>}
+                                            {renderFieldError(`agent-env-${index}`)}
                                         </div>
                                     ))}
                                 </div>

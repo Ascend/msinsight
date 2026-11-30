@@ -18,7 +18,7 @@
 import styled from '@emotion/styled';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { ArrowUpOutlined } from '@ant-design/icons';
+import { ArrowUpOutlined, CodeOutlined, ToolOutlined } from '@ant-design/icons';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Tooltip } from '@insight/lib/components';
@@ -39,22 +39,71 @@ const Container = styled.div`
     background: ${(props): string => props.theme.bgColor};
 
     .composer-box {
+        --composer-surface: ${(props): string => props.theme.bgColor};
+        --composer-blue: ${(props): string => props.theme.primaryColor};
+        --composer-purple: ${(props): string => props.theme.mode === 'dark' ? '#6A29AB' : '#6D47F5'};
+        --border-saturation: ${(props): string => props.theme.mode === 'dark' ? '60%' : '100%'};
+        --composer-border-width: 1.5px;
         position: relative;
         z-index: 1;
         min-height: 124px;
         display: grid;
         grid-template-rows: auto auto;
         gap: 10px;
-        border: 1px solid transparent;
-        border-radius: 22px;
+        border: var(--composer-border-width) solid transparent;
+        border-radius: 24px;
         padding: 12px 14px 12px;
         background:
-            linear-gradient(
-                ${(props): string => props.theme.mode === 'dark' ? props.theme.bgColorDark : props.theme.bgColor},
-                ${(props): string => props.theme.mode === 'dark' ? props.theme.bgColorDark : props.theme.bgColor}
-            ) padding-box,
-            linear-gradient(90deg, rgba(46, 83, 250, 1), rgba(123, 37, 244, 1)) border-box;
-        box-shadow: ${(props): string => props.theme.boxShadowLighter};
+            linear-gradient(var(--composer-surface), var(--composer-surface)) padding-box,
+            linear-gradient(90deg,
+                color-mix(in srgb, var(--composer-blue) var(--border-saturation), var(--composer-surface)),
+                color-mix(in srgb, var(--composer-purple) var(--border-saturation), var(--composer-surface))) border-box;
+        transition: box-shadow 100ms ease-out;
+    }
+
+    .composer-box:focus-within {
+        box-shadow: 0 0 0 3px color-mix(in srgb, ${(props): string => props.theme.mode === 'dark' ? props.theme.colorPalette.royalblue : props.theme.primaryColor} 8%, transparent);
+    }
+
+    .composer-flow {
+        position: absolute;
+        top: calc(var(--composer-border-width) / -2);
+        left: calc(var(--composer-border-width) / -2);
+        width: calc(100% + var(--composer-border-width));
+        height: calc(100% + var(--composer-border-width));
+        overflow: visible;
+        pointer-events: none;
+        opacity: ${(props): number => props.theme.mode === 'dark' ? 0.24 : 1};
+    }
+
+    .composer-flow rect {
+        fill: none;
+        stroke: white;
+        stroke-linecap: round;
+        animation: composer-border-flow 2.1s linear infinite;
+    }
+
+    .composer-flow-halo {
+        stroke-width: 5;
+        stroke-dasharray: 22 28;
+        opacity: 0.09;
+    }
+
+    .composer-flow .composer-flow-core {
+        stroke-width: 1.6;
+        stroke-dasharray: 10 40;
+        opacity: 0.44;
+        animation-delay: -0.126s;
+    }
+
+    @keyframes composer-border-flow {
+        from { stroke-dashoffset: 0; }
+        to { stroke-dashoffset: -100; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .composer-flow { display: none; }
+        .composer-flow rect { animation: none; }
     }
 
     .composer-box.has-attachments {
@@ -276,63 +325,74 @@ const Container = styled.div`
     }
 
     .command-wrap {
-        position: relative;
         min-height: 0;
     }
 
     .command-menu {
         position: absolute;
-        left: 0;
-        right: auto;
-        bottom: calc(100% + 8px);
+        inset-inline: -1px;
+        bottom: calc(100% + 5px);
         z-index: 10;
-        width: min(440px, 100%);
-        max-height: 220px;
-        overflow: auto;
+        max-height: min(300px, 40vh);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scrollbar-width: thin;
+        padding: 4px;
         border: 1px solid ${(props): string => props.theme.borderColor};
-        border-radius: ${(props): string => props.theme.borderRadiusBase};
-        background: ${(props): string => props.theme.bgColorLight};
-        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
-    }
-
-    .command-title {
-        padding: 7px 10px;
-        color: ${(props): string => props.theme.textColorSecondary};
-        font-size: 12px;
-        font-weight: 700;
+        border-radius: 16px;
+        background: ${(props): string => props.theme.bgColor};
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
     }
 
     .command-item {
         width: 100%;
         min-width: 0;
-        display: grid;
-        gap: 2px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
         border: 0;
-        border-radius: ${(props): string => props.theme.borderRadiusLarge};
-        padding: 7px 10px;
+        border-radius: 12px;
+        padding: 6px 10px;
         background: transparent;
-        color: ${(props): string => props.theme.textColorPrimary};
+        color: ${(props): string => props.theme.textColorSecondary};
+        font: inherit;
+        font-size: 14px;
+        line-height: 20px;
         text-align: left;
         cursor: pointer;
     }
 
-    .command-item:hover,
     .command-item.active {
-        background: ${(props): string => props.theme.bgColorDark};
+        background: ${(props): string => props.theme.bgColorLight};
         color: ${(props): string => props.theme.textColorPrimary};
     }
 
+    .command-icon {
+        flex: none;
+        font-size: 16px;
+    }
+
+    .command-name,
+    .command-description {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
     .command-name {
-        font-size: 13px;
-        font-weight: 700;
+        flex: 0 0 auto;
+        max-width: 65%;
+        font-weight: 500;
+    }
+
+    .command-name:last-child {
+        max-width: none;
+        flex-shrink: 1;
     }
 
     .command-description {
-        overflow: hidden;
-        color: ${(props): string => props.theme.textColorSecondary};
-        font-size: 12px;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        color: color-mix(in srgb, ${(props): string => props.theme.textColorSecondary} 82%, ${(props): string => props.theme.bgColor});
+        font-size: 13px;
     }
 
     .model-picker {
@@ -471,7 +531,11 @@ export const Composer = (): JSX.Element => {
     const [selectedCommandIndex, setSelectedCommandIndex] = useState(0);
     const [queueExpanded, setQueueExpanded] = useState(true);
     const { t } = useTranslation('insightWebAgent');
-    const { activeAgentName, addImages, availableCommands, availableSkills, cancelMessage, clearQueuedPrompts, composerRef, configOptions, configOptionsLoading, contextUsage, images, input, pendingPrompt, queuedCount, queuedPrompts, removeImage, removeQueuedPrompt, sendMessage, setInput, setMode, setModel } = useChatState();
+    const { activeAgentName, addImages, availableCommands, availableSkills, cancelMessage, clearQueuedPrompts, composerRef, configOptions, configOptionsLoading, contextUsage, currentSessionId, images, input, pendingPrompt, queuedCount, queuedPrompts, removeImage, removeQueuedPrompt, sendMessage, setInput, setMode, setModel } = useChatState();
+    const [typedDuringReply, setTypedDuringReply] = useState(false);
+    useEffect(() => {
+        setTypedDuringReply(false);
+    }, [currentSessionId, pendingPrompt]);
     useLayoutEffect(() => {
         const textarea = composerRef?.current;
         if (!textarea) return undefined;
@@ -610,10 +674,15 @@ export const Composer = (): JSX.Element => {
                 </div>
             ) : null}
             <div className={`composer-box${images.length ? ' has-attachments' : ''}`}>
+                {pendingPrompt && !typedDuringReply && (
+                    <svg aria-hidden="true" className="composer-flow" focusable="false">
+                        <rect className="composer-flow-halo" width="100%" height="100%" rx="23.5" pathLength="100" />
+                        <rect className="composer-flow-core" width="100%" height="100%" rx="23.5" pathLength="100" />
+                    </svg>
+                )}
                 <div className="command-wrap">
                     {showCommandMenu ? (
                         <div className="command-menu" id={commandMenuId} ref={commandMenuRef} role="listbox" aria-label={t('agentCommands')}>
-                            <div className="command-title">{t('agentCommands')}</div>
                             {commandMatches.map((item, index) => (
                                 <button
                                     className={`command-item${index === activeCommandIndex ? ' active' : ''}`}
@@ -628,8 +697,11 @@ export const Composer = (): JSX.Element => {
                                     onClick={() => insertCompletion(item)}
                                     type="button"
                                 >
-                                    <span className="command-name">{item.name}</span>
-                                    {item.description ? <span className="command-description">{item.kind === 'skill' ? t('skillDescription', { description: item.description }) : item.description}</span> : null}
+                                    {item.kind === 'skill'
+                                        ? <ToolOutlined aria-hidden="true" className="command-icon" />
+                                        : <CodeOutlined aria-hidden="true" className="command-icon" />}
+                                    <span className="command-name" title={item.name}>{item.name}</span>
+                                    {item.description ? <span className="command-description" title={item.description}>{item.kind === 'skill' ? t('skillDescription', { description: item.description }) : item.description}</span> : null}
                                 </button>
                             ))}
                         </div>
@@ -639,7 +711,10 @@ export const Composer = (): JSX.Element => {
                         aria-autocomplete={showCommandMenu ? 'list' : undefined}
                         aria-controls={showCommandMenu ? commandMenuId : undefined}
                         aria-activedescendant={showCommandMenu ? `${commandMenuId}-${activeCommandIndex}` : undefined}
-                        onChange={(event) => setInput(event.target.value)}
+                        onChange={(event) => {
+                            if (pendingPrompt) setTypedDuringReply(true);
+                            setInput(event.target.value);
+                        }}
                         onCompositionEnd={ime.onCompositionEnd}
                         onCompositionStart={ime.onCompositionStart}
                         onCompositionUpdate={ime.onCompositionUpdate}

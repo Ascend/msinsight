@@ -28,6 +28,7 @@ import { ChatStateProvider } from './hooks/useChatState';
 import { ChatPage } from './components/ChatPage';
 import { BackendUnavailableDialog } from './components/BackendUnavailableDialog';
 import { ReportPage } from './components/ReportPage';
+import { MessageStyles } from './components/feedback/showMessage';
 
 type Locale = 'zhCN' | 'enUS';
 
@@ -92,6 +93,7 @@ const App = (): JSX.Element => {
 
     return <ThemeProvider theme={themeInstance.getTheme()[themeName]}>
         <GlobalStyles />
+        <MessageStyles />
         <Global styles={{
             html: { width: '100%', height: '100%' },
             body: { width: '100%', height: '100%', margin: 0 },

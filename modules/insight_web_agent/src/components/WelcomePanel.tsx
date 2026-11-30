@@ -103,8 +103,8 @@ const Container = styled.section`
         align-items: center;
         gap: 14px;
         padding: 16px 20px;
-        border: 1px solid ${(props): string => props.theme.agentWelcomeCardBackgroundColor};
-        border-radius: 18px;
+        border: 1px solid ${(props): string => props.theme.mode === 'dark' ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)'};
+        border-radius: 12px;
         background: ${(props): string => props.theme.agentWelcomeCardBackgroundColor};
         color: inherit;
         font: inherit;
@@ -112,11 +112,16 @@ const Container = styled.section`
         cursor: pointer;
         box-shadow: 0 1px 2px rgba(18, 25, 38, 0.02);
         animation: welcome-rise 0.42s ease-out both;
+        transition: border-color 100ms ease-out;
     }
 
-    .guide-card:hover {
-        border: 1px solid rgba(46, 83, 250, 1);
-        background: linear-gradient(201.64deg, rgba(110, 170, 255, 0.15) 13.834%, rgba(204, 98, 255, 0.04) 99.53%), rgba(0, 0, 0, 0.03);
+    @media (hover: hover) {
+        .guide-card:hover {
+            border-color: color-mix(in srgb, ${(props): string => props.theme.mode === 'dark'
+                ? `${props.theme.colorPalette.royalblue} 40%`
+                : `${props.theme.primaryColor} 20%`}, transparent);
+            background: linear-gradient(201.64deg, rgba(110, 170, 255, 0.15) 13.834%, rgba(204, 98, 255, 0.04) 99.53%), rgba(0, 0, 0, 0.03);
+        }
     }
 
     .guide-card:nth-of-type(2) { animation-delay: 0.08s; }

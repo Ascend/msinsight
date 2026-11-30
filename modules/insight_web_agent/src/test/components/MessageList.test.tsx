@@ -290,6 +290,8 @@ test('shows per-step durations when thinking timestamps and tool durations are a
     />);
 
     expect(Array.from(document.querySelectorAll('.timeline-duration')).map((node) => node.textContent)).toEqual(['2.0s', '5.0s', '6.0s']);
+    const toolHeadingItems = document.querySelectorAll('.timeline-item.tool .timeline-heading > span');
+    expect(Array.from(toolHeadingItems, (item) => item.textContent)).toEqual(['Read completed', '5.0s']);
 });
 
 test('keeps tool call output collapsed until the output row is expanded', async () => {
@@ -822,7 +824,7 @@ test('styles sent user messages from the theme token and keeps a square top-righ
         />
     </ThemeProvider>);
 
-    expect(getComputedStyle(message).backgroundColor).toBe('rgb(33, 61, 91)');
+    expect(getComputedStyle(message).backgroundColor).toBe('rgb(32, 47, 72)');
 });
 
 test('shows the prompt fade only while the prompt is pinned above scrolling content', () => {
