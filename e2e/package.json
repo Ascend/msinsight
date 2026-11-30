@@ -5,6 +5,8 @@
   "scripts": {
     "test": "playwright test tests/full-test",
     "test:smoke": "playwright test tests/smoke --max-failures 1",
+    "test:update": "playwright test src/tests/smoke/onlineUpdate.spec.ts",
+    "test:update:local": "playwright test --config=online-update.local.config.ts",
     "jointTest": "npx playwright test tests/joint-test",
     "lint": "eslint . --ext .js,.ts,.cjs,.mts --fix --ignore-path .gitignore",
     "format": "prettier --write e2e/"

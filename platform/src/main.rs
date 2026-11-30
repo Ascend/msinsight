@@ -19,6 +19,12 @@
 #![windows_subsystem = "windows"]
 #![allow(non_snake_case)]
 
+#[cfg(feature = "desktop-updater")]
+mod update_trust;
+#[cfg(feature = "desktop-updater")]
+mod installation_gate;
+#[cfg(all(feature = "desktop-updater", windows))]
+mod update_windows_trust;
 mod runtime_paths;
 
 #[cfg(any(all(not(debug_assertions), feature = "default"), test))]
@@ -32,6 +38,15 @@ mod resource;
 mod default;
 #[cfg(all(not(debug_assertions), feature = "default"))]
 mod logging;
+#[cfg(all(
+    feature = "desktop-updater",
+    any(all(not(debug_assertions), feature = "default"), test)
+))]
+mod updater;
+#[cfg(feature = "desktop-updater")]
+mod update_metadata;
+#[cfg(feature = "desktop-updater")]
+mod update_support;
 #[cfg(all(not(debug_assertions), feature = "default", any(target_os = "windows", target_os = "macos")))]
 mod webview;
 #[cfg(all(not(debug_assertions), feature = "default", target_os = "linux"))]
@@ -48,6 +63,10 @@ mod dev;
 mod http;
 
 fn main() {
+    #[cfg(feature = "desktop-updater")]
+    if let Some(code) = update_trust::verification_entry() {
+        std::process::exit(code);
+    }
     #[cfg(target_os = "linux")]
     {
         if getuid() == 0 && !allow_root() {

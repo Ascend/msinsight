@@ -19,7 +19,7 @@ See the Mulan PSL v2 for more details.
 -------------------------------------------------------------------------
 """
 
-"""jacoco unite for Insight"""
+# Jacoco coverage aggregation for Insight.
 import os
 import shutil
 import stat
@@ -34,7 +34,8 @@ class Constant:
         r"modules/memory",
         r"modules/timeline",
         r"modules/cluster",
-        r"modules/compute"
+        r"modules/compute",
+        r"modules/framework",
     ]
     SCRIPT_PATH = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     FINAL_REPORT_PATH = os.path.join(SCRIPT_PATH, "llt_cov")
@@ -49,14 +50,13 @@ def gen_result():
     total_info = {}
     module_report_path = ""
     for module in Constant.MODULES_LIST:
-        module_report_path = os.path.join(Constant.SCRIPT_PATH,
-                                          module, "coverage", "lcov-report")
+        module_report_path = os.path.join(Constant.SCRIPT_PATH, module, "coverage", "lcov-report")
         if not os.path.exists(module_report_path):
             logging.info("[Warning] No such file or directory:%s", module_report_path)
             continue
         logging.info("[Info] Deal directory:%s", module_report_path)
 
-        with open(os.path.join(module_report_path, "index.html")) as report:
+        with open(os.path.join(module_report_path, "index.html"), encoding="utf-8") as report:
             report_content = report.read()
             soup = BeautifulSoup(report_content, 'html.parser')
             percentage = soup.find_all(attrs={'class': 'strong'})[0:4]
@@ -76,19 +76,14 @@ def write_junit_json(total_line_cov, total_method_cov, total_branch_cov):
     total_line_cov_per = str(round(total_line_cov, 2))
     total_method_cov_per = str(round(total_method_cov, 2))
     total_branch_cov_per = str(round(total_branch_cov, 2))
-    json_text.get('lineCoverage').\
-        update({'percentage': total_line_cov_per})
-    json_text.get('methodCoverage').\
-        update({'percentage': total_method_cov_per})
-    json_text.get('branchCoverage').\
-        update({'percentage': total_branch_cov_per})
+    json_text.get('lineCoverage').update({'percentage': total_line_cov_per})
+    json_text.get('methodCoverage').update({'percentage': total_method_cov_per})
+    json_text.get('branchCoverage').update({'percentage': total_branch_cov_per})
     jsondata = json.dumps(json_text, indent=4, separators=(',', ': '))
 
     if not os.path.exists("junit"):
         os.mkdir("junit")
-    junit_json = os.fdopen(
-        os.open('./junit/junit.json', os.O_CREAT | os.O_RDWR, 0o640),
-        'w')
+    junit_json = os.fdopen(os.open('./junit/junit.json', os.O_CREAT | os.O_RDWR, 0o640), 'w')
     junit_json.write(jsondata)
     junit_json.close()
 
@@ -113,10 +108,10 @@ def write_total_coverage(results):
         for module, total in results.items():
             fraction = total.get("fraction")
             lines = str(fraction[3]).removeprefix("<span class=\"fraction\">").removesuffix("</span>")
-            branchs = str(fraction[1]).removeprefix("<span class=\"fraction\">").removesuffix("</span>")
+            branches = str(fraction[1]).removeprefix("<span class=\"fraction\">").removesuffix("</span>")
             methods = str(fraction[2]).removeprefix("<span class=\"fraction\">").removesuffix("</span>")
-            cov_branch = int(branchs.split("/")[0])
-            total_branch = int(branchs.split("/")[1])
+            cov_branch = int(branches.split("/")[0])
+            total_branch = int(branches.split("/")[1])
             cov_line = int(lines.split("/")[0])
             total_line = int(lines.split("/")[1])
             cov_method = int(methods.split("/")[0])
@@ -128,11 +123,16 @@ def write_total_coverage(results):
                 "total_method": total_method,
                 "method_cov": cal_coverage(cov_method, total_method),
                 "total_branch": total_branch,
-                "branch_cov": cal_coverage(cov_branch, total_branch)
+                "branch_cov": cal_coverage(cov_branch, total_branch),
             }
             writer.writerow(line)
-            logging.info("[module] %-28s  [line cov] %.3f  [method cov] %.3f  [branch cov] %.3f",
-                module, line.get("line_cov"), line.get("method_cov"), line.get("branch_cov"))
+            logging.info(
+                "[module] %-28s  [line cov] %.3f  [method cov] %.3f  [branch cov] %.3f",
+                module,
+                line.get("line_cov"),
+                line.get("method_cov"),
+                line.get("branch_cov"),
+            )
             cov_line_cnt += cov_line
             total_line_cnt += total_line
             cov_method_cnt += cov_method

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "productId": "msinsight",
+  "releases": [
+    {
+      "version": "26.0.2",
+      "publishedAt": "2026-10-30",
+      "releaseNotes": "Example only, not a real release record.\nImproved update interaction and diagnostics."
+    },
+    {
+      "version": "26.0.1",
+      "publishedAt": "2026-10-20",
+      "releaseNotes": "Example only, not a real release record.\nInitial example release."
+    }
+  ]
+}

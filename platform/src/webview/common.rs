@@ -1,0 +1,152 @@
+/*
+ * -------------------------------------------------------------------------
+ * This file is part of the MindStudio project.
+ * Copyright (c) 2026 Huawei Technologies Co.,Ltd.
+ *
+ * MindStudio is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *
+ *          http://license.coscl.org.cn/MulanPSL2
+ *
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
+ * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ * MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ * -------------------------------------------------------------------------
+ */
+
+use crate::logging::RustLogLevel;
+use std::{path::Path, process::Command};
+
+pub(super) const MIMETYPE_HTML: &str = "text/html";
+
+// IPC 文本解析保留在 WebView 业务边界，日志模块只接收受限枚举，不感知原始文本。
+// 仅允许两条精确消息以避免扩大控制面；拒绝内容和原始 IPC 输入绝不持久化。
+pub(super) fn rust_log_level_from_ipc(front_end_msg: &str) -> Option<RustLogLevel> {
+    match front_end_msg {
+        "setRustLogLevel|DEBUG" => Some(RustLogLevel::Debug),
+        "setRustLogLevel|INFO" => Some(RustLogLevel::Info),
+        _ => None,
+    }
+}
+
+// 仅记录前端静态资源名；目录跳转和异常字符不能进入日志。
+pub(super) fn resource_name_for_log(path: &str) -> Option<&str> {
+    let relative = path.strip_prefix("/resources/profiler/frontend/")?;
+    if !relative
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"/._-".contains(&byte))
+        || relative
+            .split('/')
+            .any(|part| matches!(part, "" | "." | ".."))
+    {
+        return None;
+    }
+    relative.rsplit('/').next()
+}
+
+pub(super) fn frontend_index_url(
+    port: u16,
+    acp_port: u16,
+    capability_token: &str,
+    acp_status: &str,
+    acp_node_version: &str,
+) -> String {
+    let mut url = format!(
+        "wry://localhost/resources/profiler/frontend/index.html?port={port}&acpStatus={acp_status}"
+    );
+    if matches!(acp_status, "ready" | "starting") && acp_port != 0 {
+        url.push_str(&format!(
+            "&acpPort={acp_port}&acpCapabilityToken={capability_token}"
+        ));
+    }
+    if !acp_node_version.is_empty() {
+        url.push_str(&format!("&acpNodeVersion={acp_node_version}"));
+    }
+    url
+}
+
+pub(super) fn handle_open_url_msg(front_end_msg: &str) {
+    if let Some(index) = front_end_msg.find('|') {
+        if index + 1 >= front_end_msg.len() {
+            tracing::warn!(
+                target: "msinsight_platform",
+                event = "open_external_url_rejected",
+                reason = "syntax_error"
+            );
+            return;
+        }
+        let url = &front_end_msg[index + 1..];
+        open_in_explorer(url);
+    }
+}
+
+pub(super) fn handle_open_project_msg(front_end_msg: &str) {
+    if let Some(index) = front_end_msg.find('|') {
+        if index + 1 >= front_end_msg.len() {
+            tracing::warn!(
+                target: "msinsight_platform",
+                event = "open_project_directory_rejected",
+                reason = "syntax_error"
+            );
+            return;
+        }
+        let path = &front_end_msg[index + 1..];
+        let mut path = Path::new(path);
+        if !path.exists() {
+            tracing::warn!(
+                target: "msinsight_platform",
+                event = "open_project_directory_rejected",
+                reason = "path_unavailable"
+            );
+            return;
+        }
+        // 如果传入的 path 是一个文件，打开文件所在目录而不是文件
+        if path.is_file() {
+            path = path.parent().expect("Failed to get parent directory");
+        }
+        let path = path.to_str().expect("Path is not valid UTF-8");
+        open_in_explorer(path);
+    }
+}
+
+pub(super) fn open_in_explorer(path: &str) {
+    #[cfg(target_os = "windows")]
+    let mut command = Command::new("explorer");
+    #[cfg(target_os = "linux")]
+    let mut command = Command::new("xdg-open");
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new("open");
+
+    match command.arg(path).spawn() {
+        Ok(_) => tracing::debug!(
+            target: "msinsight_platform",
+            event = "external_opener_spawned",
+            operation = "open"
+        ),
+        Err(_) => tracing::warn!(
+            target: "msinsight_platform",
+            event = "external_opener_spawn_failed",
+            operation = "open",
+            reason = "spawn_failed"
+        ),
+    }
+}
+
+pub(super) fn extract_mimetype(path: &str) -> &str {
+    let mut mimetype = MIMETYPE_HTML;
+    if let Some((_, ext)) = path.rsplit_once('.') {
+        mimetype = match ext {
+            "html" => "text/html",
+            "js" => "text/javascript",
+            "css" => "text/css",
+            "svg" => "image/svg+xml",
+            "png" => "image/png",
+            "wasm" => "application/wasm",
+            _ => MIMETYPE_HTML,
+        }
+    }
+
+    mimetype
+}

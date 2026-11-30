@@ -24,6 +24,7 @@ use std::{
 };
 
 /// Resolve macOS resources physically; preserve the existing path spelling elsewhere.
+#[allow(dead_code)]
 pub(crate) fn resources_root(executable_dir: &Path) -> io::Result<PathBuf> {
     #[cfg(target_os = "macos")]
     {

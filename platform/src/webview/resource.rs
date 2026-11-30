@@ -22,6 +22,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+#[allow(dead_code)]
 pub(crate) fn resolve_resource_path(
     root: &Path,
     uri_path: &str,
@@ -49,7 +50,9 @@ pub(crate) fn resolve_frontend_resource_path(
 }
 
 fn frontend_resource_root(canonical_executable_root: &Path) -> io::Result<PathBuf> {
+    #[allow(unused_mut)]
     let mut anchor = canonical_executable_root;
+    #[allow(unused_mut)]
     let mut resources_name = "resources";
 
     #[cfg(target_os = "macos")]

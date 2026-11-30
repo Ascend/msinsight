@@ -30,7 +30,7 @@ fn gen_rc() {
     let output = PathBuf::from("./bundle/main.lib");
     let input = PathBuf::from("./bundle/main.rc");
 
-    /// TODO: 为什么本地机器上{:?}配合{.\\}可行，构建机上不行
+    // TODO: 为什么本地机器上{:?}配合{.\\}可行，构建机上不行
     Command::new("windres")
         .arg("-i")
         .arg(format!("{}", input.display()))
@@ -56,28 +56,28 @@ mod static_vcruntime {
         }
 
         override_msvcrt_lib(arch);
-       
-        /// 去除这些是为了避免符号冲突
+
+        // 去除这些是为了避免符号冲突
         println!("cargo:rustc-link-arg=/NODEFAULTLIB:libvcruntimed.lib");
         println!("cargo:rustc-link-arg=/NODEFAULTLIB:vcruntime.lib");
         println!("cargo:rustc-link-arg=/NODEFAULTLIB:vcruntimed.lib");
-        
+
         println!("cargo:rustc-link-arg=/NODEFAULTLIB:msvcrt.lib");
         println!("cargo:rustc-link-arg=/NODEFAULTLIB:msvcrtd.lib");
-        
+
         println!("cargo:rustc-link-arg=/NODEFAULTLIB:libucrt.lib");
         println!("cargo:rustc-link-arg=/NODEFAULTLIB:libucrtd.lib");
-        
+
         println!("cargo:rustc-link-arg=/NODEFAULTLIB:libcmtd.lib");
-       
-        /// Link `libvcruntime` and `univeral-c-runtime`
-        /// 
-        /// 这些devel-lib会被硬编码到可执行文件
+
+        // Link `libvcruntime` and `univeral-c-runtime`
+        //
+        // 这些devel-lib会被硬编码到可执行文件
         println!("cargo:rustc-link-arg=/DEFAULTLIB:libvcruntime.lib");
         println!("cargo:rustc-link-arg=/DEFAULTLIB:ucrt.lib");
         println!("cargo:rustc-link-arg=/DEFAULTLIB:libcmt.lib");
     }
-    
+
     fn override_msvcrt_lib(arch: &str) {
         let machine: &[u8] = match arch {
             "x86_d6" => &[0x64, 0x86],
@@ -85,7 +85,7 @@ mod static_vcruntime {
             _ => return,
         };
 
-        /// 这些bytes主要是file header和section header，是为了linker能将文件识别为有效的`COFF (obj file)`
+        // 这些bytes主要是file header和section header，是为了linker能将文件识别为有效的`COFF (obj file)`
         let bytes: &[u8] = &[
             1, 0, 94, 3, 96, 98, 60, 0, 0, 0, 1, 0, 0, 0, 0, 0, 132, 1, 46,
             100, 114, 101, 99, 116, 118, 101, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -93,8 +93,8 @@ mod static_vcruntime {
             46, 100, 114, 101, 99, 116, 118, 101, 0, 0, 0, 0, 1, 0, 0, 0, 3, 0,
             4, 0, 0, 0,
         ];
-        
-        /// `target/$profile/build/MindStudio_Insight-hash`
+
+        // `target/$profile/build/MindStudio_Insight-hash`
         let out_dir = env::var("OUT_DIR").unwrap();
         let path = Path::new(&out_dir).join("msvcrt.lib");
         let f = OpenOptions::new().write(true).create_new(true).open(&path);

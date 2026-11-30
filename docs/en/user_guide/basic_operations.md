@@ -104,14 +104,14 @@ MindStudio Insight supports performance comparison between single-rank data and 
 
         After the setting is complete, the current rank directory is marked in a color. Right-click the current rank again and choose **Unset as Baseline Data** from the shortcut menu to cancel the baseline status of the current rank. Alternatively, right-click any rank directory and choose **Set as Baseline Data** from the shortcut menu to set the selected rank as the baseline data.
 
-        **Figure 1** Setting as baseline data <a id="setting_as_baseline_data"></a>  
+        **Figure 1** Setting as baseline data <a id="setting_as_baseline_data"></a><br>
         ![Figure 1 Setting as baseline data](./figures/basic_operations/set_baseline_data_1.png "Setting baseline data")
 
     2. Right-click the rank directory to be set as the comparison rank and choose **Set as Comparison Data** from the shortcut menu to set the selected rank as the comparison rank, as shown in [Figure 2 Setting as comparison data](#setting_as_comparison_data).
 
         After the setting is complete, the comparison rank directory is marked in a color, which is different from the color of the baseline data directory. Only the rank directory in the current project can be selected as the comparison rank. Right-click the current comparison rank again and choose **Unset as Comparison Data** from the shortcut menu to cancel the comparison status of the current comparison rank. Alternatively, right-click any rank directory and choose **Set as Comparison Data** from the shortcut menu to set the comparison data again.
 
-        **Figure 2** Setting as comparison data <a id="setting_as_comparison_data"> </a>  
+        **Figure 2** Setting as comparison data <a id="setting_as_comparison_data"> </a><br>
         ![Figure 2 Setting as comparison data](./figures/basic_operations/set_comparison_data_1.png "Setting as comparison data")
 
     3. After the baseline data and comparison data are set, go to the **Timeline**, **Memory**, and **Operator** tab pages to view the data comparison details.
@@ -128,7 +128,7 @@ MindStudio Insight supports performance comparison between single-rank data and 
         >
         > If the cluster data directory imported to a project is `cluster\_analysis\_output`, you can also set the data in the project as the baseline data.
 
-        **Figure 3** Setting as baseline data <a id="setting_as_baseline_data_2"> </a>  
+        **Figure 3** Setting as baseline data <a id="setting_as_baseline_data_2"> </a><br>
         ![**Figure 3** Setting as baseline data](./figures/basic_operations/set_baseline_data_0_1.png "Setting baseline data-0")
 
     3. After the baseline data is set, go to the **Summary** and **Communication** tab pages to view the data comparison details.
@@ -203,6 +203,59 @@ This section describes the common shortcut keys of MindStudio Insight. You can a
 |Shift+mouse wheel/Ctrl+mouse drag|Moves the pipeline parallelism chart and communication operator thumbnail to the left or right.|
 |Ctrl+mouse wheel|Zooms in or out on the pipeline parallelism chart and communication operator thumbnail.|
 |Ctrl + F|Displays the search box in the source file code area on the **Source** tab page. In macOS, press **Command** and **F**.|
+
+## Checking for Updates (Desktop)
+
+Desktop builds with online updates enabled and a valid update source
+provide updates through **Help > About**. Browser-only environments
+and platforms without online installation support do not offer installation.
+An unconfigured source is explained in About and does not block other features.
+Supported targets depend on the released and validated platform build.
+
+1. Startup checks run in the background. An available update produces a
+   non-modal notice and unread marker; an automatic check failure opens no dialog.
+2. **View update** and **Help > About** show release details without downloading.
+3. Select **Download**. Select **Minimize** to keep working.
+   The lower-right notification shows progress and offers **Details** and
+   **Cancel download**.
+4. When the package is ready, select **Later** to keep it for later,
+   or finish your tasks, save your changes, and select **Install & restart**.
+   You can cancel while the installer is preparing.
+5. The operating system may request installation permission. If you decline or
+   the installer is not ready, the update does not close the application. After
+   a successful installation, the updater reopens the app from its original
+   location using the original account.
+6. If a download fails, select **Re-download**. For other failures, see the
+   reason in **About**. **View update logs** opens the local log folder.
+
+Linux updates require the original extracted installation, Python 3, Zenity, and
+system authorization tools when needed. A missing package inventory blocks
+online preparation; install a trusted full package first. Linux only removes
+retired program files that are unchanged and listed in the old package inventory.
+Incoming program files can still overwrite files with the same names.
+
+On Windows, a writable per-user installation does not normally require UAC.
+A machine-wide installation requests authorization. On macOS, update an installed
+app using a package that passes system signature and security checks. If the
+installer reports a busy location, close the other installer or app instances
+normally and try again. Windows attempts to undo certain file replacement
+failures; Linux does not roll back the full installation, and macOS only
+attempts to restore the previous app if the bundle switch fails. If program files
+may be partially replaced or the result is unverified, repair using a trusted
+full installer before reopening. Do not delete saved user data or update records.
+
+Select a version in the timeline in **About** to read its release notes without
+downloading a package. The installed version is marked **Current version**.
+Select **View more on GitCode** to see the full release list. The history does
+not install old versions or allow downgrades.
+
+> [!WARNING]
+>
+> Finish Bot, parsing, export, and collection tasks and save your changes
+> before installing. The update does not add special Bot data protection, restore
+> open projects, or resume tasks. Packaged defaults may replace files with the
+> same names. SHA-256 and the package size verify integrity, not the publisher's
+> identity. Never bypass operating system security checks to install an update.
 
 ## Help Documentation
 

@@ -39,11 +39,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List
 from node_runtime import stage_node_runtime
+from windows_update_worker import render_installer, product_version
 from sign_windows import (
     signing_enabled,
     sign_many,
     sign_and_verify,
     print_sha256,
+    sha256sum,
 )
 
 
@@ -517,6 +519,7 @@ def build_package(version, os_name, offline=False):
     profiler_path = os.path.join(preview_dir, resource_dir, 'profiler')
     os.mkdir(profiler_path, 0o750)
     assemble_profiler_runtime(profiler_path)
+    write_unix_update_identity(preview_dir, version, os_name)
     if seed_default_workspace_skills(preview_dir) != 0:
         return 1
     # 在macos下使用cargo bundle --release直接构建为app
@@ -524,12 +527,15 @@ def build_package(version, os_name, offline=False):
         cmd_list = [Const.CARGO, 'bundle', '--release']
         set_mac_app_signature_certificate_id()
     elif platform.system() == Const.LINUX_OS:
+        # Enable updates for shipped desktops without changing Linux Debug/Web defaults.
         cmd_list = [
             Const.CARGO,
             'build',
             '--release',
             '--manifest-path',
             os.path.join(Const.PLATFORM_DIR, 'linux', 'Cargo.toml'),
+            '--features',
+            'desktop-updater',
         ]
     else:
         cmd_list = [Const.CARGO, 'build', '--release']
@@ -560,6 +566,21 @@ def package_win(dst_file: str, preview_dir: str) -> bool:
     shutil.copytree(os.path.join(Const.PLATFORM_DIR, 'config'), os.path.join(preview_dir, 'config'))  # 仅Windows需要
     bundle_path = os.path.join(Const.PLATFORM_DIR, 'bundle')
     shutil.copyfile(os.path.join(bundle_path, 'installer.nsi'), os.path.join(preview_dir, 'installer.nsi'))
+    version = os.path.basename(dst_file)[len(Const.ASCEND_INSIGHT_PREFIX) + 1 : -len('_win.exe')]
+    client = json.loads(
+        (Path(PROJECT_PATH) / Const.MODULES_DIR / Const.FRAMEWORK_DIR / Const.SRC_DIR / 'version_info.json').read_text(
+            encoding='utf-8'
+        )
+    )
+    if client.get('version') != version or product_version(Path(preview_dir) / 'MindStudio-Insight.exe') != version:
+        raise ValueError('Windows payload product version does not match this build')
+    installer_source = Path(preview_dir) / 'installer.nsi'
+    rendered = render_installer(
+        Path(preview_dir),
+        version,
+        installer_source.read_text(encoding='utf-8'),
+    )
+    installer_source.write_text(rendered, encoding='utf-8')
     NSIS_PATH = os.getenv('NSIS_PATH', 'C:\\Program Files (x86)\\NSIS')
     nsis_cmd = os.path.join(NSIS_PATH, 'bin', 'makensis.exe')
     result = exec_command(
@@ -582,7 +603,10 @@ def package_win(dst_file: str, preview_dir: str) -> bool:
 
 def collect_inner_exes(preview_dir: str) -> List[Path]:
     preview_path = Path(preview_dir)
-    candidates = [preview_path / 'MindStudio-Insight.exe']
+    candidates = [
+        preview_path / 'MindStudio-Insight.exe',
+        preview_path / 'msinsight-updater.exe',
+    ]
     resources_path = preview_path / 'resources'
 
     if resources_path.is_dir():
@@ -619,6 +643,47 @@ def package_linux(dst_file: str, preview_dir: str) -> bool:
     os.chmod(insight_bin_file, 0o550)  # 将ascend_insight二进制赋权为550
     shutil.make_archive(dst_file[:-4], 'zip', preview_dir)
     return True
+
+
+def write_unix_update_identity(preview_dir: str, version: str, os_tag: str):
+    targets = {
+        'linux_x86_64': ('linux', 'x86_64'),
+        'linux_aarch64': ('linux', 'aarch64'),
+        'macos_x86_64': ('macos', 'x86_64'),
+        'macos_aarch64': ('macos', 'aarch64'),
+    }
+    if os_tag not in targets:
+        return
+    system, arch = targets[os_tag]
+    identity = {'productId': 'msinsight', 'version': version, 'os': system, 'arch': arch, 'installerProtocol': 2}
+    target = Path(preview_dir) / 'resources' / 'update-package.json'
+    if system == 'linux':
+        inventory = {}
+        preview_root = Path(preview_dir).resolve()
+        for path in sorted(target.parent.rglob('*')):
+            if path.is_symlink():
+                try:
+                    resolved = path.resolve(strict=True)
+                    if preview_root not in resolved.parents and resolved != preview_root:
+                        raise ValueError('Linux package resources must not contain escaping symbolic links')
+                except (OSError, RuntimeError):
+                    raise ValueError('Linux package resources must not contain broken symbolic links')
+                if resolved.is_file() and path != target:
+                    inventory[path.relative_to(preview_dir).as_posix()] = sha256sum(resolved).lower()
+                continue
+            if path.is_file() and path != target:
+                inventory[path.relative_to(preview_dir).as_posix()] = sha256sum(path).lower()
+        identity['managedResources'] = inventory
+    encoded = json.dumps(identity, indent=2) + '\n'
+    if len(encoded.encode('utf-8')) > 16 * 1024 * 1024:
+        raise ValueError('Update package identity exceeds the supported size')
+    target.write_text(encoded, encoding='utf-8')
+
+
+def stamp_unix_executable(identity_path: Path, executable: Path):
+    identity = json.loads(identity_path.read_text(encoding='utf-8'))
+    identity['executableSha256'] = sha256sum(executable).lower()
+    identity_path.write_text(json.dumps(identity, indent=2) + '\n', encoding='utf-8')
 
 
 def verify_mac_bundled_python_executable(app_path: str) -> bool:
@@ -706,7 +771,7 @@ def package_mac(dst_file: str, package_name: str, preview_dir: str, target_dir: 
     shutil.move(python_src_dir, python_dst_dir)
     shutil.move(app_dir, preview_app)
     # 签名app
-    if "aarch64" in package_name and not resign_mac_app(preview_app):
+    if not resign_mac_app(preview_app):
         return False
     if not chmod_mac_app(preview_app, 'aarch64' if 'aarch64' in package_name else 'x86_64'):
         return False
@@ -716,10 +781,7 @@ def package_mac(dst_file: str, package_name: str, preview_dir: str, target_dir: 
         return False
     if not verify_mac_packaged_rag(preview_app):
         return False
-    if (
-        'aarch64' in package_name
-        and exec_command(['codesign', '--verify', '--deep', '--strict', preview_app], preview_dir, 'bin_package') != 0
-    ):
+    if exec_command(['codesign', '--verify', '--deep', '--strict', preview_app], preview_dir, 'bin_package') != 0:
         return False
     # 通过dmgbuild打包
     if not build_dmg_for_mac_app(dst_file):
@@ -750,6 +812,15 @@ def zip_package(profiler_path, package_name, preview_dir: str, target_dir: str):
     # MacOs通过cargo bundle打包后的产物为app, 不拷贝二进制可执行文件
     if not system == Const.MAC_OS:
         shutil.copyfile(os.path.join(target_dir, 'release', bin_file), os.path.join(preview_dir, target_file))
+        if system == Const.WINDOWS_OS:
+            updater_src = os.path.join(target_dir, 'release', 'msinsight-updater.exe')
+            if os.path.isfile(updater_src):
+                shutil.copyfile(updater_src, os.path.join(preview_dir, 'msinsight-updater.exe'))
+        if system == Const.LINUX_OS:
+            stamp_unix_executable(
+                Path(preview_dir) / 'resources/update-package.json',
+                Path(preview_dir) / target_file,
+            )
     # 打包
     dst_file = os.path.join(PROJECT_PATH, Const.OUT_DIR, package_name)
     # 此时目录preview/下的目录结构
@@ -830,10 +901,9 @@ def get_mac_app_structure(app_path: str, arch: str) -> list:
     info_file = os.path.join(contents_dir, 'Info.plist')
     icon_file = os.path.join(resources_dir, 'MindStudioInsight.icns')
     app_structure_paths.extend([contents_dir, macos_dir, resources_dir, info_file, icon_file])
-    if 'aarch64' in arch:
-        sign_dir = os.path.join(contents_dir, '_CodeSignature')
-        sign_file = os.path.join(sign_dir, 'CodeResources')
-        app_structure_paths.extend([sign_dir, sign_file])
+    sign_dir = os.path.join(contents_dir, '_CodeSignature')
+    sign_file = os.path.join(sign_dir, 'CodeResources')
+    app_structure_paths.extend([sign_dir, sign_file])
     for path in app_structure_paths:
         if not os.path.exists(path):
             logging.warning('%s not found.', path)
@@ -1081,7 +1151,9 @@ def build_product_parallel(build_version, whl_version, os_name, offline=False):
         (whl_version, os_name, not offline),
     ]
 
-    with multiprocessing.Pool(processes=min(multiprocessing.cpu_count(), len(funcs))) as pool:
+    with multiprocessing.Pool(
+        processes=min(multiprocessing.cpu_count(), len(funcs)),
+    ) as pool:
         results = []
         for func, args in zip(funcs, args_list):
             results.append(pool.apply_async(func, args))

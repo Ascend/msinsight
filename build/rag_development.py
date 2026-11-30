@@ -11,7 +11,7 @@ import subprocess
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Iterable
 
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-rag-dev\.|-beta-v)([1-9]\d*)$")
 PRODUCT_VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
@@ -33,15 +33,16 @@ def numeric_fallback(value: str) -> str:
     # keep the leading dotted-numeric segments of the version and pad to 4
     # components, so any naming (26.2.0-beta.1, 26.1.0.B100_002, 26.1, ...)
     # builds without being rejected.
+    core = (value or "").split("-")[0]
     parts = []
-    for part in value.split('.'):
+    for part in core.split("."):
         if part.isdigit():
             parts.append(str(int(part)))
         else:
             break
     while len(parts) < 4:
-        parts.append('0')
-    return '.'.join(parts)
+        parts.append("0")
+    return ".".join(parts)
 
 
 @dataclass(frozen=True)
@@ -143,7 +144,10 @@ def preflight_rag_inputs(pack: Path, sidecar: Path, model_dir: Path) -> RagInput
     digest = _sha256_file(archive)
     expected_sidecar = f"{digest}  {PACKAGE_FILENAME}\n".encode("ascii")
     sidecar_path = _regular_file(sidecar, "sidecar")
-    if sidecar_path.name != f"{PACKAGE_FILENAME}{PACKAGE_SIDECAR_SUFFIX}" or sidecar_path.read_bytes() != expected_sidecar:
+    if (
+        sidecar_path.name != f"{PACKAGE_FILENAME}{PACKAGE_SIDECAR_SUFFIX}"
+        or sidecar_path.read_bytes() != expected_sidecar
+    ):
         raise ValueError("Package sidecar is noncanonical or divergent")
     if archive.name != PACKAGE_FILENAME:
         raise ValueError(f"Package basename must be {PACKAGE_FILENAME}")
@@ -251,10 +255,7 @@ class VersionFileTransaction:
         self._original: dict[Path, bytes | None] = {}
 
     def __enter__(self) -> "VersionFileTransaction":
-        self._original = {
-            path: path.read_bytes() if path.exists() else None
-            for path in self.paths
-        }
+        self._original = {path: path.read_bytes() if path.exists() else None for path in self.paths}
         return self
 
     def __exit__(self, *_args: object) -> None:
@@ -329,9 +330,7 @@ def _working_file(path: Path, index_mode: str) -> tuple[bytes, str]:
         return os.readlink(path).encode("utf-8"), "120000"
     if not stat.S_ISREG(facts.st_mode):
         raise ValueError("source snapshot contains a nonregular path")
-    executable = index_mode == "100755" or (
-        os.name != "nt" and bool(facts.st_mode & stat.S_IXUSR)
-    )
+    executable = index_mode == "100755" or (os.name != "nt" and bool(facts.st_mode & stat.S_IXUSR))
     mode = "100755" if executable else "100644"
     return path.read_bytes(), mode
 
@@ -346,11 +345,7 @@ def _safe_git_path(value: str) -> str:
 
 def _nul_paths(value: bytes) -> tuple[str, ...]:
     try:
-        return tuple(
-            _safe_git_path(item.decode("utf-8"))
-            for item in value.split(b"\0")
-            if item
-        )
+        return tuple(_safe_git_path(item.decode("utf-8")) for item in value.split(b"\0") if item)
     except UnicodeDecodeError as error:
         raise ValueError("Git source path is not UTF-8") from error
 
@@ -364,7 +359,13 @@ def _canonical_json(value: object) -> bytes:
 
 def _reject_unsafe_metadata(content: bytes) -> None:
     text = content.decode("utf-8").casefold().replace("\\", "/")
-    forbidden = (str(Path.home()).casefold().replace("\\", "/"), "api_key", "credential", "question", "knowledgeText".casefold())
+    forbidden = (
+        str(Path.home()).casefold().replace("\\", "/"),
+        "api_key",
+        "credential",
+        "question",
+        "knowledgeText".casefold(),
+    )
     if any(value and value in text for value in forbidden):
         raise ValueError("development metadata contains a forbidden local or secret field")
 

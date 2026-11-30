@@ -12,13 +12,40 @@
     "staging": "cross-env NODE_OPTIONS=--openssl-legacy-provider craco start",
     "build": "cross-env NODE_OPTIONS=--openssl-legacy-provider NODE_ENV=production GENERATE_SOURCEMAP=false CI=false craco build",
     "test": "react-scripts test",
+    "test:update": "react-scripts test --watchAll=false --runInBand --testPathPattern=src/update/",
+    "test:update:coverage": "npm run test:update -- --coverage --coverageDirectory=coverage/update --collectCoverageFrom=src/update/state.ts --collectCoverageFrom=src/update/useUpdateStatus.ts --collectCoverageFrom=src/update/UpdatePanel.tsx --collectCoverageFrom=src/update/UpdateNotice.tsx --collectCoverageFrom=src/update/AboutUpdateContent.tsx --collectCoverageFrom=src/components/ToolBox/Version.tsx",
     "eject": "react-scripts eject"
   },
   "jest": {
+    "testMatch": [
+      "**/src/**/__tests__/**/*.{js,jsx,ts,tsx}",
+      "**/src/**/*.{spec,test}.{js,jsx,ts,tsx}"
+    ],
+    "collectCoverageFrom": [
+      "src/**/*.{ts,tsx}",
+      "!src/**/*.d.ts",
+      "!src/**/*.{test,spec}.{ts,tsx}",
+      "!src/**/__tests__/**",
+      "!src/**/__test__/**",
+      "!src/update/testing/**",
+      "!src/setupTests.ts"
+    ],
+    "coverageReporters": ["json", "json-summary", "lcov", "text-summary"],
     "moduleNameMapper": {
+      "^antd/es/(.*)$": "antd/lib/$1",
+      "^@/(?!leaksWorker/)(.*)$": "<rootDir>/src/$1",
+      "^@insight/lib/components$": "<rootDir>/../lib/src/components/index.ts",
+      "^@insight/lib/components/MIButton$": "<rootDir>/../lib/src/components/MIButton.tsx",
       "@insight/lib/AgentReport": "<rootDir>/../lib/src/AgentReport/index.ts",
       "@insight/lib/FrontendAgentCommand": "<rootDir>/../lib/src/FrontendAgentCommand/index.ts",
-      "@insight/lib/WindowMessageRouter": "<rootDir>/../lib/src/WindowMessageRouter/index.ts"
+      "@insight/lib/WindowMessageRouter": "<rootDir>/../lib/src/WindowMessageRouter/index.ts",
+      "^@insight/lib$": "<rootDir>/../lib/index.ts",
+      "^@insight/lib/icon$": "<rootDir>/../lib/src/icon/index.ts",
+      "^@insight/lib/hooks$": "<rootDir>/../lib/src/hooks/index.ts",
+      "^@insight/lib/connection$": "<rootDir>/../lib/src/connection/index.ts",
+      "^@insight/lib/theme$": "<rootDir>/../lib/src/theme/index.ts",
+      "^@insight/lib/utils$": "<rootDir>/../lib/src/utils/index.ts",
+      "^@insight/lib/i18n$": "<rootDir>/../lib/src/i18n/index.ts"
     }
   },
   "eslintConfig": {

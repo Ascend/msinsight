@@ -32,6 +32,7 @@ declare global {
     var process: NodeJS.Process;
 
     interface Window {
+        msinsightUpdaterSupported?: boolean;
         ipc: {
             postMessage: (payload: string) => void;
         };

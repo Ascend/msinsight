@@ -1459,6 +1459,47 @@ npm run test:smoke
 5. **缩小快照范围**：快照断言时尽量缩小到功能影响区域，截图前将鼠标移出区域（`page.mouse.move(0, 0)`）
 6. **串行执行**：默认测试并行执行，需要串行时在 `test.describe` 内设置 `test.describe.configure({ mode: 'serial' })`
 
+### 4.3 桌面在线更新测试
+
+原生更新状态由 `platform/src/updater.rs` 管理，下载、续传和包校验位于
+`platform/src/update_download.rs`，平台安装适配器位于 `install_windows.rs` 和
+`install_unix.rs`。前端入口是 `modules/framework/src/components/ToolBox/Version.tsx`，
+时间轴和详情布局位于 `modules/framework/src/update/AboutUpdateContent.tsx`。
+
+#### 测试入口
+
+| 工作目录 | 命令 | 验证范围 |
+| --- | --- | --- |
+| 仓库根目录 | `npm run test:update:native` | 当前 OS/架构上的原生更新测试 |
+| `modules/framework` | `pnpm test:update` | 前端更新组件、状态和交互 |
+| `modules/framework` | `pnpm test:update:coverage` | 更新模块定向覆盖率，输出至 `coverage/update/` |
+| 仓库根目录 | `python -m pytest build/test_online_update_packaging.py build/test_windows_update_worker.py -q` | 出包接线和 Windows worker 夹具 |
+| 仓库根目录 | `npm run test:update:installer` | 安装器接线、准备回执及当前平台支持的执行夹具 |
+| Linux/WSL 的 `platform` 目录 | `python3 -m unittest tests.test_unix_installer` | Unix 准备、锁、文件替换及失败清理 |
+| `e2e` | `npm run test:update` | 浏览器中的真实 Framework 页面与模拟原生 IPC |
+
+Framework 全模块测试仍由 `modules/package.json` 的 `testFramework` 入口收集。
+定向覆盖率与全模块报告使用不同输出目录。平台专属跳过项须在验证记录中注明。
+真实安装、UAC、桌面提权、macOS 签名和重启结果需要对应平台的安装包验证。
+
+#### 元数据与安装接线
+
+更新源支持直接 HTTPS 清单和 GitCode Latest Release API。默认来源及开发覆盖条件
+由 `updater.rs` 中的 `DEFAULT_MANIFEST_URL`、`configured_source` 定义。
+出包前应核对该构建实际使用的发行源。
+
+公共清单按 OS/架构选择 `windows-x64`、`linux-x64`、`linux-arm64`、
+`macos-x64` 或 `macos-arm64` 整包，安装协议为 `installerProtocol=2`。
+发行元数据和安装包通过 HTTPS 获取，安装包使用 SHA-256 与大小校验。
+macOS 还执行平台签名与系统安全检查。
+
+应用、普通用户 relay 和安装执行器通过准备回执、commit/abort 标记交接。
+用户应在重启安装前保存工作并结束运行任务。安装完成后的重启由 relay 协调。
+
+出包布局、协议字段、平台条件及已知限制见
+[在线更新接线与出包说明](online_update_packaging.md)。
+用例分层及复现方法见 [在线更新测试说明](../../../e2e/ONLINE_UPDATE_TESTING.md)。
+
 ## 5. Pull Request 提交流程
 
 ### 5.1 提交前检查

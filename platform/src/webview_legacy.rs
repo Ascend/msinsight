@@ -18,11 +18,21 @@
 
 #[path = "webview/cleanup.rs"]
 pub(crate) mod cleanup;
+#[path = "webview/common.rs"]
+mod common;
 
-use crate::logging::RustLogLevel;
+#[cfg(feature = "desktop-updater")]
+pub use crate::updater::AppEvent;
+#[cfg(not(feature = "desktop-updater"))]
+pub enum AppEvent {
+    FileDrop(PathBuf),
+}
 use crate::resource::resolve_frontend_resource_path;
-use std::path::Path;
-use std::{fs::read, path::PathBuf, process::Command, sync::Arc};
+use common::{
+    extract_mimetype, frontend_index_url, handle_open_project_msg, handle_open_url_msg,
+    open_in_explorer, resource_name_for_log, rust_log_level_from_ipc, MIMETYPE_HTML,
+};
+use std::{fs::read, path::PathBuf, sync::Arc};
 
 pub use wry024::webview::webview_version;
 use wry024::{
@@ -35,54 +45,6 @@ use wry024::{
     webview::{FileDropEvent, WebView, WebViewBuilder},
 };
 
-const MIMETYPE_HTML: &str = "text/html";
-
-// IPC 文本解析保留在 WebView 业务边界，日志模块只接收受限枚举，不感知原始文本。
-// 仅允许两条精确消息以避免扩大控制面；拒绝内容和原始 IPC 输入绝不持久化。
-fn rust_log_level_from_ipc(front_end_msg: &str) -> Option<RustLogLevel> {
-    match front_end_msg {
-        "setRustLogLevel|DEBUG" => Some(RustLogLevel::Debug),
-        "setRustLogLevel|INFO" => Some(RustLogLevel::Info),
-        _ => None,
-    }
-}
-
-// 仅记录前端静态资源名；目录跳转和异常字符不能进入日志。
-fn resource_name_for_log(path: &str) -> Option<&str> {
-    let relative = path.strip_prefix("/resources/profiler/frontend/")?;
-    if !relative
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || b"/._-".contains(&byte))
-        || relative
-            .split('/')
-            .any(|part| matches!(part, "" | "." | ".."))
-    {
-        return None;
-    }
-    relative.rsplit('/').next()
-}
-
-fn frontend_index_url(
-    port: u16,
-    acp_port: u16,
-    capability_token: &str,
-    acp_status: &str,
-    acp_node_version: &str,
-) -> String {
-    let mut url = format!(
-        "wry://localhost/resources/profiler/frontend/index.html?port={port}&acpStatus={acp_status}"
-    );
-    if matches!(acp_status, "ready" | "starting") && acp_port != 0 {
-        url.push_str(&format!(
-            "&acpPort={acp_port}&acpCapabilityToken={capability_token}"
-        ));
-    }
-    if !acp_node_version.is_empty() {
-        url.push_str(&format!("&acpNodeVersion={acp_node_version}"));
-    }
-    url
-}
-
 fn create_webview(
     window: Window,
     cache_path: Arc<PathBuf>,
@@ -92,10 +54,18 @@ fn create_webview(
     capability_token: &str,
     acp_status: &str,
     acp_node_version: &str,
-    proxy: Arc<EventLoopProxy<PathBuf>>,
+    proxy: Arc<EventLoopProxy<AppEvent>>,
     log_level_control: Option<crate::logging::LogLevelControl>,
 ) -> wry024::Result<WebView> {
+    #[cfg(feature = "desktop-updater")]
+    let ipc_proxy = proxy.clone();
     WebViewBuilder::new(window)?
+        .with_initialization_script({
+            #[cfg(feature = "desktop-updater")]
+            { crate::updater::initialization_script() }
+            #[cfg(not(feature = "desktop-updater"))]
+            { "window.msinsightUpdaterSupported = false;" }
+        })
         .with_custom_protocol("wry".into(), move |request| {
             let path = request.uri().path();
             if path == "/acp-startup-status" {
@@ -158,16 +128,18 @@ fn create_webview(
                         event = "file_drop_received",
                         file_count = paths.len()
                     );
-                    match proxy.send_event(paths[0].to_owned()) {
-                        Ok(()) => tracing::debug!(
-                            target: "msinsight_platform",
-                            event = "file_drop_event_sent"
-                        ),
-                        Err(_) => tracing::warn!(
-                            target: "msinsight_platform",
-                            event = "file_drop_event_send_failed",
-                            reason = "send_failed"
-                        ),
+                    if let Some(path) = paths.first() {
+                        match proxy.send_event(AppEvent::FileDrop(path.to_owned())) {
+                            Ok(()) => tracing::debug!(
+                                target: "msinsight_platform",
+                                event = "file_drop_event_sent"
+                            ),
+                            Err(_) => tracing::warn!(
+                                target: "msinsight_platform",
+                                event = "file_drop_event_send_failed",
+                                reason = "send_failed"
+                            ),
+                        }
                     }
                 }
                 _ => {}
@@ -176,6 +148,16 @@ fn create_webview(
             true
         })
         .with_ipc_handler(move |_, front_end_msg| {
+            #[cfg(feature = "desktop-updater")]
+            if let Some(request) = crate::updater::Request::parse(&front_end_msg) {
+                if ipc_proxy.send_event(AppEvent::UpdateRequest(request)).is_err() {
+                    tracing::warn!(
+                        target: "msinsight_platform",
+                        event = "update_request_send_failed"
+                    );
+                }
+                return;
+            }
             if let Some(level) = rust_log_level_from_ipc(&front_end_msg) {
                 if let Some(control) = log_level_control.as_ref() {
                     control.set_level(level);
@@ -214,65 +196,6 @@ fn create_webview(
         .build()
 }
 
-fn handle_open_url_msg(front_end_msg: &str) {
-    if let Some(index) = front_end_msg.find('|') {
-        if index + 1 >= front_end_msg.len() {
-            tracing::warn!(
-                target: "msinsight_platform",
-                event = "open_external_url_rejected",
-                reason = "syntax_error"
-            );
-            return;
-        }
-        let url = &front_end_msg[index + 1..];
-        open_in_explorer(url);
-    }
-}
-
-fn handle_open_project_msg(front_end_msg: &str) {
-    if let Some(index) = front_end_msg.find('|') {
-        if index + 1 >= front_end_msg.len() {
-            tracing::warn!(
-                target: "msinsight_platform",
-                event = "open_project_directory_rejected",
-                reason = "syntax_error"
-            );
-            return;
-        }
-        let path = &front_end_msg[index + 1..];
-        let mut path = Path::new(path);
-        if !path.exists() {
-            tracing::warn!(
-                target: "msinsight_platform",
-                event = "open_project_directory_rejected",
-                reason = "path_unavailable"
-            );
-            return;
-        }
-        if path.is_file() {
-            path = path.parent().expect("Failed to get parent directory");
-        }
-        let path = path.to_str().expect("Path is not valid UTF-8");
-        open_in_explorer(path);
-    }
-}
-
-fn open_in_explorer(path: &str) {
-    match Command::new("xdg-open").arg(path).spawn() {
-        Ok(_) => tracing::debug!(
-            target: "msinsight_platform",
-            event = "external_opener_spawned",
-            operation = "open"
-        ),
-        Err(_) => tracing::warn!(
-            target: "msinsight_platform",
-            event = "external_opener_spawn_failed",
-            operation = "open",
-            reason = "spawn_failed"
-        ),
-    }
-}
-
 fn handle_user_event(webview: &WebView, path: PathBuf) {
     match webview.evaluate_script(&format!("window.handleDrop({:#?})", path)) {
         Ok(()) => tracing::debug!(
@@ -287,25 +210,75 @@ fn handle_user_event(webview: &WebView, path: PathBuf) {
     }
 }
 
-pub fn run_event_loop(event_loop: EventLoop<PathBuf>, webview: WebView) {
+pub fn run_event_loop(
+    event_loop: EventLoop<AppEvent>,
+    webview: WebView,
+    _cache_path: PathBuf,
+    #[cfg(feature = "desktop-updater")]
+    backend_pid: u32,
+) {
+    #[cfg(feature = "desktop-updater")]
+    let mut updater = crate::updater::Updater::new(_cache_path);
+    #[cfg(feature = "desktop-updater")]
+    updater.configure_backend(backend_pid);
+    #[cfg(feature = "desktop-updater")]
+    let sender: crate::updater::Sender = {
+        let proxy = event_loop.create_proxy();
+        Arc::new(move |event| {
+            let _ = proxy.send_event(AppEvent::UpdateWorker(event));
+        })
+    };
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
+            } => {
+                #[cfg(feature = "desktop-updater")]
+                if updater.installation_pending() {
+                    updater.request(crate::updater::Request::Cancel, sender.clone());
+                    send_update_state(&webview, &updater);
+                    return;
+                }
+                cleanup::handle_close_requested();
+                *control_flow = ControlFlow::Exit;
             }
-            | Event::WindowEvent {
+            Event::WindowEvent {
                 event: WindowEvent::Destroyed,
                 ..
             } => {
                 cleanup::handle_close_requested();
                 *control_flow = ControlFlow::Exit;
             }
-            Event::UserEvent(path) => handle_user_event(&webview, path),
+            Event::UserEvent(AppEvent::FileDrop(path)) => handle_user_event(&webview, path),
+            #[cfg(feature = "desktop-updater")]
+            Event::UserEvent(AppEvent::UpdateRequest(request)) => {
+                updater.request(request, sender.clone());
+                send_update_state(&webview, &updater);
+            }
+            #[cfg(feature = "desktop-updater")]
+            Event::UserEvent(AppEvent::UpdateWorker(event)) => {
+                if updater.worker_event(event, sender.clone()) {
+                    cleanup::handle_close_requested();
+                    *control_flow = ControlFlow::Exit;
+                } else {
+                    send_update_state(&webview, &updater);
+                }
+            }
             _ => (),
         }
     });
+}
+
+#[cfg(feature = "desktop-updater")]
+fn send_update_state(webview: &WebView, updater: &crate::updater::Updater) {
+    if webview.evaluate_script(&updater.state_script()).is_err() {
+        tracing::warn!(
+            target: "msinsight_platform",
+            event = "update_state_script_failed"
+        );
+    }
 }
 
 pub fn run_script(
@@ -317,7 +290,7 @@ pub fn run_script(
     acp_status: &str,
     acp_node_version: &str,
     log_level_control: Option<crate::logging::LogLevelControl>,
-) -> wry024::Result<(EventLoop<PathBuf>, WebView)> {
+) -> wry024::Result<(EventLoop<AppEvent>, WebView)> {
     let event_loop = EventLoop::with_user_event();
 
     let proxy = Arc::new(event_loop.create_proxy());
@@ -348,26 +321,11 @@ pub fn run_script(
     Ok((event_loop, webview))
 }
 
-fn extract_mimetype(path: &str) -> &str {
-    let mut mimetype = MIMETYPE_HTML;
-    if let Some((_, ext)) = path.rsplit_once('.') {
-        mimetype = match ext {
-            "html" => "text/html",
-            "js" => "text/javascript",
-            "css" => "text/css",
-            "svg" => "image/svg+xml",
-            "png" => "image/png",
-            "wasm" => "application/wasm",
-            _ => MIMETYPE_HTML,
-        }
-    }
-
-    mimetype
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "desktop-updater")]
+    pub use crate::updater::AppEvent;
     use crate::logging::RustLogLevel;
 
     #[test]

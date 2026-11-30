@@ -1,4 +1,7 @@
 * text=auto
+/build/llt_test.sh text eol=lf
+/platform/src/installer_unix_worker.sh text eol=lf
+/platform/src/installer_unix_relay.sh text eol=lf
 
 *.mjs text eol=lf
 *.json text eol=lf
