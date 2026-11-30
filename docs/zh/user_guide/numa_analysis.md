@@ -2,7 +2,7 @@
 
 ## 简介
 
-NUMA（Non-Uniform Memory Access，非一致内存访问）分析用于展示CPU侧Socket、NUMA节点、DRAM以及节点间访问关系，帮助开发者定位内存访问不均衡、跨Socket访问过多、线程与内存亲和性不合理等Host侧性能问题。
+NUMA（Non-Uniform Memory Access，非一致性内存访问）分析用于展示CPU侧Socket、NUMA节点、DRAM以及节点间访问关系，帮助开发者定位内存访问不均衡、跨Socket访问过多、线程与内存亲和性不合理等Host侧性能问题。
 
 导入包含NUMA指标的性能数据后，可在NUMA界面查看NUMA高层架构图、系统汇总指标、Socket/NUMA节点/DRAM/通信链路详情；也可在时间线（Timeline）中查看NUMA相关Platform Metric、Thread State、LLC Hit/Miss等泳道，将CPU侧内存访问问题、线程运行状态与NPU执行过程关联起来分析。
 

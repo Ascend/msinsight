@@ -2,7 +2,7 @@
 
 ## 功能说明
 
-详情（Details）界面用于展示算子基础信息、计算负载分析、核间负载分析、Roofline瓶颈分析、Top Warp Stall Season和内存负载分析，并以图形和数据窗格呈现方式展示分析结果。
+详情（Details）界面用于展示算子基础信息、计算工作负载分析、核间负载分析、Roofline瓶颈分析、Top Warp Stall Reason和内存负载分析，并以图形和数据窗格呈现方式展示分析结果。
 
 ## 界面介绍
 
@@ -12,7 +12,7 @@
 - 区域二：核间负载分析（Core Occupancy），如[**图 2** 核间负载分析](#核间负载分析)所示。
 - 区域三：Roofline瓶颈分析（Roofline），如[**图 3** Roofline瓶颈分析-内存单元](#内存单元)所示。
 - 区域四：计算工作负载分析（Compute Workload Analysis），如[**图 7** 计算工作负载分析](#计算工作负载分析)所示。
-- 区域五：Top Warp Stall Season，如[**图 8** Top Warp Stall Season](#TopWarpStallSeason)所示。
+- 区域五：Top Warp Stall Reason，如[**图 8** Top Warp Stall Reason](#TopWarpStallReason)所示。
 - 区域六：内存负载分析（Memory Workload Analysis），如[**图 9** 内存负载分析](#内存负载分析)所示。
 
 **基础信息（Base Info）**
@@ -90,7 +90,7 @@ Roofline模型图上会显示算力名称，用于描述计算最大算力的指
     |参数|说明|
     |--|--|
     |HBM Read + Write|高带宽存储器单元的读与写。|
-    |L2 Read + Write|L2的读与写。|
+    |L2 Read + Write|L2内存单元的读与写。|
     |L1 Read + Write|L1内存单元的读与写。|
     |Write to L1|写至L1内存单元。|
     |Read from L1|从L1内存单元的读。|
@@ -180,14 +180,14 @@ Roofline模型图上会显示算力名称，用于描述计算最大算力的指
 |时长(μs)|Duration(μs)|算子指令耗时。|
 |数据搬运量(byte)|Data Volume(byte)|算子指令数据量。|
 
-**Top Warp Stall Season**
+**Top Warp Stall Reason**
 
-区域五是Top Warp Stall Season图，主要展示指令在执行过程中，由于资源冲突、数据依赖等原因而产生的等待次数，包含active，如[**图 8**  Top Warp Stall Season](#TopWarpStallSeason)所示，参数解释见[**表 9**  Top Warp Stall Season参数说明](#TopWarpStallSeason参数说明)。
+区域五是Top Warp Stall Reason图，主要展示指令在执行过程中，由于资源冲突、数据依赖等原因而产生的等待次数，包含active，如[**图 8**  Top Warp Stall Reason](#TopWarpStallReason)所示，参数解释见[**表 9**  Top Warp Stall Reason参数说明](#TopWarpStallReason参数说明)。
 
-**图 8**  Top Warp Stall Season<a id="TopWarpStallSeason"></a>
-![](../figures/operator_tuning/top_warp_stall_season_1.png "Top Warp Stall Season")
+**图 8**  Top Warp Stall Reason<a id="TopWarpStallReason"></a>
+![](../figures/operator_tuning/top_warp_stall_season_1.png "Top Warp Stall Reason")
 
-**表 9**  Top Warp Stall Season参数说明<a id="TopWarpStallSeason参数说明"></a>
+**表 9**  Top Warp Stall Reason参数说明<a id="TopWarpStallReason参数说明"></a>
 
 |中文参数|英文参数|说明|
 |--|--|--|
@@ -203,7 +203,7 @@ Roofline模型图上会显示算力名称，用于描述计算最大算力的指
 
 **内存负载分析（Memory Workload Analysis）**
 
-区域六是内存负载分析（Memory Workload Analysis），以内存热力图和数据窗格呈现方式查看相应信息，如[**图 9**  内存负载分析](#内存负载分析)所示，参数配置如[**表 10**  参数配置说明](#参数配置说明)所示，内存热力图和数据窗格的参数是依据实际采集的数据进行展示。热力图右侧的“峰值\(%\)”为箭头颜色，值为峰值带占比（最大带宽占比）。图标![](../figures/operator_tuning/zh-cn_image_0000002532040351.png)中的内容为各个Block的内存负载分析结果。
+区域六是内存负载分析（Memory Workload Analysis），以内存热力图和数据窗格呈现方式查看相应信息，如[**图 9**  内存负载分析](#内存负载分析)所示，参数配置如[**表 10**  参数配置说明](#参数配置说明)所示，内存热力图和数据窗格的参数是依据实际采集的数据进行展示。热力图右侧的“峰值\(%\)”为箭头颜色，值为峰值带宽占比（最大带宽占比）。图标![](../figures/operator_tuning/zh-cn_image_0000002532040351.png)中的内容为各个Block的内存负载分析结果。
 
 **图 9**  内存负载分析<a id="内存负载分析"></a>
 ![](../figures/operator_tuning/memory_load_analysis_1.png "内存负载分析")

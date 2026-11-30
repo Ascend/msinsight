@@ -94,7 +94,7 @@ MindStudio Insight支持通过鼠标左键框选放大选中部分和右键还�
 > - 单击折线图右上角![](../figures/system_tuning/zh-cn_image_0000002500040358.png)按钮，使其为置灰状态，则折线图将锁定，不再支持鼠标左键框选放大功能；再次单击此按钮，或者单击鼠标右键即可恢复。放大功能默认开启。
 > - 单击折线图右上方![](../figures/system_tuning/zh-cn_image_0000002532040259.png)按钮，折线图将会恢复最初状态。
 > - 单击折线图右上方![](../figures/system_tuning/back.png)按钮，折线图将会回到上一步操作。（beta特性）
-> - 单击折线图右上方![](../figures/system_tuning/go_to_timeline.png)按钮，将会跳转对应时间域的时间线页签。（beta特性）
+> - 单击折线图右上方![](../figures/system_tuning/go_to_timeline.png)按钮，将会跳转到对应时间域的时间线页签。（beta特性）
 
 **支持搜索算子**
 

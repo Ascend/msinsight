@@ -6,7 +6,7 @@
 
 ## 泳道介绍
 
-泳道可以分类3类：数据搬运类、控制流、计算流、统计事件
+泳道可以分为4类：数据搬运类、控制流、计算流、统计事件
 
 **数据搬运流**
 
@@ -24,7 +24,7 @@ FixPipe泳道：L0->GM/L1
 
 **控制流**
 
-控制单元为整个计算过程提供了指令控制，负责整个Ai Core的运行控制，控制流泳道反映了计算过程中分支、循环等情况
+控制单元为整个计算过程提供了指令控制，负责整个AI Core的运行控制，控制流泳道反映了计算过程中分支、循环等情况
 
 FLOWCTRL泳道：控制流指令流水
 
@@ -86,7 +86,7 @@ MTE3 主要负责UB --> GM，FIXP负责L0C --> GM/L1 这些长说明输出写回
 - 输出写回保持连续和对齐，避免按列、小 stride、碎片化写。
 - 减少中间结果写回 GM，能在 UB/L1/L0C 内完成就不要落外存。
 - Matmul split-K 会增加 partial sum 写回和归约，只有 M/N 并行不足时再考虑。
-- 如果 MTE3 长但 Vector/Cube 很短，说明算子 memory-bound，继续优化计算指令意义不大，应先减写流量。
+- 如果 MTE3 长但 Vector/Cube 很短，说明算子 memory-bound，继续优化计算指令意义不大，应先减少写流量。
 
 **计算流很长且搬运流被完全掩盖**
 
@@ -118,7 +118,7 @@ sequenceDiagram
 
 如果说MTE2搬完很久才开始计算或者计算结束后很久才开始搬运，常见原因有队列同步、buffer数量、stage排布或循环结构不合理
 
-**. 串行 CopyIn / Compute / CopyOut**
+**1. 串行 CopyIn / Compute / CopyOut**
 
 问题代码：每个 tile 三段串行，MTE2 搬完后 Vector 才开始，Vector 算完后 MTE3 才写。
 
@@ -638,7 +638,7 @@ if (tilingKey == SMALL_M) {
 
 问题版：
 
-```C++
+```c++
 for (int i = 0; i < tileNum; ++i) {
     if (IsTail(i)) {
         PrepareTail();

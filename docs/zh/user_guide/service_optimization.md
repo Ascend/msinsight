@@ -81,7 +81,7 @@ MindStudio Insight支持导入性能数据文件，并以图形化形式呈现�
 |preprocessBatch|IBIS数据下发中给batch添加参数的时间，单位ns。|
 |SerializeExecuteMessage|IBIS数据下发中序列化时间，单位ns。|
 |setInferBuffer|IBIS数据下发中设置buffer时间，单位ns。|
-|grpcWriteToSlave|IBIS数据下发中gRPC读，单位ns。|
+|grpcWriteToSlave|IBIS数据下发中gRPC写，单位ns。|
 |deserializeExecuteRequestsForInfer|IBIS数据下发中反序列化时间，单位ns。|
 |convertTensorBatchToBackend|IBIS数据下发中request转化时间，单位ns。|
 |getInputMetadata|IBIS数据下发中获取metadata时间，单位ns。|
@@ -203,7 +203,7 @@ MindStudio Insight支持导入性能数据文件，并以图形化形式呈现�
 
 ### 界面介绍
 
-折线图（Curve）界面包含参数配置栏（区域一）、折线数据（区域二）和表格数据详情（区域三）三个部分组成，如[**图 6**  折线图界面](#折线图界面)所示。
+折线图（Curve）界面由参数配置栏（区域一）、折线数据（区域二）和表格数据详情（区域三）三个部分组成，如[**图 6**  折线图界面](#折线图界面)所示。
 
 **图 6**  折线图界面<a id="折线图界面"> </a>
 ![](./figures/service_optimization/line_chart_interface_1.png "折线图界面")
