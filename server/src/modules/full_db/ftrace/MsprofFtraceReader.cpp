@@ -12,7 +12,6 @@
 #include "MsprofFtraceReader.h"
 
 #include <algorithm>
-#include <cmath>
 #include <limits>
 #include <set>
 #include <utility>
@@ -26,13 +25,17 @@ namespace {
 using Connection = std::unique_ptr<sqlite3, decltype(&sqlite3_close)>;
 using Statement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
 using TypeMap = std::map<uint64_t, std::shared_ptr<MsprofFtraceType>>;
+constexpr uint32_t STRING_FIELD_TYPE = 4;
+constexpr int FIELD_INDEX_COLUMN = 6;
+constexpr int FIRST_VALUE_COLUMN = FIELD_INDEX_COLUMN + 1;
+constexpr int STRING_ID_COLUMN = FIRST_VALUE_COLUMN + STRING_FIELD_TYPE;
 
 const std::map<std::string, std::vector<std::string>> REQUIRED_COLUMNS = {{"STRING_IDS", {"id", "value"}},
     {"GENERIC_EVENT_SOURCES", {"sourceId", "nameId", "timeSourceId", "sourceGroupId", "data"}},
     {"GENERIC_EVENT_TYPES", {"typeId", "sourceId", "nameId", "ftraceFormat", "data"}},
     {"GENERIC_EVENT_TYPE_FIELDS",
         {"typeId", "fieldIdx", "fieldNameId", "offset", "size", "type", "ftracePrefix", "ftraceSuffix"}},
-    {"GENERIC_EVENTS", {"genericEventId", "rawTimestamp", "timestamp", "typeId", "globalTid", "cpuId", "flags"}},
+    {"GENERIC_EVENTS", {"genericEventId", "rawTimestamp", "timestamp", "typeId", "globalTid", "cpuId"}},
     {"GENERIC_EVENT_DATA", {"genericEventId", "fieldIdx", "intVal", "uintVal", "floatVal", "doubleVal", "strId"}}};
 
 const std::map<std::string, std::vector<std::string>> PRIMARY_KEYS = {{"STRING_IDS", {"id"}},
@@ -192,8 +195,6 @@ MsprofFtraceInspection InspectConnection(sqlite3 *db) {
     if (!Metadata(db, "SCHEMA_VERSION", inspection.schemaVersion, inspection.error)) {
         return inspection;
     }
-    // The finalized zero-filled protocol uses exactly 1.2.0. Its feature marker,
-    // complete flag, required columns and per-row sentinel validation remain mandatory.
     if (inspection.schemaVersion != "1.2.0") {
         inspection.status = MsprofFtraceStatus::UNSUPPORTED;
         inspection.error = "Unsupported msprof ftrace schema version (expected 1.2.0): " + inspection.schemaVersion;
@@ -205,7 +206,8 @@ MsprofFtraceInspection InspectConnection(sqlite3 *db) {
     }
     if (complete != "1") {
         inspection.status = MsprofFtraceStatus::INCOMPLETE;
-        inspection.error = "msprof ftrace events have not been completely committed";
+        inspection.error = "No completed msprof ftrace data (expected ftrace_events_complete=1): "
+                           "no events were exported or the export is incomplete";
         return inspection;
     }
     if (!ValidateColumns(db, inspection.error)) {
@@ -274,7 +276,7 @@ bool ReadFields(sqlite3 *db, TypeMap &types, std::string &error) {
         if (!UnsignedInteger(statement.get(), 0, typeId) || !UnsignedInteger(statement.get(), 1, field.index) ||
             !UnsignedInteger(statement.get(), 3, offset) || !UnsignedInteger(statement.get(), 4, size) ||
             !UnsignedInteger(statement.get(), 5, scalarType) || offset > UINT32_MAX || size > UINT32_MAX ||
-            scalarType > 3 || sqlite3_column_type(statement.get(), 2) != SQLITE_TEXT ||
+            scalarType > STRING_FIELD_TYPE || sqlite3_column_type(statement.get(), 2) != SQLITE_TEXT ||
             Text(statement.get(), 2).empty() || types.count(typeId) == 0) {
             error = "Invalid msprof ftrace field definition";
             return false;
@@ -297,15 +299,13 @@ bool ReadFields(sqlite3 *db, TypeMap &types, std::string &error) {
 }
 
 bool ReadHeader(sqlite3_stmt *statement, const TypeMap &types, MsprofFtraceEvent &event, std::string &error) {
-    uint64_t flags = 0;
     if (!UnsignedInteger(statement, 0, event.eventId) || !UnsignedInteger(statement, 1, event.rawTimestamp) ||
         !UnsignedInteger(statement, 2, event.timestampNs) || !UnsignedInteger(statement, 3, event.typeId) ||
-        !UnsignedInteger(statement, 6, flags) || flags > UINT32_MAX || types.count(event.typeId) == 0) {
+        types.count(event.typeId) == 0) {
         error = "Invalid msprof ftrace event header";
         return false;
     }
-    event.flags = static_cast<uint32_t>(flags);
-    if ((event.flags & MSPROF_FTRACE_FLAG_FIELD_FAILED) == 0 && sqlite3_column_type(statement, 4) != SQLITE_NULL) {
+    if (sqlite3_column_type(statement, 4) != SQLITE_NULL) {
         uint64_t globalTid = 0;
         if (!UnsignedInteger(statement, 4, globalTid)) {
             error = "Invalid msprof ftrace globalTid";
@@ -329,22 +329,18 @@ bool ReadHeader(sqlite3_stmt *statement, const TypeMap &types, MsprofFtraceEvent
 
 bool DecodeValue(
     sqlite3_stmt *statement, const MsprofFtraceField &field, MsprofFtraceValue &value, std::string &error) {
-    uint64_t stringId = 0;
-    if (!UnsignedInteger(statement, 12, stringId)) {
-        error = "Invalid msprof ftrace string sentinel for field " + field.name;
-        return false;
-    }
-    if (stringId != 0) {
-        if (field.type != 0 || sqlite3_column_type(statement, 13) != SQLITE_TEXT) {
+    // The writer fills unused value columns with zero. Only the declared field type selects the value.
+    const int populatedColumn = FIRST_VALUE_COLUMN + static_cast<int>(field.type);
+    if (field.type == STRING_FIELD_TYPE) {
+        uint64_t stringId = 0;
+        if (!UnsignedInteger(statement, STRING_ID_COLUMN, stringId) ||
+            sqlite3_column_type(statement, STRING_ID_COLUMN + 1) != SQLITE_TEXT) {
             error = "Invalid msprof ftrace STRING_IDS reference for field " + field.name;
             return false;
         }
-        value = Text(statement, 13);
+        value = Text(statement, STRING_ID_COLUMN + 1);
         return true;
     }
-    // The chosen column alone carries the value. Every unused column may contain
-    // zero, so neither NULL counts nor physical field width can identify strings.
-    const int populatedColumn = 8 + static_cast<int>(field.type);
     const int sqlType = sqlite3_column_type(statement, populatedColumn);
     if ((field.type <= 1 && sqlType != SQLITE_INTEGER) ||
         (field.type >= 2 && sqlType != SQLITE_INTEGER && sqlType != SQLITE_FLOAT)) {
@@ -362,33 +358,19 @@ bool DecodeValue(
         // SQLite INTEGER is signed; an explicitly unsigned 8-byte field retains its raw 64-bit pattern.
         value = static_cast<uint64_t>(number);
     } else {
-        const double number = sqlite3_column_double(statement, populatedColumn);
-        if (!std::isfinite(number)) {
-            error = "Non-finite msprof ftrace value for field " + field.name;
-            return false;
-        }
-        value = number;
+        value = sqlite3_column_double(statement, populatedColumn);
     }
     return true;
 }
 
-bool ReadValue(sqlite3_stmt *statement, MsprofFtraceEvent &event, std::set<uint64_t> &indexes, std::string &error) {
-    if (sqlite3_column_type(statement, 7) == SQLITE_NULL) {
+bool ReadValue(sqlite3_stmt *statement, MsprofFtraceEvent &event, std::string &error) {
+    if (sqlite3_column_type(statement, FIELD_INDEX_COLUMN) == SQLITE_NULL) {
         return true;
     }
     uint64_t index = 0;
-    if (!UnsignedInteger(statement, 7, index) || event.type->fields.count(index) == 0) {
+    if (!UnsignedInteger(statement, FIELD_INDEX_COLUMN, index) || event.type->fields.count(index) == 0) {
         error = "Unknown msprof ftrace field index for event " + std::to_string(event.eventId);
         return false;
-    }
-    // A failed event still validates its key structure, but its placeholder values
-    // and derived thread identity are not trustworthy. Emit only its header as a barrier.
-    if ((event.flags & MSPROF_FTRACE_FLAG_FIELD_FAILED) != 0) {
-        if (!indexes.insert(index).second) {
-            error = "Duplicate msprof ftrace field value for event " + std::to_string(event.eventId);
-            return false;
-        }
-        return true;
     }
     const auto &field = event.type->fields.at(index);
     MsprofFtraceValue value;
@@ -435,7 +417,7 @@ class ProgressGuard {
 };
 
 bool Emit(const MsprofFtraceEvent &event, const MsprofFtraceReader::Consumer &consumer, std::string &error) {
-    if ((event.flags & MSPROF_FTRACE_FLAG_FIELD_FAILED) == 0 && event.fields.size() != event.type->fields.size()) {
+    if (event.fields.size() != event.type->fields.size()) {
         error = "Missing msprof ftrace field values for event " + std::to_string(event.eventId);
         return false;
     }
@@ -504,19 +486,18 @@ bool ReadStream(sqlite3 *db, const TypeMap &types, const MsprofFtraceReader::Con
         (timestampIndex.empty() ? std::string{} : " INDEXED BY " + QuoteIdentifier(timestampIndex));
     // Keep events as the outer, timestamp-ordered scan. The supported-type subquery
     // already validates the source join; repeating it here can make SQLite sort every EAV row.
-    const std::string sql = "SELECT e.genericEventId,e.rawTimestamp,e.timestamp,e.typeId,e.globalTid,e.cpuId,e.flags,"
+    const std::string sql = "SELECT e.genericEventId,e.rawTimestamp,e.timestamp,e.typeId,e.globalTid,e.cpuId,"
                             "d.fieldIdx,d.intVal,d.uintVal,d.floatVal,d.doubleVal,d.strId,sv.value FROM " +
         eventTable +
         " "
         "LEFT JOIN GENERIC_EVENT_DATA d ON d.genericEventId=e.genericEventId "
-        "LEFT JOIN STRING_IDS sv ON sv.id=d.strId AND d.strId>0 AND (e.flags & 2)=0 WHERE e.typeId IN (" +
+        "LEFT JOIN STRING_IDS sv ON sv.id=d.strId WHERE e.typeId IN (" +
         MsprofFtraceSupportedTypesSql() + ") ORDER BY e.timestamp,e.genericEventId,d.fieldIdx";
     Statement statement(nullptr, sqlite3_finalize);
     if (!Prepare(db, sql, statement, error)) {
         return false;
     }
     std::optional<MsprofFtraceEvent> current;
-    std::set<uint64_t> indexes;
     int step;
     while ((step = sqlite3_step(statement.get())) == SQLITE_ROW) {
         if (cancelled && cancelled()) {
@@ -529,12 +510,11 @@ bool ReadStream(sqlite3 *db, const TypeMap &types, const MsprofFtraceReader::Con
                 return false;
             }
             current.emplace();
-            indexes.clear();
             if (!ReadHeader(statement.get(), types, *current, error)) {
                 return false;
             }
         }
-        if (!ReadValue(statement.get(), *current, indexes, error)) {
+        if (!ReadValue(statement.get(), *current, error)) {
             return false;
         }
     }

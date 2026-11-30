@@ -12,6 +12,7 @@
 #include "MsprofFtraceBuilder.h"
 #include "MsprofFtraceFormat.h"
 #include <array>
+#include <cmath>
 #include <iomanip>
 #include <limits>
 #include <locale>
@@ -119,7 +120,8 @@ Json EventArgs(const MsprofFtraceEvent &event) {
         rapidjson::Value value;
         if (std::holds_alternative<std::monostate>(field.second)) {
             value.SetNull();
-        } else if (const auto *floating = std::get_if<double>(&field.second)) {
+        } else if (const auto *floating = std::get_if<double>(&field.second);
+                   floating != nullptr && std::isfinite(*floating)) {
             value.SetDouble(*floating);
             Put(json, field.first, ValueText(field.second));
         } else {
@@ -138,7 +140,6 @@ Json EventArgs(const MsprofFtraceEvent &event) {
     Put(json, "typeId", std::to_string(event.typeId));
     Put(json, "timestampNs", std::to_string(event.timestampNs));
     Put(json, "rawTimestamp", std::to_string(event.rawTimestamp));
-    Put(json, "flags", std::to_string(event.flags));
     if (event.cpu.has_value()) {
         Put(json, "cpu", std::to_string(*event.cpu));
     } else {
@@ -229,7 +230,6 @@ class MsprofFtraceBuilder::Impl {
         uint64_t start = 0;
         std::optional<uint32_t> cpu;
         bool exiting = false;
-        uint64_t qualityEpoch = 0;
         MsprofFtraceEvent startEvent;
     };
     struct CpuRunning {
@@ -237,7 +237,6 @@ class MsprofFtraceBuilder::Impl {
         std::string comm;
         uint32_t tid = 0;
         uint64_t start = 0;
-        uint64_t qualityEpoch = 0;
         MsprofFtraceEvent startEvent;
     };
     struct PendingInterrupt {
@@ -249,19 +248,12 @@ class MsprofFtraceBuilder::Impl {
         std::string comm;
         MsprofFtraceEvent entry;
     };
-    struct InterruptStack {
-        uint64_t qualityEpoch = 0;
-        std::vector<PendingInterrupt> entries;
-    };
 
     Impl(MsprofFtraceSink &target, const std::map<uint32_t, uint32_t> &tgids) : sink(target), knownTgids(tgids) {}
     bool Consume(const MsprofFtraceEvent &event, std::string &error);
     bool Finish(std::string &error);
     Task &GetTask(uint32_t tid, const std::string &comm, uint32_t cpu, const MsprofFtraceEvent &event);
     void ClearTaskState(Task &task);
-    void RefreshTask(Task &task);
-    std::map<uint32_t, CpuRunning>::iterator CurrentRunning(uint32_t cpu);
-    std::vector<PendingInterrupt> &CurrentInterrupts(uint32_t cpu);
     std::optional<uint64_t> StateMask(const std::shared_ptr<const MsprofFtraceType> &type);
     void AddTaskArgs(Json &args, const Task &task, const std::string &comm = "") const;
     bool Emit(MsprofFtraceSlice slice, std::string &error);
@@ -278,8 +270,7 @@ class MsprofFtraceBuilder::Impl {
     std::map<std::string, std::string> currentTasks;
     std::map<std::string, Task> tasks;
     std::map<uint32_t, CpuRunning> cpuRunning;
-    std::map<uint32_t, InterruptStack> interrupts;
-    uint64_t qualityEpoch = 1;
+    std::map<uint32_t, std::vector<PendingInterrupt>> interrupts;
     std::map<std::shared_ptr<const MsprofFtraceType>, std::optional<uint64_t>,
         std::owner_less<std::shared_ptr<const MsprofFtraceType>>>
         stateMasks;
@@ -293,34 +284,6 @@ void MsprofFtraceBuilder::Impl::ClearTaskState(Task &task) {
     task.cpu.reset();
     task.stateComm.clear();
     task.startEvent = {};
-}
-
-void MsprofFtraceBuilder::Impl::RefreshTask(Task &task) {
-    if (task.qualityEpoch == qualityEpoch) {
-        return;
-    }
-    // A quality gap is not a new task lifetime: retain identity, name, TGID and exit facts.
-    task.qualityEpoch = qualityEpoch;
-    ClearTaskState(task);
-}
-
-std::map<uint32_t, MsprofFtraceBuilder::Impl::CpuRunning>::iterator MsprofFtraceBuilder::Impl::CurrentRunning(
-    uint32_t cpu) {
-    const auto found = cpuRunning.find(cpu);
-    if (found != cpuRunning.end() && found->second.qualityEpoch != qualityEpoch) {
-        cpuRunning.erase(found);
-        return cpuRunning.end();
-    }
-    return found;
-}
-
-std::vector<MsprofFtraceBuilder::Impl::PendingInterrupt> &MsprofFtraceBuilder::Impl::CurrentInterrupts(uint32_t cpu) {
-    auto &stack = interrupts[cpu];
-    if (stack.qualityEpoch != qualityEpoch) {
-        stack.entries.clear();
-        stack.qualityEpoch = qualityEpoch;
-    }
-    return stack.entries;
 }
 
 std::optional<uint64_t> MsprofFtraceBuilder::Impl::StateMask(const std::shared_ptr<const MsprofFtraceType> &type) {
@@ -354,7 +317,6 @@ MsprofFtraceBuilder::Impl::Task &MsprofFtraceBuilder::Impl::GetTask(
         current = currentTasks.emplace(identity, key).first;
     }
     Task &task = tasks.at(current->second);
-    RefreshTask(task);
     if (!comm.empty()) {
         task.comm = comm;
     }
@@ -387,7 +349,6 @@ bool MsprofFtraceBuilder::Impl::Emit(MsprofFtraceSlice slice, std::string &error
 }
 
 bool MsprofFtraceBuilder::Impl::CloseTask(Task &task, const MsprofFtraceEvent &closing, std::string &error) {
-    RefreshTask(task);
     if (task.phase == TaskPhase::UNKNOWN || closing.timestampNs <= task.start) {
         return true;
     }
@@ -442,7 +403,7 @@ bool MsprofFtraceBuilder::Impl::Switch(const MsprofFtraceEvent &event, std::stri
     }
     summary.hasScheduling = true;
 
-    const auto running = CurrentRunning(cpu);
+    const auto running = cpuRunning.find(cpu);
     bool matchesRunning = false;
     if (running != cpuRunning.end()) {
         matchesRunning = running->second.tid == *previousTid && running->second.taskKey == previous.key &&
@@ -503,7 +464,7 @@ bool MsprofFtraceBuilder::Impl::Switch(const MsprofFtraceEvent &event, std::stri
     }
     // A missing wakeup leaves the Sleeping/Runnable boundary unknown; do not count all of it as sleep.
     if (next.phase == TaskPhase::RUNNING && next.cpu.has_value() && next.cpu != event.cpu) {
-        auto oldCpu = CurrentRunning(*next.cpu);
+        auto oldCpu = cpuRunning.find(*next.cpu);
         if (oldCpu != cpuRunning.end() && oldCpu->second.taskKey == next.key) {
             cpuRunning.erase(oldCpu);
         }
@@ -518,7 +479,6 @@ bool MsprofFtraceBuilder::Impl::Switch(const MsprofFtraceEvent &event, std::stri
     opened.comm = next.comm;
     opened.tid = next.tid;
     opened.start = event.timestampNs;
-    opened.qualityEpoch = qualityEpoch;
     opened.startEvent = event;
     cpuRunning[cpu] = std::move(opened);
     if (retirePrevious) {
@@ -574,7 +534,7 @@ bool MsprofFtraceBuilder::Impl::Interrupt(const MsprofFtraceEvent &event, std::s
     }
     const uint32_t cpu = *event.cpu;
     const std::string kind = soft ? "softirq" : "irq";
-    auto &stack = CurrentInterrupts(cpu);
+    auto &stack = interrupts[cpu];
     if (entry) {
         PendingInterrupt pending;
         pending.kind = kind;
@@ -584,7 +544,7 @@ bool MsprofFtraceBuilder::Impl::Interrupt(const MsprofFtraceEvent &event, std::s
             pending.action = "IRQ " + std::to_string(*vector);
         }
         pending.tid = TidField(event, "common_pid");
-        const auto running = CurrentRunning(cpu);
+        const auto running = cpuRunning.find(cpu);
         if (pending.tid.has_value()) {
             std::string comm;
             if (running != cpuRunning.end() && running->second.tid == *pending.tid) {
@@ -659,13 +619,6 @@ bool MsprofFtraceBuilder::Impl::Consume(const MsprofFtraceEvent &event, std::str
         summary.minTimestampNs = event.timestampNs;
     }
     summary.maxTimestampNs = event.timestampNs;
-    if ((event.flags & MSPROF_FTRACE_FLAG_FIELD_FAILED) != 0) {
-        ++summary.failedEventCount;
-        // The failed target identity may be on another CPU. Invalidate lazily and globally.
-        ++qualityEpoch;
-        return true;
-    }
-    ++summary.trustedEventCount;
     if (!event.cpu.has_value()) {
         return true;
     }

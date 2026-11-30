@@ -36,38 +36,38 @@ class MsprofFtraceReaderTest : public testing::Test {
         ASSERT_EQ(sqlite3_open(path_.u8string().c_str(), &db_), SQLITE_OK);
         ASSERT_TRUE(Exec(R"(
 CREATE TABLE META_DATA(name TEXT,value TEXT);
-INSERT INTO META_DATA VALUES('SCHEMA_VERSION','1.2.0'),('ftrace',NULL),('ftrace_events_complete','1');
+INSERT INTO META_DATA VALUES('SCHEMA_VERSION','1.2.0'),('ftrace','1'),('ftrace_events_complete','1');
 CREATE TABLE STRING_IDS(id INTEGER PRIMARY KEY,value TEXT);
 CREATE TABLE GENERIC_EVENT_SOURCES(sourceId INTEGER PRIMARY KEY,nameId INTEGER,timeSourceId INTEGER,
  sourceGroupId INTEGER,data TEXT);
 CREATE TABLE GENERIC_EVENT_TYPES(typeId INTEGER PRIMARY KEY,sourceId INTEGER,nameId INTEGER,ftraceFormat TEXT,data TEXT);
 CREATE TABLE GENERIC_EVENT_TYPE_FIELDS(typeId INTEGER,fieldIdx INTEGER,fieldNameId INTEGER,offset INTEGER,
  size INTEGER,type INTEGER,ftracePrefix TEXT,ftraceSuffix TEXT,PRIMARY KEY(typeId,fieldIdx));
-CREATE TABLE GENERIC_EVENTS(genericEventId INTEGER PRIMARY KEY,rawTimestamp INTEGER,timestamp INTEGER,
- typeId INTEGER,globalTid INTEGER,cpuId INTEGER,flags INTEGER);
-CREATE TABLE GENERIC_EVENT_DATA(genericEventId INTEGER,fieldIdx INTEGER,intVal INTEGER,uintVal INTEGER,
- floatVal REAL,doubleVal REAL,strId INTEGER,PRIMARY KEY(genericEventId,fieldIdx));
-INSERT INTO STRING_IDS VALUES(1,'worker_thread_1'),(10,'sched'),(11,'irq'),(12,'other'),
+CREATE TABLE GENERIC_EVENTS(genericEventId INTEGER PRIMARY KEY,rawTimestamp NUMERIC,timestamp NUMERIC,
+ typeId INTEGER,globalTid INTEGER,cpuId INTEGER);
+CREATE TABLE GENERIC_EVENT_DATA(genericEventId INTEGER,fieldIdx INTEGER,intVal NUMERIC,uintVal NUMERIC,
+ floatVal NUMERIC,doubleVal NUMERIC,strId INTEGER,PRIMARY KEY(genericEventId,fieldIdx));
+INSERT INTO STRING_IDS VALUES(0,'worker_thread_1'),(10,'sched'),(11,'irq'),(12,'other'),
  (20,'sched_switch'),(21,'irq:softirq_entry'),(22,''),(23,'other:event'),
  (100,'common_pid'),(101,'prev_comm'),(102,'vec');
 INSERT INTO GENERIC_EVENT_SOURCES VALUES(8,10,3,1,NULL),(15,11,3,1,NULL),(99,12,3,2,NULL);
 INSERT INTO GENERIC_EVENT_TYPES VALUES(900,8,20,'format for sched',NULL),
  (901,15,21,'format for irq',NULL),(902,99,23,NULL,NULL);
 INSERT INTO GENERIC_EVENT_TYPE_FIELDS VALUES
- (900,6,100,4,4,0,'printed delimiter',NULL),(900,19,101,8,16,0,'not a C type',NULL),
+ (900,6,100,4,4,0,'printed delimiter',NULL),(900,19,101,8,16,4,'not a C type',NULL),
  (901,2,100,4,4,0,NULL,NULL),(901,27,102,8,4,1,NULL,NULL);
 CREATE INDEX GenericEventTsIndex ON GENERIC_EVENTS(timestamp);
 INSERT INTO GENERIC_EVENTS VALUES
- (1,42,1787735841201825100,900,30064775314,8,1),
- (2,43,1787735841201825100,901,30064775314,8,0),
- (30,41,1787735841201825050,900,NULL,20,0),
- (9,44,1787735841201825200,900,NULL,NULL,0),
- (55,45,1787735841201825250,902,NULL,31,0);
+ (1,42,1787735841201825100,900,30064775314,8),
+ (2,43,1787735841201825100,901,30064775314,8),
+ (30,41,1787735841201825050,900,NULL,20),
+ (9,44,1787735841201825200,900,NULL,NULL),
+ (55,45,1787735841201825250,902,NULL,31);
 INSERT INTO GENERIC_EVENT_DATA VALUES
- (1,6,4242,0,0,0,0),(1,19,0,0,0,0,1),
+ (1,6,4242,0,0,0,0),(1,19,0,0,0,0,0),
  (2,2,4242,0,0,0,0),(2,27,0,3,0,0,0),
  (30,6,123,0,0,0,0),(30,19,0,0,0,0,22),
- (9,6,777,0,0,0,0),(9,19,0,0,0,0,1);
+ (9,6,777,0,0,0,0),(9,19,0,0,0,0,0);
 )"));
     }
 
@@ -91,8 +91,8 @@ CREATE TABLE GENERIC_EVENT_TYPE_FIELDS(typeId INTEGER,fieldIdx INTEGER,fieldName
 INSERT INTO GENERIC_EVENT_TYPE_FIELDS SELECT * FROM old_fields;
 DROP TABLE old_fields;
 ALTER TABLE GENERIC_EVENT_DATA RENAME TO old_data;
-CREATE TABLE GENERIC_EVENT_DATA(genericEventId INTEGER,fieldIdx INTEGER,intVal INTEGER,uintVal INTEGER,
- floatVal REAL,doubleVal REAL,strId INTEGER);
+CREATE TABLE GENERIC_EVENT_DATA(genericEventId INTEGER,fieldIdx INTEGER,intVal NUMERIC,uintVal NUMERIC,
+ floatVal NUMERIC,doubleVal NUMERIC,strId INTEGER);
 INSERT INTO GENERIC_EVENT_DATA SELECT * FROM old_data;
 DROP TABLE old_data;
 )");
@@ -152,7 +152,6 @@ TEST_F(MsprofFtraceReaderTest, RecognizesMarkerWithoutInterpretingValueAndReadsE
     EXPECT_EQ(events[1].sourceId, 8U);
     EXPECT_EQ(events[2].sourceId, 15U);
     EXPECT_EQ(events[1].typeId, 900U);
-    EXPECT_EQ(events[1].flags, 1U);
     EXPECT_EQ(events[1].globalTid, 30064775314ULL);
     ASSERT_NE(events[1].type, nullptr);
     EXPECT_EQ(events[1].type->format, "format for sched");
@@ -161,7 +160,7 @@ TEST_F(MsprofFtraceReaderTest, RecognizesMarkerWithoutInterpretingValueAndReadsE
     EXPECT_FALSE(fs::exists(path_.string() + "-shm"));
 }
 
-TEST_F(MsprofFtraceReaderTest, ReadsZeroFilledScalarsPositiveStringIdsEmptyStringsAndNullCpu) {
+TEST_F(MsprofFtraceReaderTest, ReadsTypedScalarsZeroStringIdEmptyStringsAndNullCpu) {
     CloseWriter();
     std::string error;
     const auto events = ReadAll(error);
@@ -250,8 +249,8 @@ INSERT INTO STRING_IDS VALUES(300,'power:cpu_idle'),(301,'custom:marker');
 INSERT INTO GENERIC_EVENT_TYPES VALUES(903,8,300,'unused format',NULL),(904,8,301,NULL,NULL);
 INSERT INTO GENERIC_EVENT_TYPE_FIELDS VALUES(903,0,999999,-1,-1,99,NULL,NULL),
  (904,0,999999,0,8,99,NULL,NULL);
-INSERT INTO GENERIC_EVENTS VALUES(60,-1,'not a timestamp',903,'not a tid',-1,-1),
- (61,-1,'not a timestamp',904,NULL,NULL,0);
+INSERT INTO GENERIC_EVENTS VALUES(60,-1,'not a timestamp',903,'not a tid',-1),
+ (61,-1,'not a timestamp',904,NULL,NULL);
 INSERT INTO GENERIC_EVENT_DATA VALUES(60,0,1,2,NULL,NULL,999999),
  (61,0,NULL,3.5,NULL,NULL,999999),(999999,0,1,NULL,NULL,NULL,NULL);
 )"));
@@ -313,17 +312,13 @@ TEST_F(MsprofFtraceReaderTest, InspectionStillRejectsInvalidSelectedFieldDefinit
     EXPECT_NE(inspection.error.find("field definition"), std::string::npos);
 }
 
-TEST_F(MsprofFtraceReaderTest, RejectsMissingStringReferencesAndInvalidStringSentinels) {
-    ASSERT_TRUE(Exec("UPDATE GENERIC_EVENT_DATA SET strId=99999 WHERE genericEventId=1 AND fieldIdx=19"));
-    std::string error;
-    EXPECT_FALSE(MsprofFtraceReader::Read(path_.string(), [](const auto &) { return true; }, error));
-    EXPECT_NE(error.find("STRING_IDS"), std::string::npos);
-    ASSERT_TRUE(Exec("UPDATE GENERIC_EVENT_DATA SET strId=NULL WHERE genericEventId=1 AND fieldIdx=19"));
-    EXPECT_FALSE(MsprofFtraceReader::Read(path_.string(), [](const auto &) { return true; }, error));
-    EXPECT_NE(error.find("string sentinel"), std::string::npos);
-    ASSERT_TRUE(Exec("UPDATE GENERIC_EVENT_DATA SET strId=-1 WHERE genericEventId=1 AND fieldIdx=19"));
-    EXPECT_FALSE(MsprofFtraceReader::Read(path_.string(), [](const auto &) { return true; }, error));
-    EXPECT_NE(error.find("string sentinel"), std::string::npos);
+TEST_F(MsprofFtraceReaderTest, RejectsInvalidStringReferences) {
+    for (const std::string id : {"99999", "NULL", "-1"}) {
+        ASSERT_TRUE(Exec("UPDATE GENERIC_EVENT_DATA SET strId=" + id + " WHERE genericEventId=1 AND fieldIdx=19"));
+        std::string error;
+        EXPECT_FALSE(MsprofFtraceReader::Read(path_.string(), [](const auto &) { return true; }, error));
+        EXPECT_NE(error.find("STRING_IDS"), std::string::npos) << error;
+    }
 }
 
 TEST_F(MsprofFtraceReaderTest, RejectsFloatingPointAndNegativeNarrowUnsignedValuesWithoutRounding) {
@@ -374,7 +369,7 @@ TEST_F(MsprofFtraceReaderTest, RejectsMissingTrustedNumericValueAndKeepsRealZero
     std::string error;
     EXPECT_FALSE(MsprofFtraceReader::Read(path_.string(), [](const auto &) { return true; }, error));
     EXPECT_NE(error.find("value type"), std::string::npos);
-    ASSERT_TRUE(Exec("UPDATE GENERIC_EVENT_DATA SET intVal=0 WHERE genericEventId=9 AND fieldIdx=6"));
+    ASSERT_TRUE(Exec("UPDATE GENERIC_EVENT_DATA SET intVal=0,strId=0 WHERE genericEventId=9 AND fieldIdx=6"));
     CloseWriter();
     const auto events = ReadAll(error);
     ASSERT_EQ(events.size(), 4U);
@@ -415,69 +410,21 @@ TEST_F(MsprofFtraceReaderTest, RejectsDuplicateFieldDefinitionsWithoutAComposite
     EXPECT_NE(inspection.error.find("Duplicate msprof ftrace field definition"), std::string::npos);
 }
 
-TEST_F(MsprofFtraceReaderTest, RejectsDuplicateDataKeysForBothTrustedAndFailedEvents) {
+TEST_F(MsprofFtraceReaderTest, RejectsDuplicateDataKeys) {
     ASSERT_TRUE(RemoveCompositeKeys());
     ASSERT_TRUE(Exec("INSERT INTO GENERIC_EVENT_DATA SELECT * FROM GENERIC_EVENT_DATA "
                      "WHERE genericEventId=1 AND fieldIdx=6"));
-    for (const auto flags : {0, 2}) {
-        ASSERT_TRUE(Exec("UPDATE GENERIC_EVENTS SET flags=" + std::to_string(flags) + " WHERE genericEventId=1"));
-        std::string error;
-        EXPECT_FALSE(MsprofFtraceReader::Read(path_.string(), [](const auto &) { return true; }, error));
-        EXPECT_NE(error.find("Duplicate msprof ftrace field value"), std::string::npos);
-    }
-}
-
-TEST_F(MsprofFtraceReaderTest, EmitsFailedEventHeadersWithoutDecodingTheirPlaceholderValues) {
-    ASSERT_TRUE(Exec("UPDATE GENERIC_EVENT_DATA SET intVal=NULL,uintVal='invalid',strId=99999 "
-                     "WHERE genericEventId=1;"
-                     "UPDATE GENERIC_EVENTS SET globalTid='untrusted' WHERE genericEventId=1"));
-    for (const auto flags : {2U, 3U, 0x102U}) {
-        ASSERT_TRUE(Exec("UPDATE GENERIC_EVENTS SET flags=" + std::to_string(flags) + " WHERE genericEventId=1"));
-        std::string error;
-        const auto events = ReadAll(error);
-        ASSERT_EQ(events.size(), 4U);
-        const auto &failed = events[1];
-        EXPECT_EQ(failed.eventId, 1U);
-        EXPECT_EQ(failed.timestampNs, EPOCH_NS + 100);
-        EXPECT_EQ(failed.cpu, 8U);
-        EXPECT_EQ(failed.flags, flags);
-        EXPECT_EQ(failed.name, "sched:sched_switch");
-        EXPECT_TRUE(failed.fields.empty());
-        EXPECT_FALSE(failed.globalTid.has_value());
-    }
-}
-
-TEST_F(MsprofFtraceReaderTest, FailedEventsAllowMissingValuesButStillRejectUnknownFieldKeys) {
-    ASSERT_TRUE(Exec("UPDATE GENERIC_EVENTS SET flags=2 WHERE genericEventId=1;"
-                     "DELETE FROM GENERIC_EVENT_DATA WHERE genericEventId=1"));
     std::string error;
-    const auto events = ReadAll(error);
-    ASSERT_EQ(events.size(), 4U);
-    EXPECT_TRUE(events[1].fields.empty());
-    ASSERT_TRUE(Exec("INSERT INTO GENERIC_EVENT_DATA VALUES(1,666,0,0,0,0,0)"));
     EXPECT_FALSE(MsprofFtraceReader::Read(path_.string(), [](const auto &) { return true; }, error));
-    EXPECT_NE(error.find("Unknown msprof ftrace field index"), std::string::npos);
-}
-
-TEST_F(MsprofFtraceReaderTest, PreservesRealZeroWithCpuFileAndCommonFlagsBits) {
-    ASSERT_TRUE(Exec("UPDATE GENERIC_EVENT_DATA SET intVal=0 WHERE genericEventId=1 AND fieldIdx=6"));
-    for (const auto flags : {0U, 1U, 0x100U, 0x101U}) {
-        ASSERT_TRUE(Exec("UPDATE GENERIC_EVENTS SET flags=" + std::to_string(flags) + " WHERE genericEventId=1"));
-        std::string error;
-        const auto events = ReadAll(error);
-        ASSERT_EQ(events.size(), 4U);
-        EXPECT_EQ(std::get<int64_t>(events[1].fields.at("common_pid")), 0);
-        EXPECT_EQ(std::get<std::string>(events[1].fields.at("prev_comm")), "worker_thread_1");
-        EXPECT_EQ(events[1].flags, flags);
-    }
+    EXPECT_NE(error.find("Duplicate msprof ftrace field value"), std::string::npos);
 }
 
 TEST_F(MsprofFtraceReaderTest, ReadsDynamicAndShortStringsWithoutUsingPhysicalSizeForDispatch) {
     ASSERT_TRUE(Exec(R"(
 INSERT INTO STRING_IDS VALUES(300,'irq_handler_entry'),(301,'name'),(302,'arch_timer');
 INSERT INTO GENERIC_EVENT_TYPES VALUES(903,15,300,'__data_loc char[] name',NULL);
-INSERT INTO GENERIC_EVENT_TYPE_FIELDS VALUES(903,5,301,12,4,0,'name=',NULL);
-INSERT INTO GENERIC_EVENTS VALUES(66,44,1787735841201825300,903,NULL,8,0);
+INSERT INTO GENERIC_EVENT_TYPE_FIELDS VALUES(903,5,301,12,4,4,'name=',NULL);
+INSERT INTO GENERIC_EVENTS VALUES(66,44,1787735841201825300,903,NULL,8);
 INSERT INTO GENERIC_EVENT_DATA VALUES(66,5,0,0,0,0,302);
 UPDATE GENERIC_EVENT_TYPE_FIELDS SET size=1 WHERE typeId=900 AND fieldIdx=19;
 )"));
@@ -498,8 +445,9 @@ TEST_F(MsprofFtraceReaderTest, ReadsSignedNegativeAndFloatingValuesFromTheirDecl
     for (const auto kind : {2U, 3U}) {
         ASSERT_TRUE(Exec(
             "UPDATE GENERIC_EVENT_TYPE_FIELDS SET type=" + std::to_string(kind) + " WHERE typeId=900 AND fieldIdx=6"));
-        const std::string column = kind == 2 ? "floatVal" : "doubleVal";
-        ASSERT_TRUE(Exec("UPDATE GENERIC_EVENT_DATA SET " + column + "=1.25 WHERE genericEventId=1 AND fieldIdx=6"));
+        const std::string values = kind == 2 ? "1.25,0" : "0,1.25";
+        ASSERT_TRUE(
+            Exec("UPDATE GENERIC_EVENT_DATA SET (intVal,floatVal,doubleVal)=(0," + values + ") WHERE fieldIdx=6"));
         events = ReadAll(error);
         ASSERT_EQ(events.size(), 4U);
         EXPECT_DOUBLE_EQ(std::get<double>(events[1].fields.at("common_pid")), 1.25);
@@ -533,7 +481,7 @@ TEST_F(MsprofFtraceReaderTest, HonoursConsumerCancellationAndCancellationBeforeR
 TEST_F(MsprofFtraceReaderTest, InterruptsSqliteWorkBeforeTheFirstEventIsEmitted) {
     ASSERT_TRUE(Exec(R"(
 WITH RECURSIVE sequence(x) AS (VALUES(1000) UNION ALL SELECT x+1 FROM sequence WHERE x<30000)
-INSERT INTO GENERIC_EVENTS SELECT x,42,1787735841201925000+x,900,NULL,8,0 FROM sequence;
+INSERT INTO GENERIC_EVENTS SELECT x,42,1787735841201925000+x,900,NULL,8 FROM sequence;
 )"));
     unsigned callbacks = 0;
     unsigned polls = 0;
