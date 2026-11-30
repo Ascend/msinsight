@@ -351,19 +351,13 @@ const Container = styled.div`
         font-weight: 400;
     }
 
-    .timeline-item.tool .timeline-heading {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
-        align-items: start;
-    }
-
     .timeline-item.tool .timeline-title {
         min-width: 0;
         font-weight: 400;
         overflow-wrap: anywhere;
     }
 
-    .timeline-item.tool .tool-state {
+    .timeline-item.tool .timeline-duration {
         font-size: 12px;
         line-height: 21px;
     }
@@ -582,7 +576,7 @@ const Container = styled.div`
     .tool-call summary {
         display: grid;
         min-width: 0;
-        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-columns: auto minmax(0, 1fr);
         align-items: center;
         gap: 6px 8px;
         cursor: pointer;
@@ -634,12 +628,6 @@ const Container = styled.div`
         overflow-wrap: anywhere;
         white-space: pre-wrap;
         word-break: break-word;
-    }
-
-    .tool-state {
-        align-self: start;
-        color: ${(props): string => props.theme.textColorSecondary};
-        white-space: nowrap;
     }
 
     .tool-details {
@@ -1184,32 +1172,30 @@ const TimelineNode = ({
     const toolCall = entry.toolCall;
     const target = isReportTool(toolCall) ? undefined : toolCallTarget(toolCall.input);
     const outputLabel = t(toolCall.status === 'failed' ? 'toolError' : 'toolOutput');
-    const hasDetails = !isReportTool(toolCall) && (Boolean(toolCall.input) || Boolean(toolCall.output));
+    const hasDetails = !isReportTool(toolCall) && (toolCall.input || toolCall.output || toolCall.process);
     return (
         <div className={`timeline-item tool ${toolCall.status === 'failed' || processWarning(toolCall) ? 'failed' : active ? 'active' : 'completed'}`}>
             <span aria-hidden="true" className="timeline-marker" />
             <div className="timeline-heading">
                 <span className="timeline-title">{toolCallSummary(toolCall, t)}</span>
-                <span className="tool-state">
-                    {toolCallState(toolCall, t)}
-                    {duration ? <> · <span className="timeline-duration">{duration}</span></> : null}
-                </span>
+                {duration && <span className="timeline-duration">{duration}</span>}
             </div>
             {hasDetails
                 ? (
                     <details className="timeline-tool-details">
                         <summary>
                             <span aria-hidden="true" className="timeline-tool-chevron" />
-                            <span className="timeline-tool-target">⎿ {target ?? (toolCall.input ? t('toolInput') : outputLabel)}</span>
+                            <span className="timeline-tool-target">{target ?? (toolCall.input ? t('toolInput') : outputLabel)}</span>
                         </summary>
                         <div className="timeline-tool-sections">
+                            {toolCall.process && <div>{processExitLabel(toolCall.process, t)}</div>}
                             {toolCall.input ? <ToolSection label={t('toolInput')} value={toolCall.input} /> : null}
                             {toolCall.output ? <ToolSection label={outputLabel} value={toolCall.output} structuredError={toolCall.status === 'failed'} /> : null}
                         </div>
                     </details>
                 )
                 : target
-                    ? <div className="timeline-tool-target">⎿ {target}</div>
+                    ? <div className="timeline-tool-target">{target}</div>
                     : null}
         </div>
     );
@@ -1288,16 +1274,16 @@ const ToolCalls = ({ toolCalls }: { toolCalls: ToolCallItem[] }): JSX.Element =>
                     <summary>
                         <span className="tool-status" />
                         <span className="tool-summary">
-                            <span className="tool-name">{toolCallSummary(toolCall, t)}</span>
-                            {toolCallTarget(toolCall.input) ? <span className="tool-target">⎿ {toolCallTarget(toolCall.input)}</span> : null}
-                        </span>
-                        <span className="tool-state">
-                            {toolCallState(toolCall, t)}
-                            {duration ? ` · ${duration}` : null}
+                            <span>
+                                <span className="tool-name">{toolCallSummary(toolCall, t)}</span>
+                                {duration && <> <span className="timeline-duration">{duration}</span></>}
+                            </span>
+                            {toolCallTarget(toolCall.input) ? <span className="tool-target">{toolCallTarget(toolCall.input)}</span> : null}
                         </span>
                     </summary>
-                    {toolCall.input || toolCall.output ? (
+                    {toolCall.input || toolCall.output || toolCall.process ? (
                         <div className="tool-details">
+                            {toolCall.process && <div>{processExitLabel(toolCall.process, t)}</div>}
                             {toolCall.input ? <ToolSection label={t('toolInput')} value={toolCall.input} /> : null}
                             {toolCall.output ? <ToolSection label={toolCall.status === 'failed' ? t('toolError') : t('toolOutput')} value={toolCall.output} structuredError={toolCall.status === 'failed'} /> : null}
                         </div>
@@ -1356,15 +1342,8 @@ const formatDuration = (value: number): string => {
     return `${minutes}m${String(seconds).padStart(2, '0')}s`;
 };
 
-const toolCallState = (toolCall: ToolCallItem, t: TFunction): string => {
-    if (toolCall.process) {
-        return t('toolProcessExit', { code: toolCall.process.exitCode ?? t('toolExitUnknown') }) +
-            (toolCall.process.signal ? ` (${toolCall.process.signal})` : '');
-    }
-    if (toolCall.status === 'completed') return t('toolCompleted');
-    if (toolCall.status === 'failed') return t('toolFailed');
-    return t('toolRunning');
-};
+const processExitLabel = (process: NonNullable<ToolCallItem['process']>, t: TFunction): string =>
+    t('toolProcessExit', { code: process.exitCode ?? t('toolExitUnknown') }) + (process.signal ? ` (${process.signal})` : '');
 
 const toolCallSummary = (toolCall: ToolCallItem, t: TFunction): string => {
     if (isReportTool(toolCall)) return t(toolCall.status === 'completed' ? 'reportReady' : toolCall.status === 'failed' ? 'reportFailed' : 'reportGenerating');

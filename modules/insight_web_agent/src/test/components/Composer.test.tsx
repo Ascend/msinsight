@@ -300,6 +300,27 @@ test('shows the command placeholder', () => {
     expect(screen.getByPlaceholderText('Type / to use a command')).toBeVisible();
 });
 
+test('animates the border during a reply until the user edits, then resets for the next reply', () => {
+    const state = renderComposer({ input: '' });
+    const flow = () => state.container.querySelector('.composer-flow');
+    const setPending = (pendingPrompt: boolean) => {
+        mockUseChatState.mockReturnValue({ ...state, pendingPrompt });
+        state.rerender(<Composer />);
+    };
+    expect(flow()).toBeNull();
+    setPending(true);
+    expect(flow()).toHaveAttribute('aria-hidden', 'true');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'next' } });
+    expect(flow()).toBeNull();
+    setPending(true);
+    expect(flow()).toBeNull();
+    setPending(false);
+    setPending(true);
+    expect(flow()).toBeInTheDocument();
+    setPending(false);
+    expect(flow()).toBeNull();
+});
+
 test.each(['', '   '])('shows the stop icon and cancels while running with empty input %j', (input) => {
     const state = renderComposer({ pendingPrompt: true, input });
     const cancelButton = screen.getByRole('button', { name: 'Cancel' });

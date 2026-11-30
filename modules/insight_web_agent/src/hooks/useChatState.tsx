@@ -26,7 +26,6 @@ import {
     type ReactNode,
     type RefObject,
 } from 'react';
-import { message } from 'antd';
 import { t } from 'i18next';
 import { toCommandError } from '@insight/lib/FrontendAgentCommand';
 import { cancelPrompt, claimFrontendCommand, deleteSession, exportSession, fetchAgents, fetchSessions, fetchState, isBackendUnavailableError, loadSession, renameSession, refreshAgents as requestAgentRefresh, respondFrontendCommand, respondPermission, sendPrompt, setSessionMode, setSessionModel, switchAgent } from '../api';
@@ -34,6 +33,7 @@ import { downloadSessionExport } from '../sessionExportDownload';
 import { cancelFrontendCommand, requestFrontendCommand } from '../bridge/frontendAgentCommandTransport';
 import { deliverReceipt, prepareReceipt, type ReceiptBody } from '../bridge/frontendCommandReceipt';
 import { subscribeEvents } from '../eventStream';
+import { showMessage } from '../components/feedback/showMessage';
 import { shouldPersistSessionExport } from '../env';
 import type { AgentCapabilities, AgentConfigSnapshot, AgentInfo, AgentServerItem, AppState, AvailableCapability, AvailableCommand, AvailableSkill, ChatMessage, ConfigOption, ConfigOptionValue, ConversationNotice, ContextUsage, ImageAttachment, MessageContentBlock, PermissionDecision, QueuedPrompt, RagStatus, ServerEvent, SessionItem, SessionRecord, SessionStatus } from '../types';
 
@@ -152,7 +152,7 @@ const showError = (error: unknown): void => {
     if (isBackendUnavailableError(error)) {
         return;
     }
-    message.error(error instanceof Error ? error.message : String(error));
+    showMessage('error', error instanceof Error ? error.message : String(error));
 };
 
 export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.Element => {
@@ -575,7 +575,7 @@ export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.El
                 signal: controller.signal, deadline: event.deadline, send: respondFrontendCommand,
             });
             if (!delivered && !controller.signal.aborted) {
-                message.warning(t('insightWebAgent:commandReceiptUndelivered'));
+                showMessage('warning', t('insightWebAgent:commandReceiptUndelivered'));
             }
         } finally {
             controller.abort();
@@ -755,10 +755,10 @@ export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.El
             const document = await exportSession(session.sessionId, shouldPersistSessionExport());
             downloadSessionExport(document);
             if (document.savedPath) {
-                message.success(t('exportSaved', { ns: 'insightWebAgent', path: document.savedPath }));
+                showMessage('success', t('exportSaved', { ns: 'insightWebAgent', path: document.savedPath }));
                 return;
             }
-            message.success(t('exportDownloaded', { ns: 'insightWebAgent', filename: document.filename }));
+            showMessage('success', t('exportDownloaded', { ns: 'insightWebAgent', filename: document.filename }));
         } catch (error) {
             showError(error);
         }
@@ -983,7 +983,7 @@ export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.El
     const updateAgent = async (name: string): Promise<void> => {
         if (!name || name === state.activeAgentName) return;
         if (activePendingPrompt(state)) {
-            message.error(t('agentSwitchBusy', { ns: 'insightWebAgent' }));
+            showMessage('error', t('agentSwitchBusy', { ns: 'insightWebAgent' }));
             return;
         }
         setState((current) => ({ ...current, switchingAgent: true }));

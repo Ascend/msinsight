@@ -24,6 +24,7 @@ import { resolveAgentKind } from '../agentBrand';
 import { AgentKindIcon } from './AgentKindIcon';
 import { requestHostClose } from '../connection';
 import { useChatState } from '../hooks/useChatState';
+import addIcon from '../icons/add.svg';
 import closeIcon from '../icons/close.svg';
 import exportIcon from '../icons/export.svg';
 import historyIcon from '../icons/history-session.svg';
@@ -38,13 +39,13 @@ import { SessionHistoryPopover } from './SessionHistoryPopover';
 import { SessionBatchExportDialog } from './SessionBatchExportDialog';
 
 const Container = styled.div`
+    anchor-name: --insight-bot-toolbar;
     position: relative;
     flex: 0 0 auto;
     display: flex;
     align-items: center;
-    min-height: 54px;
     gap: 0;
-    padding: 10px 16px;
+    padding: 8px 16px;
     background: ${(props): string => props.theme.bgColor};
 
     .agent-brand {
@@ -205,13 +206,22 @@ const AgentSelectActionButton = styled.button`
     font-size: 14px;
     cursor: pointer;
 
+    .add-icon,
     .refresh-icon {
         width: 16px;
         height: 16px;
         flex: 0 0 16px;
         background: currentColor;
-        -webkit-mask: url(${refreshIcon}) center / contain no-repeat;
-        mask: url(${refreshIcon}) center / contain no-repeat;
+        -webkit-mask: var(--action-icon) center / contain no-repeat;
+        mask: var(--action-icon) center / contain no-repeat;
+    }
+
+    .add-icon {
+        --action-icon: url(${addIcon});
+    }
+
+    .refresh-icon {
+        --action-icon: url(${refreshIcon});
     }
 
     &:hover:not(:disabled) {
@@ -274,6 +284,7 @@ export const SessionSidebar = (): JSX.Element => {
                     footer={(
                         <AgentSelectActions>
                             <AgentSelectActionButton onClick={() => openSettings(true)} type="button">
+                                <span aria-hidden="true" className="add-icon" />
                                 {t('addAgent')}
                             </AgentSelectActionButton>
                             <AgentSelectActionButton
@@ -302,6 +313,19 @@ export const SessionSidebar = (): JSX.Element => {
             <div className="toolbar-actions">
                 <button className="icon-button" onClick={() => createSession()} title={t('newChat')} type="button">
                     <img src={newSessionIcon} alt="" />
+                </button>
+                <button
+                    aria-expanded={open}
+                    aria-haspopup="dialog"
+                    className="icon-button drawer-toggle"
+                    disabled={!sessions.length}
+                    onClick={() => setOpen((current) => !current)}
+                    ref={historyButtonRef}
+                    title={t('openSessions')}
+                    type="button"
+                >
+                    <img src={historyIcon} alt="" />
+                    {historyAttention ? <img alt="" aria-hidden="true" className="history-attention" src={statusDotIcon} /> : null}
                 </button>
                 <Dropdown
                     menu={{
@@ -341,19 +365,6 @@ export const SessionSidebar = (): JSX.Element => {
                         <img src={exportIcon} alt="" />
                     </button>
                 </Dropdown>
-                <button
-                    aria-expanded={open}
-                    aria-haspopup="dialog"
-                    className="icon-button drawer-toggle"
-                    disabled={!sessions.length}
-                    onClick={() => setOpen((current) => !current)}
-                    ref={historyButtonRef}
-                    title={t('openSessions')}
-                    type="button"
-                >
-                    <img src={historyIcon} alt="" />
-                    {historyAttention ? <img alt="" aria-hidden="true" className="history-attention" src={statusDotIcon} /> : null}
-                </button>
                 <button aria-label={t('agentSettings')} className="icon-button" onClick={() => openSettings(false)} title={t('agentSettings')} type="button">
                     <img src={settingsIcon} alt="" />
                 </button>
