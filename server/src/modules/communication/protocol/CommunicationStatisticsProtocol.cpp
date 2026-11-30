@@ -144,7 +144,7 @@ std::optional<document_t> GroupStatisticsToJson(
 
 bool CommunicationStatisticsParams::CheckParams(std::string &error) const {
     const std::string step = GetStep();
-    if (!IsValidStatisticsString(clusterPath) || !IsValidStatisticsString(iterationId) || step.size() == 4 ||
+    if (!IsValidStatisticsString(clusterPath) || !IsValidStatisticsString(iterationId) ||
         step.find_first_not_of("0123456789", 4) != std::string::npos) {
         error = "Invalid clusterPath or iterationId.";
         return false;

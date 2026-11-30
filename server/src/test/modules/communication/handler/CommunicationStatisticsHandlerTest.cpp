@@ -222,6 +222,29 @@ TEST_F(CommunicationStatisticsHandlerTest, EmptyResultsAreSuccessfulArraysForEve
     }
 }
 
+TEST_F(CommunicationStatisticsHandlerTest, UnnumberedStepReturnsStatisticsForEveryCommand) {
+    auto database = Module::Timeline::DataBaseManager::Instance().GetClusterDatabase(projects[0]);
+    ASSERT_NE(database, nullptr);
+    ASSERT_TRUE(database->ExecSql("UPDATE CommTimeStatistic SET step='step';"
+                                  "UPDATE TransitStatistic SET step='step';"
+                                  "UPDATE CommOpStatistic SET step='step';"));
+    database.reset();
+
+    for (const auto &command : {REQ_RES_COMMUNICATION_GROUP_RANGE_RATIO, REQ_RES_COMMUNICATION_GROUP_BANDWIDTH,
+             REQ_RES_COMMUNICATION_OPERATOR_FLUCTUATION, REQ_RES_COMMUNICATION_RANK_STATISTICS}) {
+        SCOPED_TRACE(command);
+        ASSERT_TRUE(Run(command, projects[0], "step"));
+        std::string error;
+        auto json = protocol.ToJson(LastResponse(), error);
+        ASSERT_TRUE(json.has_value()) << error;
+        EXPECT_EQ((*json)["body"]["items"].Size(), command == REQ_RES_COMMUNICATION_RANK_STATISTICS ? 2 : 1);
+        ASSERT_TRUE(Run(command, projects[0], "13"));
+        json = protocol.ToJson(LastResponse(), error);
+        ASSERT_TRUE(json.has_value()) << error;
+        EXPECT_TRUE((*json)["body"]["items"].Empty());
+    }
+}
+
 TEST_F(CommunicationStatisticsHandlerTest, MissingTableHasDifferentErrorFromInvalidMapping) {
     auto &manager = Module::Timeline::DataBaseManager::Instance();
     auto database = manager.GetClusterDatabase(projects[0]);
