@@ -1,0 +1,42 @@
+{
+    "normalization": [
+        {
+            "input": "7.0.RC1",
+            "expected": "7.0.0-rc.1"
+        },
+        {
+            "input": " v26.0.7 ",
+            "expected": "26.0.7"
+        },
+        {
+            "input": "26.1.0-rc.10",
+            "expected": "26.1.0-rc.10"
+        },
+        {
+            "input": "26.1.0+build.2",
+            "expected": "26.1.0+build.2"
+        },
+        {
+            "input": "26.2.1.beta",
+            "expected": "26.2.1-beta"
+        },
+        {
+            "input": "26.2.1.beta.1",
+            "expected": "26.2.1-beta.1"
+        }
+    ],
+    "newestFirst": [
+        "26.2.2.beta",
+        "26.2.1",
+        "26.2.1.beta.1",
+        "26.2.1.beta",
+        "26.2.0",
+        "26.1.0",
+        "26.1.0-rc.10",
+        "26.1.0-rc.2",
+        "26.1.0-beta.1",
+        "26.1.0-alpha.2",
+        "26.0.10",
+        "7.0.RC1"
+    ]
+}

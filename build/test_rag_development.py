@@ -856,16 +856,17 @@ def test_cleanup_preserves_historical_rag_evidence_and_tracked_test_paths(tmp_pa
 def test_nsis_uses_forced_crc_and_extraction_errors_without_rag_validation() -> None:
     installer = (Path(__file__).parents[1] / "platform" / "bundle" / "installer.nsi").read_text(encoding="utf-8")
 
-    remove = installer.index('RMDir /r "$INSTDIR\\resources\\profiler\\server\\insight_web_agent\\rag-data"')
-    copy = installer.index('File /r "resources\\*"')
-    extraction_error = installer.index("${If} ${Errors}", copy)
-    shortcut = installer.index("CreateShortCut")
-    registry = installer.index(
-        'WriteRegStr HKLM "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MindStudio Insight"'
+    manual = installer.split('Section "MindStudio Insight"')[1].split('SectionEnd')[0]
+    remove = manual.index('RMDir /r "$INSTDIR\\resources\\profiler\\server\\insight_web_agent\\rag-data"')
+    copy = manual.index('File /r "resources\\*"')
+    extraction_error = manual.index("${If} ${Errors}", copy)
+    shortcut = manual.index("CreateShortCut")
+    registry = manual.index(
+        'WriteRegStr SHCTX "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MindStudio Insight"'
     )
 
     assert remove < copy < extraction_error < shortcut < registry
-    assert "RequestExecutionLevel admin" in installer
+    assert "RequestExecutionLevel user" in installer
     assert "CRCCheck force" in installer
     assert '!define PE_NUMERIC_VERSION "{plugins_numeric_version}"' in installer
     assert 'VIProductVersion "${PE_NUMERIC_VERSION}"' in installer

@@ -19,6 +19,9 @@ log.txt
 !/build/tests/
 !/build/tests/unit/
 !/build/tests/unit/test_node_runtime.py
+!/build/test_online_update_packaging.py
+!/build/windows_update_worker.py
+!/build/test_windows_update_worker.py
 ./packages/extension/profiler
 **/.vscode
 **/.idea

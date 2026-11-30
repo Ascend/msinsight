@@ -24,6 +24,8 @@
         "buildFrameWorkLinux": "cd framework && npm install --force && npm run build && npm run copyLinux",
         "buildExtensionWin": "cd .\\plugins\\vscode && npm install && npm run vsce:package",
         "buildExtensionLinux": "cd ./plugins/vscode && npm install && npm run vsce:package",
-        "test": "cd modules && pnpm test"
+        "test": "cd modules && pnpm test",
+        "test:update:native": "node platform/tests/run-updater.cjs",
+        "test:update:installer": "node --test platform/tests/installer.test.cjs platform/tests/unix-installer.test.cjs platform/tests/run-updater.test.cjs"
     }
 }

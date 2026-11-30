@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "productId": "msinsight",
+  "historyUrl": "history.example.json",
+  "version": "26.2.0",
+  "displayVersion": "26.2.0",
+  "publishedAt": "2026-10-27",
+  "releaseNotes": "Example metadata only. Replace every package value with release-platform output.",
+  "packages": {
+    "windows-x64": {
+      "type": "full",
+      "format": "nsis",
+      "installerProtocol": 2,
+      "os": "windows",
+      "arch": "x64",
+      "version": "26.2.0",
+      "fileName": "MindStudio-Insight_26.2.0_win.exe",
+      "url": "https://updates.example.invalid/release/26.2.0/MindStudio-Insight_26.2.0_win.exe",
+      "sizeBytes": 12345,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  },
+  "components": {
+    "insightbot": {
+      "version": "1.0.0",
+      "note": "Informational only; independent component installation is unsupported."
+    }
+  }
+}

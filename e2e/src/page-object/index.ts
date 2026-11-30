@@ -17,6 +17,7 @@
  */
 
 export { FrameworkPage, FileExploreDialogPage } from './framework';
+export { OnlineUpdatePage } from './onlineUpdate';
 export { TimelinePage, SystemView } from './timeline';
 export { MemoryPage } from './memory';
 export { OperatorPage } from './operator';

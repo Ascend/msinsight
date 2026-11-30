@@ -11,7 +11,8 @@
         "build": "cross-env DISABLE_ESLINT_PLUGIN=true pnpm -r build",
         "sync": "node sync.mjs",
         "lint": "eslint \"**/src/**/*.{js,jsx,ts,tsx}\" --max-warnings=0",
-        "test": "pnpm install && pnpm testMemory && pnpm testTimeline",
+        "test": "pnpm install && pnpm testMemory && pnpm testTimeline && pnpm testFramework",
+        "testFramework": "cd framework && npm run test -- --watchAll=false --runInBand --coverage",
         "testCluster": "cd cluster && pnpm test",
         "testMemory": "cd memory && pnpm test",
         "testTimeline": "cd timeline && pnpm test"

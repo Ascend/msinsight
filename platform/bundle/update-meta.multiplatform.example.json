@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "productId": "msinsight",
+  "historyUrl": "history.example.json",
+  "version": "26.2.0",
+  "displayVersion": "26.2.0",
+  "channel": "stable",
+  "publishedAt": "2026-10-27",
+  "releaseNotes": "Example only. Replace all package URLs, sizes and hashes with verified build output. Unix packages must contain resources/update-package.json (inside Contents/Resources on macOS) and pass target-platform installation acceptance.",
+  "packages": {
+    "windows-x64": {
+      "type": "full",
+      "format": "nsis",
+      "installerProtocol": 2,
+      "os": "windows",
+      "arch": "x64",
+      "version": "26.2.0",
+      "fileName": "MindStudio-Insight_26.2.0_windows-x64.exe",
+      "url": "https://updates.example.invalid/release/26.2.0/MindStudio-Insight_26.2.0_windows-x64.exe",
+      "sizeBytes": 12345,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "linux-x64": {
+      "type": "full",
+      "format": "zip",
+      "installerProtocol": 2,
+      "os": "linux",
+      "arch": "x64",
+      "version": "26.2.0",
+      "fileName": "MindStudio-Insight_26.2.0_linux-x64.zip",
+      "url": "https://updates.example.invalid/release/26.2.0/MindStudio-Insight_26.2.0_linux-x64.zip",
+      "sizeBytes": 12345,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "linux-arm64": {
+      "type": "full",
+      "format": "zip",
+      "installerProtocol": 2,
+      "os": "linux",
+      "arch": "arm64",
+      "version": "26.2.0",
+      "fileName": "MindStudio-Insight_26.2.0_linux-arm64.zip",
+      "url": "https://updates.example.invalid/release/26.2.0/MindStudio-Insight_26.2.0_linux-arm64.zip",
+      "sizeBytes": 12345,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "macos-x64": {
+      "type": "full",
+      "format": "dmg",
+      "installerProtocol": 2,
+      "os": "macos",
+      "arch": "x64",
+      "version": "26.2.0",
+      "fileName": "MindStudio-Insight_26.2.0_macos-x64.dmg",
+      "url": "https://updates.example.invalid/release/26.2.0/MindStudio-Insight_26.2.0_macos-x64.dmg",
+      "sizeBytes": 12345,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "macos-arm64": {
+      "type": "full",
+      "format": "dmg",
+      "installerProtocol": 2,
+      "os": "macos",
+      "arch": "arm64",
+      "version": "26.2.0",
+      "fileName": "MindStudio-Insight_26.2.0_macos-arm64.dmg",
+      "url": "https://updates.example.invalid/release/26.2.0/MindStudio-Insight_26.2.0_macos-arm64.dmg",
+      "sizeBytes": 12345,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  }
+}

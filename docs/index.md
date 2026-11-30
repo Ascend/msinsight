@@ -40,6 +40,7 @@ NUMA分析 <zh/user_guide/numa_analysis>
 
 开发指南 <zh/development_guide/develop_guide>
 开发环境搭建 <zh/development_guide/environment_setup>
+在线更新接线与出包 <zh/development_guide/online_update_packaging>
 ```
 
 ```{toctree}

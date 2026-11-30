@@ -4,6 +4,15 @@ version = "0.1.0"
 edition = "2021"
 include = ["resources"]
 
+[[bin]]
+name = "MindStudioInsight"
+path = "src/main.rs"
+
+[[bin]]
+name = "msinsight-updater"
+path = "src/bin/msinsight_updater.rs"
+required-features = ["desktop-updater"]
+
 [profile.dev]
 opt-level = 1
 
@@ -16,7 +25,29 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 getrandom = "0.3"
 
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "=0.61.2", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", optional = true }
+
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+serde = { version = "=1.0.229", features = ["derive"], optional = true }
+serde_json = { version = "=1.0.151", optional = true }
+semver = { version = "=1.0.28", optional = true }
+sha2 = { version = "=0.10.9", optional = true }
+url = { version = "=2.5.8", optional = true }
+ureq = { version = "=3.5.0", default-features = false, features = ["native-tls", "socks-proxy"], optional = true }
 wry = { registry = "crates-io", version="0.37", features = ["file-drop"], optional = true }
 tao = { registry = "crates-io", version="0.35", optional = true }
 
@@ -24,7 +55,8 @@ tao = { registry = "crates-io", version="0.35", optional = true }
 muda = { registry = "crates-io", version="0.17.1", default-features = false, optional = true }
 
 [features]
-default = ["wry", "tao", "muda"]
+default = ["wry", "tao", "muda", "desktop-updater"]
+desktop-updater = ["dep:serde", "dep:serde_json", "dep:semver", "dep:sha2", "dep:url", "dep:ureq", "dep:windows-sys", "dep:libc"]
 http = []
 
 [package.metadata.bundle]

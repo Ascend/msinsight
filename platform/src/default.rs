@@ -18,13 +18,14 @@
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
+#[allow(unused_imports)]
 use std::{
     env,
     env::current_exe,
     net::{SocketAddr, TcpStream},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::Mutex,
+    sync::{atomic::{AtomicU32, Ordering}, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -373,8 +374,8 @@ fn run_acp_server(
     server_command.env("ACP_CAPABILITY_TOKEN", capability_token);
 
     match server_command.spawn() {
-        Ok(child) => unsafe {
-            ACP_PID = child.id();
+        Ok(child) => {
+            ACP_PID.store(child.id(), Ordering::Release);
             Some(child)
         },
         Err(error) => {
@@ -458,9 +459,7 @@ pub(crate) fn acp_runtime_status() -> &'static str {
         Ok(None) => {}
         Ok(Some(status)) => {
             eprintln!("ACP node server exited before readiness: {status}");
-            unsafe {
-                ACP_PID = u32::MAX;
-            }
+            ACP_PID.store(u32::MAX, Ordering::Release);
             return "start-failed";
         }
         Err(error) => {
@@ -563,15 +562,14 @@ extern "system" {
     /// ```c++
     /// BOOL IsUserAnAdmin();
     /// ```
-    pub fn IsUserAnAdmin() -> bool;
+    pub fn IsUserAnAdmin() -> i32;
 }
 
 #[cfg(windows)]
 fn is_admin() -> bool {
-    /// ### Safety
-    /// No any Memory Safety problems
+    // SAFETY: IsUserAnAdmin takes no arguments and has no pointer preconditions.
     unsafe {
-        IsUserAnAdmin()
+        IsUserAnAdmin() != 0
     }
 }
 
@@ -675,20 +673,19 @@ fn shell_single_quote(value: &OsStr) -> String {
 }
 
 pub static mut PID: u32 = u32::MAX;
-pub static mut ACP_PID: u32 = u32::MAX;
+pub static ACP_PID: AtomicU32 = AtomicU32::new(u32::MAX);
 
 pub fn main() {
-    #[cfg(target_os = "macos")]
-    load_login_shell_environment();
-
-    let mut cache_path = home_dir()
-        .expect("Home dir not exists, check your env variable")
-        .join(".mindstudio_insight"); //cache folder generated for each user.
     let root_path = current_exe()
         .expect("Failed to get current exe path")
         .parent()
         .expect("Failed to get parent path of  current exe")
         .to_path_buf();
+    #[cfg(target_os = "macos")]
+    load_login_shell_environment();
+    let mut cache_path = home_dir()
+        .expect("Home dir not exists, check your env variable")
+        .join(".mindstudio_insight");
 
     #[cfg(windows)]
     {
@@ -776,6 +773,8 @@ pub fn main() {
     };
 
     let acp = start_acp_sidecar(&root_path, &cache_path, port);
+    #[cfg(all(unix, feature = "desktop-updater"))]
+    let update_backend_pid = server_process.child.id();
 
     #[cfg(target_os = "linux")]
     {
@@ -797,7 +796,16 @@ pub fn main() {
                 );
                 // Keep cleanup armed while the event loop owns the UI.
                 let _server_process = server_process;
-                webview::run_event_loop(eventloop, webview)
+                #[cfg(feature = "desktop-updater")]
+                webview::run_event_loop(
+                    eventloop,
+                    webview,
+                    cache_path.clone(),
+                    #[cfg(unix)]
+                    update_backend_pid,
+                );
+                #[cfg(not(feature = "desktop-updater"))]
+                webview::run_event_loop(eventloop, webview, cache_path.clone());
             }
             Err(_) => {
                 tracing::error!(
@@ -829,7 +837,14 @@ pub fn main() {
                 );
                 // Keep cleanup armed while the event loop owns the UI.
                 let _server_process = server_process;
-                webview::run_event_loop(eventloop, webview, window)
+                webview::run_event_loop(
+                    eventloop,
+                    webview,
+                    window,
+                    cache_path.clone(),
+                    #[cfg(all(unix, feature = "desktop-updater"))]
+                    update_backend_pid,
+                );
             }
             Err(_) => {
                 tracing::error!(

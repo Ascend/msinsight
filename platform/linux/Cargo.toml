@@ -8,6 +8,11 @@ include = ["../resources"]
 name = "MindStudioInsight"
 path = "../src/main.rs"
 
+[[bin]]
+name = "msinsight-updater"
+path = "../src/bin/msinsight_updater.rs"
+required-features = ["desktop-updater"]
+
 [profile.dev]
 opt-level = 1
 
@@ -21,10 +26,18 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 getrandom = "0.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+serde = { version = "=1.0.229", features = ["derive"], optional = true }
+serde_json = { version = "=1.0.151", optional = true }
+semver = { version = "=1.0.28", optional = true }
+sha2 = { version = "=0.10.9", optional = true }
+url = { version = "=2.5.8", optional = true }
+ureq = { version = "=3.5.0", default-features = false, features = ["rustls", "platform-verifier", "socks-proxy"], optional = true }
+libc = { version = "0.2", optional = true }
 wry024 = { package = "wry", registry = "crates-io", version="0.24.11", features = ["file-drop"], optional = true }
 
 [features]
 default = ["wry024"]
+desktop-updater = ["dep:serde", "dep:serde_json", "dep:semver", "dep:sha2", "dep:url", "dep:ureq", "dep:libc"]
 http = []
 
 [package.metadata.bundle]

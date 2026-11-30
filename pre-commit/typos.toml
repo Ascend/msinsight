@@ -23,7 +23,8 @@ extend-ignore-identifiers-re = [".*Unc.*", ".*_thw",
     ".*UE8M0.*", ".*[UE4M3|ue4m3].*", ".*eles.*", ".*fo.*", ".*ba.*",
     ".*ot.*", ".*[Tt]h[rR].*"]
 extend-ignore-words-re = ["CANN", "cann","ND","alog"]
-extend-ignore-re = []
+# Windows SDDL descriptors contain standard SID aliases, not prose.
+extend-ignore-re = ['O:BAG:BAD:P(?:\([A-Za-z0-9;]+\))+']
 
 [default.extend-identifiers]
 nd_to_nz_2d = "nd_to_nz_2d"

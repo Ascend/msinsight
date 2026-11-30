@@ -122,26 +122,30 @@ fn kill_process_tree(parent_pid: String) -> Result<()> {
     #[cfg(windows)]
     {
         // Windows 下使用 taskkill 命令
-        Command::new("taskkill")
+        if let Err(e) = Command::new("taskkill")
             .arg("/f")
             .arg("/t") // 终止包括子进程在内的所有进程
             .arg("/pid")
-            .arg(parent_pid)
+            .arg(&parent_pid)
             .creation_flags(0x08000000)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .output()
-            .expect("Failed to execute taskkill command");
+        {
+            eprintln!("Failed to execute taskkill command for pid {parent_pid}: {e}");
+        }
     }
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
-        Command::new("kill")
+        if let Err(e) = Command::new("kill")
             .arg("-9")
-            .arg(parent_pid)
+            .arg(&parent_pid)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
-            .expect("Failed to execute kill command");
+        {
+            eprintln!("Failed to execute kill command for pid {parent_pid}: {e}");
+        }
     }
 
     Ok(())
@@ -157,17 +161,18 @@ fn kill_child_pids(child_pids: Vec<String>) {
 
 pub fn handle_close_requested() {
     unsafe {
-        for pid in [ACP_PID, PID] {
+        let acp_pid = ACP_PID.swap(u32::MAX, std::sync::atomic::Ordering::AcqRel);
+        let main_pid = PID;
+        PID = u32::MAX;
+        for pid in [acp_pid, main_pid] {
             if pid == u32::MAX {
                 continue;
             }
             match query_child_pids(pid) {
-                Ok(child_pids) => {
-                    kill_child_pids(child_pids);
-                    let _ = kill_process_tree(pid.to_string());
-                }
+                Ok(child_pids) => kill_child_pids(child_pids),
                 Err(e) => eprintln!("Err when query child pids {e}"),
             }
+            let _ = kill_process_tree(pid.to_string());
         }
     }
 }

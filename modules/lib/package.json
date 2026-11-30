@@ -12,6 +12,7 @@
     "./icon": "./src/icon/index.ts",
     "./hooks": "./src/hooks/index.ts",
     "./components": "./src/components/index.ts",
+    "./components/MIButton": "./src/components/MIButton.tsx",
     "./connection": "./src/connection/index.ts",
     "./WindowMessageRouter": "./src/WindowMessageRouter/index.ts",
     "./WorkspaceInput": "./src/WorkspaceInput/index.ts",

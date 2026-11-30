@@ -72,20 +72,8 @@ pub fn show_webview_err_message() {
 pub fn show_error_message(title: &str, message: &str) {
     let message = CString::new(message).expect("CString::new failed");
     let title = CString::new(title).expect("CString::new failed");
-    /// # Safety
-    ///
-    /// This FFI call requires the following invariants to be upheld:
-    ///
-    /// ## Parameters Safety
-    /// 1. `hWnd` - Null pointer is explicitly passed as we don't need a parent window
-    /// 2. `lpText` -
-    ///    - Pointer must remain valid for the duration of the call
-    ///    - `CString` ensures proper null-terminated UTF-8 encoding
-    /// 3. `lpCaption` -
-    ///    - Same safety guarantees as `lpText`
-    ///
-    /// ## Memory Safety
-    /// - Both `CString` instances will be dropped after this function call returns.
+    // SAFETY: A null parent window is supported. Both CStrings remain alive
+    // for the synchronous call and supply null-terminated message/title bytes.
     unsafe {
         MessageBoxA(
             std::ptr::null_mut(),

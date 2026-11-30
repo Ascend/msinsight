@@ -27,6 +27,21 @@ function main() {
   export npm_config_registry=https://registry.npmmirror.com/
   cd "${route}"/..
   npm run test
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*|Linux*|Darwin*)
+      npm run test:update:native
+      npm run test:update:installer
+      python_cmd="python3"
+      if ! command -v "$python_cmd" >/dev/null 2>&1; then
+        python_cmd="python"
+      fi
+      "$python_cmd" -m pytest build/test_online_update_packaging.py -q
+      "$python_cmd" -m pytest build/test_windows_update_worker.py -q
+      ;;
+    *)
+      echo "[UT] Native updater tests were not executed on this unsupported agent."
+      ;;
+  esac
 }
 
 main
