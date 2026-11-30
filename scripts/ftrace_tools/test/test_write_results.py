@@ -1,19 +1,13 @@
 """
--------------------------------------------------------------------------
-This file is part of the MindStudio project.
 Copyright (c) 2026 Huawei Technologies Co.,Ltd.
-
-MindStudio is licensed under Mulan PSL v2.
-You can use this file according to the terms and conditions of the Mulan PSL v2.
+msinsight is licensed under Mulan PSL v2.
+You can use this software according to the terms and conditions of the Mulan PSL v2.
 You may obtain a copy of Mulan PSL v2 at:
-
          http://license.coscl.org.cn/MulanPSL2
-
 THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
 EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details.
--------------------------------------------------------------------------
 """
 
 import os
@@ -43,8 +37,10 @@ class TestWriteResultsToDb(unittest.TestCase):
         # 初始化最小 db 结构（需要有 slice 和 thread 表才能 open_db）
         conn = sqlite3.connect(self.tmp_path)
         cur = conn.cursor()
-        cur.execute("CREATE TABLE IF NOT EXISTS thread (track_id INTEGER PRIMARY KEY, tid TEXT)")
-        cur.execute("CREATE TABLE IF NOT EXISTS slice (track_id INTEGER, name TEXT, duration INTEGER, args TEXT)")
+        cur.executescript(
+            "CREATE TABLE IF NOT EXISTS thread (track_id INTEGER PRIMARY KEY, tid TEXT);"
+            "CREATE TABLE IF NOT EXISTS slice (track_id INTEGER, name TEXT, duration INTEGER, args TEXT);"
+        )
         conn.commit()
         conn.close()
 
@@ -259,8 +255,10 @@ class TestWriteResultsPerformance(unittest.TestCase):
         self.tmp_fd, self.tmp_path = tempfile.mkstemp(suffix='.db')
         conn = sqlite3.connect(self.tmp_path)
         cur = conn.cursor()
-        cur.execute("CREATE TABLE IF NOT EXISTS thread (track_id INTEGER PRIMARY KEY, tid TEXT)")
-        cur.execute("CREATE TABLE IF NOT EXISTS slice (track_id INTEGER, name TEXT, duration INTEGER, args TEXT)")
+        cur.executescript(
+            "CREATE TABLE IF NOT EXISTS thread (track_id INTEGER PRIMARY KEY, tid TEXT);"
+            "CREATE TABLE IF NOT EXISTS slice (track_id INTEGER, name TEXT, duration INTEGER, args TEXT);"
+        )
         conn.commit()
         conn.close()
 
