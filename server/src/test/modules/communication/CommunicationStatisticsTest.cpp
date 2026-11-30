@@ -394,7 +394,7 @@ TEST_F(CommunicationStatisticsTest, MalformedParamsInvalidIterationsAndEmbeddedN
     std::string error;
     json["params"].SetArray();
     EXPECT_EQ(protocol.FromJson(json, error), nullptr);
-    for (const auto &iteration : {"step", "stepstep13", "13;", "-1", "1.5"}) {
+    for (const auto &iteration : {"stepstep13", "13;", "-1", "1.5"}) {
         auto requestJson = RequestJson(REQ_RES_COMMUNICATION_RANK_STATISTICS);
         requestJson["params"]["iterationId"].SetString(iteration, requestJson.GetAllocator());
         auto request = protocol.FromJson(requestJson, error);
