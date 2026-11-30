@@ -32,7 +32,7 @@
 |MTE2|数据搬运流水，数据搬运方向为：{DDR/GM, L2} ->{L1, L0A/B, UB}。|
 |VECTOR|向量运算单元。|
 |MTE3|数据搬运流水，数据搬运方向为：UB -> {DDR/GM, L2, L1}、L1->{DDR/L2}。|
-|CACHEMISS|未命中ICACHE。|
+|CACHEMISS|未命中ICache。|
 |USEMASK|自定义打点范围。|
 |MTE Throughput|内存吞吐率信息。<br> - GM_TO_L1：GM往L1搬运的数据吞吐率。<br> - GM_TO_TOTAL：GM输出总数据吞吐率。<br> - GM_TO_UB：GM往UB搬运的数据吞吐率。<br> - L1_TO_GM：L1往GM搬运的数据吞吐率。<br> - TOTAL_TO_GM：GM输入总数据吞吐率。<br> - UB_TO_GM：UB往GM搬运的数据吞吐率。|
 

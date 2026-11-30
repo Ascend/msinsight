@@ -16,7 +16,7 @@
 
 **解决方案**
 
-1. 单击[链接](https://developer.microsoft.com/en-US/microsoft-edge/webview2/#download-section)，进入 Microsoft 官网。
+1. 单击[WebView2 下载页面](https://developer.microsoft.com/en-US/microsoft-edge/webview2/#download-section)，进入 Microsoft 官网。
 2. 下载 “Evergreen Standalone Installer” 中的 x64 安装包，如[**图 1**  WebView2 安装包](#WebView2 安装包)所示。
 
     **图 1**  WebView2 安装包<a id="WebView2 安装包"></a>
@@ -63,7 +63,7 @@
 
 **问题现象**
 
-在 Linux 系统中，通过 X11 转发方式运行 MindStudio Insight 时，在输入框已存在信息情况下，重新粘贴所需信息时会出现错误。
+在 Linux 系统中，通过 X11 转发方式运行 MindStudio Insight 时，在输入框已存在信息的情况下，重新粘贴所需信息时会出现错误。
 
 **原因分析**
 
@@ -243,7 +243,7 @@ VNC在某些情况下需要通过SSH通道来实现连接，而TCP转发正是�
 
 在Linux的TencentOS Server 4.4\_x86操作系统中，启动 MindStudio Insight，启动失败，报错信息如下：
 
-```tex
+```text
 ** (MindStudio-Insight:302256): WARNING **: 08:07:35.531: webkit_settings_set_enable_offline_web_application_cache is deprecated and does nothing.
 JIT session error: Missing definitions in module fs789_variant0_6-jitted-objectbuffer: [ fs_variant_whole ]
 Failed to materialize symbols: { (fs789_variant0_6, { fs_variant_partial, fs_variant_whole }) }
@@ -274,8 +274,8 @@ The nesting depth of the imported sub-file exceeds 5 or the sub-file path length
 
 **解决方案**
 
-1. 首先排查是否文件路径过长，如果**文件路径长度超过260**则可以修改文件路径名称；
-2. 然后排查是否文件嵌套过深，如以**导入目录到trace_view.json文件的嵌套层数**是否超过5层来判断，如果超过5层则可以修改嵌套深度；
+1. 首先排查文件路径是否过长，如果**文件路径长度超过260**则可以修改文件路径名称；
+2. 然后排查文件嵌套是否过深，如以**导入目录到trace_view.json文件的嵌套层数**是否超过5层来判断，如果超过5层则可以修改嵌套深度；
 
    ![image.png](./figures/FAQ/Import_Path_Too_Long/nesting-depth-check.png)
 3. 检查导入文件是否为有效数据，文件是否有损坏或不完整

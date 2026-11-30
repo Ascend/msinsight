@@ -2,7 +2,7 @@
 
 ## 简介
 
-MindStudio Insight工具以图形化形式呈现device侧内存详细分配情况，目前支持两种内存数据源：MemScope 数据源以及 PyTorch Snapshot 数据源。本文主要介绍MemScope 数据源，PyTorch Snapshot 数据源请参见《[MindStudio Insight内存调优（PyTorch Snapshot）](./pytorch_snapshot_memory_tuning.md)》。
+MindStudio Insight工具以图形化形式呈现Device侧内存详细分配情况，目前支持两种内存数据源：MemScope 数据源以及 PyTorch Snapshot 数据源。本文主要介绍MemScope 数据源，PyTorch Snapshot 数据源请参见《[MindStudio Insight内存调优（PyTorch Snapshot）](./pytorch_snapshot_memory_tuning.md)》。
 
 ### MemScope 数据源
 
@@ -99,7 +99,7 @@ pip install msmemscope
 
   > [!NOTE]
   >
-  > 该区域视图默认勾选“允许压缩”，该状态下，工具在不影响整体数据的情况下，压缩数据展示，增加工具使用流畅度。
+  > 该区域视图默认勾选“允许压缩”，该状态下，工具在不影响整体数据的情况下，压缩数据展示，提升工具使用流畅度。
 
   **图 1**  调用栈火焰图<a id="调用栈火焰图"></a>
 
@@ -108,7 +108,7 @@ pip install msmemscope
 - 区域二：内存块生命周期图，展示内存申请/释放折线图和内存块图，选择内存块图上的色块，展示该内存块的详情，可通过选择设备ID和类型来展示对应的内存块生命周期图，如[**图 2** 内存块生命周期图](#内存块生命周期图)所示。
 
   图中包含三条折线图辅助用户进行数据分析，具体折线图介绍如下：
-  1. **reserved折线图**：AI框架级别，从驱动申请的用于二次分配（如分配给tensor使用）的缓存池总大小；
+  1. **reserved折线图**：AI框架级别，从驱动申请的用于二次分配（如分配给Tensor使用）的缓存池总大小；
   2. **process_used折线图**：进程级别总显存占用，包含reserved数据；
   3. **device_used折线图**：设备级别总显存占用，包含process_used数据。
 
@@ -230,7 +230,7 @@ MindStudio Insight 调用栈火焰图和内存块生命周期图通过控制下�
   > [!NOTE]
   >
   > - 如果导入的数据是使用MindStudio 8.2.RC1之前版本的msMemScope工具采集的，或者数据中没采集到访问事件，那么allocation\_id显示为0，首次访问时间\(ns\)、末次访问时间\(ns\)显示为-1，最大访问时间间隔\(ns\)显示为0。
-  > - 由于msMemScope工具当前仅支持采集ATB和Ascend for PyTorch算子场景的内存访问事件，则首次访问时间\(ns\)、末次访问时间\(ns\)和最大访问间隔\(ns\)也仅支持展示对应场景的详情，其余场景下，首次访问时间\(ns\)、末次访问时间\(ns\)显示为-1，最大访问时间间隔\(ns\)显示为0。
+  > - 由于msMemScope工具当前仅支持采集ATB和Ascend for PyTorch算子场景的内存访问事件，则首次访问时间\(ns\)、末次访问时间\(ns\)和最大访问时间间隔\(ns\)也仅支持展示对应场景的详情，其余场景下，首次访问时间\(ns\)、末次访问时间\(ns\)显示为-1，最大访问时间间隔\(ns\)显示为0。
 
 - 内存事件视图：展示内存事件的详细信息，如[**图 9**  内存事件视图](#内存事件视图)所示，字段解释如[**表 3**  内存事件视图字段说明](#内存事件视图字段说明)所示。
 

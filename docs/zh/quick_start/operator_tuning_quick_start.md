@@ -30,7 +30,7 @@ MindStudio Insight 支持导入 [msOpProf](https://gitcode.com/Ascend/msopprof) 
 
 ### 1.3 样例数据
 
-算子数据：[点击下载](https://gitcode.com/zhangruoyu2/msinsight-quick-start-demo/blob/main/operator)
+算子数据：[下载算子样例数据](https://gitcode.com/zhangruoyu2/msinsight-quick-start-demo/blob/main/operator)
 
 下载后请确认目录中包含以下两类数据：
 
