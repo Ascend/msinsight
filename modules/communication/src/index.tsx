@@ -18,10 +18,15 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import '@insight/lib/style';
+import { disableShortcuts } from '@insight/lib/utils';
 import { App } from './app/App';
 import { CommunicationStore } from './store/CommunicationStore';
 import { HostBridge } from './bridge/HostBridge';
 import { CommunicationApi, type CommunicationRequest } from './api';
+
+document.oncontextmenu = (): boolean => false;
+disableShortcuts();
+
 async function start(): Promise<void> {
     const store = new CommunicationStore();
     const bridge = new HostBridge(store);
