@@ -20,7 +20,7 @@ import { observer } from 'mobx-react';
 import type { Scene, Session } from '@/entity/session';
 import { type MenuProps, message, Menu, Tooltip } from 'antd';
 import { Button } from '@insight/lib/components';
-import { safeJSONParse } from '@insight/lib/utils';
+import { safeJSONParse, WORKSPACE_GUTTER_ATTRIBUTE, WORKSPACE_GUTTER_PARAM } from '@insight/lib/utils';
 
 import {
     type ModuleConfig,
@@ -43,7 +43,7 @@ import {
     isVscodeEnv,
 } from '@/vscode-adapter';
 import { WindowMessageDebugger } from './WindowMessageDebugger';
-import { ACP_SESSION_MIN_WIDTH, WebAgentSessionPanel } from './WebAgentSessionPanel';
+import { ACP_SESSION_GAP, ACP_SESSION_MIN_WIDTH, WebAgentSessionPanel } from './WebAgentSessionPanel';
 import { frontendAgentCommandController } from '@/agent/frontendAgentCommandController';
 import { useSwitchModuleCommand } from './useSwitchModuleCommand';
 import { useWorkspaceInput } from './useWorkspaceInput';
@@ -76,6 +76,7 @@ const Container = styled.div`
         }
     }
     .tab-body {
+        column-gap: ${ACP_SESSION_GAP}px;
         flex-grow: 1;
         height: calc(100% - 40px);
         background: ${(props): string => props.theme.bgColorDark};
@@ -84,6 +85,9 @@ const Container = styled.div`
         }
         display: flex;
         min-height: 0;
+    }
+    .tab-body.has-right-gutter {
+        padding-right: ${ACP_SESSION_GAP}px;
     }
     .module-frame-area {
         flex: 1 1 auto;
@@ -126,6 +130,7 @@ const Container = styled.div`
         position: relative;
         flex: 0 0 auto;
         min-width: ${ACP_SESSION_MIN_WIDTH}px;
+        max-width: calc(100% - ${MODULE_FRAME_MIN_WIDTH + ACP_SESSION_GAP}px);
         height: 100%;
     }
     iframe {
@@ -212,6 +217,13 @@ function isAllowedIframeSrc(src: string | undefined | null): boolean {
 const getModuleFrameId = (frame: HTMLIFrameElement): string => frame.id !== ''
     ? frame.id
     : frame.name !== '' ? frame.name : frame.parentElement?.id ?? '';
+
+function moduleFrameSrc({ attributes: { src }, workspaceGutter }: ModuleConfig): string | undefined {
+    if (!src || !workspaceGutter) return src;
+    const url = new URL(src, document.baseURI);
+    url.searchParams.set(WORKSPACE_GUTTER_PARAM, '1');
+    return url.href;
+}
 
 interface TabPaneProps {
     onCloseSessionPanel: () => void;
@@ -444,6 +456,7 @@ const Index = observer(({ onCloseSessionPanel, session, showSessionPanel }: TabP
             setActiveModule(ON_CHIP_MEMORY_MODULE_NAME);
         }
     }, [isTriton]);
+    const hasRightGutter = !showSessionPanel && availableModules.some(module => module.name === activeModule && module.workspaceGutter);
     return <Container>
         <div className="tab-toolbar">
             <Menu onClick={onClick} selectedKeys={[activeModule]} mode="horizontal" items={items} />
@@ -455,11 +468,12 @@ const Index = observer(({ onCloseSessionPanel, session, showSessionPanel }: TabP
                     : null}
             </div>
         </div>
-        <div className="tab-body" ref={tabBodyRef}>
+        <div className={hasRightGutter ? 'tab-body has-right-gutter' : 'tab-body'} ref={tabBodyRef}>
             <div className="module-frame-area">{availableModules.map(moduleConfig => (
                 (isVscodeEnv() && isVscodePluginEnvironment())
                     ? <div
                         {...moduleConfig.attributes}
+                        {...(moduleConfig.workspaceGutter ? { [WORKSPACE_GUTTER_ATTRIBUTE]: '' } : {})}
                         key={`frame-${moduleConfig.name}`}
                         id={moduleConfig.name}
                         style={{ display: activeModule === moduleConfig.name ? 'block' : 'none' }}
@@ -471,6 +485,7 @@ const Index = observer(({ onCloseSessionPanel, session, showSessionPanel }: TabP
                     />
                     : <iframe
                         {...moduleConfig.attributes}
+                        src={moduleFrameSrc(moduleConfig)}
                         key={`frame-${moduleConfig.name}`}
                         id={moduleConfig.name}
                         name={moduleConfig.name}

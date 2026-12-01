@@ -21,6 +21,7 @@ export interface ModuleConfig {
     name: string;
     requestName: Lowercase<string>;
     attributes: IframeHTMLAttributes<HTMLIFrameElement>;
+    workspaceGutter?: boolean;
     isDefault?: boolean;
     isCluster?: boolean;
     isCompute?: boolean;
@@ -54,6 +55,7 @@ export const modulesConfig: ModuleConfig[] = [
     {
         name: 'Timeline',
         requestName: 'timeline',
+        workspaceGutter: true,
         attributes: {
             src: isDev ? 'http://localhost:3000/' : './plugins/Timeline/index.html',
         },
@@ -69,6 +71,7 @@ export const modulesConfig: ModuleConfig[] = [
     {
         name: 'Memory',
         requestName: 'memory',
+        workspaceGutter: true,
         attributes: {
             src: isDev ? 'http://localhost:3001/' : './plugins/Memory/index.html',
         },
@@ -79,6 +82,7 @@ export const modulesConfig: ModuleConfig[] = [
     {
         name: 'Operator',
         requestName: 'operator',
+        workspaceGutter: true,
         attributes: {
             src: isDev ? 'http://localhost:3002/' : './plugins/Operator/index.html',
         },
@@ -89,6 +93,7 @@ export const modulesConfig: ModuleConfig[] = [
     {
         name: 'Summary',
         requestName: 'summary',
+        workspaceGutter: true,
         attributes: {
             src: isDev ? 'http://localhost:3003/summary.html' : './plugins/Cluster/summary.html',
         },
@@ -98,6 +103,7 @@ export const modulesConfig: ModuleConfig[] = [
     {
         name: 'Communication',
         requestName: 'communication',
+        workspaceGutter: true,
         attributes: {
             src: isDev ? 'http://localhost:3003/communication.html' : './plugins/Cluster/communication.html',
         },
@@ -107,6 +113,7 @@ export const modulesConfig: ModuleConfig[] = [
     {
         name: 'Source',
         requestName: 'compute',
+        workspaceGutter: true,
         attributes: {
             src: isDev ? 'http://localhost:3004/source.html' : './plugins/Compute/source.html',
         },
@@ -115,6 +122,7 @@ export const modulesConfig: ModuleConfig[] = [
     {
         name: 'Details',
         requestName: 'compute',
+        workspaceGutter: true,
         attributes: {
             src: isDev ? 'http://localhost:3004/detail.html' : './plugins/Compute/detail.html',
         },
@@ -123,6 +131,7 @@ export const modulesConfig: ModuleConfig[] = [
     {
         name: 'CacheFrame', // 注意：这里不能取名为 Cache，否则无法获取到该页面对象，导致通信有问题。因为 Cache 是 Window 上的关键字
         requestName: 'compute',
+        workspaceGutter: true,
         attributes: {
             src: isDev ? 'http://localhost:3004/cache.html' : './plugins/Compute/cache.html',
         },
@@ -132,6 +141,7 @@ export const modulesConfig: ModuleConfig[] = [
 
         name: 'Statistic',
         requestName: 'statistic',
+        workspaceGutter: true,
         attributes: {
             src: isDev ? 'http://localhost:3006/' : './plugins/Statistic/index.html',
         },
@@ -149,6 +159,7 @@ export const modulesConfig: ModuleConfig[] = [
     {
         name: 'RL',
         requestName: 'rl',
+        workspaceGutter: true,
         attributes: {
             src: isDev ? 'http://localhost:3008/' : './plugins/RL/index.html',
         },
@@ -157,6 +168,7 @@ export const modulesConfig: ModuleConfig[] = [
     {
         name: ON_CHIP_MEMORY_MODULE_NAME,
         requestName: 'triton',
+        workspaceGutter: true,
         attributes: {
             src: isDev ? 'http://localhost:3009/' : './plugins/MemoryOnChip/index.html',
         },

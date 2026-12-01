@@ -34,7 +34,9 @@ import type { Session } from '@/entity/session';
 import { agentPageUrl } from './agentPageUrl';
 import { frontendAgentCommandController } from '@/agent/frontendAgentCommandController';
 
-export const ACP_SESSION_MIN_WIDTH = 480;
+export const ACP_SESSION_MIN_WIDTH = 380;
+const ACP_SESSION_DEFAULT_WIDTH = 480;
+export const ACP_SESSION_GAP = 16;
 
 interface WebAgentSessionPanelProps {
     activeModule: string;
@@ -49,7 +51,7 @@ interface WebAgentSessionPanelProps {
 
 export const WebAgentSessionPanel = ({ activeModule, availableModules, moduleFrameMinWidth, onRequestClose, onOpenReport, session, show, tabBodyRef }: WebAgentSessionPanelProps): JSX.Element => {
     const theme = useTheme();
-    const [sessionPanelWidth, setSessionPanelWidth] = useState(ACP_SESSION_MIN_WIDTH);
+    const [sessionPanelWidth, setSessionPanelWidth] = useState(ACP_SESSION_DEFAULT_WIDTH);
     const acpSessionFrameRef = useRef<HTMLIFrameElement>(null);
     const acpSessionReadyRef = useRef(false);
 
@@ -58,8 +60,11 @@ export const WebAgentSessionPanel = ({ activeModule, availableModules, moduleFra
 
     const resizeSessionPanel = (moveWidthLength: number): void => {
         const bodyWidth = tabBodyRef.current?.clientWidth ?? window.innerWidth;
-        const maxWidth = Math.max(ACP_SESSION_MIN_WIDTH, bodyWidth - moduleFrameMinWidth);
-        setSessionPanelWidth((current) => Math.min(maxWidth, Math.max(ACP_SESSION_MIN_WIDTH, current - moveWidthLength)));
+        const maxWidth = Math.max(ACP_SESSION_MIN_WIDTH, bodyWidth - moduleFrameMinWidth - ACP_SESSION_GAP);
+        setSessionPanelWidth((current) => {
+            const nextWidth = Math.min(current, maxWidth) - moveWidthLength;
+            return Math.min(maxWidth, Math.max(ACP_SESSION_MIN_WIDTH, nextWidth));
+        });
     };
 
     const sendAcpSessionContext = useCallback((): void => {
@@ -138,7 +143,7 @@ export const WebAgentSessionPanel = ({ activeModule, availableModules, moduleFra
             className="acp-session-resizer"
             callback={resizeSessionPanel}
             style={{
-                left: -8,
+                left: -ACP_SESSION_GAP / 2,
                 top: '50%',
                 width: 3,
                 height: 48,

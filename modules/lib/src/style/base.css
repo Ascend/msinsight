@@ -236,6 +236,11 @@ body {
 .mb-20{margin-bottom: 20px}
 
 .mb-30{margin-bottom: 30px}
+.mi-page-viewport {display: contents;}
+/* Embedded pages can be wrapped by containers without a fixed height. */
+.mi-page-viewport.embedded {display: block; height: 100vh; overflow-x: auto;}
+.mi-page-viewport.embedded > .mi-page {height: 100%; padding-right: 0;}
+.mi-page-viewport.embedded .mi-page-content {height: 100%;}
 .mi-page {padding: 16px;height: 100vh;min-width: 900px;background: var(--mi-bg-color-dark);}
 .mi-page .mi-page-content{position:relative;border-radius: var(--mi-border-radius-base);height: calc(100vh - 32px);background: var(--mi-bg-color);padding: 16px 0;overflow: auto;}
 .mi-page .mi-page-content .mi-search-box{ display: flex;align-items: center;flex-wrap: wrap;gap: 24px;padding: 0 24px; margin-bottom: 20px;}

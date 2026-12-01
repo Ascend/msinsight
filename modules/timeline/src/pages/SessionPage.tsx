@@ -23,7 +23,7 @@ import { BottomPanel } from '../components/BottomPanel';
 import { ChartContainer } from '../components/ChartContainer';
 import type { Session } from '../entity/session';
 import { stateTexts } from '../utils/constant';
-import { DragDirection, useDraggableContainer } from '@insight/lib';
+import { DragDirection, hasWorkspaceGutter, useDraggableContainer } from '@insight/lib';
 import { useActionManager } from '../context/context';
 import { actions } from '../actions/register';
 
@@ -81,6 +81,7 @@ const StatePopover = observer(({ session }: { session: Session }) => {
 
 export const BOTTOM_HEIGHT = 332;
 export const SessionPage = observer(({ session }: { session: Session }): any => {
+    const workspaceGutter = hasWorkspaceGutter();
     const actionManager = useActionManager();
     // 用户是否主动收起底部面板（收起后不在自动弹起）
     const [hasUserHiddenBottomPanel, setHasUserHiddenBottomPanel] = useState(false);
@@ -119,9 +120,10 @@ export const SessionPage = observer(({ session }: { session: Session }): any => 
 
     return view({
         mainContainer: <ChartContainer session={session} actionManager={actionManager} interactive />,
-        draggableContainer: <BottomPanel session={session} />,
+        draggableContainer: <BottomPanel session={session} workspaceGutter={workspaceGutter} />,
         slot: <StatePopover session={session} />,
         id: 'SessionPage',
         padding: 16,
+        paddingRight: workspaceGutter ? 0 : undefined,
     });
 });

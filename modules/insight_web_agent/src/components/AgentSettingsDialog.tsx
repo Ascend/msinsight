@@ -127,6 +127,14 @@ const Container = styled.div`
         opacity: 0.45;
     }
 
+    .settings-back:enabled:hover {
+        background: ${(props): string => props.theme.primaryColorLight4};
+    }
+
+    .settings-back:enabled:hover img {
+        opacity: 1;
+    }
+
     .settings-drawer .ant-drawer-body {
         padding: 0;
         background: ${(props): string => props.theme.bgColor};

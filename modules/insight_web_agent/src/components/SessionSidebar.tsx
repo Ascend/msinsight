@@ -16,7 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import styled from '@emotion/styled';
-import { ToolOutlined } from '@ant-design/icons';
+import { CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
 import React, { useRef, useState } from 'react';
 import { Dropdown, Tooltip } from '@insight/lib/components';
 import { useTranslation } from 'react-i18next';
@@ -415,7 +415,7 @@ const CapabilityIndicator = ({ capabilities }: { capabilities: AvailableCapabili
             role="status"
             tabIndex={0}
         >
-            <ToolOutlined aria-hidden />
+            {available ? <CheckCircleOutlined aria-hidden /> : <CloseCircleOutlined aria-hidden />}
         </span>
     </Tooltip>;
 };
