@@ -38,6 +38,7 @@ interface CssProps {
 }
 
 interface BottomPanelProps {
+    workspaceGutter?: boolean;
     session: Session;
 }
 
@@ -57,6 +58,9 @@ const enum TriggerType {
 }
 
 const BottomTabs = styled(StyledTabs)`
+    &[data-embedded] > .ant-tabs-content-holder {
+      padding-right: 0;
+    }
     .ant-tabs-content-holder{
       padding: 8px 16px;
       background: ${(props): string => props.theme.bgColorDark};
@@ -324,7 +328,7 @@ export const BottomPanel = observer((props: BottomPanelProps & CssProps) => {
     }, [session.showEvent, session.isTimeAnalysisMode]);
 
     return (<Container ref={ref} className="bottomPanelContainer">
-        <BottomTabs style={{ width: '100%' }} items={items} activeKey={item} onTabClick={(key): void => setItem(key)}/>
+        <BottomTabs data-embedded={props.workspaceGutter ? '' : undefined} style={{ width: '100%' }} items={items} activeKey={item} onTabClick={(key): void => setItem(key)}/>
     </Container>);
 });
 

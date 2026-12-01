@@ -40,29 +40,44 @@ const Container = styled.div`
 
     .composer-box {
         --composer-surface: ${(props): string => props.theme.bgColor};
-        --composer-blue: ${(props): string => props.theme.primaryColor};
+        --composer-blue: ${(props): string => props.theme.mode === 'dark'
+        ? props.theme.colorPalette?.royalblue ?? props.theme.primaryColor
+        : props.theme.primaryColor};
         --composer-purple: ${(props): string => props.theme.mode === 'dark' ? '#6A29AB' : '#6D47F5'};
         --border-saturation: ${(props): string => props.theme.mode === 'dark' ? '60%' : '100%'};
-        --composer-border-width: 1.5px;
+        --composer-border-width: 1px;
         position: relative;
         z-index: 1;
         min-height: 124px;
         display: grid;
         grid-template-rows: auto auto;
         gap: 10px;
-        border: var(--composer-border-width) solid transparent;
+        border: var(--composer-border-width) solid ${(props): string => props.theme.mode === 'dark'
+        ? 'rgba(255, 255, 255, 0.12)'
+        : props.theme.borderColorExtraLight};
         border-radius: 24px;
         padding: 12px 14px 12px;
-        background:
-            linear-gradient(var(--composer-surface), var(--composer-surface)) padding-box,
-            linear-gradient(90deg,
-                color-mix(in srgb, var(--composer-blue) var(--border-saturation), var(--composer-surface)),
-                color-mix(in srgb, var(--composer-purple) var(--border-saturation), var(--composer-surface))) border-box;
+        background: var(--composer-surface) padding-box;
         transition: box-shadow 100ms ease-out;
     }
 
-    .composer-box:focus-within {
-        box-shadow: 0 0 0 3px color-mix(in srgb, ${(props): string => props.theme.mode === 'dark' ? props.theme.colorPalette.royalblue : props.theme.primaryColor} 8%, transparent);
+    .composer-box[data-input-focused='true'] {
+        border-color: transparent;
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--composer-blue) 8%, transparent);
+    }
+
+    .composer-box[data-input-focused='true']::before {
+        content: '';
+        position: absolute;
+        inset: calc(-1 * var(--composer-border-width));
+        padding: 1.5px;
+        border-radius: inherit;
+        pointer-events: none;
+        background: linear-gradient(90deg,
+            color-mix(in srgb, var(--composer-blue) var(--border-saturation), var(--composer-surface)),
+            color-mix(in srgb, var(--composer-purple) var(--border-saturation), var(--composer-surface)));
+        mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+        mask-composite: exclude;
     }
 
     .composer-flow {
@@ -73,14 +88,18 @@ const Container = styled.div`
         height: calc(100% + var(--composer-border-width));
         overflow: visible;
         pointer-events: none;
-        opacity: ${(props): number => props.theme.mode === 'dark' ? 0.24 : 1};
+        opacity: 0;
+        transition: opacity 200ms cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    .composer-box[data-input-focused='true'] .composer-flow {
+        display: none;
     }
 
     .composer-flow rect {
         fill: none;
         stroke: white;
         stroke-linecap: round;
-        animation: composer-border-flow 2.1s linear infinite;
     }
 
     .composer-flow-halo {
@@ -89,10 +108,21 @@ const Container = styled.div`
         opacity: 0.09;
     }
 
-    .composer-flow .composer-flow-core {
+    .composer-flow-core {
         stroke-width: 1.6;
         stroke-dasharray: 10 40;
         opacity: 0.44;
+    }
+
+    .composer-box[data-flowing='true'] .composer-flow {
+        opacity: ${(props): number => props.theme.mode === 'dark' ? 0.24 : 1};
+    }
+
+    .composer-box[data-flowing='true'] .composer-flow rect {
+        animation: composer-border-flow 2.1s linear infinite;
+    }
+
+    .composer-box[data-flowing='true'] .composer-flow-core {
         animation-delay: -0.126s;
     }
 
@@ -103,7 +133,7 @@ const Container = styled.div`
 
     @media (prefers-reduced-motion: reduce) {
         .composer-flow { display: none; }
-        .composer-flow rect { animation: none; }
+        .composer-box[data-flowing='true'] .composer-flow rect { animation: none; }
     }
 
     .composer-box.has-attachments {
@@ -533,6 +563,7 @@ export const Composer = (): JSX.Element => {
     const { t } = useTranslation('insightWebAgent');
     const { activeAgentName, addImages, availableCommands, availableSkills, cancelMessage, clearQueuedPrompts, composerRef, configOptions, configOptionsLoading, contextUsage, currentSessionId, images, input, pendingPrompt, queuedCount, queuedPrompts, removeImage, removeQueuedPrompt, sendMessage, setInput, setMode, setModel } = useChatState();
     const [typedDuringReply, setTypedDuringReply] = useState(false);
+    const [inputFocused, setInputFocused] = useState(false);
     useEffect(() => {
         setTypedDuringReply(false);
     }, [currentSessionId, pendingPrompt]);
@@ -593,7 +624,11 @@ export const Composer = (): JSX.Element => {
     }, [activeCommandIndex, commandMatchesKey]);
     const hasDraft = Boolean(input.trim() || images.length);
     const showStop = pendingPrompt && !hasDraft;
+    const markDraftEdited = (): void => {
+        if (pendingPrompt) setTypedDuringReply(true);
+    };
     const insertCompletion = (item: CompletionItem): void => {
+        markDraftEdited();
         setInput(`/${item.name} `);
     };
     const submitOrCancel = (): void => {
@@ -602,6 +637,10 @@ export const Composer = (): JSX.Element => {
             return;
         }
         sendMessage();
+        const textarea = composerRef?.current;
+        if (textarea && document.activeElement !== textarea) {
+            textarea.focus({ preventScroll: true });
+        }
     };
 
     const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -638,9 +677,10 @@ export const Composer = (): JSX.Element => {
         const files = getPastedImageFiles(event.clipboardData);
         if (files.length) {
             event.preventDefault();
+            markDraftEdited();
             addImages(await readImageFiles(files));
         }
-    }
+    };
 
     return (
         <Container>
@@ -673,13 +713,15 @@ export const Composer = (): JSX.Element => {
                     ) : null}
                 </div>
             ) : null}
-            <div className={`composer-box${images.length ? ' has-attachments' : ''}`}>
-                {pendingPrompt && !typedDuringReply && (
-                    <svg aria-hidden="true" className="composer-flow" focusable="false">
-                        <rect className="composer-flow-halo" width="100%" height="100%" rx="23.5" pathLength="100" />
-                        <rect className="composer-flow-core" width="100%" height="100%" rx="23.5" pathLength="100" />
-                    </svg>
-                )}
+            <div
+                className={`composer-box${images.length ? ' has-attachments' : ''}`}
+                data-flowing={pendingPrompt && !typedDuringReply && !inputFocused}
+                data-input-focused={inputFocused}
+            >
+                <svg aria-hidden="true" className="composer-flow" focusable="false">
+                    <rect className="composer-flow-halo" width="100%" height="100%" rx="23.5" pathLength="100" />
+                    <rect className="composer-flow-core" width="100%" height="100%" rx="23.5" pathLength="100" />
+                </svg>
                 <div className="command-wrap">
                     {showCommandMenu ? (
                         <div className="command-menu" id={commandMenuId} ref={commandMenuRef} role="listbox" aria-label={t('agentCommands')}>
@@ -711,13 +753,15 @@ export const Composer = (): JSX.Element => {
                         aria-autocomplete={showCommandMenu ? 'list' : undefined}
                         aria-controls={showCommandMenu ? commandMenuId : undefined}
                         aria-activedescendant={showCommandMenu ? `${commandMenuId}-${activeCommandIndex}` : undefined}
+                        onBlur={() => setInputFocused(false)}
                         onChange={(event) => {
-                            if (pendingPrompt) setTypedDuringReply(true);
+                            markDraftEdited();
                             setInput(event.target.value);
                         }}
                         onCompositionEnd={ime.onCompositionEnd}
                         onCompositionStart={ime.onCompositionStart}
                         onCompositionUpdate={ime.onCompositionUpdate}
+                        onFocus={() => setInputFocused(true)}
                         onKeyDown={handleKeyDown}
                         onPaste={handlePaste}
                         placeholder={t('newMessagePlaceholder')}
@@ -728,7 +772,7 @@ export const Composer = (): JSX.Element => {
                 {images.length ? (
                     <div className="attachments">
                         {images.map((image) => (
-                            <button className="attachment" key={image.id} onClick={() => removeImage(image.id)} type="button">
+                            <button className="attachment" key={image.id} onClick={() => { markDraftEdited(); removeImage(image.id); }} type="button">
                                 <img alt={image.name} src={`data:${image.mimeType};base64,${image.data}`} />
                                 <span className="attachment-remove">×</span>
                             </button>

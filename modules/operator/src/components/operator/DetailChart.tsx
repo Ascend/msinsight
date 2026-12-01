@@ -16,9 +16,10 @@
  * -------------------------------------------------------------------------
  */
 import { observer } from 'mobx-react-lite';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type * as echarts from 'echarts';
+import * as echarts from 'echarts';
+import ResizeObserver from 'resize-observer-polyfill';
 import {
     getAdaptiveEchart, disposeAdaptiveEchart, chartVisbilityListener, chartColors, getDefaultChartOptions, customConsole as console,
 } from '@insight/lib/utils';
@@ -38,11 +39,31 @@ const ChartsContainer = styled.div`
 
   & .chart-item{
     width: 50%;
+    min-width: 0;
     padding: 16px 24px;
     height: 100%;
     border: 1px solid ${(props): string => props.theme.borderColor};
   }
 `;
+
+function ChartItem({ id }: { id: string }): JSX.Element {
+    const ref = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        const container = ref.current;
+        if (!container) return;
+        const observer = new ResizeObserver(() => {
+            const chart = echarts.getInstanceByDom(container);
+            if (container.clientWidth && chart && chart.getWidth() !== container.clientWidth) {
+                chart.resize();
+            }
+        });
+        observer.observe(container);
+        return () => observer.disconnect();
+    }, []);
+    return <div className="chart-item">
+        <div ref={ref} id={id} style={{ height: '100%', width: '100%' }} />
+    </div>;
+}
 
 export type dataType = Array<{
     [name: string]: any;
@@ -199,14 +220,8 @@ const DetailChart = observer(({ condition, session }: {condition: ConditionType;
     }, [themeInstance.currentTheme, t]);
     return (
         <ChartsContainer>
-            <div className="chart-item">
-                <div id={'opTypeChart'} style={{ height: '100%', width: '100%' }} ></div>
-            </div>
-            {isHideRight()
-                ? <></>
-                : <div className="chart-item">
-                    <div id={'computeChart'} style={{ height: '100%', width: '100%' }}></div>
-                </div>}
+            <ChartItem id="opTypeChart" />
+            {!isHideRight() && <ChartItem id="computeChart" />}
         </ChartsContainer>
     );
 });

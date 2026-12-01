@@ -36,6 +36,7 @@ export interface ViewProps {
     slot?: JSX.Element;
     id: string;
     padding?: number | string;
+    paddingRight?: number;
 }
 
 export enum DragDirection {
@@ -585,7 +586,7 @@ export const useDraggableContainer = (props: DCProps): [((props: ViewProps) => J
             padding={viewProps.padding ?? 0}
             onMouseUp={(e): void => onMouseup(e.nativeEvent)} onMouseDown={(e): void => onMousedown(e.nativeEvent)}
             onMouseMove={(e): void => onMousemove(e.nativeEvent)}>
-            <div className={'topC'}> {viewProps.mainContainer} </div>
+            <div className={'topC'} style={{ paddingRight: viewProps.paddingRight }}> {viewProps.mainContainer} </div>
             <div className={'bottomC'} ref={draggable}>
                 <div className={'dragContainer'} aria-disabled={dragTranslate !== 0}>{viewProps.draggableContainer}</div>
                 <DrawerButton

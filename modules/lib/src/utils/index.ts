@@ -21,3 +21,4 @@ export { errorCenter, WsError, ErrorCode } from './ErrorCenter';
 export { createRequest, createDebounceRequest, type RequestOptions } from './Request';
 export { createSmartDebounceRequestFunc } from './createSmartDebounceRequestFunc';
 export { formatRelativeTime, sortByTimeDescending, type RelativeTimeValue } from './Time';
+export { hasWorkspaceGutter, WORKSPACE_GUTTER_ATTRIBUTE, WORKSPACE_GUTTER_PARAM } from './workspaceGutter';

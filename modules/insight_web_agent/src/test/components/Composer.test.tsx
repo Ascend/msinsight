@@ -300,25 +300,43 @@ test('shows the command placeholder', () => {
     expect(screen.getByPlaceholderText('Type / to use a command')).toBeVisible();
 });
 
-test('animates the border during a reply until the user edits, then resets for the next reply', () => {
+test('hides the flow while focused or after draft editing and resets it for the next reply', () => {
     const state = renderComposer({ input: '' });
-    const flow = () => state.container.querySelector('.composer-flow');
+    const box = state.container.querySelector('.composer-box');
+    const flow = box?.querySelector('.composer-flow');
     const setPending = (pendingPrompt: boolean) => {
         mockUseChatState.mockReturnValue({ ...state, pendingPrompt });
         state.rerender(<Composer />);
     };
-    expect(flow()).toBeNull();
+    expect(flow).toHaveAttribute('aria-hidden', 'true');
+    expect(box).toHaveAttribute('data-flowing', 'false');
     setPending(true);
-    expect(flow()).toHaveAttribute('aria-hidden', 'true');
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'next' } });
-    expect(flow()).toBeNull();
+    expect(box).toHaveAttribute('data-flowing', 'true');
+    const input = screen.getByRole('textbox');
+    fireEvent.focus(input);
+    expect(box).toHaveAttribute('data-input-focused', 'true');
+    expect(box).toHaveAttribute('data-flowing', 'false');
+    fireEvent.blur(input);
+    expect(box).toHaveAttribute('data-flowing', 'true');
+    fireEvent.change(input, { target: { value: 'next' } });
+    expect(box).toHaveAttribute('data-flowing', 'false');
     setPending(true);
-    expect(flow()).toBeNull();
+    expect(box).toHaveAttribute('data-flowing', 'false');
     setPending(false);
     setPending(true);
-    expect(flow()).toBeInTheDocument();
+    expect(box).toHaveAttribute('data-flowing', 'true');
     setPending(false);
-    expect(flow()).toBeNull();
+    expect(box).toHaveAttribute('data-flowing', 'false');
+    expect(box?.querySelector('.composer-flow')).toBe(flow);
+});
+
+test('returns focus to the input after clicking Send', () => {
+    const state = renderComposer();
+    const sendButton = screen.getByRole('button', { name: 'Send' });
+    sendButton.focus();
+    fireEvent.click(sendButton);
+    expect(state.sendMessage).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('textbox')).toHaveFocus();
 });
 
 test.each(['', '   '])('shows the stop icon and cancels while running with empty input %j', (input) => {

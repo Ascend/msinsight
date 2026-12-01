@@ -17,6 +17,7 @@
  */
 
 import React, { type ReactNode } from 'react';
+import { hasWorkspaceGutter } from '../../utils/workspaceGutter';
 
 interface LayoutProps {
     children: ReactNode;
@@ -24,9 +25,11 @@ interface LayoutProps {
 }
 export const Layout: React.FC<LayoutProps> = ({ padding, children }): JSX.Element => {
     return (
-        <div className="mi-page">
-            <div className="mi-page-content" style={{ padding }}>
-                {children}
+        <div className={hasWorkspaceGutter() ? 'mi-page-viewport embedded' : 'mi-page-viewport'}>
+            <div className="mi-page">
+                <div className="mi-page-content" style={{ padding }}>
+                    {children}
+                </div>
             </div>
         </div>
     );
