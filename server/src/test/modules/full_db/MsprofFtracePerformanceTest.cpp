@@ -104,7 +104,7 @@ void GenerateBenchmarkSource(const std::filesystem::path &path) {
 PRAGMA synchronous=OFF;
 PRAGMA journal_mode=OFF;
 CREATE TABLE META_DATA(name TEXT,value TEXT);
-INSERT INTO META_DATA VALUES('SCHEMA_VERSION','1.2.0'),('ftrace','benchmark explicit events'),
+INSERT INTO META_DATA VALUES('SCHEMA_VERSION','1.2.0'),('ftrace','1'),
  ('ftrace_events_complete','1');
 CREATE TABLE STRING_IDS(id INTEGER PRIMARY KEY,value TEXT);
 CREATE TABLE GENERIC_EVENT_SOURCES(sourceId INTEGER PRIMARY KEY,nameId INTEGER,timeSourceId INTEGER,
@@ -112,10 +112,10 @@ CREATE TABLE GENERIC_EVENT_SOURCES(sourceId INTEGER PRIMARY KEY,nameId INTEGER,t
 CREATE TABLE GENERIC_EVENT_TYPES(typeId INTEGER PRIMARY KEY,sourceId INTEGER,nameId INTEGER,ftraceFormat TEXT,data TEXT);
 CREATE TABLE GENERIC_EVENT_TYPE_FIELDS(typeId INTEGER,fieldIdx INTEGER,fieldNameId INTEGER,offset INTEGER,
  size INTEGER,type INTEGER,ftracePrefix TEXT,ftraceSuffix TEXT,PRIMARY KEY(typeId,fieldIdx));
-CREATE TABLE GENERIC_EVENTS(genericEventId INTEGER PRIMARY KEY,rawTimestamp INTEGER,timestamp INTEGER,
- typeId INTEGER,globalTid INTEGER,cpuId INTEGER,flags INTEGER);
-CREATE TABLE GENERIC_EVENT_DATA(genericEventId INTEGER,fieldIdx INTEGER,intVal INTEGER,uintVal INTEGER,
- floatVal REAL,doubleVal REAL,strId INTEGER,PRIMARY KEY(genericEventId,fieldIdx));
+CREATE TABLE GENERIC_EVENTS(genericEventId INTEGER PRIMARY KEY,rawTimestamp NUMERIC,timestamp NUMERIC,
+ typeId INTEGER,globalTid INTEGER,cpuId INTEGER);
+CREATE TABLE GENERIC_EVENT_DATA(genericEventId INTEGER,fieldIdx INTEGER,intVal NUMERIC,uintVal NUMERIC,
+ floatVal NUMERIC,doubleVal NUMERIC,strId INTEGER,PRIMARY KEY(genericEventId,fieldIdx));
 INSERT INTO STRING_IDS VALUES(10,'sched'),(1,'sched_wakeup'),(2,'sched_wakeup_new'),(3,'common_pid'),(4,'pid');
 INSERT INTO GENERIC_EVENT_SOURCES VALUES(9,10,3,1,NULL);
 INSERT INTO GENERIC_EVENT_TYPES VALUES(55,9,1,NULL,NULL),(9999,9,2,NULL,NULL);
@@ -123,8 +123,8 @@ INSERT INTO GENERIC_EVENT_TYPE_FIELDS VALUES(55,0,3,4,4,0,NULL,NULL),(55,7,4,8,8
  (9999,0,3,4,4,0,NULL,NULL),(9999,7,4,8,8,1,NULL,NULL);
 BEGIN;
 )");
-    auto event = BenchPrepare(raw, "INSERT INTO GENERIC_EVENTS VALUES(?,?,?,?,NULL,?,0)");
-    auto data = BenchPrepare(raw, "INSERT INTO GENERIC_EVENT_DATA VALUES(?,?,?, ?,0,0,0)");
+    auto event = BenchPrepare(raw, "INSERT INTO GENERIC_EVENTS VALUES(?,?,?,?,NULL,?)");
+    auto data = BenchPrepare(raw, "INSERT INTO GENERIC_EVENT_DATA VALUES(?,?,COALESCE(?,0),COALESCE(?,0),0,0,0)");
     for (uint64_t id = 1; id <= BENCHMARK_EVENT_COUNT; ++id) {
         sqlite3_bind_int64(event.get(), 1, static_cast<sqlite3_int64>(id));
         sqlite3_bind_int64(event.get(), 2, static_cast<sqlite3_int64>(5000 + id * BENCHMARK_STEP_NS));
@@ -135,11 +135,9 @@ BEGIN;
         sqlite3_bind_int64(data.get(), 1, static_cast<sqlite3_int64>(id));
         sqlite3_bind_int(data.get(), 2, 0);
         sqlite3_bind_int(data.get(), 3, 42);
-        sqlite3_bind_int(data.get(), 4, 0);
         StepAndReset(raw, data.get());
         sqlite3_bind_int64(data.get(), 1, static_cast<sqlite3_int64>(id));
         sqlite3_bind_int(data.get(), 2, 7);
-        sqlite3_bind_int(data.get(), 3, 0);
         sqlite3_bind_int64(data.get(), 4, static_cast<sqlite3_int64>(id));
         StepAndReset(raw, data.get());
     }
@@ -159,7 +157,7 @@ void GenerateSchedulingBenchmarkSource(const std::filesystem::path &path) {
 PRAGMA synchronous=OFF;
 PRAGMA journal_mode=OFF;
 CREATE TABLE META_DATA(name TEXT,value TEXT);
-INSERT INTO META_DATA VALUES('SCHEMA_VERSION','1.2.0'),('ftrace','sched/sched_switch'),
+INSERT INTO META_DATA VALUES('SCHEMA_VERSION','1.2.0'),('ftrace','1'),
  ('ftrace_events_complete','1');
 CREATE TABLE STRING_IDS(id INTEGER PRIMARY KEY,value TEXT);
 CREATE TABLE GENERIC_EVENT_SOURCES(sourceId INTEGER PRIMARY KEY,nameId INTEGER,timeSourceId INTEGER,
@@ -167,17 +165,17 @@ CREATE TABLE GENERIC_EVENT_SOURCES(sourceId INTEGER PRIMARY KEY,nameId INTEGER,t
 CREATE TABLE GENERIC_EVENT_TYPES(typeId INTEGER PRIMARY KEY,sourceId INTEGER,nameId INTEGER,ftraceFormat TEXT,data TEXT);
 CREATE TABLE GENERIC_EVENT_TYPE_FIELDS(typeId INTEGER,fieldIdx INTEGER,fieldNameId INTEGER,offset INTEGER,
  size INTEGER,type INTEGER,ftracePrefix TEXT,ftraceSuffix TEXT,PRIMARY KEY(typeId,fieldIdx));
-CREATE TABLE GENERIC_EVENTS(genericEventId INTEGER PRIMARY KEY,rawTimestamp INTEGER,timestamp INTEGER,
- typeId INTEGER,globalTid INTEGER,cpuId INTEGER,flags INTEGER);
-CREATE TABLE GENERIC_EVENT_DATA(genericEventId INTEGER,fieldIdx INTEGER,intVal INTEGER,uintVal INTEGER,
- floatVal REAL,doubleVal REAL,strId INTEGER,PRIMARY KEY(genericEventId,fieldIdx));
+CREATE TABLE GENERIC_EVENTS(genericEventId INTEGER PRIMARY KEY,rawTimestamp NUMERIC,timestamp NUMERIC,
+ typeId INTEGER,globalTid INTEGER,cpuId INTEGER);
+CREATE TABLE GENERIC_EVENT_DATA(genericEventId INTEGER,fieldIdx INTEGER,intVal NUMERIC,uintVal NUMERIC,
+ floatVal NUMERIC,doubleVal NUMERIC,strId INTEGER,PRIMARY KEY(genericEventId,fieldIdx));
 INSERT INTO STRING_IDS VALUES(100,'sched'),(101,'sched_switch'),(102,'prev_comm'),(103,'prev_pid'),
  (104,'prev_prio'),(105,'prev_state'),(106,'next_comm'),(107,'next_pid'),(108,'next_prio');
 INSERT INTO GENERIC_EVENT_SOURCES VALUES(31,100,3,1,NULL);
 INSERT INTO GENERIC_EVENT_TYPES VALUES(5047,31,101,NULL,NULL);
-INSERT INTO GENERIC_EVENT_TYPE_FIELDS VALUES(5047,0,102,8,16,0,NULL,NULL),
+INSERT INTO GENERIC_EVENT_TYPE_FIELDS VALUES(5047,0,102,8,16,4,NULL,NULL),
  (5047,1,103,24,4,0,NULL,NULL),(5047,2,104,28,4,0,NULL,NULL),
- (5047,3,105,32,8,0,NULL,NULL),(5047,4,106,40,16,0,NULL,NULL),
+ (5047,3,105,32,8,0,NULL,NULL),(5047,4,106,40,16,4,NULL,NULL),
  (5047,5,107,56,4,0,NULL,NULL),(5047,6,108,60,4,0,NULL,NULL);
 BEGIN;
 )");
@@ -188,8 +186,8 @@ BEGIN;
         sqlite3_bind_text(names.get(), 2, name.c_str(), -1, SQLITE_TRANSIENT);
         StepAndReset(raw, names.get());
     }
-    auto event = BenchPrepare(raw, "INSERT INTO GENERIC_EVENTS VALUES(?,?,?,5047,NULL,?,0)");
-    auto data = BenchPrepare(raw, "INSERT INTO GENERIC_EVENT_DATA VALUES(?,?,?,0,0,0,?)");
+    auto event = BenchPrepare(raw, "INSERT INTO GENERIC_EVENTS VALUES(?,?,?,5047,NULL,?)");
+    auto data = BenchPrepare(raw, "INSERT INTO GENERIC_EVENT_DATA VALUES(?,?,COALESCE(?,0),0,0,0,COALESCE(?,0))");
     for (uint64_t index = 0; index < SCHEDULING_EVENT_COUNT; ++index) {
         const uint64_t cpu = index % SCHEDULING_CPU_COUNT;
         const uint64_t previous = cpu * 2 + (index / SCHEDULING_CPU_COUNT) % 2;
@@ -202,8 +200,6 @@ BEGIN;
         for (uint64_t field = 0; field < 7; ++field) {
             sqlite3_bind_int64(data.get(), 1, static_cast<sqlite3_int64>(index + 1));
             sqlite3_bind_int64(data.get(), 2, static_cast<sqlite3_int64>(field));
-            sqlite3_bind_int64(data.get(), 3, 0);
-            sqlite3_bind_int64(data.get(), 4, 0);
             if (field == 0 || field == 4) {
                 sqlite3_bind_int64(data.get(), 4, static_cast<sqlite3_int64>(1000 + (field == 0 ? previous : next)));
             } else {

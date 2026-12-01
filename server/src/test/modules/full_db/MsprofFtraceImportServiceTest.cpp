@@ -151,19 +151,19 @@ class MsprofFtraceImportServiceTest : public testing::Test {
         source = directory / "source.db";
         ASSERT_TRUE(Write(R"(
 CREATE TABLE META_DATA(name TEXT,value TEXT);
-INSERT INTO META_DATA VALUES('SCHEMA_VERSION','1.2.0'),('ftrace',NULL),('ftrace_events_complete','1');
+INSERT INTO META_DATA VALUES('SCHEMA_VERSION','1.2.0'),('ftrace','1'),('ftrace_events_complete','1');
 CREATE TABLE STRING_IDS(id INTEGER PRIMARY KEY,value TEXT);
 CREATE TABLE GENERIC_EVENT_SOURCES(sourceId INTEGER PRIMARY KEY,nameId INTEGER,timeSourceId INTEGER,
  sourceGroupId INTEGER,data TEXT);
 CREATE TABLE GENERIC_EVENT_TYPES(typeId INTEGER PRIMARY KEY,sourceId INTEGER,nameId INTEGER,ftraceFormat TEXT,data TEXT);
 CREATE TABLE GENERIC_EVENT_TYPE_FIELDS(typeId INTEGER,fieldIdx INTEGER,fieldNameId INTEGER,offset INTEGER,
  size INTEGER,type INTEGER,ftracePrefix TEXT,ftraceSuffix TEXT,PRIMARY KEY(typeId,fieldIdx));
-CREATE TABLE GENERIC_EVENTS(genericEventId INTEGER PRIMARY KEY,rawTimestamp INTEGER,timestamp INTEGER,
- typeId INTEGER,globalTid INTEGER,cpuId INTEGER,flags INTEGER);
-CREATE TABLE GENERIC_EVENT_DATA(genericEventId INTEGER,fieldIdx INTEGER,intVal INTEGER,uintVal INTEGER,
- floatVal REAL,doubleVal REAL,strId INTEGER,PRIMARY KEY(genericEventId,fieldIdx));
+CREATE TABLE GENERIC_EVENTS(genericEventId INTEGER PRIMARY KEY,rawTimestamp NUMERIC,timestamp NUMERIC,
+ typeId INTEGER,globalTid INTEGER,cpuId INTEGER);
+CREATE TABLE GENERIC_EVENT_DATA(genericEventId INTEGER,fieldIdx INTEGER,intVal NUMERIC,uintVal NUMERIC,
+ floatVal NUMERIC,doubleVal NUMERIC,strId INTEGER,PRIMARY KEY(genericEventId,fieldIdx));
 CREATE INDEX GenericEventTsIndex ON GENERIC_EVENTS(timestamp);
-INSERT INTO STRING_IDS VALUES(1000,'worker_thread_1'),(1,'swapper/8'),(10,'sched'),(11,'irq'),(12,'power'),
+INSERT INTO STRING_IDS VALUES(1000,'worker_thread_1'),(0,'swapper/8'),(10,'sched'),(11,'irq'),(12,'power'),
  (20,'sched_switch'),(21,'softirq_entry'),(22,'softirq_exit'),(23,'cpu_frequency'),
  (100,'common_pid'),(101,'prev_pid'),(102,'next_pid'),(103,'prev_comm'),(104,'next_comm'),
  (105,'prev_state'),(106,'vec'),(107,'state'),(108,'cpu_id');
@@ -172,23 +172,21 @@ INSERT INTO GENERIC_EVENT_TYPES VALUES(1000,7,20,NULL,NULL),(1100,11,21,NULL,NUL
  (1101,11,22,NULL,NULL),(1300,13,23,NULL,NULL);
 INSERT INTO GENERIC_EVENT_TYPE_FIELDS VALUES
  (1000,0,100,4,4,0,NULL,NULL),(1000,2,101,8,4,0,NULL,NULL),(1000,4,102,12,4,0,NULL,NULL),
- (1000,8,103,16,16,0,NULL,NULL),(1000,9,104,32,16,0,NULL,NULL),(1000,11,105,48,8,0,NULL,NULL),
+ (1000,8,103,16,16,4,NULL,NULL),(1000,9,104,32,16,4,NULL,NULL),(1000,11,105,48,8,0,NULL,NULL),
  (1100,0,100,4,4,0,NULL,NULL),(1100,3,106,8,4,1,NULL,NULL),
  (1101,0,100,4,4,0,NULL,NULL),(1101,3,106,8,4,1,NULL,NULL),
  (1300,0,107,4,4,1,NULL,NULL),(1300,1,108,8,4,1,NULL,NULL);
 INSERT INTO GENERIC_EVENTS VALUES
- (1,5000,1793654244074239046,1000,NULL,8,0),
- (2,5003,1793654244074239049,1100,180388626474,8,1),
- (3,5005,1793654244074239051,1101,180388626474,8,0),
- (4,5010,1793654244074239056,1000,180388626474,8,0),
- (5,5011,1793654244074239057,1300,NULL,8,0);
+ (1,5000,1793654244074239046,1000,NULL,8),
+ (2,5003,1793654244074239049,1100,180388626474,8),
+ (3,5005,1793654244074239051,1101,180388626474,8),
+ (4,5010,1793654244074239056,1000,180388626474,8),
+ (5,5011,1793654244074239057,1300,NULL,8);
 INSERT INTO GENERIC_EVENT_DATA VALUES
- (1,0,0,0,0,0,0),(1,2,0,0,0,0,0),(1,4,42,0,0,0,0),
- (1,8,0,0,0,0,1),(1,9,0,0,0,0,1000),(1,11,0,0,0,0,0),
+ (1,0,0,0,0,0,0),(1,2,0,0,0,0,0),(1,4,42,0,0,0,0),(1,8,0,0,0,0,0),(1,9,0,0,0,0,1000),(1,11,0,0,0,0,0),
  (2,0,42,0,0,0,0),(2,3,0,3,0,0,0),
  (3,0,42,0,0,0,0),(3,3,0,3,0,0,0),
- (4,0,42,0,0,0,0),(4,2,42,0,0,0,0),(4,4,0,0,0,0,0),
- (4,8,0,0,0,0,1000),(4,9,0,0,0,0,1),(4,11,1,0,0,0,0),
+ (4,0,42,0,0,0,0),(4,2,42,0,0,0,0),(4,4,0,0,0,0,0),(4,8,0,0,0,0,1000),(4,9,0,0,0,0,0),(4,11,1,0,0,0,0),
  (5,0,0,2400000,0,0,0),(5,1,0,8,0,0,0);
 )"));
     }
@@ -282,10 +280,10 @@ INSERT INTO GENERIC_EVENT_DATA VALUES
 INSERT INTO STRING_IDS VALUES(24,'irq_handler_entry'),(25,'irq_handler_exit'),(109,'irq'),(110,'name'),(111,'arch_timer');
 INSERT INTO GENERIC_EVENT_TYPES VALUES(1200,11,24,NULL,NULL),(1201,11,25,NULL,NULL);
 INSERT INTO GENERIC_EVENT_TYPE_FIELDS VALUES
- (1200,0,100,4,4,0,NULL,NULL),(1200,3,109,8,4,1,NULL,NULL),(1200,4,110,12,32,0,NULL,NULL),
+ (1200,0,100,4,4,0,NULL,NULL),(1200,3,109,8,4,1,NULL,NULL),(1200,4,110,12,32,4,NULL,NULL),
  (1201,0,100,4,4,0,NULL,NULL),(1201,3,109,8,4,1,NULL,NULL);
 INSERT INTO GENERIC_EVENTS VALUES
- (6,5006,1793654244074239052,1200,NULL,8,0),(7,5008,1793654244074239054,1201,NULL,8,0);
+ (6,5006,1793654244074239052,1200,NULL,8),(7,5008,1793654244074239054,1201,NULL,8);
 INSERT INTO GENERIC_EVENT_DATA VALUES
  (6,0,42,0,0,0,0),(6,3,0,27,0,0,0),(6,4,0,0,0,0,111),
  (7,0,42,0,0,0,0),(7,3,0,27,0,0,0);
@@ -428,7 +426,7 @@ TEST_F(MsprofFtraceImportServiceTest, ImportsPrivateTextCacheWithoutRegisteringO
         2);
     EXPECT_EQ(Scalar(resource->cachePath, "SELECT COUNT(*) FROM process"), 2);
     EXPECT_EQ(
-        Scalar(resource->cachePath, "SELECT COUNT(*) FROM msprof_ftrace_cache WHERE version='msprof-ftrace-v8'"), 1);
+        Scalar(resource->cachePath, "SELECT COUNT(*) FROM msprof_ftrace_cache WHERE version='msprof-ftrace-v10'"), 1);
     EXPECT_EQ(Scalar(resource->cachePath,
                   "SELECT SUM(duration) FROM slice WHERE track_id IN (SELECT track_id FROM thread WHERE pid='Process "
                   "Scheduling') AND name='Running'"),
@@ -565,7 +563,7 @@ TEST_F(MsprofFtraceImportServiceTest, RebuildsLegacyCacheWithoutHardirqCapabilit
     EXPECT_NE(rebuilt->cachePath, original->cachePath);
     EXPECT_EQ(rebuilt->capabilities, (std::vector<std::string>{"scheduling", "softirq", "hardirq"}));
     EXPECT_EQ(
-        Scalar(rebuilt->cachePath, "SELECT COUNT(*) FROM msprof_ftrace_cache WHERE version='msprof-ftrace-v8'"), 1);
+        Scalar(rebuilt->cachePath, "SELECT COUNT(*) FROM msprof_ftrace_cache WHERE version='msprof-ftrace-v10'"), 1);
 }
 
 TEST_F(MsprofFtraceImportServiceTest, ArbitraryMarkerTextDoesNotDetermineReadiness) {
@@ -885,45 +883,20 @@ TEST_F(MsprofFtraceImportServiceTest, RebuildsAfterSourceContentChangesAndPreser
     EXPECT_EQ(Scalar(resource->cachePath, "SELECT COUNT(*) FROM slice WHERE name='sched_switch'"), 2);
 }
 
-TEST_F(MsprofFtraceImportServiceTest, DecodeFailureFlagInvalidatesCacheWithoutChangingSourceEvents) {
-    auto &service = MsprofFtraceImportService::Instance();
-    std::string error;
-    ASSERT_TRUE(Import(error)) << error;
-    const auto id = MsprofFtraceImportService::ResourceId(source.u8string());
-    const auto original = service.GetResource(id);
-    ASSERT_TRUE(original.has_value());
-    ASSERT_TRUE(Write("UPDATE GENERIC_EVENTS SET flags=2 WHERE genericEventId=4"));
-    const auto sourceBytes = Bytes(source);
-    ASSERT_TRUE(Import(error)) << error;
-    const auto changed = service.GetResource(id);
-    ASSERT_TRUE(changed.has_value());
-    EXPECT_NE(changed->cachePath, original->cachePath);
-    EXPECT_EQ(Scalar(changed->cachePath, "SELECT COUNT(*) FROM slice WHERE name='sched_switch'"), 1);
-    EXPECT_EQ(Scalar(changed->cachePath, "SELECT COUNT(*) FROM slice WHERE name='Running'"), 0);
-    EXPECT_EQ(Scalar(changed->cachePath, "SELECT COUNT(*) FROM slice WHERE name='softirq'"), 1);
-    EXPECT_EQ(Scalar(source.u8string(), "SELECT COUNT(*) FROM GENERIC_EVENTS"), 5);
-    EXPECT_EQ(Bytes(source), sourceBytes);
-    ASSERT_TRUE(Import(error)) << error;
-    EXPECT_EQ(service.GetResource(id)->cachePath, changed->cachePath);
-    ASSERT_TRUE(Write("UPDATE GENERIC_EVENTS SET flags=0 WHERE genericEventId=4"));
-    ASSERT_TRUE(Import(error)) << error;
-    EXPECT_EQ(Scalar(service.GetResource(id)->cachePath, "SELECT COUNT(*) FROM slice WHERE name='sched_switch'"), 2);
-}
-
-TEST_F(MsprofFtraceImportServiceTest, FailedRowsWithInvalidStringPlaceholdersDoNotManufactureTracksOrCapabilities) {
-    ASSERT_TRUE(Write("UPDATE GENERIC_EVENTS SET flags=flags|2;"
-                      "UPDATE GENERIC_EVENT_DATA SET strId=999999"));
+TEST_F(MsprofFtraceImportServiceTest, ExportWithoutAcceptedEventsDoesNotPublishACache) {
+    ASSERT_TRUE(Write("DELETE FROM META_DATA WHERE name='ftrace_events_complete';"
+                      "DROP TABLE GENERIC_EVENTS; DROP TABLE GENERIC_EVENT_DATA; DROP TABLE GENERIC_EVENT_SOURCES;"
+                      "DROP TABLE GENERIC_EVENT_TYPES; DROP TABLE GENERIC_EVENT_TYPE_FIELDS"));
     const auto sourceBytes = Bytes(source);
     std::string error;
-    ASSERT_TRUE(Import(error)) << error;
+    EXPECT_FALSE(Import(error));
     const auto resource =
         MsprofFtraceImportService::Instance().GetResource(MsprofFtraceImportService::ResourceId(source.u8string()));
     ASSERT_TRUE(resource.has_value());
-    EXPECT_TRUE(resource->ready);
+    EXPECT_EQ(resource->inspection.status, MsprofFtraceStatus::INCOMPLETE);
+    EXPECT_FALSE(resource->ready);
+    EXPECT_TRUE(resource->cachePath.empty());
     EXPECT_TRUE(resource->capabilities.empty());
-    EXPECT_EQ(Scalar(resource->cachePath, "SELECT COUNT(*) FROM slice"), 0);
-    EXPECT_EQ(Scalar(resource->cachePath, "SELECT COUNT(*) FROM thread"), 0);
-    EXPECT_EQ(Scalar(source.u8string(), "SELECT COUNT(*) FROM GENERIC_EVENTS"), 5);
     EXPECT_EQ(Bytes(source), sourceBytes);
 }
 
@@ -985,7 +958,7 @@ UPDATE GENERIC_EVENTS SET timestamp='unused time',cpuId=-1 WHERE genericEventId=
 INSERT INTO STRING_IDS VALUES(500,'sched_migrate_task');
 INSERT INTO GENERIC_EVENT_TYPES VALUES(1500,7,500,'unused format',NULL);
 INSERT INTO GENERIC_EVENT_TYPE_FIELDS VALUES(1500,0,999999,-1,-1,999,NULL,NULL);
-INSERT INTO GENERIC_EVENTS VALUES(6,-1,'unused time',1500,NULL,NULL,0);
+INSERT INTO GENERIC_EVENTS VALUES(6,-1,'unused time',1500,NULL,NULL);
 INSERT INTO GENERIC_EVENT_DATA VALUES(6,0,1,2,0,0,999999);
 )"));
     const auto changedSource = Bytes(source);
