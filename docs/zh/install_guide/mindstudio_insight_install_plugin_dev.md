@@ -45,7 +45,7 @@ MindStudio Insight工具支持插件开发功能，为开发者提供自主开�
 进入MindStudio Insight工具的安装目录，执行以下命令，安装已开发的插件包。其中**plugin package path**为插件包所在路径。
 
 ```shell
-python resources/profiler/plugin_install.py install --path="plugin package path"
+python3 resources/profiler/plugin_install.py install --path="plugin package path"
 ```
 
 **使用插件**
