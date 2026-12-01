@@ -17,8 +17,6 @@
 
 namespace Dic::Module::FullDb {
 
-inline constexpr uint32_t MSPROF_FTRACE_FLAG_FIELD_FAILED = uint32_t{1} << 1;
-
 // The adapter builds scheduling and interrupt tracks only. Other tracepoints stay in the source DB.
 inline constexpr std::array<const char *, 8> MSPROF_FTRACE_SCHEDULING_EVENTS = {"sched:sched_switch",
     "sched:sched_wakeup", "sched:sched_wakeup_new", "sched:sched_process_exit", "irq:softirq_entry", "irq:softirq_exit",
@@ -66,7 +64,6 @@ struct MsprofFtraceEvent {
     uint64_t typeId = 0;
     std::optional<uint32_t> cpu;
     std::optional<uint64_t> globalTid;
-    uint32_t flags = 0;
     std::string name;
     std::map<std::string, MsprofFtraceValue> fields;
     std::shared_ptr<const MsprofFtraceType> type;

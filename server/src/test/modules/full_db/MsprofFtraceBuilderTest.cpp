@@ -106,7 +106,6 @@ TEST_F(MsprofFtraceBuilderTest, EpochNsRunningIncludesSoftirqAndExitWaitsForFina
     Consume(Switch(0, 0, 42));
     auto entry = Event("irq:softirq_entry", 3);
     entry.fields["vec"] = uint64_t{3};
-    entry.flags = 1;
     Consume(entry);
     auto exit = Event("irq:softirq_exit", 5);
     exit.fields["vec"] = uint64_t{3};
@@ -132,7 +131,6 @@ TEST_F(MsprofFtraceBuilderTest, EpochNsRunningIncludesSoftirqAndExitWaitsForFina
     EXPECT_EQ(interrupt->durationNs, 2u);
     EXPECT_EQ(Arg(*interrupt, "action"), "NET_RX");
     EXPECT_EQ(Arg(*interrupt, "task"), "worker_thread_1:42");
-    EXPECT_EQ(Arg(*interrupt, "flags"), "1");
     EXPECT_TRUE(builder.GetSummary().hasScheduling);
     EXPECT_TRUE(builder.GetSummary().hasSoftirq);
     EXPECT_FALSE(builder.GetSummary().hasHardirq);
@@ -495,178 +493,6 @@ TEST_F(MsprofFtraceBuilderTest, PreemptMaskIsReadAsANumericFormatNotRawTaskState
     args.Parse(found->args.c_str());
     ASSERT_TRUE(args.HasMember("preempted"));
     EXPECT_TRUE(args["preempted"].GetBool());
-}
-
-TEST_F(MsprofFtraceBuilderTest, FailedZeroPlaceholdersNeverCreateIdleOrStatisticsCapabilities) {
-    for (const auto flags : {uint32_t{2}, uint32_t{3}, uint32_t{0x102}}) {
-        auto failed = Switch(nextId, 0, 0);
-        failed.flags = flags;
-        Consume(failed);
-    }
-    ASSERT_TRUE(builder.Finish(error));
-    EXPECT_TRUE(sink.slices.empty());
-    const auto &summary = builder.GetSummary();
-    EXPECT_EQ(summary.eventCount, 3u);
-    EXPECT_EQ(summary.trustedEventCount, 0u);
-    EXPECT_EQ(summary.failedEventCount, 3u);
-    EXPECT_FALSE(summary.hasScheduling);
-    EXPECT_FALSE(summary.hasWakeup);
-    EXPECT_FALSE(summary.hasSoftirq);
-    EXPECT_FALSE(summary.hasHardirq);
-}
-
-TEST_F(MsprofFtraceBuilderTest, QualityGapDiscardsOpenIntervalsAndKeepsTheExistingTaskIdentity) {
-    Consume(Switch(0, 0, 42));
-    Consume(Switch(10, 42, 0));
-    Consume(Switch(20, 0, 42));
-    auto failed = Switch(25, 0, 0);
-    failed.flags = MSPROF_FTRACE_FLAG_FIELD_FAILED;
-    Consume(failed);
-    Consume(Switch(30, 42, 0));
-    Consume(Switch(40, 0, 42));
-    Consume(Switch(50, 42, 0));
-    const auto running = TaskSlices(42, "Running");
-    ASSERT_EQ(running.size(), 2u);
-    EXPECT_EQ(running[0].timestampNs, EPOCH);
-    EXPECT_EQ(running[1].timestampNs, EPOCH + 40);
-    EXPECT_EQ(running[0].durationNs, 10u);
-    EXPECT_EQ(running[1].durationNs, 10u);
-    EXPECT_EQ(running[0].threadKey, running[1].threadKey);
-    EXPECT_EQ(builder.GetSummary().trustedEventCount, 6u);
-    EXPECT_EQ(builder.GetSummary().failedEventCount, 1u);
-    EXPECT_TRUE(std::none_of(sink.slices.begin(), sink.slices.end(), [](const auto &slice) {
-        return slice.timestampNs < EPOCH + 25 && slice.timestampNs + slice.durationNs > EPOCH + 25;
-    }));
-}
-
-TEST_F(MsprofFtraceBuilderTest, FailedWakeupInvalidatesAWaitingTaskOnAnotherCpu) {
-    Consume(Switch(0, 0, 42, 0, 1));
-    Consume(Switch(10, 42, 0, 1, 1));
-    auto failed = Wakeup(20, 0, 0);
-    failed.flags = MSPROF_FTRACE_FLAG_FIELD_FAILED;
-    Consume(failed);
-    Consume(Wakeup(30, 42, 1));
-    Consume(Switch(40, 0, 42, 0, 1));
-    Consume(Switch(50, 42, 0, 0, 1));
-    EXPECT_TRUE(TaskSlices(42, "Sleeping").empty());
-    const auto runnable = TaskSlices(42, "Runnable");
-    ASSERT_EQ(runnable.size(), 1u);
-    EXPECT_EQ(runnable[0].timestampNs, EPOCH + 30);
-    EXPECT_EQ(runnable[0].durationNs, 10u);
-    const auto running = TaskSlices(42, "Running");
-    ASSERT_EQ(running.size(), 2u);
-    EXPECT_EQ(running[0].threadKey, running[1].threadKey);
-}
-
-TEST_F(MsprofFtraceBuilderTest, FailedExitDoesNotRetireIdleOrInventAnotherTaskLifetime) {
-    Consume(Switch(0, 0, 42));
-    Consume(Switch(10, 42, 0));
-    auto failed = Event("sched:sched_process_exit", 15);
-    failed.flags = MSPROF_FTRACE_FLAG_FIELD_FAILED;
-    failed.fields["pid"] = int64_t{0};
-    Consume(failed);
-    Consume(Switch(20, 0, 42));
-    Consume(Switch(30, 42, 0));
-    const auto running = TaskSlices(42, "Running");
-    ASSERT_EQ(running.size(), 2u);
-    EXPECT_EQ(running[0].threadKey, running[1].threadKey);
-    const auto idle = TaskSlices(0);
-    EXPECT_TRUE(std::all_of(idle.begin(), idle.end(), [](const auto &slice) { return slice.threadKey == "idle:0:1"; }));
-}
-
-TEST_F(MsprofFtraceBuilderTest, ATrustedExitBeforeTheGapStillRetiresItsKnownLifetime) {
-    Consume(Switch(0, 0, 42));
-    Consume(Switch(10, 42, 0));
-    Consume(Switch(20, 0, 42));
-    auto exit = Event("sched:sched_process_exit", 21);
-    exit.fields["pid"] = int64_t{42};
-    Consume(exit);
-    auto failed = Event("irq:softirq_exit", 22);
-    failed.flags = MSPROF_FTRACE_FLAG_FIELD_FAILED;
-    Consume(failed);
-    Consume(Switch(30, 42, 0));
-    Consume(Switch(40, 0, 42));
-    Consume(Switch(50, 42, 0));
-    const auto running = TaskSlices(42, "Running");
-    ASSERT_EQ(running.size(), 2u);
-    EXPECT_NE(running[0].threadKey, running[1].threadKey);
-}
-
-TEST_F(MsprofFtraceBuilderTest, FailedIrqEntryAndExitCannotPairWithEventsAcrossTheGap) {
-    uint64_t time = 0;
-    for (const bool soft : {true, false}) {
-        const auto entryName = soft ? "irq:softirq_entry" : "irq:irq_handler_entry";
-        const auto exitName = soft ? "irq:softirq_exit" : "irq:irq_handler_exit";
-        const auto field = soft ? "vec" : "irq";
-        auto entry = Event(entryName, time);
-        entry.fields[field] = uint64_t{3};
-        Consume(entry);
-        auto failedExit = Event(exitName, time + 5);
-        failedExit.flags = MSPROF_FTRACE_FLAG_FIELD_FAILED;
-        Consume(failedExit);
-        auto exit = Event(exitName, time + 10);
-        exit.fields[field] = uint64_t{3};
-        Consume(exit);
-        auto failedEntry = Event(entryName, time + 11);
-        failedEntry.flags = MSPROF_FTRACE_FLAG_FIELD_FAILED;
-        Consume(failedEntry);
-        exit = Event(exitName, time + 12);
-        exit.fields[field] = uint64_t{3};
-        Consume(exit);
-        entry = Event(entryName, time + 20);
-        entry.fields[field] = uint64_t{3};
-        Consume(entry);
-        exit = Event(exitName, time + 25);
-        exit.fields[field] = uint64_t{3};
-        Consume(exit);
-        time += 30;
-    }
-    ASSERT_EQ(sink.slices.size(), 2u);
-    EXPECT_EQ(sink.slices[0].name, "softirq");
-    EXPECT_EQ(sink.slices[1].name, "irq");
-    EXPECT_EQ(sink.slices[0].durationNs, 5u);
-    EXPECT_EQ(sink.slices[1].durationNs, 5u);
-    EXPECT_TRUE(builder.GetSummary().hasSoftirq);
-    EXPECT_TRUE(builder.GetSummary().hasHardirq);
-    EXPECT_EQ(builder.GetSummary().failedEventCount, 4u);
-}
-
-TEST_F(MsprofFtraceBuilderTest, InterruptAttributionDoesNotUseCpuRunningFromBeforeTheGap) {
-    Consume(Switch(0, 0, 42));
-    auto failed = Wakeup(1);
-    failed.flags = MSPROF_FTRACE_FLAG_FIELD_FAILED;
-    Consume(failed);
-    auto entry = Event("irq:softirq_entry", 2);
-    entry.fields.erase("common_pid");
-    entry.fields["vec"] = uint64_t{3};
-    Consume(entry);
-    auto exit = Event("irq:softirq_exit", 5);
-    exit.fields["vec"] = uint64_t{3};
-    Consume(exit);
-    const auto irq =
-        std::find_if(sink.slices.begin(), sink.slices.end(), [](const auto &slice) { return slice.name == "softirq"; });
-    ASSERT_NE(irq, sink.slices.end());
-    EXPECT_EQ(Arg(*irq, "task"), "<unknown>");
-    EXPECT_EQ(Arg(*irq, "tid"), "");
-}
-
-TEST_F(MsprofFtraceBuilderTest, IncompleteCpuAndCommonFlagsDoNotDiscardLegitimateZeroValues) {
-    uint64_t time = 0;
-    for (const auto flags : {uint32_t{0}, uint32_t{1}, uint32_t{0x100}}) {
-        auto first = Switch(time, 0, 42);
-        first.flags = flags;
-        Consume(first);
-        auto last = Switch(time + 10, 42, 0);
-        last.flags = flags;
-        Consume(last);
-        time += 20;
-    }
-    EXPECT_EQ(TaskSlices(42, "Running").size(), 3u);
-    EXPECT_EQ(builder.GetSummary().trustedEventCount, 6u);
-    EXPECT_EQ(builder.GetSummary().failedEventCount, 0u);
-    const auto switches = std::count_if(
-        sink.slices.begin(), sink.slices.end(), [](const auto &slice) { return slice.name == "sched_switch"; });
-    EXPECT_EQ(switches, 6);
 }
 
 TEST_F(MsprofFtraceBuilderTest, ExpandedKernelPreemptExpressionProducesPreemptedRunnable) {

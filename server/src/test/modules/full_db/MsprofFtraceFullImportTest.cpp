@@ -147,16 +147,16 @@ class MsprofFtraceFullImportTest : public testing::Test {
         }
         const std::string sql = R"(
 CREATE TABLE META_DATA(name TEXT,value TEXT);
-INSERT INTO META_DATA VALUES('SCHEMA_VERSION','1.2.0'),('ftrace',NULL),('ftrace_events_complete','1');
+INSERT INTO META_DATA VALUES('SCHEMA_VERSION','1.2.0'),('ftrace','1'),('ftrace_events_complete','1');
 CREATE TABLE GENERIC_EVENT_SOURCES(sourceId INTEGER PRIMARY KEY,nameId INTEGER,timeSourceId INTEGER,
  sourceGroupId INTEGER,data TEXT);
 CREATE TABLE GENERIC_EVENT_TYPES(typeId INTEGER PRIMARY KEY,sourceId INTEGER,nameId INTEGER,ftraceFormat TEXT,data TEXT);
 CREATE TABLE GENERIC_EVENT_TYPE_FIELDS(typeId INTEGER,fieldIdx INTEGER,fieldNameId INTEGER,offset INTEGER,
  size INTEGER,type INTEGER,ftracePrefix TEXT,ftraceSuffix TEXT,PRIMARY KEY(typeId,fieldIdx));
-CREATE TABLE GENERIC_EVENTS(genericEventId INTEGER PRIMARY KEY,rawTimestamp INTEGER,timestamp INTEGER,
- typeId INTEGER,globalTid INTEGER,cpuId INTEGER,flags INTEGER);
-CREATE TABLE GENERIC_EVENT_DATA(genericEventId INTEGER,fieldIdx INTEGER,intVal INTEGER,uintVal INTEGER,
- floatVal REAL,doubleVal REAL,strId INTEGER,PRIMARY KEY(genericEventId,fieldIdx));
+CREATE TABLE GENERIC_EVENTS(genericEventId INTEGER PRIMARY KEY,rawTimestamp NUMERIC,timestamp NUMERIC,
+ typeId INTEGER,globalTid INTEGER,cpuId INTEGER);
+CREATE TABLE GENERIC_EVENT_DATA(genericEventId INTEGER,fieldIdx INTEGER,intVal NUMERIC,uintVal NUMERIC,
+ floatVal NUMERIC,doubleVal NUMERIC,strId INTEGER,PRIMARY KEY(genericEventId,fieldIdx));
 INSERT INTO STRING_IDS VALUES(4000001,'sched'),(4000002,'irq'),(4000003,'sched_switch'),
  (4000004,'softirq_entry'),(4000005,'softirq_exit'),(4000006,'swapper/8'),
  (4000007,'full_import_worker_complete_name'),(4000010,'common_pid'),(4000011,'prev_pid'),
@@ -166,21 +166,19 @@ INSERT INTO GENERIC_EVENT_TYPES VALUES(1000,7,4000003,NULL,NULL),(1001,8,4000004
  (1002,8,4000005,NULL,NULL);
 INSERT INTO GENERIC_EVENT_TYPE_FIELDS VALUES
  (1000,0,4000010,4,4,0,NULL,NULL),(1000,1,4000011,8,4,0,NULL,NULL),
- (1000,2,4000012,12,4,0,NULL,NULL),(1000,3,4000013,16,16,0,NULL,NULL),
- (1000,4,4000014,32,16,0,NULL,NULL),(1000,5,4000015,48,8,0,NULL,NULL),
+ (1000,2,4000012,12,4,0,NULL,NULL),(1000,3,4000013,16,16,4,NULL,NULL),
+ (1000,4,4000014,32,16,4,NULL,NULL),(1000,5,4000015,48,8,0,NULL,NULL),
  (1001,0,4000010,4,4,0,NULL,NULL),(1001,1,4000016,8,4,1,NULL,NULL),
  (1002,0,4000010,4,4,0,NULL,NULL),(1002,1,4000016,8,4,1,NULL,NULL);
 INSERT INTO GENERIC_EVENT_DATA VALUES
- (1,0,0,0,0,0,0),(1,1,0,0,0,0,0),(1,2,42,0,0,0,0),
- (1,3,0,0,0,0,4000006),(1,4,0,0,0,0,4000007),(1,5,0,0,0,0,0),
+ (1,0,0,0,0,0,0),(1,1,0,0,0,0,0),(1,2,42,0,0,0,0),(1,3,0,0,0,0,4000006),(1,4,0,0,0,0,4000007),(1,5,0,0,0,0,0),
  (2,0,42,0,0,0,0),(2,1,0,3,0,0,0),
  (3,0,42,0,0,0,0),(3,1,0,3,0,0,0),
- (4,0,42,0,0,0,0),(4,1,42,0,0,0,0),(4,2,0,0,0,0,0),
- (4,3,0,0,0,0,4000007),(4,4,0,0,0,0,4000006),(4,5,1,0,0,0,0);
+ (4,0,42,0,0,0,0),(4,1,42,0,0,0,0),(4,2,0,0,0,0,0),(4,3,0,0,0,0,4000007),(4,4,0,0,0,0,4000006),(4,5,1,0,0,0,0);
 )" + std::string("INSERT INTO GENERIC_EVENTS VALUES(1,1000,") +
-            std::to_string(epoch + 1000) + ",1000,NULL,8,0),(2,2000," + std::to_string(epoch + 2000) +
-            ",1001,180388626474,8,0),(3,3000," + std::to_string(epoch + 3000) + ",1002,180388626474,8,0),(4,4000," +
-            std::to_string(epoch + 4000) + ",1000,180388626474,8,0);";
+            std::to_string(epoch + 1000) + ",1000,NULL,8),(2,2000," + std::to_string(epoch + 2000) +
+            ",1001,180388626474,8),(3,3000," + std::to_string(epoch + 3000) + ",1002,180388626474,8),(4,4000," +
+            std::to_string(epoch + 4000) + ",1000,180388626474,8);";
         char *error = nullptr;
         const bool result = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &error) == SQLITE_OK;
         if (!result) {

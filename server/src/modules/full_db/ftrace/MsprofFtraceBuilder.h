@@ -32,8 +32,6 @@ class MsprofFtraceSink {
 
 struct MsprofFtraceBuildSummary {
     uint64_t eventCount = 0;
-    uint64_t trustedEventCount = 0;
-    uint64_t failedEventCount = 0;
     uint64_t sliceCount = 0;
     std::optional<uint64_t> minTimestampNs;
     std::optional<uint64_t> maxTimestampNs;

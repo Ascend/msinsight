@@ -33,7 +33,7 @@ namespace Dic::Module::FullDb {
 using namespace Timeline;
 namespace {
 // Change this whenever the adapter's persisted semantics change.
-constexpr const char *ADAPTER_VERSION = "msprof-ftrace-v8";
+constexpr const char *ADAPTER_VERSION = "msprof-ftrace-v10";
 constexpr size_t MAX_RETAINED_SOURCES = 4;
 using Sqlite = std::unique_ptr<sqlite3, decltype(&sqlite3_close)>;
 using Statement = std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)>;
@@ -154,7 +154,9 @@ bool Fingerprint(const std::string &path, std::string &fingerprint, std::string 
         selected +
             "SELECT id,value FROM STRING_IDS WHERE id IN (SELECT nameId FROM selected_sources "
             "UNION SELECT nameId FROM selected_types UNION SELECT fieldNameId FROM selected_fields "
-            "UNION SELECT strId FROM selected_data WHERE strId IS NOT NULL) ORDER BY id"};
+            "UNION SELECT d.strId FROM selected_fields f JOIN selected_events e ON e.typeId=f.typeId "
+            "JOIN GENERIC_EVENT_DATA d ON d.genericEventId=e.genericEventId AND d.fieldIdx=f.fieldIdx "
+            "WHERE f.type=4) ORDER BY id"};
     for (const auto &sql : queries) {
         if (cancelled()) {
             error = "Ftrace import cancelled";
@@ -510,7 +512,6 @@ bool MsprofFtraceImportService::Build(const std::shared_ptr<Entry> &entry, std::
                         if (built) {
                             const auto &summary = builder.GetSummary();
                             ServerLog::Info("Msprof ftrace build events: read=", summary.eventCount,
-                                ", trusted=", summary.trustedEventCount, ", fieldFailed=", summary.failedEventCount,
                                 ", slices=", summary.sliceCount);
                             if (summary.hasScheduling) {
                                 capabilities.push_back("scheduling");
