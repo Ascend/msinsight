@@ -32,7 +32,7 @@ MindStudio Insight 支持导入 [msOpProf](https://gitcode.com/Ascend/msopprof) 
 
 算子数据：[下载算子样例数据](https://gitcode.com/zhangruoyu2/msinsight-quick-start-demo/blob/main/operator)
 
-下载后请确认目录中包含以下两类数据：
+下载并解压 `operator.zip` 后，请确认目录中包含以下两类数据：
 
 ```text
 ├─msprof-op                  # 上板数据，用于查看真实硬件执行耗时和基础性能指标

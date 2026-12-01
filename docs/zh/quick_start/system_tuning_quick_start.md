@@ -33,7 +33,7 @@ MindStudio Insight 支持导入 [msProf](https://gitcode.com/Ascend/msprof) 工�
 
 可点击下载[系统数据](https://gitcode.com/zhangruoyu2/msinsight-quick-start-demo/blob/main/system)
 
-下载后请确认目录中包含如下结构：
+下载得到的 `system` 目录内为 6 个 multi-node-*.zip 压缩包，请将其全部解压到同一目录后，再确认目录中包含如下结构：
 
 ```text
 └─system
