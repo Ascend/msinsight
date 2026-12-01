@@ -53,10 +53,15 @@ export const request: CommunicationRequest = async (command, params, signal) => 
     await new Promise(resolve => setTimeout(resolve, 80)); throwIfAborted(signal);
     switch (command) {
         case 'communication/duration/iterations': return { iterationOrRankId: { compare: ['1', '2'], baseline: [] } };
-        case 'communication/matrix/group': return { data: ['dp', 'tp'].map((parallelStrategy, index) => ({
-            group: `(${Array.from({ length: rankCount }, (_, n) => n).join(', ')})`, parallelStrategy,
-            groupId: { compare: `group_name_${index}`, baseline: '' }, groupIdHash: { compare: `${params.iterationId}-${index}`, baseline: '' },
-        })) };
+        case 'communication/matrix/group':
+            return {
+                data: ['dp', 'tp'].map((parallelStrategy, index) => ({
+                    group: `(${Array.from({ length: rankCount }, (_, n) => n).join(', ')})`,
+                    parallelStrategy,
+                    groupId: { compare: `group_name_${index}`, baseline: '' },
+                    groupIdHash: { compare: `${params.iterationId}-${index}`, baseline: '' },
+                })),
+            };
         case 'communication/duration/operatorNames':
         case 'communication/matrix/sortOpNames': return { operatorName: operators };
         case 'communication/operatorLists': return { minTime: 3063000000, maxTime: 3095000000, data: Array.from({ length: rankCount }, (_, rankId) => ({ rankId, dbPath: `/fixture/rank-${rankId}.db`, lists: { baseline: [], compare: operators.slice(1).filter(name => params.operatorName === TOTAL_OPERATOR || name === params.operatorName).map((operatorName, index) => ({ operatorName, startTime: 3065000000 + index * 9000000 + (params.targetOperatorName ? 0 : rankId % 4 * 600000), duration: 7000000 - rankId % 4 * 400000 })) } })) };

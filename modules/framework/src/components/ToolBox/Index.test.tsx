@@ -21,6 +21,7 @@ import { renderWithProviders } from '../../../../testing/render';
 import ToolBox from './Index';
 import type { Session } from '../../entity/session';
 import { ProjectType } from '../../utils/enum';
+import { isInClusterCompare } from '../../utils/Compare';
 import { clusterView } from '../../cluster/viewVersion';
 
 const initialEnv = process.env;
@@ -30,7 +31,7 @@ afterEach(() => { process.env = initialEnv; });
 jest.mock('./SwitchTheme', () => function Theme() { return <button>Theme</button>; });
 jest.mock('./SwitchLanguage', () => function Language() { return <button>Language</button>; });
 jest.mock('./Version', () => function Help() { return <button>Help</button>; });
-jest.mock('@/utils/Compare', () => ({ isInClusterCompare: () => false }));
+jest.mock('@/utils/Compare', () => ({ isInClusterCompare: jest.fn(() => false) }));
 const sessionFor = (projectType: ProjectType): Session => ({
     activeDataSource: { children: [{ type: 'CLUSTER', path: '/cluster', projectType }] },
     clusterPageInfo: { selectedClusterPath: '/cluster' },
@@ -56,6 +57,20 @@ it('shows the switch only for DB cluster tabs and removes it on text data', () =
     expect(view.queryByRole('button', { name: 'clusterView.legacy' })).not.toBeInTheDocument();
     view.rerender(<ToolBox activeModule="Summary" session={sessionFor(ProjectType.DB_CLUSTER)} />);
     expect(view.getByRole('button', { name: 'clusterView.legacy' })).toBeInTheDocument();
+});
+
+it('shows the exit-comparison hint when hovering over the disabled version switch', async () => {
+    clusterView.select('legacy');
+    jest.mocked(isInClusterCompare).mockReturnValueOnce(true);
+    const view = renderWithProviders(<ToolBox activeModule="Communication" session={sessionFor(ProjectType.DB_CLUSTER)} />);
+    const button = view.getByRole('button', { name: 'clusterView.modern' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveStyle({ pointerEvents: 'none' });
+    const hoverTarget = button.parentElement!;
+    fireEvent.mouseEnter(hoverTarget);
+    expect(await view.findByRole('tooltip')).toHaveTextContent('clusterView.exitCompare');
+    fireEvent.click(hoverTarget);
+    expect(clusterView.version).toBe('legacy');
 });
 
 it('switches immediately, ignores rapid clicks across cluster tabs, and accepts a fresh click at 500 ms', () => {

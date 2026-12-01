@@ -51,6 +51,7 @@ const ToolButton = styled(Button)`
         }
         &:disabled {
             color: ${({ theme }): string => theme.textColorDisabled};
+            pointer-events: none;
         }
         > span {
             color: inherit;
@@ -67,6 +68,7 @@ const SwitchClusterView = observer(({ session }: { session: Session }) => {
     const nextSwitchAt = useRef(0);
     const modern = clusterView.versionFor(session) === 'modern';
     const comparing = isInClusterCompare() || clusterView.comparisonPending;
+    const disabled = !modern && comparing;
     const label = t(modern ? 'clusterView.legacy' : 'clusterView.modern');
     const switchVersion = (): void => {
         const now = performance.now();
@@ -75,11 +77,12 @@ const SwitchClusterView = observer(({ session }: { session: Session }) => {
             nextSwitchAt.current = now + SWITCH_COOLDOWN_MS;
         }
     };
-    return <Tooltip placement="bottom" title={modern ? label : comparing ? t('clusterView.exitCompare') : undefined}>
-        <ToolButton type="text" size="small" icon={<ReturnIcon aria-hidden="true" focusable="false" />} aria-label={label} disabled={!modern && comparing}
-            onClick={switchVersion}>
-            {modern ? null : label}
-        </ToolButton>
+    const button = <ToolButton type="text" size="small" icon={<ReturnIcon aria-hidden="true" focusable="false" />} aria-label={label} disabled={disabled}
+        onClick={switchVersion}>
+        {modern ? null : label}
+    </ToolButton>;
+    return <Tooltip placement="bottom" title={modern ? label : disabled ? t('clusterView.exitCompare') : undefined}>
+        {disabled ? <span style={{ display: 'inline-flex', cursor: 'not-allowed' }}>{button}</span> : button}
     </Tooltip>;
 });
 
