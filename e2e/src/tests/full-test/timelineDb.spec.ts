@@ -440,6 +440,194 @@ test.describe('Timeline(DB)', () => {
         await expect(bottomPanel).toHaveScreenshot('test-db-click-ShowInEventsView.png', { maxDiffPixels: 400 });
     });
 
+    test('merges and restores two Stream lanes on the same rank', async ({ page, timelinePage, ws }, testInfo) => {
+        const { timelineFrame, unitWrapperScroller, bottomPanel, clickMenu } = timelinePage;
+        const lane = (name: string): Locator => getUnitInfo(timelinePage, name);
+        const hardware = lane('Ascend Hardware');
+        const streams = [lane('Stream 2'), lane('Stream 3')];
+        const merged = lane('Stream Merged (2, 3)');
+
+        interface EventViewParams {
+            tid?: string;
+            threadIdList?: string[];
+            threadName?: string;
+            filterCondition?: string[];
+        }
+        interface EventRecord {
+            id?: string;
+            name: string;
+            start: number;
+            duration: number;
+        }
+        interface EventViewBody {
+            count: number;
+            eventDetails: EventRecord[];
+        }
+        interface ThreadDetailParams {
+            tid?: string;
+            id?: string;
+        }
+        interface ThreadDetailBody {
+            data: {
+                title: string;
+                duration: number;
+            };
+        }
+
+        const socket = await ws;
+        const eventViews = observeWebSocketRequests<EventViewParams, EventViewBody>(socket, 'unit/eventView');
+        const threadDetails = observeWebSocketRequests<ThreadDetailParams, ThreadDetailBody>(socket, 'unit/threadDetail');
+        const activeEventsPane = bottomPanel.locator('.ant-tabs-tabpane-active');
+        const selectedLaneName = unitWrapperScroller.locator('.unit').filter({
+            has: timelineFrame.locator('.chart-selected'),
+        }).locator('.insight-lane-info-name');
+        const matchesEvent = (candidate: EventRecord, target: EventRecord): boolean =>
+            candidate.name === target.name &&
+            candidate.start === target.start &&
+            candidate.duration === target.duration;
+
+        const openEventsView = async (target: Locator, laneName: string): Promise<{
+            tid: string;
+            threadIdList?: string[];
+            count: number;
+            eventDetails: EventRecord[];
+        }> => {
+            const cursor = eventViews.cursor;
+            await clickMenu(target, timelineFrame, 'Show in Events View');
+            const { params, response } = await eventViews.waitFor(
+                req => req.threadName === laneName,
+                cursor,
+            );
+            expect(response.result).toBe(true);
+            await expect(activeEventsPane.locator('.ant-spin-spinning')).toHaveCount(0, { timeout: 15_000 });
+            await expect(activeEventsPane.locator('.ant-pagination-total-text')).toContainText(String(response.body.count), { timeout: 15_000 });
+            await expect(activeEventsPane.locator('tbody tr.ant-table-row').first()).toBeVisible({ timeout: 15_000 });
+            return {
+                tid: params.tid ?? '',
+                threadIdList: params.threadIdList,
+                count: response.body.count,
+                eventDetails: response.body.eventDetails,
+            };
+        };
+
+        const filterEventsByName = async (laneName: string, keyword: string): Promise<EventViewBody> => {
+            await bottomPanel.getByRole('tab', { name: 'System View', exact: true }).click();
+            const nameHeader = activeEventsPane.locator('thead th').filter({ hasText: /^Name$/ }).first();
+            await nameHeader.locator('.ant-table-filter-trigger').click();
+            const dropdown = timelineFrame.locator('.ant-table-filter-dropdown:visible').last();
+            const searchInput = dropdown.getByPlaceholder('Search Name');
+            await expect(searchInput).toBeVisible();
+            await searchInput.fill(keyword);
+            const cursor = eventViews.cursor;
+            await dropdown.getByRole('button', { name: 'Search' }).click();
+            const { response } = await eventViews.waitFor(
+                req => req.threadName === laneName &&
+                    Array.isArray(req.filterCondition) &&
+                    req.filterCondition.some(item => item.includes(keyword)),
+                cursor,
+            );
+            expect(response.result).toBe(true);
+            await expect(activeEventsPane.locator('.ant-spin-spinning')).toHaveCount(0, { timeout: 15_000 });
+            await expect(activeEventsPane.locator('.ant-pagination-total-text')).toContainText(String(response.body.count), { timeout: 15_000 });
+            return response.body;
+        };
+
+        const locateEventAndExpectOwner = async (
+            eventDetails: EventRecord[],
+            targetEvent: EventRecord,
+            expectedLane: string,
+            expectedTid: string,
+        ): Promise<void> => {
+            const rowIndex = eventDetails.findIndex(item => matchesEvent(item, targetEvent));
+            expect(rowIndex, `Expected ${targetEvent.name} (${targetEvent.start}) in ${expectedLane} events`).toBeGreaterThanOrEqual(0);
+            const row = activeEventsPane.locator('tbody tr.ant-table-row').nth(rowIndex);
+            await expect(row).toContainText(targetEvent.name, { timeout: 15_000 });
+            const detailCursor = threadDetails.cursor;
+            await row.getByRole('button', { name: 'Click', exact: true }).click();
+            await expect(selectedLaneName).toHaveText(expectedLane, { timeout: 15_000 });
+            const detail = await threadDetails.waitFor(
+                req => req.tid === expectedTid && (targetEvent.id !== undefined ? req.id === targetEvent.id : true),
+                detailCursor,
+            );
+            expect(detail.response.result).toBe(true);
+            expect(detail.response.body.data.title).toBe(targetEvent.name);
+            expect(detail.response.body.data.duration).toBe(targetEvent.duration);
+            await expect(getDetailValue(timelinePage, 'Title')).toHaveText(targetEvent.name, { timeout: 15_000 });
+            await expect.poll(async () => parseNanoseconds(await getDetailValue(timelinePage, 'Wall Duration').innerText()),
+                { timeout: 15_000 }).toBe(targetEvent.duration);
+        };
+
+        try {
+            await hardware.click();
+            // 展开父泳道会同时选中它，合并前只保留两条 Stream。
+            await hardware.getByRole('checkbox').uncheck();
+            await expect(merged).toHaveCount(0);
+            for (const stream of streams) {
+                await expect(stream).toBeVisible();
+            }
+
+            // 合并前分别从 Stream 2、Stream 3 选取具有明确身份的算子。
+            const stream2Before = await openEventsView(streams[0], 'Stream 2');
+            const stream3Before = await openEventsView(streams[1], 'Stream 3');
+            expect(stream2Before.count).toBeGreaterThan(0);
+            expect(stream3Before.count).toBeGreaterThan(0);
+            expect(stream2Before.tid).not.toBe('');
+            expect(stream3Before.tid).not.toBe('');
+            expect(stream2Before.tid).not.toBe(stream3Before.tid);
+            const stream2Op = stream2Before.eventDetails[0];
+            const stream3Op = stream3Before.eventDetails[0];
+            expect(matchesEvent(stream2Op, stream3Op)).toBe(false);
+
+            for (const stream of streams) {
+                await stream.hover();
+                await stream.getByRole('checkbox').check();
+            }
+
+            await clickMenu(streams[0], timelineFrame, 'Merge Units');
+            await expect(merged).toBeInViewport({ timeout: 15_000 });
+            for (const stream of streams) {
+                await expect(stream).toHaveCount(0);
+            }
+
+            // 合并后验证组合泳道完整包含两条来源数据，且两个算子均可查询并定位到组合泳道。
+            const mergedEvents = await openEventsView(merged, 'Stream Merged (2, 3)');
+            expect(mergedEvents.threadIdList).toEqual(expect.arrayContaining([stream2Before.tid, stream3Before.tid]));
+            expect(mergedEvents.count).toBe(stream2Before.count + stream3Before.count);
+            await locateEventAndExpectOwner(mergedEvents.eventDetails, stream2Op, 'Stream Merged (2, 3)', stream2Before.tid);
+            const filteredMerged = await filterEventsByName('Stream Merged (2, 3)', stream3Op.name);
+            await locateEventAndExpectOwner(filteredMerged.eventDetails, stream3Op, 'Stream Merged (2, 3)', stream3Before.tid);
+            if (process.env.CAPTURE_EVIDENCE === '1') {
+                await testInfo.attach('stream-lanes-merged', { body: await unitWrapperScroller.screenshot(), contentType: 'image/png' });
+            }
+
+            await clickMenu(merged, timelineFrame, 'Unmerge Units');
+            await expect(merged).toHaveCount(0, { timeout: 15_000 });
+            for (const stream of streams) {
+                await expect(stream).toBeInViewport();
+            }
+
+            // 取消合并后验证两个算子的查询结果与泳道归属分别恢复到 Stream 2、Stream 3。
+            const stream2After = await openEventsView(streams[0], 'Stream 2');
+            expect(stream2After.count).toBe(stream2Before.count);
+            await locateEventAndExpectOwner(stream2After.eventDetails, stream2Op, 'Stream 2', stream2Before.tid);
+
+            const stream3After = await openEventsView(streams[1], 'Stream 3');
+            expect(stream3After.count).toBe(stream3Before.count);
+            await locateEventAndExpectOwner(stream3After.eventDetails, stream3Op, 'Stream 3', stream3Before.tid);
+            if (process.env.CAPTURE_EVIDENCE === '1') {
+                await testInfo.attach('stream-lanes-restored', { body: await unitWrapperScroller.screenshot(), contentType: 'image/png' });
+            }
+        } catch (error) {
+            await page.screenshot({ timeout: 3_000 }).then(body => testInfo.attach('stream-lanes-failure', {
+                body, contentType: 'image/png',
+            })).catch(() => undefined);
+            throw error;
+        } finally {
+            eventViews.dispose();
+            threadDetails.dispose();
+        }
+    });
+
     for (const direction of alignmentDirections) {
         // DB Communication：先置顶同名泳道，再在置顶区执行跨卡时间对齐。
         test(`test_db_operator_time_alignment_${direction.name}`, async ({ timelinePage, ws }) => {

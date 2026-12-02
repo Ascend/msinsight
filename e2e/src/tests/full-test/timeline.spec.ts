@@ -209,17 +209,170 @@ test.describe('Timeline', () => {
     });
 
     // 工具栏 - 算子搜索
-    test('test_operatorSearch_when_EnterOperatorName', async ({ page, timelinePage }) => {
+    test('test_operatorSearch_when_EnterOperatorName', async ({ page, timelinePage, ws }, testInfo) => {
         await allPagesSuccessRes;
-        const { searchBtn, timelineFrame } = timelinePage;
-        await searchBtn.click();
-        const inputLocator = timelineFrame.locator('.insight-category-search-overlay').getByPlaceholder('Please enter');
-        const input = new InputHelpers(page, inputLocator, timelineFrame);
-        await input.setValue('add');
-        await input.press('Enter');
-        await page.mouse.move(0, 0);
-        await page.waitForTimeout(2000);
-        await expect(timelineFrame.locator('#main-container')).toHaveScreenshot('search-operator.png', { maxDiffPixels: 50 });
+        const { searchBtn, timelineFrame, bottomPanel, mainContainer } = timelinePage;
+        const overlay = timelineFrame.locator('.insight-category-search-overlay');
+        const input = overlay.getByPlaceholder('Please enter').first();
+        const result = overlay.locator('.searchResult');
+        const position = result.locator('input');
+        const next = result.getByRole('button', { name: 'right' });
+        const countLabel = result.getByText(/^\/ \d+$/);
+        const emptySearchNotice = timelineFrame.getByText('The search result is empty.', { exact: true });
+        const selectedDetailTab = bottomPanel.getByRole('tab', { name: 'Slice Detail', exact: true, selected: true });
+        const detailPanel = bottomPanel.getByRole('tabpanel', { name: 'Slice Detail', exact: true });
+        const detailValue = (label: string) => detailPanel.locator('.sliceDetail').filter({
+            has: timelineFrame.getByText(label, { exact: true }),
+        }).locator('.sliceDetailMsg').filter({ visible: true });
+        const readViewport = async (): Promise<{ start: number; end: number }> => mainContainer.evaluate(container => ({
+            start: Number(container.getAttribute('data-domain-start') ?? NaN),
+            end: Number(container.getAttribute('data-domain-end') ?? NaN),
+        }));
+
+        interface SearchRequest {
+            searchContent: string;
+            index: number;
+            isMatchCase?: boolean;
+            isMatchExact?: boolean;
+        }
+        interface SearchFlags {
+            matchCase?: boolean;
+            wholeWord?: boolean;
+        }
+        interface SliceIdentity {
+            rankId: string;
+            id?: string;
+            startTime: number;
+        }
+        const socket = await ws;
+        const counts = observeWebSocketRequests<SearchRequest, { totalCount: number }>(socket, 'search/count');
+        const slices = observeWebSocketRequests<SearchRequest, SliceIdentity>(socket, 'search/slice');
+        const details = observeWebSocketRequests<SliceIdentity, { data: { title: string; duration: number } }>(socket, 'unit/threadDetail');
+        const matchesSearch = (params: SearchRequest, keyword: string, flags: SearchFlags): boolean =>
+            params.searchContent === keyword && (params.isMatchCase === true) === (flags.matchCase === true) &&
+            (params.isMatchExact === true) === (flags.wholeWord === true);
+        const search = async (keyword: string, flags: SearchFlags = {}): Promise<number> => {
+            await input.fill(keyword);
+            const cursor = counts.cursor;
+            await input.press('Enter');
+            const { response } = await counts.waitFor(params => matchesSearch(params, keyword, flags), cursor);
+            expect(response.result).toBe(true);
+            const { totalCount } = response.body;
+            if (totalCount === 0) {
+                await expect(emptySearchNotice).toBeVisible();
+                await expect(countLabel).toBeHidden();
+            } else {
+                await expect(countLabel).toHaveText(`/ ${totalCount}`);
+            }
+            return totalCount;
+        };
+        const expectDetail = async (
+            keyword: string, index: number, sliceCursor: number, detailCursor: number, flags: SearchFlags = {},
+        ): Promise<{ start: number; end: number }> => {
+            const { response } = await slices.waitFor(params => params.index === index &&
+                matchesSearch(params, keyword, flags), sliceCursor);
+            expect(response.result).toBe(true);
+            const slice = response.body;
+            const detail = await details.waitFor(params => params.rankId === slice.rankId && (slice.id !== undefined
+                ? params.id === slice.id : params.startTime === Math.floor(slice.startTime)), detailCursor);
+            expect(detail.response.result).toBe(true);
+            const { title, duration } = detail.response.body.data;
+            await expect(selectedDetailTab).toBeVisible({ timeout: 15_000 });
+            await expect(detailValue('Title')).toHaveText(title, { timeout: 15_000 });
+            const units: Record<string, number> = { ms: 1e6, us: 1e3, ns: 1 };
+            const asNs = (text: string): number | undefined => {
+                const parts = Array.from(text.matchAll(/(\d+)(ms|us|ns)/g));
+                return parts.length === 0 ? undefined : parts.reduce((total, part) => total + Number(part[1]) * units[part[2]], 0);
+            };
+            await expect.poll(async () => ({
+                start: asNs(await detailValue('Start').innerText()),
+                duration: asNs(await detailValue('Wall Duration').innerText()),
+            }), { timeout: 15_000 }).toEqual({ start: slice.startTime, duration });
+            return { start: slice.startTime, end: slice.startTime + duration };
+        };
+
+        try {
+            const total = await test.step('Search operators by keyword', async () => {
+                await searchBtn.click();
+                const firstSlice = slices.cursor;
+                const firstDetail = details.cursor;
+                const resultCount = await search('add');
+                expect(resultCount).toBeGreaterThan(1);
+                await expectDetail('add', 1, firstSlice, firstDetail);
+                await page.mouse.move(0, 0);
+                await expect.soft(mainContainer).toHaveScreenshot('search-operator.png', { maxDiffPixels: 50 });
+                return resultCount;
+            });
+
+            await test.step('Jump to the last result and verify the viewport', async () => {
+                const beforeJump = await readViewport();
+                expect(beforeJump.end).toBeGreaterThan(beforeJump.start);
+                const lastSlice = slices.cursor;
+                const lastDetail = details.cursor;
+                await position.fill(String(total));
+                await position.press('Enter');
+                const target = await expectDetail('add', total, lastSlice, lastDetail);
+                expect(target.start < beforeJump.start || target.start >= beforeJump.end,
+                    'the last result should start outside the initial viewport').toBe(true);
+                await expect.poll(async () => {
+                    const viewport = await readViewport();
+                    return viewport.start <= target.start && viewport.end >= target.end;
+                }, { message: 'the last search result should fit in the visible timeline', timeout: 15_000 }).toBe(true);
+                await expect(position).toHaveValue(String(total));
+                await expect(next).toBeDisabled();
+                if (process.env.CAPTURE_EVIDENCE === '1') {
+                    await testInfo.attach('search-last-result', { body: await page.screenshot(), contentType: 'image/png' });
+                }
+            });
+
+            await test.step('Match case rejects uppercase and keeps lowercase matches', async () => {
+                expect(await search('ADD')).toBeGreaterThan(0);
+                await input.fill(' ');
+                await overlay.locator('button:has(.icon_case_match)').click();
+                const flags = { matchCase: true };
+                expect(await search('ADD', flags)).toBe(0);
+                if (process.env.CAPTURE_EVIDENCE === '1') {
+                    await testInfo.attach('search-match-case-empty', { body: await page.screenshot(), contentType: 'image/png' });
+                }
+
+                const lowercaseSlice = slices.cursor;
+                const lowercaseDetail = details.cursor;
+                expect(await search('add', flags)).toBeGreaterThan(0);
+                await expectDetail('add', 1, lowercaseSlice, lowercaseDetail, flags);
+                await expect(detailValue('Title')).toContainText('add');
+            });
+
+            await test.step('Words updates the selected slice detail', async () => {
+                const keyword = 'record_event';
+                await input.fill(' ');
+                await overlay.locator('button:has(.icon_selected_case_match)').click();
+                const substringSlice = slices.cursor;
+                const substringDetail = details.cursor;
+                const substring = await search(keyword);
+                expect(substring).toBeGreaterThan(0);
+                await expectDetail(keyword, 1, substringSlice, substringDetail);
+
+                await input.fill(' ');
+                await overlay.locator('button:has(.icon_exact_match)').click();
+                const exactSlice = slices.cursor;
+                const exactDetail = details.cursor;
+                const flags = { wholeWord: true };
+                const wholeWord = await search(keyword, flags);
+                expect(wholeWord).toBeGreaterThan(0);
+                expect(wholeWord).toBeLessThan(substring);
+                await expectDetail(keyword, 1, exactSlice, exactDetail, flags);
+                await expect(detailValue('Title')).toHaveText(keyword, { timeout: 15_000 });
+            });
+        } catch (error) {
+            await page.screenshot({ timeout: 3_000 }).then(body => testInfo.attach('search-timeline-and-detail', {
+                body, contentType: 'image/png',
+            })).catch(() => undefined);
+            throw error;
+        } finally {
+            counts.dispose();
+            slices.dispose();
+            details.dispose();
+        }
     });
 
     // 工具栏 - 算子搜索在泳道较深的位置时能显示在div中 //TODO 有bug
@@ -346,21 +499,73 @@ test.describe('Timeline', () => {
     });
 
     // 工具栏 - 插入 2 个旗子标记，测试标记列表数据
-    test('test_markerListData_when_insertTwoFlags', async ({ page, timelinePage }) => {
+    test('test_markerListData_when_insertTwoFlags', async ({ page, timelinePage }, testInfo) => {
         const { markerBtn, timelineFrame } = timelinePage;
         const mainContainer = timelineFrame.locator('#main-container');
-        // 标记轴紧邻的光标画布位于上层，接收插旗点击；不依赖页面 canvas 序号。
-        const flagCanvas = timelineFrame.locator('#timelineFlagCnvas + canvas');
-        await flagCanvas.click({ position: { x: 233, y: 4 } });
-        await flagCanvas.click({ position: { x: 449, y: 8 } });
+        const flagHead = timelineFrame.locator('#timelineFlagCnvas');
+        const flagCursor = timelineFrame.locator('#timelineFlagCnvas + canvas');
+        const markerPositions = [{ x: 233, y: 4 }, { x: 449, y: 8 }];
+        // 旗头和引导线分别绘制在透明图层上，检查实际渲染，避开光标预览层。
+        const readRenderedMarkers = async (): Promise<{ heads: boolean[]; guides: boolean[] }> =>
+            flagHead.evaluate((head, positions) => {
+                const guides = head.nextElementSibling?.nextElementSibling;
+                if (!(head instanceof HTMLCanvasElement) || !(guides instanceof HTMLCanvasElement)) {
+                    throw new Error('Timeline marker canvases are missing');
+                }
+                const hasPixelsAt = (canvas: HTMLCanvasElement, x: number): boolean => {
+                    const context = canvas.getContext('2d');
+                    if (!context) { throw new Error('Timeline marker canvas has no 2D context'); }
+                    const scale = canvas.width / canvas.getBoundingClientRect().width;
+                    const left = Math.floor((x - 8) * scale);
+                    const width = Math.ceil(20 * scale);
+                    const height = Math.min(canvas.height, Math.ceil(20 * scale));
+                    return context.getImageData(left, 0, width, height).data.some((value, index) =>
+                        index % 4 === 3 && value > 0);
+                };
+                return { heads: positions.map(({ x }) => hasPixelsAt(head, x)), guides: positions.map(({ x }) => hasPixelsAt(guides, x)) };
+            }, markerPositions);
+        for (const position of markerPositions) {
+            await flagCursor.click({ position });
+        }
+        await expect.poll(readRenderedMarkers).toEqual({ heads: [true, true], guides: [true, true] });
 
         await markerBtn.click();
         await timelineFrame.getByText('default-0').click();
         await timelineFrame.getByText('default-1').hover();
 
         await page.mouse.move(0, 0);
-        await expect(mainContainer).toHaveScreenshot('marker-list.png', { maxDiffPixels: 100 });
+        await expect.soft(mainContainer).toHaveScreenshot('marker-list.png', { maxDiffPixels: 100 });
 
+        const rows = timelineFrame.locator('.singleTimeMakerRow');
+        const firstMarker = rows.filter({ hasText: 'default-0' });
+        const secondMarker = rows.filter({ hasText: 'default-1' });
+        await expect(rows).toHaveCount(2);
+        const remainingMarker = await secondMarker.innerText();
+        await firstMarker.hover();
+        await firstMarker.locator('#deleteButton').click();
+        await expect(rows).toHaveCount(1);
+        await expect(rows).toHaveText(remainingMarker, { useInnerText: true });
+        await expect.poll(readRenderedMarkers, { message: 'only the remaining marker should be drawn on the timeline' })
+            .toEqual({ heads: [false, true], guides: [false, true] });
+
+        // 重新打开列表，让删除后重新布局的 Clear 按钮就绪。
+        await page.keyboard.press('Escape');
+        await expect(timelineFrame.locator('.ant-modal-wrap:visible')).toHaveCount(0);
+        if (process.env.CAPTURE_EVIDENCE === '1') {
+            await testInfo.attach('marker-axis-after-deletion', {
+                body: await mainContainer.screenshot({ animations: 'disabled' }),
+                contentType: 'image/png',
+            });
+        }
+        await markerBtn.click();
+        await expect(rows).toBeVisible();
+        await expect(rows).toHaveText(remainingMarker, { useInnerText: true });
+        if (process.env.CAPTURE_EVIDENCE === '1') {
+            await testInfo.attach('marker-after-deletion', {
+                body: await timelineFrame.locator('#timeMakerList').screenshot({ animations: 'disabled' }),
+                contentType: 'image/png',
+            });
+        }
         await timelineFrame.getByText('Clear').click();
         await timelineFrame.getByRole('button', { name: 'OK' }).click();
 
