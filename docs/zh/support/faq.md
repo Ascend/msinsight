@@ -101,7 +101,7 @@ MindStudio Insight 仅支持导入本地磁盘目录，而网络磁盘未映射�
 **解决方案**
 
 1. 打开电脑的文件资源管理器。
-2. 单击“此电脑 \> 映射网络驱动器”，弹出“映射网络驱动器”弹窗，如[**图 1**  映射网络驱动器](#映射网络驱动器)。
+2. 单击“此电脑 \> 映射网络驱动器”，弹出“映射网络驱动器”弹窗，如[**图 1**  映射网络驱动器](#映射网络驱动器)所示。
 
     **图 1** 映射网络驱动器<a id="映射网络驱动器"></a>
     ![](./figures/FAQ/map_network_drive_1.png "映射网络驱动器")
@@ -132,7 +132,7 @@ MindStudio Insight 仅支持导入本地磁盘目录，而网络磁盘未映射�
 
 **问题现象**
 
-在 Windows 系统上安装 MindStudio Insight 时，勾选“Run MindStudio Insight”自动打开MindStudio Insight的情况下，拖入文件显示禁用。
+在 Windows 系统上安装 MindStudio Insight 时，勾选“Run MindStudio Insight”自动打开 MindStudio Insight 的情况下，拖入文件显示禁用。
 
 **原因分析**
 
@@ -166,7 +166,7 @@ MindStudio Insight 仅支持导入本地磁盘目录，而网络磁盘未映射�
     yum install -y mesa-dri-drivers
     ```
 
-2. 安装完成后，重新打开 MindStudio Insight即可。
+2. 安装完成后，重新打开 MindStudio Insight 即可。
 
 ## 9. 启动 VNC 时出现`Oh no! Something has gone wrong.`报错怎么办？
 
@@ -215,13 +215,13 @@ VNC在某些情况下需要通过SSH通道来实现连接，而TCP转发正是�
 
 **问题现象**
 
-在MindStudio Insight 页面，第一次导入数据显示正常，第二次导入相同的数据时，“概览”界面和“通信”界面显示黑屏。
+在 MindStudio Insight 页面，第一次导入数据显示正常，第二次导入相同的数据时，“概览”界面和“通信”界面显示黑屏。
 
 **解决方案**
 
-方案一：关闭当前MindStudio Insight，重启即可恢复正常。
+方案一：关闭当前 MindStudio Insight，重启即可恢复正常。
 
-方案二：在当前MindStudio Insight工具页，查看或导入其他的数据后，再次选择查看刚才的数据，页面即可恢复正常。
+方案二：在当前 MindStudio Insight 工具页，查看或导入其他的数据后，再次选择查看刚才的数据，页面即可恢复正常。
 
 ## 12. 导入数据后通信界面未显示数据怎么办？
 
@@ -302,15 +302,17 @@ The nesting depth of the imported sub-file exceeds 5 or the sub-file path length
 
 **解决方案**
 
-1. 手动修改 `operator_memory.csv` 内容
+1. 手动修改 `operator_memory.csv` 内容。
 
-根据配置的 `ASCEND_RT_VISIBLE_DEVICES` 信息，修改 `operator_memory.csv` 文件中的 `Device Type` 列内容。
+    根据配置的 `ASCEND_RT_VISIBLE_DEVICES` 信息，修改 `operator_memory.csv` 文件中的 `Device Type` 列内容。
 
-![image.png](./figures/FAQ/DeviceId_Error_System_View_No_Content/7d581177-28b8-495a-918e-517f170dba7e.png)
+    ![image.png](./figures/FAQ/DeviceId_Error_System_View_No_Content/7d581177-28b8-495a-918e-517f170dba7e.png)
 
-注意，此处应修改为局部 Device ID，而非全局 Rank ID。举例，若单节点 8 卡，双节点共 16 卡，全局 Rank ID 为 0 至 15，而 Device ID 为 0 至 7；Rank ID = 8 为第二个节点 Device ID 为 0 的卡，Rank ID = 9 为第二个节点 Device ID 为 1 的卡，以此类推。
-2. 版本更新
-2025/08/06 后的 `torch_npu` 已修复此问题，请更新 `torch_npu` 到 2025/08/06 后的版本。
+    注意，此处应修改为局部 Device ID，而非全局 Rank ID。举例，若单节点 8 卡，双节点共 16 卡，全局 Rank ID 为 0 至 15，而 Device ID 为 0 至 7；Rank ID = 8 为第二个节点 Device ID 为 0 的卡，Rank ID = 9 为第二个节点 Device ID 为 1 的卡，以此类推。
+
+2. 版本更新。
+
+    2025/08/06 后的 `torch_npu` 已修复此问题，请更新 `torch_npu` 到 2025/08/06 后的版本。
 
 ## 16. 启动后提示 WebSocket 断连怎么办？
 
@@ -325,14 +327,16 @@ WebSocket is already in CLOSING or CLOSED state! You are advised to restart Mind
 1. 首先排查是否为代理设置问题，进入主机设置界面，查看***网络代理和 Internet > 代理 > 手动设置代理***；
 
    ![image.png](./figures/FAQ/MindStudio_Insight_Disconnect/network-proxy-settings.png)
-2. 点击编辑进行查看；
+2. 单击“编辑”进行查看；
 
-   ![alt text](./figures/FAQ/MindStudio_Insight_Disconnect/proxy-edit-interface.png)
+   ![代理编辑界面](./figures/FAQ/MindStudio_Insight_Disconnect/proxy-edit-interface.png)
 3. 查看上图代理白名单中是否有**<-loopback>**关键字，如果有的话删除后保存；
 
-   ![alt text](./figures/FAQ/MindStudio_Insight_Disconnect/proxy-whitelist.png)
+   ![代理白名单](./figures/FAQ/MindStudio_Insight_Disconnect/proxy-whitelist.png)
 4. 若去掉该白名单后影响本地 Web 的一些访问，可以增加关键字![image.png](./figures/FAQ/MindStudio_Insight_Disconnect/localhost-keyword.png)，然后重新打开 MindStudio Insight 使用；
 5. 若不存在该关键字且修改后无效，请联系 MindStudio Insight 工具接口人进一步定位。
+
+<a id="faq-profiling-text-db-mixed"></a>
 
 ## 17. Profiling DB 与 text 数据混合时如何只查看 text 数据？
 
@@ -340,21 +344,21 @@ WebSocket is already in CLOSING or CLOSED state! You are advised to restart Mind
 
 **现象一：泳道显示与预期不一致**
 
-想要这样的👇
+预期显示如下：
 
 ![image.png](./figures/FAQ/Profiling_Text_DB_Mixed_Data/674afda0-2977-4cdd-b0df-c6adf33ba740.png)
 
-但得到了这样的👇
+实际显示如下：
 
 ![image.png](./figures/FAQ/Profiling_Text_DB_Mixed_Data/b1669ac4-44f8-4e0e-ac19-72963d7d2b2f.png)
 
 **现象二：常见 CSV 交付件未显示**
 
-想要这样的：
+预期显示如下：
 
 ![image.png](./figures/FAQ/Profiling_Text_DB_Mixed_Data/23f7f0f4-0e27-45aa-9a48-e31694abd93e.png)
 
-但得到了这样的：
+实际显示如下：
 
 ![image.png](./figures/FAQ/Profiling_Text_DB_Mixed_Data/8b7b6f87-f92c-461e-a9d0-03c1353d9e9c.png)
 
@@ -366,7 +370,7 @@ DB 数据的优点是磁盘占用小，文件解析加载更快。但部分用�
 
 **解决方案**
 
-在数据目录搜索并删除所有 DB 交付件，包括 `ascend_pytorch_profiler_x.db`、`analysis.db` 文件，则 MindStudio Insight 只会识别 Text 数据。
+在数据目录搜索并删除所有 DB 交付件，包括 `ascend_pytorch_profiler_<rank_id>.db`（或 `ascend_pytorch_profiler.db`）、`analysis.db` 文件，则 MindStudio Insight 只会识别 Text 数据。
 
 ![image.png](./figures/FAQ/Profiling_Text_DB_Mixed_Data/6d0ff384-aeb4-4944-bcbd-3a90ab33e7de.png)
 
@@ -408,7 +412,7 @@ MindStudio Insight 在导入集群数据时确定数据类型，Communication �
 2. 未找到主 Profiler DB，但找到 `trace_view.json`、`communication.json` 等 JSON/CSV 交付件时，将数据识别为 TEXT 格式。
 3. `analysis.db` 保存通信细节信息，不是主 Profiler DB。MindStudio Insight 不会仅根据 `analysis.db` 将整个 Profiling 数据识别为 DB 格式。
 
-若同一目录同时包含 TEXT 和 DB 交付件，MindStudio Insight 优先按 DB 格式导入。若需要按纯 TEXT 格式导入，请参考 FAQ 17。
+若同一目录同时包含 TEXT 和 DB 交付件，MindStudio Insight 优先按 DB 格式导入。若需要按纯 TEXT 格式导入，请参考 [FAQ 17](#faq-profiling-text-db-mixed)。
 
 **正常数据目录（适用于 msProf 26.1.0）**
 
