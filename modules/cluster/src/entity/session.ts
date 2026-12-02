@@ -69,6 +69,7 @@ export class Session {
     targetOperator: ClickOperatorItem | undefined = undefined;
     communicationChartZoomData?: ChartZoomData; // start 图表缩放的起始位置百分比, end 图表缩放的结束位置百分比
     profilingExpertDataParsed: boolean | null = null; // 专家热力图数据解析结果，一次项目导入只需更新一次
+    profilingExpertDataRevision = 0; // Tracks completed parses, not host session snapshots.
     private _clusterList: ClusterInfo[] = [];
 
     constructor(conf?: Partial<Session>) {

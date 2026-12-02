@@ -157,6 +157,10 @@ export const sendMap: Record<string, (to?: string) => void> = {
     directory: sendDirectory,
     memSnapshotSession: (to) => connector.send({ event: 'updateSession', body: getMemSnapshotBootstrapState(store.sessionStore.activeSession), to }),
     status: sendStatus,
+    summaryParseStatus: (to) => {
+        const { parseCompleted, profilingExpertDataParsed } = store.sessionStore.activeSession;
+        connector.send({ event: 'updateSession', to, body: { parseCompleted, profilingExpertDataParsed } });
+    },
     theme: sendTheme,
     language: sendLanguage,
     memoryRankIds: (to) => sendSessionKey('memoryRankIds', to),

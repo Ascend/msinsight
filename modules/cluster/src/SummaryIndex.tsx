@@ -44,7 +44,12 @@ export const App = observer(() => {
         getLanguage();
         themeInstance.setCurrentTheme('dark');
         window.setTheme(true);
-        connector.send({ event: 'getParseStatus', body: { } });
+        // frame/loaded resets the legacy session, even if parsing has already finished.
+        const listener = connector.addListener('frame/loaded', () => {
+            connector.send({ event: 'getParseStatus', body: { requests: ['summaryParseStatus'] } });
+        });
+        connector.send({ event: 'getParseStatus', body: { requests: ['status', 'theme', 'summaryParseStatus'] } });
+        return () => connector.removeListener(listener);
     }, []);
 
     const getLanguage = (): void => {
