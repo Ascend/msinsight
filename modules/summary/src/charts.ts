@@ -59,11 +59,12 @@ export function chartOptions(
             },
             series: [{
                 type: 'pie',
-                radius: ['45%', '65%'],
                 center: ['50%', '58%'],
                 stillShowZeroSum: false,
                 percentPrecision: 3,
-                label: { formatter: params => formatPercent(params.percent), fontFamily: 'sans-serif', fontSize: 12, textBorderWidth: 0, color: '#8D98AA' },
+                // Leave room for the full "100.000%" even as legend selection moves the label lines.
+                label: { formatter: params => formatPercent(params.percent), width: 60, fontFamily: 'sans-serif', fontSize: 12, textBorderWidth: 0, color: '#8D98AA' },
+                labelLine: { length: 8, length2: 4 },
                 emphasis: { label: { textBorderWidth: 0 } },
                 data: timeFields.map(key => ({
                     name: label(key),
@@ -72,6 +73,13 @@ export function chartOptions(
                     emphasis: { itemStyle: { opacity: opacity(key) } },
                 })),
             }],
+            media: [
+                {
+                    query: { maxWidth: 460 },
+                    option: { series: [{ type: 'pie', radius: ['38%', '52%'], label: { alignTo: 'edge', edgeDistance: 4 } }] },
+                },
+                { option: { series: [{ type: 'pie', radius: ['45%', '65%'], label: { alignTo: 'none' } }] } },
+            ],
         };
     }
 
@@ -89,7 +97,12 @@ export function chartOptions(
         return {
             ...base,
             xAxis: { type: 'category', data: data.transportTypes.map(row => row.transportType) },
-            yAxis: { type: 'value', name: `${label('Bandwidth')} (${data.units.bandwidth})`, axisLabel: { formatter: formatValue } },
+            yAxis: {
+                type: 'value',
+                name: `${label('Bandwidth')} (${data.units.bandwidth})`,
+                nameTextStyle: { align: 'left' },
+                axisLabel: { formatter: formatValue },
+            },
             series: [{ type: 'bar', name: label('Bandwidth'), barMaxWidth: 48, data: data.transportTypes.map(row => row.bandwidth) }],
         };
     }
@@ -122,7 +135,12 @@ export function chartOptions(
             });
         });
     }
-    const timeAxis = { type: 'value' as const, name: `${label('Time')} (${data.units.time})`, axisLabel: { formatter: formatValue } };
+    const timeAxis = {
+        type: 'value' as const,
+        name: `${label('Time')} (${data.units.time})`,
+        nameTextStyle: { align: 'left' as const },
+        axisLabel: { formatter: formatValue },
+    };
     return {
         ...base,
         xAxis: { type: 'category', name: 'Rank', nameLocation: 'middle', nameGap: 32, data: ranks.map(row => row.rankId) },
@@ -130,7 +148,14 @@ export function chartOptions(
             ? timeAxis
             : [
                 timeAxis,
-                { type: 'value', name: `${label('Ratio')} (%)`, min: 0, max: 100, axisLabel: { formatter: formatPercent } },
+                {
+                    type: 'value',
+                    name: `${label('Ratio')} (%)`,
+                    min: 0,
+                    max: 100,
+                    nameTextStyle: { align: 'right' },
+                    axisLabel: { formatter: formatPercent },
+                },
             ],
         series,
     };

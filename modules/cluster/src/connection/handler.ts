@@ -222,5 +222,8 @@ export const profilingExpertDataParsedHandler: NotificationHandler = (data, sess
         }
 
         session.profilingExpertDataParsed = data.parseResult as boolean ?? false;
+        if (session.profilingExpertDataParsed) {
+            session.profilingExpertDataRevision++;
+        }
     });
 };

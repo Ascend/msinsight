@@ -144,11 +144,10 @@ export const ExpertLoadBalancingBox = observer((): React.ReactElement => {
     }, [handleExpertDataImport]);
 
     useEffect(() => {
-        if (session.profilingExpertDataParsed == null) { return; }
-        if (session.profilingExpertDataParsed && formData.version === 'profiling') {
+        if (session.selectedClusterPath !== '' && session.profilingExpertDataParsed && formData.version === 'profiling') {
             initLoad();
         }
-    }, [session.profilingExpertDataParsed, session.renderId]);
+    }, [session.selectedClusterPath, session.profilingExpertDataParsed, session.profilingExpertDataRevision]);
 
     return <>
         { session.profilingExpertDataParsed == null
