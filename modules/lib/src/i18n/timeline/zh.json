@@ -362,7 +362,6 @@
       "FileFormatError": "仅支持上传Trace Event类型的文件",
       "FileIsProcessingWarning": "文件正在上传，请稍候",
       "OneFileOnlyWarning": "仅支持拖拽单文件",
-      "FileSizeLimitWarning": "请选择小于10GB的文件",
       "Error": "错误",
       "Warn": "警告"
     },

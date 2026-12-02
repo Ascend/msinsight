@@ -362,7 +362,6 @@
       "FileFormatError": "File format error: Only Trace Event Format is supported",
       "FileIsProcessingWarning": "Files are processing, Please wait for a while",
       "OneFileOnlyWarning": "Only Allow one File",
-      "FileSizeLimitWarning": "Please select a file smaller than 10GB",
       "Error": "Error",
       "Warn": "Warn"
     },
