@@ -47,7 +47,7 @@ class ExportOpDetailsHandler : public OperatorRequestHandler {
     bool AppendFileContent(const std::string &str); // 写入文件的内容需校验再传入
     void DestroyFile();
     std::ofstream ofs;
-    size_t maxFileSize = 1024 * 1024 * 1024; // 1GB
+    size_t maxFileSize = 2ULL * 1024 * 1024 * 1024; // 2GB
     size_t currentFileSize = 0;
 };
 }

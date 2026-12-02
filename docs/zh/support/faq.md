@@ -278,8 +278,9 @@ The nesting depth of the imported sub-file exceeds 5 or the sub-file path length
 2. 然后排查文件嵌套是否过深，如以**导入目录到trace_view.json文件的嵌套层数**是否超过5层来判断，如果超过5层则可以修改嵌套深度；
 
    ![image.png](./figures/FAQ/Import_Path_Too_Long/nesting-depth-check.png)
-3. 检查导入文件是否为有效数据，文件是否有损坏或不完整；
-4. 如果以上方法均无法解决问题，请联系 MindStudio Insight 工具接口人进一步定位。
+3. 然后排查文件数量是否过多，最多支持导入100000个文件；
+4. 检查导入文件是否为有效数据，文件是否有损坏或不完整；
+5. 如果以上方法均无法解决问题，请联系 MindStudio Insight 工具接口人进一步定位。
 
 ## 15. System view 和 Operator 页签没有内容怎么办？
 
