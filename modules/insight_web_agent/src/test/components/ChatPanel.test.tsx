@@ -177,6 +177,18 @@ test('shows the active session title above the conversation', () => {
     expect(screen.getByText('Analyze operator jitter')).toBeVisible();
 });
 
+test('shows a readable local time in the default OpenCode session title', () => {
+    const timestamp = '2026-11-30T01:44:08.666Z';
+    const title = `New session - ${timestamp}`;
+    const createdAt = new Date(timestamp);
+    const localTime = [createdAt.getHours(), createdAt.getMinutes()].map((part) => String(part).padStart(2, '0')).join(':');
+    mockUseChatState.mockReturnValue({ ...chatState, sessions: [{ sessionId: 'session-1', title }] });
+    render(<ChatPanel />);
+
+    expect(screen.getByText(new RegExp(`^New session · Nov \\d+, ${localTime}$`))).toBeVisible();
+    expect(screen.queryByText(title)).not.toBeInTheDocument();
+});
+
 test('does not show a session title for a new draft conversation', () => {
     mockUseChatState.mockReturnValue({ ...chatState, isDraftSession: true, messages: [] });
     render(<ChatPanel />);

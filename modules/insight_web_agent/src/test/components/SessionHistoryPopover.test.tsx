@@ -16,9 +16,10 @@
  * -------------------------------------------------------------------------
  */
 // eslint-disable-next-line import/named
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import React, { createRef } from 'react';
+import i18n from '@insight/lib/i18n';
 import { SessionHistoryPopover } from '../../components/SessionHistoryPopover';
 
 const sessions = [
@@ -140,6 +141,26 @@ test('title search supports case-insensitive separated characters and literal pu
     expect(screen.queryByRole('button', { name: 'sd' })).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '[A+B]' } });
     expect(screen.getByRole('button', { name: 'Result [A+B]' })).toBeInTheDocument();
+});
+
+test('finds a default OpenCode session by its localized or original title', async () => {
+    const session = { ...sessions[0], title: 'New session - 2026-11-30T01:44:08.666Z' };
+    await i18n.changeLanguage('zhCN');
+    try {
+        const { onSelect } = renderPopover({ sessions: [session, sessions[1]] });
+        const search = screen.getByRole('searchbox');
+        const displayTitle = /^新会话 · 11月\d+日 \d{2}:\d{2}$/u;
+
+        fireEvent.change(search, { target: { value: '新会话' } });
+        expect(screen.getByRole('button', { name: displayTitle })).toBeVisible();
+        expect(screen.queryByRole('button', { name: sessions[1].title })).not.toBeInTheDocument();
+
+        fireEvent.change(search, { target: { value: 'T01:44:08.666Z' } });
+        fireEvent.click(screen.getByRole('button', { name: displayTitle }));
+        expect(onSelect).toHaveBeenCalledWith(session);
+    } finally {
+        await act(async () => { await i18n.changeLanguage('enUS'); });
+    }
 });
 
 test('renames without selecting or closing the conversation and trims the saved title', async () => {

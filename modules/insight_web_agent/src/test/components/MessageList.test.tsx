@@ -439,7 +439,7 @@ test('reuses explicit consent but preflights every repeat and prevents duplicate
     });
     await screen.findByText('Action completed.');
     expect(mockExecuteFrontendCommand).toHaveBeenCalledTimes(2);
-    await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Observe · Action completed.' }));
     await screen.findByText('Action completed.');
     expect(mockExecuteFrontendCommand.mock.calls.map(([command]) => command)).toEqual(['help', 'observe', 'help', 'observe']);
     expect(screen.queryByRole('button', { name: 'Approve and run' })).not.toBeInTheDocument();
@@ -472,7 +472,7 @@ test('requires renewed approval when trusted help changes', async () => {
     await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Approve and run' }));
     await screen.findByText('Action completed.');
-    await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Observe · Action completed.' }));
     expect(await screen.findByRole('button', { name: 'Approve and run' })).toBeInTheDocument();
     expect(mockExecuteFrontendCommand).toHaveBeenCalledTimes(3);
 });
@@ -523,7 +523,7 @@ test('a failed repeat clears a previous successful execution', async () => {
     await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Approve and run' }));
     await screen.findByText('Action completed.');
-    await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Observe · Action completed.' }));
     await screen.findByText('Action failed: Try later');
     await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
     expect(await screen.findByRole('button', { name: 'Approve and run' })).toBeInTheDocument();
@@ -625,7 +625,7 @@ describe('cross-page action confirmation', () => {
         await run();
         await succeeded();
         const firstRunCalls = calls().length;
-        await userEvent.click(screen.getByRole('button', { name: action.label }));
+        await userEvent.click(screen.getByRole('button', { name: `${action.label} · Action completed.` }));
         await waitFor(() => expect(calls().slice(firstRunCalls)).toEqual([
             ['help', { command: action.command }], ['framework.switchModule', { moduleId: 'MemScope' }],
         ]));

@@ -15,6 +15,7 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import { AimOutlined, CheckCircleFilled } from '@ant-design/icons';
 import styled from '@emotion/styled';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -22,6 +23,7 @@ import { COMMAND_ERROR_CODES, isCommandErrorShape } from '@insight/lib/FrontendA
 import { cancelFrontendCommand, executeFrontendCommand } from '../bridge/frontendAgentCommandTransport';
 import type { ActionItem } from '../types';
 import { ActionApprovalCard, type ActionCommandDefinition } from './ActionApprovalCard';
+import { actionHoverBackground, MessageActionButton } from './messageActions';
 
 const COMMAND_TIMEOUT_MS = 30000;
 
@@ -35,27 +37,8 @@ interface PendingApproval {
 
 const Container = styled.div`
     display: grid;
-    gap: 6px;
+    gap: 8px;
     margin: 8px 0;
-
-    .action-trigger {
-        width: fit-content;
-        max-width: 100%;
-        cursor: pointer;
-        border: 1px solid ${(props): string => props.theme.primaryColor};
-        border-radius: ${(props): string => props.theme.borderRadiusSmall};
-        padding: 6px 10px;
-        background: transparent;
-        color: ${(props): string => props.theme.primaryColor};
-        font-weight: 700;
-        overflow-wrap: anywhere;
-        text-align: left;
-    }
-
-    .action-trigger:disabled {
-        cursor: wait;
-        opacity: 0.6;
-    }
 
     .action-result {
         color: ${(props): string => props.theme.textColorSecondary};
@@ -66,9 +49,41 @@ const Container = styled.div`
     .action-result.failed {
         color: ${(props): string => props.theme.dangerColor};
     }
+`;
 
-    .action-result.succeeded {
-        color: ${(props): string => props.theme.successColor};
+const Trigger = styled(MessageActionButton)`
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    align-items: start;
+    gap: 8px;
+
+    .action-trigger-icon {
+        margin-top: 2px;
+        color: ${(props): string => props.theme.textColorSecondary};
+        font-size: 16px;
+    }
+
+    &[data-state='approval'],
+    &[data-state='succeeded'] {
+        background: ${(props): string => actionHoverBackground(props.theme)};
+    }
+
+    &[data-state='approval'] {
+        border-color: ${(props): string => props.theme.primaryColorHover};
+    }
+
+    &[data-state='succeeded'],
+    &[data-state='succeeded']:hover {
+        border-color: ${(props): string => props.theme.colorPalette?.tealGreen ?? props.theme.successColor};
+    }
+
+    &[data-state='succeeded'] .action-trigger-icon {
+        color: ${(props): string => props.theme.colorPalette?.tealGreen ?? props.theme.successColor};
+    }
+
+    &[aria-busy='true'] {
+        cursor: wait;
+        opacity: 0.65;
     }
 `;
 
@@ -204,30 +219,44 @@ const ActionContent = ({ action }: { action: ActionItem }): JSX.Element => {
         setState('idle');
     };
 
-    const approvalCard = pendingApproval && (state === 'approval' || state === 'executing') ? (
-        <ActionApprovalCard
-            action={pendingApproval.action}
-            definition={pendingApproval.definition}
-            executing={state === 'executing'}
-            onApprove={() => { void approve(); }}
-            onCancel={cancel}
-        />
-    ) : null;
+    const approvalCard = pendingApproval && (state === 'approval' || state === 'executing')
+        ? (
+            <ActionApprovalCard
+                action={pendingApproval.action}
+                definition={pendingApproval.definition}
+                executing={state === 'executing'}
+                onApprove={() => { void approve(); }}
+                onCancel={cancel}
+            />
+        )
+        : null;
+
+    const TriggerIcon = state === 'succeeded' ? CheckCircleFilled : AimOutlined;
+    let label: React.ReactNode = action.label;
+    if (state === 'loading') {
+        label = t('actionLoading');
+    } else if (state === 'executing') {
+        label = t('actionExecuting');
+    } else if (state === 'succeeded') {
+        label = <>{action.label} · <span>{t('actionSucceeded')}</span></>;
+    }
 
     return (
         <Container>
-            <button
+            <Trigger
+                aria-busy={state === 'loading' || state === 'executing'}
                 className="action-trigger"
+                data-state={state}
                 disabled={state === 'loading' || state === 'executing' || state === 'approval'}
                 onClick={() => {
                     openApproval();
                 }}
                 type="button"
             >
-                {state === 'loading' ? t('actionLoading') : state === 'executing' ? t('actionExecuting') : action.label}
-            </button>
+                <TriggerIcon aria-hidden className="action-trigger-icon" />
+                <span aria-live="polite">{label}</span>
+            </Trigger>
             {approvalCard}
-            {state === 'succeeded' ? <div className="action-result succeeded">{t('actionSucceeded')}</div> : null}
             {state === 'needsChoice' ? <div className="action-result">{t('actionNeedsChoice')}</div> : null}
             {state === 'failed' ? <div className="action-result failed">{t('actionFailed', { error })}</div> : null}
         </Container>
