@@ -56,6 +56,20 @@ const createContentWithBreaks = (content: string): React.ReactNode => {
     ));
 };
 
+// 排序类别只取决于单元格自身：空值、有限数值、文本（含数组），避免混合比较域成环。
+const getArgsSortValue = (value: unknown): number | string | null => {
+    if (value === null || value === undefined || (typeof value === 'string' && value.trim() === '')) {
+        return null;
+    }
+    if (typeof value === 'number' || typeof value === 'string') {
+        const number = Number(value);
+        if (Number.isFinite(number)) {
+            return number;
+        }
+    }
+    return String(value);
+};
+
 const createContentNormal = (content: number | string | Array<number | string> | object[], setDataLink?: (data: string) => void): string | React.ReactNode => {
     if (Array.isArray(content)) {
         if (content.length > 0 && typeof content[0] === 'object' && content[0] !== null) {
@@ -68,12 +82,24 @@ const createContentNormal = (content: number | string | Array<number | string> |
                 dataIndex: key,
                 ...getDefaultColumData(key),
                 sorter: (a: any, b: any) => {
-                    const numA = Number(a[key]);
-                    const numB = Number(b[key]);
-                    if (!isNaN(numA) && !isNaN(numB)) {
-                        return numA - numB;
+                    const valueA = getArgsSortValue(a[key]);
+                    const valueB = getArgsSortValue(b[key]);
+                    if (valueA === valueB) {
+                        return 0;
                     }
-                    return a[key].localeCompare(b[key]);
+                    if (valueA === null) {
+                        return -1;
+                    }
+                    if (valueB === null) {
+                        return 1;
+                    }
+                    if (typeof valueA === 'number') {
+                        return typeof valueB === 'number' ? valueA - valueB : -1;
+                    }
+                    if (typeof valueB === 'number') {
+                        return 1;
+                    }
+                    return valueA.localeCompare(valueB);
                 },
             }));
             const dataSource = content as object[];
