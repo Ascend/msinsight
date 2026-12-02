@@ -428,7 +428,7 @@ bool ExportOpDetailsHandler::AppendFileContent(const std::string &str) {
         currentFileSize += str.length();
     }
     if (currentFileSize > maxFileSize) {
-        ServerLog::Warn("[Operator]The file exceeds 1GB in export op detail");
+        ServerLog::Warn("[Operator]The file exceeds 2GB in export op detail");
         return false;
     }
     return true;

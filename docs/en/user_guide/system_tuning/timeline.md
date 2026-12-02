@@ -8,7 +8,7 @@ Check the time consumption and interval at each layer in the timeline view to de
 
 > [!NOTE]
 >
-> By default, the **Timeline** tab page displays a maximum of three minutes of data. If the imported data exceeds three minutes in duration, zooming out is not supported; you can only zoom in and pan left or right to view other data in time.
+> The **Timeline** tab initially displays up to 5 minutes of data. You can zoom out to see up to 30 minutes of data at once. Pan left or right to view data outside the current range.
 
 ## GUI Description
 
