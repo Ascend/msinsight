@@ -17,6 +17,7 @@
  */
 import styled from '@emotion/styled';
 import { useTranslation } from 'react-i18next';
+import { formatSessionTitle } from '../formatSessionTitle';
 import { useChatState } from '../hooks/useChatState';
 import { useChatScroll } from '../hooks/useChatScroll';
 import { Composer } from './Composer';
@@ -199,14 +200,15 @@ const Container = styled.section`
 `;
 
 export const ChatPanel = (): JSX.Element => {
-    const { t } = useTranslation('insightWebAgent');
+    const { t, i18n } = useTranslation('insightWebAgent');
     const { currentSessionId, isDraftSession, messages, messagesRef, notices = [], pendingPrompt, respondToPermission, resumeWorkspaceAnalysis, sessions, scrollToLatestRequest = 0 } = useChatState();
     const { contentRef, showLatest, onScroll, onWheel, scrollToLatest } = useChatScroll({
         containerRef: messagesRef, messages, notices, sessionId: currentSessionId, isDraftSession, scrollRequest: scrollToLatestRequest,
     });
-    const currentTitle = isDraftSession
+    const sessionTitle = isDraftSession
         ? undefined
         : sessions.find((session) => session.sessionId === currentSessionId)?.title?.trim();
+    const currentTitle = sessionTitle ? formatSessionTitle(sessionTitle, i18n.language, t('newSession')) : undefined;
     const latestVisible = messages.length > 0 && showLatest;
 
     return (

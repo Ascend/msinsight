@@ -15,10 +15,12 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import { RightOutlined } from '@ant-design/icons';
 import React from 'react';
 import styled from '@emotion/styled';
 import { useTranslation } from 'react-i18next';
 import type { ActionItem } from '../types';
+import { ConfirmationActions, ConfirmationCard } from './messageActions';
 
 export interface ActionCommandDefinition {
     name: string;
@@ -27,17 +29,9 @@ export interface ActionCommandDefinition {
     inputSchema: Record<string, unknown>;
 }
 
-const Card = styled.div`
-    display: grid;
-    gap: 10px;
-    margin-top: 8px;
-    border: 1px solid ${(props): string => props.theme.primaryColor};
-    border-left-width: 3px;
-    border-radius: ${(props): string => props.theme.borderRadiusSmall};
-    padding: 10px;
-    background: ${(props): string => props.theme.bgColorLight};
-
+const Card = styled(ConfirmationCard)`
     .action-approval-title {
+        font-size: 16px;
         font-weight: 700;
     }
 
@@ -48,8 +42,29 @@ const Card = styled.div`
     }
 
     .action-approval-details summary {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
         cursor: pointer;
+        list-style: none;
         color: ${(props): string => props.theme.textColorSecondary};
+        font-size: 12px;
+    }
+
+    .action-approval-details summary::-webkit-details-marker {
+        display: none;
+    }
+
+    .action-approval-details summary:hover {
+        color: ${(props): string => props.theme.textColorPrimary};
+    }
+
+    .action-approval-chevron {
+        font-size: 10px;
+    }
+
+    .action-approval-details[open] .action-approval-chevron {
+        transform: rotate(90deg);
     }
 
     .action-approval-label {
@@ -75,30 +90,9 @@ const Card = styled.div`
         white-space: pre-wrap;
     }
 
-    .action-approval-buttons {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-    }
-
-    button {
-        cursor: pointer;
-        border: 1px solid ${(props): string => props.theme.borderColor};
-        border-radius: ${(props): string => props.theme.borderRadiusSmall};
-        padding: 5px 10px;
-        background: ${(props): string => props.theme.bgColor};
-        color: ${(props): string => props.theme.textColorPrimary};
-    }
-
-    button.primary {
-        border-color: ${(props): string => props.theme.primaryColor};
-        background: ${(props): string => props.theme.primaryColor};
-        color: #fff;
-    }
-
-    button:disabled {
-        cursor: not-allowed;
-        opacity: 0.6;
+    summary:focus-visible {
+        outline: 2px solid ${(props): string => props.theme.primaryColor};
+        outline-offset: 2px;
     }
 `;
 
@@ -121,7 +115,10 @@ export const ActionApprovalCard = ({
             <div className="action-approval-title">{t('actionApprovalTitle')}</div>
             <div className="action-approval-value">{action.description}</div>
             <details className="action-approval-details">
-                <summary>{t('actionDetails')}</summary>
+                <summary>
+                    {t('actionDetails')}
+                    <RightOutlined aria-hidden className="action-approval-chevron" />
+                </summary>
                 <section className="action-approval-section">
                     <span className="action-approval-label">{t('actionTrustedCapability')}</span>
                     <strong className="action-approval-value">{definition.title}</strong>
@@ -136,12 +133,12 @@ export const ActionApprovalCard = ({
                     <pre className="action-approval-code">{JSON.stringify(action.args, null, 2)}</pre>
                 </section>
             </details>
-            <div className="action-approval-buttons">
+            <ConfirmationActions>
+                <button disabled={executing} onClick={onCancel} type="button">{t('cancel')}</button>
                 <button className="primary" disabled={executing} onClick={onApprove} type="button">
                     {executing ? t('actionExecuting') : t('actionApprove')}
                 </button>
-                <button disabled={executing} onClick={onCancel} type="button">{t('cancel')}</button>
-            </div>
+            </ConfirmationActions>
         </Card>
     );
 };

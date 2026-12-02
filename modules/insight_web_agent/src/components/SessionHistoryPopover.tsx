@@ -16,7 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import styled from '@emotion/styled';
-import { EditOutlined } from '@ant-design/icons';
+import { formatSessionTitle } from '../formatSessionTitle';
 import { matchesSessionTitle } from '../sessionTitleMatch';
 import type { TFunction } from 'i18next';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -26,6 +26,7 @@ import { useTranslation } from 'react-i18next';
 import { formatRelativeTime } from '@insight/lib/utils';
 import type { SessionItem } from '../types';
 import deleteIcon from '../icons/delete.svg';
+import editIcon from '../icons/edit.svg';
 import exportIcon from '../icons/export.svg';
 import searchIcon from '../icons/search.svg';
 
@@ -129,7 +130,8 @@ const PopoverContainer = styled.div`
     }
 
     .history-row {
-        position: relative;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
         min-width: 0;
         border-radius: ${(props): string => props.theme.borderRadiusLarge};
     }
@@ -145,6 +147,7 @@ const PopoverContainer = styled.div`
     }
 
     .history-session {
+        grid-area: 1 / 1 / 2 / -1;
         width: 100%;
         min-width: 0;
         height: 30px;
@@ -221,25 +224,29 @@ const PopoverContainer = styled.div`
         line-height: 18px;
     }
 
-    .history-row:hover .session-meta {
-        visibility: hidden;
+    .history-row:is(:hover, :focus-within) .history-session {
+        grid-column-end: 2;
+        grid-template-columns: 14px minmax(0, 1fr);
+    }
+
+    .history-row:is(:hover, :focus-within) .session-meta {
+        display: none;
     }
 
     .session-actions {
         display: inline-flex;
         align-items: center;
-        position: absolute;
-        top: 3px;
-        right: 2px;
+        grid-area: 1 / 2;
+        align-self: center;
+        margin-right: 2px;
         opacity: 0;
         pointer-events: none;
-        transition: opacity 120ms ease;
     }
 
-    .history-row:hover .session-actions,
-    .session-actions:focus-within {
+    .history-row:is(:hover, :focus-within) .session-actions {
         opacity: 1;
         pointer-events: auto;
+        transition: opacity 120ms ease;
     }
 
     .session-action {
@@ -266,7 +273,7 @@ const PopoverContainer = styled.div`
         filter: ${(props): string => props.theme.mode === 'dark' ? 'invert(1)' : 'none'};
     }
 
-    .rename-editor { display: grid; gap: 8px; padding: 8px; }
+    .rename-editor { grid-column: 1 / -1; display: grid; gap: 8px; padding: 8px; }
     .rename-editor input {
         min-width: 0; width: 100%; padding: 6px 8px;
         border: 1px solid ${(props): string => props.theme.primaryColor};
@@ -285,8 +292,6 @@ const PopoverContainer = styled.div`
     .rename-editor button[type='submit'] { background: ${(props): string => props.theme.primaryColor}; color: #fff; }
     .rename-editor button:disabled { opacity: 0.5; cursor: not-allowed; }
     .rename-error { font-size: 12px; color: ${(props): string => props.theme.dangerColor}; }
-    .session-action { color: ${(props): string => props.theme.textColorPrimary}; }
-    .history-row:focus-within .session-meta { visibility: hidden; }
 
     .history-empty {
         padding: 48px 12px;
@@ -310,7 +315,7 @@ export const SessionHistoryPopover = ({
     open,
     sessions,
 }: SessionHistoryPopoverProps): JSX.Element | null => {
-    const { t } = useTranslation('insightWebAgent');
+    const { t, i18n } = useTranslation('insightWebAgent');
     const popoverRef = useRef<HTMLDivElement>(null);
     const searchRef = useRef<HTMLInputElement>(null);
     const previousStatusesRef = useRef<Map<string, string>>(new Map());
@@ -340,9 +345,16 @@ export const SessionHistoryPopover = ({
     };
     const [position, setPosition] = useState<PopoverPosition | null>(null);
     const [unreadSessionIds, setUnreadSessionIds] = useState<Set<string>>(new Set());
-    const filteredSessions = useMemo(() => {
-        return sessions.filter((session) => matchesSessionTitle(getSessionTitle(session), query));
-    }, [query, sessions]);
+    const language = i18n.language;
+    const newSessionLabel = t('newSession');
+    const sessionTitles = useMemo(() => sessions.map((session) => {
+        const originalTitle = getSessionTitle(session);
+        const displayTitle = formatSessionTitle(originalTitle, language, newSessionLabel);
+        return { session, originalTitle, displayTitle };
+    }), [language, newSessionLabel, sessions]);
+    const filteredSessions = useMemo(() => sessionTitles.filter(({ originalTitle, displayTitle }) =>
+        matchesSessionTitle(displayTitle, query) || (originalTitle !== displayTitle && matchesSessionTitle(originalTitle, query))),
+    [query, sessionTitles]);
 
     useEffect(() => {
         const nextStatuses = new Map<string, string>();
@@ -428,11 +440,10 @@ export const SessionHistoryPopover = ({
     const popoverStyle: CSSProperties = position
         ? { left: position.left, top: position.top }
         : { left: 0, top: 0, visibility: 'hidden' };
-    const sessionList = filteredSessions.map((session) => {
+    const sessionList = filteredSessions.map(({ session, originalTitle, displayTitle: sessionTitle }) => {
         const active = session.sessionId === currentSessionId;
         const status = getEffectiveStatus(session);
         const unread = unreadSessionIds.has(session.sessionId);
-        const sessionTitle = getSessionTitle(session);
         return (
             <div className={`history-row ${active ? 'active' : ''} ${unread ? 'unread' : ''} ${status}`} key={session.sessionId}>
                 <button
@@ -461,10 +472,12 @@ export const SessionHistoryPopover = ({
                         aria-label={t('renameSession', { title: sessionTitle })}
                         className="session-action"
                         disabled={session.isPending || renaming}
-                        onClick={() => { setEditor({ session, title: sessionTitle }); setRenameError(''); }}
+                        onClick={() => { setEditor({ session, title: originalTitle }); setRenameError(''); }}
                         title={t('renameSession', { title: sessionTitle })}
                         type="button"
-                    ><EditOutlined aria-hidden="true" /></button>}
+                    >
+                        <img alt="" src={editIcon} />
+                    </button>}
                     <button
                         aria-label={t('exportSession', { title: sessionTitle })}
                         className="session-action"

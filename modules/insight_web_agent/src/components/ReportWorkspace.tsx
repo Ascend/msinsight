@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next';
 import { reportFromTool, reportKey, type ReportArtifact } from '../artifacts';
 import { requestHostOpenReport } from '../connection';
 import { ReportPreview } from './ReportPreview';
+import { MessageActionButton } from './messageActions';
 import { useChatState } from '../hooks/useChatState';
 import type { ChatMessage, ToolCallItem } from '../types';
 
@@ -38,19 +39,34 @@ const OpenError = styled.div`
     button { margin-left: 8px; cursor: pointer; }
 `;
 
-const Card = styled.button`
-    display: flex; align-items: center; gap: 14px; width: 100%; text-align: left;
-    margin: 12px 0; padding: 16px; border: 1px solid ${(p): string => p.theme.borderColor};
-    border-radius: 10px; color: ${(p): string => p.theme.textColorPrimary};
-    background: ${(p): string => p.theme.bgColorLight}; cursor: pointer;
-    &:hover:not(:disabled), &:focus-visible { border-color: #547de8; outline: 2px solid #547de833; }
-    &:disabled { cursor: default; }
-    .report-icon { display: grid; place-items: center; width: 40px; height: 44px; flex-shrink: 0;
-        border: 1px solid #547de844; border-radius: 6px; color: #547de8; background: #547de80d; }
+const Card = styled(MessageActionButton)`
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 8px 0;
+    padding: 12px 14px;
+
+    .report-icon {
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+        width: 32px;
+        height: 34px;
+        border-radius: ${(props): string => props.theme.borderRadiusLarge};
+        color: ${(props): string => props.theme.textColorSecondary};
+        background: ${(props): string => props.theme.primaryColorLight5};
+    }
+
     .report-details { flex: 1; min-width: 0; }
-    strong { display: block; font-size: 14px; line-height: 22px; overflow-wrap: anywhere; }
-    small { display: block; margin-top: 4px; opacity: .65; line-height: 18px; }
-    .report-open { font-size: 12px; white-space: nowrap; color: #547de8; }
+    strong { display: block; line-height: 20px; }
+    small {
+        display: block;
+        margin-top: 2px;
+        color: ${(props): string => props.theme.textColorSecondary};
+        font-size: 12px;
+        line-height: 18px;
+    }
+    .report-open { flex: 0 0 auto; font-size: 12px; color: ${(props): string => props.theme.textColorSecondary}; }
 `;
 
 export const ReportCard = ({ tool }: { tool: ToolCallItem }): JSX.Element => {
@@ -58,7 +74,7 @@ export const ReportCard = ({ tool }: { tool: ToolCallItem }): JSX.Element => {
     const open = useContext(ReportContext);
     const report = reportFromTool(tool);
     return <Card type="button" disabled={!report} onClick={() => report && open(report)}>
-        <span className="report-icon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+        <span className="report-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none">
             <path d="M5 3h10l4 4v14H5zM9 16v-4m4 4V9m4 7v-5" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
         </svg></span>
         <span className="report-details"><strong>{report?.title ?? t('reportTitle')}</strong>
