@@ -92,7 +92,7 @@ MindStudio Insight allows you to import and display profile data files in variou
 
 | File Type| Suggestions                                           | Specification Restrictions              |
 | ----------- | --------------------------------------------- | ---------------------- |
-| JSON| Recommended single file size: not exceed 1 GB. Recommended total file size: not exceed 20 GB.         | Single file size: Must not exceed 10 GB.|
-| BIN | Recommended single file size: not exceed 500 MB.                                | Single file size: Must not exceed 10 GB.|
-| DB  | &#8226; System tuning: Recommended single file size: not exceed 1 GB.<br> &#8226; Serving tuning: Recommended single file size: not exceed 1 GB.| &#8226; System tuning: Single file size: Must not exceed 20 GB.<br> &#8226; Serving tuning: Single file size: Must not exceed 10 GB.|
-| CSV | CSV files are stored in text data. Recommended single file size: not exceed 500 MB.    | Single file size: Must not exceed 2 GB. |
+| JSON | A single file of up to 10 GB is recommended. Confirm to continue if the file exceeds 10 GB. | Single files must not exceed 20 GB. |
+| BIN | A single file of up to 10 GB is recommended. Confirm to continue if the file exceeds 10 GB. | Single files must not exceed 20 GB. |
+| DB | A single file of up to 10 GB is recommended. Confirm to continue if the file exceeds 10 GB. | Single files must not exceed 20 GB. |
+| CSV | CSV files are stored in text data. A single file of up to 2 GB is recommended. Confirm to continue if the file exceeds 2 GB. | Single files must not exceed 20 GB. |
