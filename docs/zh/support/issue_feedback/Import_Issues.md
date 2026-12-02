@@ -4,7 +4,7 @@
 
 ### 问题描述
 
-用MindStudio insight打开profiling文件夹./localhost.localdomain_355720_20251204222740460_ascend_pt，只显示CANN层以上的profiling信息
+用MindStudio Insight打开profiling文件夹./localhost.localdomain_355720_20251204222740460_ascend_pt，只显示CANN层以上的profiling信息
 
 ![a2-collection-data.png](figures/Import_Issues/profiling-info-incomplete-1.png)
 
@@ -44,10 +44,10 @@ Insight 版本更新到 8.2 版本及以上
 
 ### 问题描述
 
-客户的内网采集了 128 机的 profiling 之后，使用 `msprof-analyze cluster all -d {profiling\_path}` 命令执行出来的结果，MindStudio Insight 工具识别不了
+客户的内网采集了 128 机的 profiling 之后，使用 `msprof-analyze cluster all -d {profiling_path}` 命令执行出来的结果，MindStudio Insight 工具识别不了
 
 命令执行的过程中有很多warning：
-`Rank 58 does not have valid communication data and communication\_matrix data.`
+`Rank 58 does not have valid communication data and communication_matrix data.`
 
 `The dst local 993 of the operator allgather -bottom3@xxx cannot be mapped to the global rank.`
 
@@ -137,7 +137,7 @@ NPU无算子信息展示：
 ![a2-collection-data.png](figures/Import_Issues/cache-db-issue.png)
 
 【解决方法】
-删除导入目录下的 mindstudio_insight_data.db 缓存数据库，重新导入解析
+删除导入目录下的 `mindstudio_insight_data.db` 缓存数据库，重新导入解析，操作说明参见 [FAQ](../faq.md) 第 2 条。
 
 ---
 
@@ -249,9 +249,15 @@ mstt集群分析时未开启--data_simplification导致，insight不支持未精
 
 【问题原因】
 
-导入路径安全检验防护，主要字符为以下这些
+导入路径安全检验防护，主要字符为以下这些：
 
 ![a2-collection-data.png](figures/Import_Issues/path-security-check.png)
+
+当前版本导入数据时，会对所选路径及其各级子路径做安全校验，路径中包含以下字符时校验不通过：
+
+- 控制字符：`\n`、`\f`、`\r`、`\b`、`\t`、`\v` 和 DEL（0x7F）。
+- 特殊字符：`"`、`'`、`%`、`>`、`<`、`|`、`&`、`$`、`;` 和反引号。
+- Linux 和 macOS 系统还包括反斜杠 `\`。
 
 【后续措施】
 
@@ -301,7 +307,7 @@ mstt集群分析时未开启--data_simplification导致，insight不支持未精
 
 【解决方案】
 
-可以先任意搜索一个事件，界面会自动放大到对应大小，然后使用WASD查看。
+可以先任意搜索一个事件，界面会自动放大到对应大小，然后使用 W/S 键放大/缩小、A/D 键左移/右移时间线进行查看，快捷键说明参见[常用快捷键](../../user_guide/basic_operations.md#常用快捷键)。
 
 ---
 
@@ -319,7 +325,7 @@ mstt集群分析时未开启--data_simplification导致，insight不支持未精
 
 【问题原因】
 
-客户从vscode上下载原始数据后，JSON数据格式变成了bin文件格式，导致解释识别失败
+客户从vscode上下载原始数据后，JSON数据格式变成了bin文件格式，导致解析识别失败
 
 【解决方案】
 
@@ -362,13 +368,13 @@ jupyter 版本
 
 ### 问题描述
 
-* 打开集群profiling后，没有集群通信信息
+- 打开集群profiling后，没有集群通信信息
 
 ### 解决方法
 
-检查下是不是采集时profiler等级为Level0，改成Level1；
+请检查采集时 profiler 等级是否为 Level0，如是，请改为 Level1。
 
-如果Level1仍然没有，且采集方式为msprof通用命令(而非AI框架接口命令),检查下是不是没做通信性能数据解析，参考命令：
+如果 Level1 仍然没有，且采集方式为 msprof 通用命令（而非 AI 框架接口命令），请检查是否已执行通信性能数据解析，参考命令：
 
 ```bash
 msprof --export=on --output=<dir>
@@ -391,9 +397,9 @@ msprof --analyze=on --output=<dir>
 
 ### 解决方法
 
-若不存在超长、超深目录，可怀疑是交付件有损坏或不完整。最新版本insight里已经加上了此提示。
+若导入目录下相关文件（如 trace_view.json）的完整路径长度均未超过 260 个字符，且导入目录到 trace_view.json 文件的嵌套层数未超过 5 层（排查方法参见 [FAQ](../faq.md) 第 14 条），可怀疑是交付件有损坏或不完整。MindStudio Insight 新版本已增加此提示。
 
-常见导致profiler交付件不完整的原因，一种是profiler数据​**仅采集，未解析**​，​**缺少解析相关交付件**​。
+常见导致profiler交付件不完整的原因，一种是profiler数据**仅采集，未解析**，**缺少解析相关交付件**。
 
 可按照profiler官方文档，根据采集方式，确认交付件是否完整。
 
@@ -416,7 +422,6 @@ from torch_npu.profiler.profiler import analyse
 
 if __name__ == "__main__":
     analyse(profiler_path="path/to/profiling")
-​
 ```
 
 ---
@@ -429,7 +434,7 @@ if __name__ == "__main__":
 
 ### 解决方法
 
-你的两个 JSON 文件在同一个目录下，解析数据保存的 .db 文件相同，因此同时打开两个JSON 文件，解析数据会覆盖。要同时打开两个 JSON 文件，可以通过工程内导入解决这个问题，930主线版本会优化这个问题。
+两个 JSON 文件位于同一目录时，解析数据保存在同一个 .db 文件中，因此同时打开这两个 JSON 文件时，解析数据会相互覆盖。如需同时打开两个 JSON 文件，可以通过工程内导入解决。该问题已在后续版本中优化：单独导入 JSON 文件时，解析数据保存在 JSON 文件同目录下的 `{文件名}_mindstudio_insight_data.db`（文件名不含扩展名）中，同一目录下的多个 JSON 文件不再相互覆盖。
 
 ---
 
@@ -513,7 +518,7 @@ MindStudio打开cluster结果后仅剩communication group 0，原本是4096p卡�
 
 【错误原因】
 
-集群导入时，未识别到cluster_communication_matrix.json文件(导入逻辑未考虑只存在cluster_communication.json不存在cluster_communication_matrix.json的情况，即未适配过mstt集群分析的time模式)，对所导入的0卡重新调用了mstt集群分析功能，​**用0卡集群分析将结果错误地覆盖了全量卡集群分析结果**​，导致Communication只看到0卡。
+集群导入时，未识别到cluster_communication_matrix.json文件(导入逻辑未考虑只存在cluster_communication.json不存在cluster_communication_matrix.json的情况，即未适配过mstt集群分析的time模式)，对所导入的0卡重新调用了mstt集群分析功能，**用0卡集群分析将结果错误地覆盖了全量卡集群分析结果**，导致Communication只看到0卡。
 
 【规避方法】
 
