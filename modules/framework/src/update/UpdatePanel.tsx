@@ -449,17 +449,27 @@ export default function UpdatePanel({ state, downloadSpeed, showCheckAction = tr
             state.message === 'write' ||
             (state.message === 'installer_space' && (state.total == null || state.received < state.total))
         );
+        const repairReleaseUrl = candidate?.releaseUrl ?? '';
+        const hasRepairReleaseUrl = repairReleaseUrl !== '';
+        const shouldRedownload = isDownloadErr || (isUpdateError &&
+            ['checksum', 'checksum_missing', 'installer', 'installer_signature', 'installer_layout', 'installer_mount']
+                .includes(state.message ?? ''));
+        const retryLabel = shouldRedownload
+            ? 'onlineUpdate.redownload'
+            : macErrorTitle
+                ? 'onlineUpdate.retryInstall'
+                : isUpdateError
+                    ? 'onlineUpdate.reinstall'
+                    : 'onlineUpdate.retry';
         const errorActions = <>
             {isUpdateError && !canInstall && <UpdateButton onClick={onCheck}>{t('onlineUpdate.check')}</UpdateButton>}
             {isUpdateError && state.message === 'installation_repair'
-                ? <UpdateButton type="primary" onClick={() => openExternalUrl(candidate?.releaseUrl || HELP_FEEDBACK_URL)}>
-                    {t(candidate?.releaseUrl ? 'onlineUpdate.getFullInstaller' : 'onlineUpdate.contactSupport')}
+                ? <UpdateButton type="primary" onClick={() => openExternalUrl(hasRepairReleaseUrl ? repairReleaseUrl : HELP_FEEDBACK_URL)}>
+                    {t(hasRepairReleaseUrl ? 'onlineUpdate.getFullInstaller' : 'onlineUpdate.contactSupport')}
                 </UpdateButton>
                 : <UpdateButton type="primary" disabled={isUpdateError && !canInstall}
                     onClick={isUpdateError ? onStart : onCheck}>
-                    {t(isDownloadErr || (isUpdateError && ['checksum', 'checksum_missing', 'installer', 'installer_signature', 'installer_layout', 'installer_mount'].includes(state.message ?? ''))
-                        ? 'onlineUpdate.redownload' : macErrorTitle ? 'onlineUpdate.retryInstall' :
-                            isUpdateError ? 'onlineUpdate.reinstall' : 'onlineUpdate.retry')}
+                    {t(retryLabel)}
                 </UpdateButton>}
             {SUPPORT_REQUIRED_ERRORS.has(state.message ?? '') && (
                 <UpdateButton type="link" onClick={() => {
@@ -473,7 +483,7 @@ export default function UpdatePanel({ state, downloadSpeed, showCheckAction = tr
         const errorBanner = <div className="update-banner error" role="alert">
             <ExclamationCircleFilled className="update-banner-icon" aria-hidden="true" />
             <div className="update-banner-body">
-                <h4 className="update-banner-title">{t(macErrorTitle || (isDownloadErr ? 'onlineUpdate.downloadFailedBannerTitle' : 'onlineUpdate.failed'))}</h4>
+                <h4 className="update-banner-title">{t(macErrorTitle ?? (isDownloadErr ? 'onlineUpdate.downloadFailedBannerTitle' : 'onlineUpdate.failed'))}</h4>
                 <div className="update-banner-desc">{t(`onlineUpdate.error.${state.message ?? 'network'}`, { defaultValue: t('onlineUpdate.error.network') })}</div>
             </div>
         </div>;
