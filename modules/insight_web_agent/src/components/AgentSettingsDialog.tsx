@@ -40,6 +40,20 @@ import backIcon from '../icons/back.svg';
 import deleteIcon from '../icons/delete.svg';
 import copyIcon from '../icons/copy.svg';
 
+const MIN_TIMEOUT_SECONDS = 1;
+const MAX_TIMEOUT_SECONDS = 3600;
+
+const TIMEOUT_FIELDS = [
+    { field: 'requestTimeoutMs', id: 'request-timeout', label: 'requestTimeout', help: 'requestTimeoutHelp' },
+    { field: 'promptRequestTimeoutMs', id: 'prompt-timeout', label: 'promptTimeout', help: 'promptTimeoutHelp' },
+    { field: 'permissionRequestTimeoutMs', id: 'permission-timeout', label: 'permissionTimeout', help: 'permissionTimeoutHelp' },
+] as const;
+
+const parseTimeoutSeconds = (text: string): number => {
+    const value = text.trim();
+    return /^\d+$/.test(value) ? Number(value) : NaN;
+};
+
 const JsonEditor = lazy(async () => {
     const module = await import('./JsonEditor');
     return { default: module.JsonEditor };
@@ -421,6 +435,12 @@ const Container = styled.div`
         border-bottom: 1px solid ${(props): string => props.theme.borderColor};
         padding: 0 12px;
         background: ${(props): string => props.theme.bgColorLight};
+    }
+
+    .timeout-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
     }
 
     .script-config-label {
@@ -1231,8 +1251,16 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
         });
     }
 
+    TIMEOUT_FIELDS.forEach(({ field, id }) => {
+        const value = snapshot?.sessionConfig[field];
+        if (value !== undefined && (!Number.isInteger(value / 1000) || value < MIN_TIMEOUT_SECONDS * 1000 || value > MAX_TIMEOUT_SECONDS * 1000)) {
+            fieldErrors[id] = t('timeoutInvalid', { min: MIN_TIMEOUT_SECONDS, max: MAX_TIMEOUT_SECONDS });
+        }
+    });
+    const hasTimeoutError = TIMEOUT_FIELDS.some(({ id }) => Boolean(fieldErrors[id]));
+
     const getFieldError = (field: string): string | undefined => (validationAttempted || touchedFields[field]) ? fieldErrors[field] : undefined;
-    const fieldProps = (field: string): InputProps => ({
+    const fieldProps = (field: string): Pick<InputProps, 'aria-invalid' | 'aria-describedby' | 'status' | 'onBlur'> => ({
         'aria-invalid': Boolean(getFieldError(field)),
         'aria-describedby': getFieldError(field) ? `${field}-error` : undefined,
         status: getFieldError(field) ? 'error' as const : undefined,
@@ -1332,7 +1360,8 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
         const builtinValidationRequired = builtinAgentChanged
             || (payload.activeAgentName === 'msinsight-native' && payload.activeAgentName !== initialSnapshot.activeAgentName);
         const validationRequired = isBuiltinSelected ? builtinValidationRequired : agentDefinitionsChanged;
-        if (validationRequired && Object.keys(fieldErrors).length) {
+        if (hasTimeoutError || (validationRequired && Object.keys(fieldErrors).length)) {
+            if (hasTimeoutError) setShowAdvanced(true);
             requestAnimationFrame(() => {
                 const invalidField = panelRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
                 invalidField?.scrollIntoView?.({ block: 'nearest' });
@@ -1794,29 +1823,51 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                     <span>{t('sessionConfig')}</span>
                                 </button>
                                 {showAdvanced ? <div className="session-content">
-                                <div className="row">
-                                    <div className="row">
-                                        <label htmlFor="request-timeout">{t('requestTimeout')}</label>
-                                        <div className="number-field">
-                                            <InputNumber className="session-number" id="request-timeout" min={0} onChange={(value) => setSnapshot((current) => current ? ({ ...current, sessionConfig: { ...current.sessionConfig, requestTimeoutMs: Number(value ?? 0) } }) : current)} step={1000} value={snapshot.sessionConfig.requestTimeoutMs} />
-                                            <span aria-hidden="true" className="number-unit">ms</span>
-                                        </div>
+                                <div className="hint" id="timeout-range">{t('timeoutRange', { min: MIN_TIMEOUT_SECONDS, max: MAX_TIMEOUT_SECONDS })}</div>
+                                {TIMEOUT_FIELDS.map(({ field, id, label, help }) => <div className="row" key={field}>
+                                    <div className="timeout-label">
+                                        <label htmlFor={id}>{t(label)}</label>
+                                        <Tooltip placement="right" title={t(help)} trigger={['hover', 'focus']} zIndex={1200}>
+                                            <button aria-label={t('timeoutHelpLabel', { field: t(label) })} className="script-help-button" type="button">
+                                                <QuestionCircleOutlined />
+                                            </button>
+                                        </Tooltip>
                                     </div>
-                                    <div className="row">
-                                        <label htmlFor="prompt-timeout">{t('promptTimeout')}</label>
-                                        <div className="number-field">
-                                            <InputNumber className="session-number" id="prompt-timeout" min={0} onChange={(value) => setSnapshot((current) => current ? ({ ...current, sessionConfig: { ...current.sessionConfig, promptRequestTimeoutMs: Number(value ?? 0) } }) : current)} step={1000} value={snapshot.sessionConfig.promptRequestTimeoutMs} />
-                                            <span aria-hidden="true" className="number-unit">ms</span>
-                                        </div>
-                                    </div>
-                                </div>
-                                <div className="row">
-                                    <label htmlFor="permission-timeout">{t('permissionTimeout')}</label>
                                     <div className="number-field">
-                                        <InputNumber className="session-number" id="permission-timeout" min={0} onChange={(value) => setSnapshot((current) => current ? ({ ...current, sessionConfig: { ...current.sessionConfig, permissionRequestTimeoutMs: Number(value ?? 0) } }) : current)} step={1000} value={snapshot.sessionConfig.permissionRequestTimeoutMs} />
-                                        <span aria-hidden="true" className="number-unit">ms</span>
+                                        <InputNumber
+                                            {...fieldProps(id)}
+                                            aria-describedby={`${id}-unit timeout-range${getFieldError(id) ? ` ${id}-error` : ''}`}
+                                            aria-valuemax={MAX_TIMEOUT_SECONDS}
+                                            aria-valuemin={MIN_TIMEOUT_SECONDS}
+                                            className="session-number"
+                                            id={id}
+                                            max={undefined}
+                                            min={undefined}
+                                            onChange={(value) => {
+                                                setTouchedFields((current) => ({ ...current, [id]: true }));
+                                                // Keep the snapshot/API in ms; NaN represents an empty, unsaveable draft.
+                                                setSnapshot((current) => current ? ({
+                                                    ...current,
+                                                    sessionConfig: { ...current.sessionConfig, [field]: value === null ? NaN : Number(value) * 1000 },
+                                                }) : current);
+                                            }}
+                                            onInput={(text) => {
+                                                // InputNumber can otherwise retain/parse the last valid value for invalid text.
+                                                if (Number.isFinite(parseTimeoutSeconds(text))) return;
+                                                setTouchedFields((current) => ({ ...current, [id]: true }));
+                                                setSnapshot((current) => current ? ({
+                                                    ...current,
+                                                    sessionConfig: { ...current.sessionConfig, [field]: NaN },
+                                                }) : current);
+                                            }}
+                                            parser={(text) => text?.trim() ? parseTimeoutSeconds(text) : ''}
+                                            step={1}
+                                            value={Number.isFinite(snapshot.sessionConfig[field]) ? snapshot.sessionConfig[field] / 1000 : null}
+                                        />
+                                        <span className="number-unit" id={`${id}-unit`}>{t('timeoutUnit')}</span>
                                     </div>
-                                </div>
+                                    {renderFieldError(id)}
+                                </div>)}
                                 <div className="config-group-title">{t('rootContentConfig')}</div>
                                 <label className="check-row">
                                     <input checked={snapshot.sessionConfig.defaultAllowlist.includeDocsRoot} onChange={(event) => setSnapshot((current) => current ? ({ ...current, sessionConfig: { ...current.sessionConfig, defaultAllowlist: { ...current.sessionConfig.defaultAllowlist, includeDocsRoot: event.target.checked } } }) : current)} type="checkbox" />

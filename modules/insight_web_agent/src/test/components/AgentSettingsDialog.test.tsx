@@ -26,6 +26,8 @@ import { AgentSettingsDialog } from '../../components/AgentSettingsDialog';
 import { ChatPanel } from '../../components/ChatPanel';
 
 jest.mock('antd', () => ({
+    InputNumber: jest.requireActual('antd').InputNumber,
+    Tooltip: jest.requireActual('antd').Tooltip,
     Drawer: ({ children, onClose, open, title }: any) => open ? <section aria-label="Agent Settings"><h2>{title}</h2><button aria-label="Close drawer" onClick={onClose} />{children}</section> : null,
     Modal: ({ children, footer, open, title }: any) => open ? <section aria-label={title} role="dialog">{children}{footer}</section> : null,
     message: {
@@ -42,19 +44,20 @@ jest.mock('@insight/lib/components', () => ({
         <label><input checked={checked} onChange={(event) => onChange({ target: { checked: event.target.checked } })} type="checkbox" />{children}</label>
     ),
     Input: (props: any) => <input {...props} />,
-    InputNumber: ({ onChange, value, ...props }: any) => <input {...props} onChange={(event) => onChange(Number(event.target.value))} type="number" value={value} />,
+    InputNumber: jest.requireActual('@insight/lib/components/MIInput').MIInputNumber,
     PasswordInput: (props: any) => <input {...props} type="password" />,
     Select: ({ onChange, options, value, ...props }: any) => (
         <select aria-label={props['aria-label'] ?? 'select'} onChange={(event) => onChange(event.target.value)} value={value}>
             {options.map((option: any) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
     ),
-    Tooltip: ({ children, title }: any) => (
-        <span>
-            {children}
-            {title ? <span role="tooltip">{title}</span> : null}
-        </span>
-    ),
+    Tooltip: ({ children, title, trigger, ...props }: any) => {
+        if (trigger?.includes('focus')) {
+            const ActualTooltip = jest.requireActual('@insight/lib/components/MITooltip').MITooltip;
+            return <ActualTooltip {...props} title={title} trigger={trigger}>{children}</ActualTooltip>;
+        }
+        return <span>{children}{title ? <span role="tooltip">{title}</span> : null}</span>;
+    },
 }), { virtual: true });
 
 jest.mock('@insight/lib/icon/Icon', () => ({
@@ -199,7 +202,7 @@ test('requires a valid new agent before saving session changes', async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add agent' }));
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Session Config' }));
-    fireEvent.change(screen.getByLabelText('Request timeout'), { target: { value: '40000' } });
+    fireEvent.change(screen.getByLabelText('Session operation timeout'), { target: { value: '40' } });
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(mockSaveAgentSessionConfig).not.toHaveBeenCalled();
@@ -207,13 +210,13 @@ test('requires a valid new agent before saving session changes', async () => {
     expect(screen.getByText('New agent name is required.')).toBeVisible();
     expect(screen.getByText('Command cannot be empty.')).toBeVisible();
 
-    fireEvent.change(screen.getByLabelText('Request timeout'), { target: { value: '50000' } });
+    fireEvent.change(screen.getByLabelText('Session operation timeout'), { target: { value: '50' } });
     fireEvent.click(screen.getByRole('button', { name: /OpenCode/ }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save changes' }));
     expect(mockSaveAgentSessionConfig).not.toHaveBeenCalled();
     expect(mockSaveAgentServersConfig).not.toHaveBeenCalled();
     expect(screen.getByLabelText('Agent name')).toHaveAttribute('aria-invalid', 'true');
-    expect(screen.getByLabelText('Request timeout')).toHaveValue(50000);
+    expect(screen.getByLabelText('Session operation timeout')).toHaveValue('50');
 
     fireEvent.change(screen.getByLabelText('Agent name'), { target: { value: 'Claude' } });
     fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'claude' } });
@@ -223,6 +226,218 @@ test('requires a valid new agent before saving session changes', async () => {
     expect(mockSaveAgentServersConfig.mock.calls[0][0].agentServers).toContainEqual(
         expect.objectContaining({ name: 'Claude', command: 'claude' }),
     );
+});
+
+const timeoutFields = [
+    ['Session operation timeout', 'requestTimeoutMs', 30],
+    ['Prompt idle timeout', 'promptRequestTimeoutMs', 300],
+    ['Permission timeout', 'permissionRequestTimeoutMs', 300],
+] as const;
+
+test('timeout defaults use seconds without making settings dirty, including reverted edits', async () => {
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Session Config' }));
+    for (const [label, , value] of timeoutFields) {
+        const input = screen.getByLabelText(label);
+        expect(input).toHaveValue(String(value));
+        expect(input).toHaveAttribute('step', '1');
+        expect(input).toHaveAccessibleDescription('s Whole seconds only: 1-3600 s.');
+        expect(input).toHaveAttribute('aria-valuemin', '1');
+        expect(input).toHaveAttribute('aria-valuemax', '3600');
+        fireEvent.change(input, { target: { value: String(value + 1) } });
+        expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+        fireEvent.change(input, { target: { value: String(value) } });
+        expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    }
+});
+
+const revertedTimeouts = timeoutFields.flatMap(([label, field]) => [1, 45, 3600]
+    .map(seconds => [label, field, seconds, seconds * 1000] as const));
+
+test.each(revertedTimeouts)('timeout %s (%s) restores %s seconds without changing %s milliseconds', async (label, field, seconds, milliseconds) => {
+    const sessionConfig = { ...snapshot.sessionConfig, [field]: milliseconds };
+    mockFetchAgentConfig.mockResolvedValue({ ...snapshot, sessionConfig });
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Session Config' }));
+    const input = screen.getByLabelText(label);
+    fireEvent.change(input, { target: { value: '2' } });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    fireEvent.change(input, { target: { value: String(seconds) } });
+    fireEvent.blur(input);
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.click(screen.getByLabelText('Include docs root'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockSaveAgentSessionConfig).toHaveBeenCalledWith({
+        ...sessionConfig, defaultAllowlist: { ...sessionConfig.defaultAllowlist, includeDocsRoot: false },
+    }));
+});
+
+const timeoutBoundaries = timeoutFields.flatMap(([label, field]) => [1, 3600].map(seconds => [label, field, seconds] as const));
+test.each(timeoutBoundaries)('timeout %s (%s) accepts the inclusive boundary of %s seconds', async (label, field, seconds) => {
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Session Config' }));
+    const input = screen.getByLabelText(label);
+    fireEvent.change(input, { target: { value: String(seconds) } });
+    fireEvent.blur(input);
+    expect(input).toHaveValue(String(seconds));
+    expect(input).toHaveAttribute('aria-invalid', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockSaveAgentSessionConfig).toHaveBeenCalledWith({ ...snapshot.sessionConfig, [field]: seconds * 1000 }));
+});
+
+test.each(timeoutFields)('timeout %s saves milliseconds and reopens in seconds', async (label, field) => {
+    const stored = { ...snapshot, sessionConfig: { ...snapshot.sessionConfig } };
+    mockFetchAgentConfig.mockImplementation(async () => structuredClone(stored));
+    mockSaveAgentSessionConfig.mockImplementation(async (sessionConfig) => {
+        stored.sessionConfig = sessionConfig;
+        return { ok: true, snapshot: structuredClone(stored) };
+    });
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Session Config' }));
+    fireEvent.change(screen.getByLabelText(label), { target: { value: '45' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockSaveAgentSessionConfig).toHaveBeenCalledWith({ ...snapshot.sessionConfig, [field]: 45000 }));
+    await waitFor(() => expect(screen.queryByLabelText('Agent Settings')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Open settings' }));
+    await screen.findByLabelText('Command');
+    fireEvent.click(screen.getByRole('button', { name: 'Session Config' }));
+    expect(screen.getByLabelText(label)).toHaveValue('45');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+});
+
+test.each([
+    ['001', 1000],
+    [' 60 ', 60000],
+    ['3600', 3600000],
+])('timeout seconds %s use the same parser when typing and leaving the field', async (value, milliseconds) => {
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Session Config' }));
+    const input = screen.getByLabelText('Session operation timeout');
+    fireEvent.change(input, { target: { value } });
+    fireEvent.blur(input);
+    expect(input).toHaveAttribute('aria-invalid', 'false');
+    expect(input).toHaveValue(String(milliseconds / 1000));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockSaveAgentSessionConfig).toHaveBeenCalledWith({ ...snapshot.sessionConfig, requestTimeoutMs: milliseconds }));
+});
+
+test('timeout legacy fractions stay visible and require explicit correction before saving', async () => {
+    const sessionConfig = { ...snapshot.sessionConfig, requestTimeoutMs: 1001, promptRequestTimeoutMs: 1, permissionRequestTimeoutMs: 0.5 };
+    mockFetchAgentConfig.mockResolvedValue({ ...snapshot, sessionConfig });
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Session Config' }));
+    expect(screen.getByLabelText('Session operation timeout')).toHaveValue('1.001');
+    expect(screen.getByLabelText('Prompt idle timeout')).toHaveValue('0.001');
+    expect(screen.getByLabelText('Permission timeout')).toHaveValue('0.0005');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.click(screen.getByLabelText('Include docs root'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getAllByRole('alert')).toHaveLength(3);
+    expect(mockSaveAgentSessionConfig).not.toHaveBeenCalled();
+    expect(mockSaveAgentServersConfig).not.toHaveBeenCalled();
+    expect(mockSaveBuiltinAgentConfig).not.toHaveBeenCalled();
+    for (const [index, [label]] of timeoutFields.entries()) {
+        fireEvent.change(screen.getByLabelText(label), { target: { value: String(index + 1) } });
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockSaveAgentSessionConfig).toHaveBeenCalledWith({
+        ...sessionConfig,
+        requestTimeoutMs: 1000,
+        promptRequestTimeoutMs: 2000,
+        permissionRequestTimeoutMs: 3000,
+        defaultAllowlist: { ...sessionConfig.defaultAllowlist, includeDocsRoot: false },
+    }));
+});
+
+const invalidTimeouts = timeoutFields.flatMap(([label]) => [
+    '', '0', '-1', '0.5', '1.5', '1.0', '3600.1', '3601', '2592000', 'abc', '1abc', '0x10', '+1', '1e3', '1e306', '1e309', '2147483.647',
+].map(value => [label, value]));
+test.each(invalidTimeouts)('timeout %s rejects invalid seconds %j before any save', async (label, value) => {
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Session Config' }));
+    const input = screen.getByLabelText(label);
+    fireEvent.change(input, { target: { value } });
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveAccessibleDescription(/whole number of seconds \(s\) from 1 to 3600/);
+    if (!value) expect(input).toHaveValue('');
+    fireEvent.blur(input);
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Session Config' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByRole('button', { name: 'Session Config' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('alert')).toHaveTextContent('seconds (s)');
+    expect(mockSaveAgentSessionConfig).not.toHaveBeenCalled();
+    expect(mockSaveAgentServersConfig).not.toHaveBeenCalled();
+    expect(mockSaveBuiltinAgentConfig).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(label), { target: { value: '2' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockSaveAgentSessionConfig).toHaveBeenCalledTimes(1));
+});
+
+const invalidStoredTimeouts = timeoutFields.flatMap(([label, field]) => [1001, 500, 3601000, 2147483647]
+    .map(milliseconds => [label, field, milliseconds] as const));
+test.each(invalidStoredTimeouts)('timeout %s (%s) rejects stored %s milliseconds with session settings collapsed', async (_label, field, milliseconds) => {
+    mockFetchAgentConfig.mockResolvedValue({ ...snapshot, sessionConfig: { ...snapshot.sessionConfig, [field]: milliseconds } });
+    await openSettings();
+    fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'updated' } });
+    expect(screen.getByRole('button', { name: 'Session Config' })).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByRole('button', { name: 'Session Config' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('alert')).toHaveTextContent('from 1 to 3600');
+    expect(mockSaveAgentSessionConfig).not.toHaveBeenCalled();
+    expect(mockSaveAgentServersConfig).not.toHaveBeenCalled();
+    expect(mockSaveBuiltinAgentConfig).not.toHaveBeenCalled();
+});
+
+test.each([
+    ['Session operation timeout', ['creating, opening, or deleting a chat', 'switching the mode or model', 'the action times out', 'does not limit how long the Agent can spend replying to a message']],
+    ['Prompt idle timeout', ['After you send a message', 'tool progress, and status updates restart this wait', 'stops waiting for this reply', 'not a limit on the total conversation length']],
+    ['Permission timeout', ['reading a file or running a command', 'allow or deny', 'the request expires', 'not automatically allowed']],
+])('timeout %s help explains user actions on keyboard focus and pointer hover', async (label, messages) => {
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Session Config' }));
+    const help = screen.getByRole('button', { name: `About ${label}` });
+    expect(help).toHaveAttribute('type', 'button');
+    expect(help).not.toHaveAttribute('tabindex', '-1');
+    act(() => help.focus());
+    const tooltip = await screen.findByRole('tooltip');
+    for (const text of messages) expect(tooltip).toHaveTextContent(text);
+    expect(tooltip).not.toHaveTextContent(/\bACP\b|session\/prompt/);
+    await waitFor(() => expect(tooltip.closest('.ant-tooltip')).not.toHaveClass('ant-tooltip-hidden'));
+    act(() => help.blur());
+    await waitFor(() => expect(tooltip.closest('.ant-tooltip')).toHaveClass('ant-tooltip-hidden'));
+    fireEvent.mouseEnter(help);
+    await waitFor(() => expect(tooltip.closest('.ant-tooltip')).not.toHaveClass('ant-tooltip-hidden'));
+    for (const text of messages) expect(tooltip).toHaveTextContent(text);
+    expect(tooltip).not.toHaveTextContent(/\bACP\b|session\/prompt/);
+});
+
+test.each([
+    ['会话操作超时时间', ['新建、打开、删除对话', '切换模式或模型', '会提示该操作超时', '不是发送消息后等待回复的时间限制']],
+    ['对话空闲超时时间', ['发送消息后', '工具执行进展或状态更新后会重新计时', '停止等待本次回复', '不是限制整段对话的总时长']],
+    ['权限申请超时时间', ['读取文件、运行命令', '选择“允许”或“拒绝”', '本次请求失效', '不会自动允许']],
+])('timeout Chinese %s help explains user actions and validation uses seconds', async (label, messages) => {
+    await openSettings();
+    await act(async () => { await i18n.changeLanguage('zhCN'); });
+    try {
+        fireEvent.click(screen.getByRole('button', { name: '会话配置' }));
+        for (const label of ['会话操作超时时间', '对话空闲超时时间', '权限申请超时时间']) {
+            expect(screen.getByRole('button', { name: `关于${label}` })).toBeInTheDocument();
+            expect(screen.getByLabelText(label)).toHaveAccessibleDescription('s 仅支持 1-3600 秒的整数。');
+        }
+        const input = screen.getByLabelText('会话操作超时时间');
+        fireEvent.change(input, { target: { value: '' } });
+        expect(screen.getByRole('alert')).toHaveTextContent('秒（s）');
+        expect(screen.getByRole('alert')).toHaveTextContent('1-3600 范围内的整数秒');
+        const help = screen.getByRole('button', { name: `关于${label}` });
+        act(() => help.focus());
+        const tooltip = await screen.findByRole('tooltip');
+        for (const text of messages) expect(tooltip).toHaveTextContent(text);
+        expect(tooltip).not.toHaveTextContent(/\bACP\b|session\/prompt/);
+    } finally {
+        await act(async () => { await i18n.changeLanguage('enUS'); });
+    }
 });
 
 test.each(['MS Insight_Native', 'Add agent'])('asks before %s and can cancel or discard the edits', async (destination) => {
@@ -627,12 +842,12 @@ test('a later write failure preserves earlier saved sections and keeps unsaved a
     await openSettings();
     fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'fixed-agent' } });
     fireEvent.click(screen.getByRole('button', { name: 'Session Config' }));
-    fireEvent.change(screen.getByLabelText('Request timeout'), { target: { value: '40000' } });
+    fireEvent.change(screen.getByLabelText('Session operation timeout'), { target: { value: '40' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(mockSaveAgentServersConfig).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
     expect(screen.getByLabelText('Command')).toHaveValue('fixed-agent');
-    expect(screen.getByLabelText('Request timeout')).toHaveValue(40000);
+    expect(screen.getByLabelText('Session operation timeout')).toHaveValue('40');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(mockSaveAgentServersConfig).toHaveBeenCalledTimes(2));
     expect(mockSaveAgentSessionConfig).toHaveBeenCalledTimes(1);
