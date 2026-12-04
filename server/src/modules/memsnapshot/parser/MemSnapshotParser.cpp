@@ -367,9 +367,8 @@ void MemSnapshotParser::SendReadySliceEvents(std::unordered_set<std::string> &no
                 continue;
             }
             const auto dbPath = MemSnapshotSliceService::ResolveSliceDbPath(context.GetPicklePath(), slice);
-            if (dbPath.empty() || !FullDb::MemSnapshotDatabase::BuildMemoryAllocationCache(dbPath, deviceId)) {
-                Server::ServerLog::Error(
-                    "[Snapshot] Failed to build allocation cache for device %, slice %.", deviceId, slice.index);
+            if (dbPath.empty()) {
+                Server::ServerLog::Error("[Snapshot] Missing database for device %, slice %.", deviceId, slice.index);
                 continue;
             }
             notifiedSlices.insert(notificationKey);

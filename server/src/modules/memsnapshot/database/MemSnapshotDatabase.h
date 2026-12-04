@@ -64,6 +64,7 @@ class MemSnapshotDatabase : public Database {
     bool QueryMemoryAllocationCacheMaxSize(const std::string &deviceId, uint64_t &maxSize);
     static bool BuildMemoryAllocationCache(const std::string &dbPath, const std::string &deviceId);
     static bool HasMemoryAllocationCache(const std::string &dbPath, const std::string &deviceId);
+    bool HasCompleteMemoryAllocationCache(const std::string &deviceId);
     // 查询trace_entry表格数据，支持分页、过滤、排序等
     int64_t QueryTraceEntriesTable(
         const MemSnapshotEventParams &queryParams, std::vector<TraceEntryTableItemDTO> &entries);
@@ -105,7 +106,8 @@ class MemSnapshotDatabase : public Database {
     std::vector<std::string> traceEntryTableNames;
     const std::string dictionaryTable = "dictionary";
     // 抽样算法或落盘结构变化时升级版本，缓存完整性校验会让旧产物重新解析。
-    static inline const std::string memoryAllocationCacheTablePrefix = "memory_allocation_cache_v1_";
+    static inline const std::string memoryAllocationCacheTablePrefix = "memory_allocation_cache_v2_";
+    bool allocationCacheAttached = false;
     static constexpr int ALLOCATION_LINE_TYPE = 0;
     static constexpr int RESERVED_LINE_TYPE = 1;
     std::map<std::string, int64_t> deviceMaxEntryIdMap;
@@ -121,8 +123,9 @@ class MemSnapshotDatabase : public Database {
     bool InitTableDictionaryMap();
     bool InitDeviceIdsAndMaxEntryIdMap();
     bool InitContext();
+    bool PrepareCallstackViews();
     static std::string GetMemoryAllocationCacheTableName(const std::string &deviceId);
-    bool HasCompleteMemoryAllocationCache(const std::string &deviceId);
+    bool AttachAllocationCache(bool create = false);
     template <typename T = Block> T QueryBlockByStep(sqlite3_stmt *stmt, int startIdx = 0);
     BlockTableItemDTO QueryBlockTableItemByStep(sqlite3_stmt *stmt);
     TraceEntry QueryTraceEntryByStep(sqlite3_stmt *stmt, int startIdx = 0);
@@ -141,8 +144,8 @@ class MemSnapshotDatabase : public Database {
     // TraceEntry table query helpers
     int64_t QueryTraceEntriesTableCount(const MemSnapshotEventParams &queryParams);
     static std::string GetSelectTraceEntriesTableFullColumns();
-    std::string BuildQueryTraceEntriesTableConditionSqlByParams(
-        MemSnapshotEventParams &queryParams, bool &eventIdxRangeCondition, bool &filtersCondition);
+    std::string BuildQueryTraceEntriesTableConditionSqlByParams(MemSnapshotEventParams &queryParams,
+        bool &eventIdxRangeCondition, bool &filtersCondition, bool &needsCallstack);
     [[nodiscard]] sqlite3_stmt *BuildQueryTraceEntriesTableByQueryParamsAndBindParam(
         const std::string &selectColumns, const MemSnapshotEventParams &queryParams, bool withPagination = true);
 };

@@ -23,7 +23,7 @@
 #include <cstdint>
 
 namespace Dic::Module::MemSnapshot {
-constexpr int MEM_SNAPSHOT_SLICE_MANIFEST_SCHEMA_VERSION = 1;
+constexpr int MEM_SNAPSHOT_SLICE_MANIFEST_SCHEMA_VERSION = 2;
 constexpr std::string_view MEM_SNAPSHOT_ARTIFACT_DIR_SUFFIX = ".msinsight";
 constexpr std::string_view MEM_SNAPSHOT_MANIFEST_FILE_NAME = "manifest.json";
 

@@ -18,8 +18,10 @@
  */
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <future>
 #include <set>
 #include <gtest/gtest.h>
 #include "DataBaseManager.h"
@@ -69,6 +71,183 @@ class FaultInjectableMemSnapshotDatabase : public MemSnapshotDatabase {
     explicit FaultInjectableMemSnapshotDatabase(std::recursive_mutex &sqlMutex) : MemSnapshotDatabase(sqlMutex) {}
     sqlite3 *GetRawDb() const { return db; }
 };
+
+class MemSnapshotDictionaryTest : public ::testing::Test {
+  protected:
+    std::recursive_mutex mutex;
+    FaultInjectableMemSnapshotDatabase database{mutex};
+    std::string path;
+    void SetUp() override {
+        const auto uniqueId = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+        path = FileUtil::SplicePath(::testing::TempDir(), "snapshot_dictionary_" + uniqueId + ".db");
+        sqlite3 *writer = nullptr;
+        ASSERT_EQ(sqlite3_open(path.c_str(), &writer), SQLITE_OK);
+        const auto result = sqlite3_exec(writer,
+            "CREATE TABLE dictionary('table' TEXT,'column' TEXT,'key' TEXT,'value' TEXT);"
+            "INSERT INTO dictionary VALUES('trace_entry_0','action','4','alloc');"
+            "INSERT INTO dictionary VALUES('block_0','state','1','active_allocated');"
+            "CREATE TABLE callstack(id INTEGER PRIMARY KEY,callstack TEXT);"
+            "INSERT INTO callstack VALUES(7,'shared stack'),(8,'other stack');"
+            "CREATE TABLE trace_entry_0(id INTEGER PRIMARY KEY,action INTEGER,address INTEGER,size INTEGER,"
+            "stream INTEGER,allocated INTEGER,active INTEGER,reserved INTEGER,callstackId INTEGER);"
+            "INSERT INTO trace_entry_0 VALUES(0,4,16,8,0,8,8,16,7),(1,4,24,8,0,16,16,16,8),"
+            "(2,4,32,8,0,24,24,32,7);"
+            "CREATE TABLE block_0(id INTEGER PRIMARY KEY,address INTEGER,size INTEGER,requestedSize INTEGER,"
+            "state INTEGER,allocEventId INTEGER,freeEventId INTEGER);"
+            "INSERT INTO block_0 VALUES(0,16,8,8,1,0,-1);",
+            nullptr, nullptr, nullptr);
+        sqlite3_close(writer);
+        ASSERT_EQ(result, SQLITE_OK);
+        ASSERT_TRUE(database.OpenDbReadOnly(path));
+    }
+    void TearDown() override {
+        database.CloseDb();
+        std::remove(path.c_str());
+        std::remove((path + ".allocations").c_str());
+    }
+};
+
+TEST_F(MemSnapshotDictionaryTest, RecoversTextAndFiltersBeforePaginationWithoutMigratingBaseTable) {
+    const auto entry = database.QueryTraceEntryById(0, "0");
+    ASSERT_TRUE(entry.has_value());
+    EXPECT_EQ(entry->callstack, "shared stack");
+    MemSnapshotEventParams params;
+    params.deviceId = "0";
+    params.currentPage = 2;
+    params.pageSize = 1;
+    params.orderBy = "id";
+    params.filters["callstack"] = "shared";
+    std::vector<TraceEntryTableItemDTO> entries;
+    EXPECT_EQ(database.QueryTraceEntriesTable(params, entries), 2);
+    ASSERT_EQ(entries.size(), 1U);
+    EXPECT_EQ(entries.front().id, 2);
+    EXPECT_EQ(entries.front().callstack, "shared stack");
+    database.CloseDb();
+    ASSERT_TRUE(database.OpenDbReadOnly(path));
+    const auto reopenedEntry = database.QueryTraceEntryById(2, "0");
+    ASSERT_TRUE(reopenedEntry.has_value());
+    EXPECT_EQ(reopenedEntry->callstack, "shared stack");
+}
+
+TEST_F(MemSnapshotDictionaryTest, NumericCountDoesNotJoinTheCallstackDictionary) {
+    std::string countSql;
+    sqlite3_trace_v2(
+        database.GetRawDb(), SQLITE_TRACE_STMT,
+        [](unsigned, void *context, void *, void *sql) {
+            const std::string text = static_cast<const char *>(sql);
+            if (text.find("COUNT(*)") != std::string::npos) {
+                *static_cast<std::string *>(context) = text;
+            }
+            return 0;
+        },
+        &countSql);
+    MemSnapshotEventParams params;
+    params.deviceId = "0";
+    params.pageSize = 1;
+    params.currentPage = 2;
+    params.orderBy = "callstack"; // 计数无需排序，也无需读取该列。
+    std::vector<TraceEntryTableItemDTO> entries;
+    EXPECT_EQ(database.QueryTraceEntriesTable(params, entries), 3);
+    sqlite3_trace_v2(database.GetRawDb(), 0, nullptr, nullptr);
+    EXPECT_NE(countSql.find("from main.trace_entry_0"), std::string::npos);
+    EXPECT_EQ(countSql.find("ORDER BY"), std::string::npos);
+    sqlite3_stmt *plan = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(database.GetRawDb(), ("EXPLAIN QUERY PLAN " + countSql).c_str(), -1, &plan, nullptr),
+        SQLITE_OK);
+    while (sqlite3_step(plan) == SQLITE_ROW) {
+        EXPECT_EQ(std::string(reinterpret_cast<const char *>(sqlite3_column_text(plan, 3))).find("callstack"),
+            std::string::npos);
+    }
+    sqlite3_finalize(plan);
+}
+
+TEST_F(MemSnapshotDictionaryTest, DerivedCacheDoesNotModifySourceWhileReaderIsActive) {
+    const auto originalSize = fs::file_size(path);
+    const auto originalTime = fs::last_write_time(path);
+    sqlite3 *reader = nullptr;
+    ASSERT_EQ(sqlite3_open_v2(path.c_str(), &reader, SQLITE_OPEN_READONLY, nullptr), SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(reader, "BEGIN; SELECT * FROM trace_entry_0", nullptr, nullptr, nullptr), SQLITE_OK);
+    const bool built = MemSnapshotDatabase::BuildMemoryAllocationCache(path, "0");
+    sqlite3_close(reader);
+    ASSERT_TRUE(built);
+    EXPECT_EQ(fs::file_size(path), originalSize);
+    EXPECT_EQ(fs::last_write_time(path), originalTime);
+    EXPECT_FALSE(fs::exists(path + "-journal"));
+    EXPECT_TRUE(fs::exists(path + ".allocations"));
+    ASSERT_TRUE(database.HasCompleteMemoryAllocationCache("0"));
+    std::vector<AllocationRecordDTO> overview;
+    std::vector<ReservedRecordDTO> lines;
+    EXPECT_TRUE(database.QueryMemoryAllocationCache("0", overview, lines));
+    EXPECT_FALSE(overview.empty());
+    EXPECT_FALSE(lines.empty());
+    EXPECT_TRUE(database.HasCompleteMemoryAllocationCache("0"));
+}
+
+TEST_F(MemSnapshotDictionaryTest, ConcurrentBuildersReuseSameAndDifferentSourceCaches) {
+    const auto originalTime = fs::last_write_time(path);
+    const auto secondPath = path + ".second.db";
+    fs::copy_file(fs::u8path(path), fs::u8path(secondPath));
+    std::vector<std::future<bool>> builders;
+    for (int index = 0; index < 4; ++index) {
+        const auto source = index % 2 == 0 ? path : secondPath;
+        builders.emplace_back(std::async(
+            std::launch::async, [source] { return MemSnapshotDatabase::BuildMemoryAllocationCache(source, "0"); }));
+    }
+    for (auto &builder : builders) {
+        EXPECT_TRUE(builder.get());
+    }
+    EXPECT_EQ(fs::last_write_time(path), originalTime);
+    EXPECT_TRUE(database.HasCompleteMemoryAllocationCache("0"));
+    EXPECT_TRUE(MemSnapshotDatabase::HasMemoryAllocationCache(secondPath, "0"));
+    std::remove(secondPath.c_str());
+    std::remove((secondPath + ".allocations").c_str());
+}
+
+TEST_F(MemSnapshotDictionaryTest, PublicQueriesNormalizeMixedDeviceCallstackLayouts) {
+    database.CloseDb();
+    sqlite3 *writer = nullptr;
+    ASSERT_EQ(sqlite3_open(path.c_str(), &writer), SQLITE_OK);
+    const auto result = sqlite3_exec(writer,
+        "CREATE TABLE trace_entry_1(id INTEGER PRIMARY KEY,action INTEGER,address INTEGER,size INTEGER,"
+        "stream INTEGER,allocated INTEGER,active INTEGER,reserved INTEGER,callstack TEXT);"
+        "INSERT INTO trace_entry_1 VALUES(0,4,16,8,0,8,8,16,'inline stack');"
+        "CREATE TABLE block_1 AS SELECT * FROM block_0;",
+        nullptr, nullptr, nullptr);
+    sqlite3_close(writer);
+    ASSERT_EQ(result, SQLITE_OK);
+    ASSERT_TRUE(database.OpenDbReadOnly(path));
+    ASSERT_TRUE(database.QueryTraceEntryById(0, "0").has_value());
+    ASSERT_TRUE(database.QueryTraceEntryById(0, "1").has_value());
+    EXPECT_EQ(database.QueryTraceEntryById(0, "0")->callstack, "shared stack");
+    EXPECT_EQ(database.QueryTraceEntryById(0, "1")->callstack, "inline stack");
+}
+
+#ifdef _WIN32
+TEST_F(MemSnapshotDictionaryTest, DerivedCacheSupportsSuffixCrossingWindowsPathLimit) {
+    database.CloseDb();
+    const auto root = fs::temp_directory_path() /
+        ("allocation_long_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(root);
+    const auto longPath = root / (std::string(253 - root.u8string().size() - 4, 'a') + ".db");
+    ASSERT_EQ(longPath.u8string().size(), 253U);
+    fs::copy_file(fs::u8path(path), longPath);
+    std::recursive_mutex sqlMutex;
+    MemSnapshotDatabase longDatabase(sqlMutex);
+    ASSERT_TRUE(longDatabase.OpenDbReadOnly(longPath.u8string()));
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        EXPECT_TRUE(MemSnapshotDatabase::BuildMemoryAllocationCache(longPath.u8string(), "0"));
+        EXPECT_TRUE(longDatabase.HasCompleteMemoryAllocationCache("0"));
+        std::vector<AllocationRecordDTO> overview;
+        std::vector<ReservedRecordDTO> lines;
+        EXPECT_TRUE(longDatabase.QueryMemoryAllocationOverviewCache("0", overview));
+        EXPECT_TRUE(longDatabase.QueryMemoryAllocationLineCache("0", lines));
+        EXPECT_FALSE(overview.empty());
+        EXPECT_FALSE(lines.empty());
+    }
+    longDatabase.CloseDb();
+    fs::remove_all(fs::u8path(FileUtil::ConvertToLongPath(root.u8string())));
+}
+#endif
 
 namespace {
 int InterruptPagedBlockQueryAfterFirstRow(unsigned type, void *ctx, void *p, void *) {
@@ -315,6 +494,7 @@ TEST_F(MemSnapshotDatabaseTest, BuildAndQueryMemoryAllocationCache) {
     }
     cacheDb.CloseDb();
     std::remove(cacheDbPath.c_str());
+    std::remove((cacheDbPath + ".allocations").c_str());
 }
 
 TEST_F(MemSnapshotDatabaseTest, RebuildsAllocationCacheWhenReservedLineMissing) {
@@ -323,9 +503,9 @@ TEST_F(MemSnapshotDatabaseTest, RebuildsAllocationCacheWhenReservedLineMissing) 
 
     ASSERT_TRUE(MemSnapshotDatabase::BuildMemoryAllocationCache(cacheDbPath, "0"));
     sqlite3 *db = nullptr;
-    ASSERT_EQ(sqlite3_open(cacheDbPath.c_str(), &db), SQLITE_OK);
+    ASSERT_EQ(sqlite3_open((cacheDbPath + ".allocations").c_str(), &db), SQLITE_OK);
     ASSERT_EQ(
-        sqlite3_exec(db, "DELETE FROM memory_allocation_cache_v1_0 WHERE lineType = 1", nullptr, nullptr, nullptr),
+        sqlite3_exec(db, "DELETE FROM memory_allocation_cache_v2_0 WHERE lineType = 1", nullptr, nullptr, nullptr),
         SQLITE_OK);
     sqlite3_close(db);
 
@@ -343,6 +523,7 @@ TEST_F(MemSnapshotDatabaseTest, RebuildsAllocationCacheWhenReservedLineMissing) 
     EXPECT_FALSE(cachedReservedLine.empty());
     cacheDb.CloseDb();
     std::remove(cacheDbPath.c_str());
+    std::remove((cacheDbPath + ".allocations").c_str());
 }
 
 // 测试devices初始化信息

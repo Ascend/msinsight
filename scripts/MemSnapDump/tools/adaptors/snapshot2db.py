@@ -31,6 +31,7 @@ from simulate import SimulateHooker, SimulateDeviceSnapshot, AllocatorHooker
 from base import DeviceSnapshot, TraceEntry, Block, BlockState
 from tools.adaptors.database import SnapshotDb, block2record, event2record
 from tools.adaptors.ordered_frames import OrderedFrameWriter
+from tools.adaptors.database.callstack import CallstackWriter
 from util.file_util import check_dir_valid, load_pickle_to_dict
 from util.logger import get_logger, set_global_log_file
 from util.timer import timer
@@ -44,7 +45,7 @@ from util.snapshot_cache import (
 
 dump_logger = get_logger("DatabaseDump")
 DEFAULT_EVENTS_PER_SLICE = 500_000
-MANIFEST_SCHEMA_VERSION = 1
+MANIFEST_SCHEMA_VERSION = 2
 ARTIFACT_DIR_SUFFIX = ".msinsight"
 MANIFEST_FILE_NAME = "manifest.json"
 _SQLITE_LOCK_RETRIES = 5
@@ -110,8 +111,9 @@ class SnapshotDbHandler:
         self._device_event_cache = dict()
         self._device_block_cache = dict()
         self._insert_cache_size = insert_cache_size
+        self._pending_events = 0
         try:
-            self.db = SnapshotDb(db_path)
+            self.db = SnapshotDb(db_path, intern_callstacks=True)
             for device in devices:
                 self._device_block_cache[device] = []
                 self._device_event_cache[device] = []
@@ -125,8 +127,15 @@ class SnapshotDbHandler:
         if device not in self._device_event_cache:
             self._device_event_cache[device] = []
         self._device_event_cache[device].append(event_record)
+        self._pending_events += 1
         if len(self._device_event_cache[device]) >= self._insert_cache_size:
             self._do_insert_events(device)
+        if self._pending_events >= 50000:
+            # 刷新所有设备后一起提交，事件、字典与有序帧旁表保持同一事务边界。
+            for active_device in self._device_event_cache:
+                self.flush(active_device)
+            self.db.conn.commit()
+            self._pending_events = 0
 
     def insert_block(self, block_record: dict, device: int = 0):
         if device not in self._device_block_cache:
@@ -145,28 +154,37 @@ class SnapshotDbHandler:
         if device not in self._device_event_cache:
             self._device_event_cache[device] = []
             return
-        self.db.get_trace_entry_table(device).insert_records(self.db.conn, self._device_event_cache[device])
-        self.db.conn.commit()
+        self.db.get_trace_entry_table(device).insert_records(
+            self.db.conn, self._device_event_cache[device], commit=False
+        )
         self._device_event_cache[device].clear()
 
     def _do_insert_blocks(self, device: int = 0):
         if device not in self._device_block_cache:
             self._device_block_cache[device] = []
-        self.db.get_block_table(device).insert_records(self.db.conn, self._device_block_cache[device])
-        self.db.conn.commit()
+        self.db.get_block_table(device).insert_records(self.db.conn, self._device_block_cache[device], commit=False)
         self._device_block_cache[device].clear()
 
     def close(self, *, commit: bool = True):
         if getattr(self, "_closed", True):
             return
         db = getattr(self, "db", None)
-        if db is not None:
-            if commit:
-                db.conn.commit()
-            else:
-                db.conn.rollback()
-            db.conn.close()
-        self._closed = True
+        try:
+            if db is not None:
+                try:
+                    if commit:
+                        for device in self._device_event_cache:
+                            self.flush(device)
+                        db.conn.commit()
+                    else:
+                        db.conn.rollback()
+                except Exception:
+                    db.conn.rollback()
+                    raise
+                finally:
+                    db.conn.close()
+        finally:
+            self._closed = True
 
     def __del__(self):
         self.close()
@@ -184,6 +202,7 @@ class DumpEventHooker(SimulateHooker, AllocatorHooker):
         self.truncated_blocks = truncated_blocks
         self.db_handler = SnapshotDbHandler(db_path, devices, insert_cache_size=dump_cache_size)
         self.ordered_frames = OrderedFrameWriter(self.db_handler.db.conn)
+        self.callstacks = CallstackWriter(self.db_handler.db.conn)
 
     def post_undo_event(self, already_undo_event: TraceEntry, current_snapshot: DeviceSnapshot) -> bool:
         return True
@@ -197,6 +216,7 @@ class DumpEventHooker(SimulateHooker, AllocatorHooker):
                 allocated=current_snapshot.total_allocated,
                 active=current_snapshot.total_activated,
                 reserved=current_snapshot.total_reserved,
+                callstacks=self.callstacks,
             ),
             current_snapshot.device,
         )
@@ -233,6 +253,7 @@ class DumpEventHooker(SimulateHooker, AllocatorHooker):
                     allocated=current_snapshot.total_allocated,
                     active=current_snapshot.total_activated,
                     reserved=current_snapshot.total_reserved,
+                    callstacks=self.callstacks,
                 ),
                 device,
             )

@@ -29,8 +29,8 @@ from typing import Any
 
 from util.logger import get_logger
 
-# v3 新增有序调用栈产物，旧缓存缺少拆解接口依赖的数据，需要重新解析。
-PARSER_HASH_SALT = b"mem_snapshot_parser_v3"
+# v4 使用调用栈字典布局，仅接受 schema 2；旧产物需重新解析。
+PARSER_HASH_SALT = b"mem_snapshot_parser_v4"
 CACHE_CONTRACT_VERSION = 1
 TRACE_COLUMNS = (
     "id",
@@ -141,7 +141,7 @@ def _validate_table_schema(
         raise ValueError(f"Missing parser primary key: {name}.id")
 
 
-def validate_member_structure(path: Path, device: str, start: int, end: int) -> None:
+def validate_member_structure(path: Path, device: str, start: int, end: int, *, schema_version: int) -> None:
     """只检查可读性、必要表结构和索引边界，不扫描基础行或全部数据库页。"""
     sidecars = [Path(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal")]
     if any(item.is_symlink() for item in sidecars):
@@ -152,12 +152,16 @@ def validate_member_structure(path: Path, device: str, start: int, end: int) -> 
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
         conn.execute("PRAGMA query_only=ON")
         conn.execute("BEGIN")
+        trace_columns = {row[1] for row in conn.execute(f'PRAGMA table_info("trace_entry_{device}")')}
+        if schema_version != 2 or "callstackId" not in trace_columns or "callstack" in trace_columns:
+            raise ValueError("Snapshot manifest and callstack layout disagree")
         for name, columns in (
-            (f"trace_entry_{device}", TRACE_COLUMNS),
+            (f"trace_entry_{device}", TRACE_COLUMNS[:-1] + ("callstackId",)),
             (f"block_{device}", BLOCK_COLUMNS),
             ("dictionary", ("table", "column", "key", "value")),
         ):
             _validate_table_schema(conn, name, columns)
+        _validate_table_schema(conn, "callstack", ("id", "callstack"))
         low = conn.execute(f'SELECT id FROM "trace_entry_{device}" WHERE id>=0 ORDER BY id LIMIT 1').fetchone()  # nosec B608
         high = conn.execute(f'SELECT id FROM "trace_entry_{device}" WHERE id>=0 ORDER BY id DESC LIMIT 1').fetchone()  # nosec B608
         if low != (start,) or high != (end,):
@@ -166,7 +170,7 @@ def validate_member_structure(path: Path, device: str, start: int, end: int) -> 
 
 def parser_members(directory: Path, manifest: dict[str, Any]) -> dict[str, str]:
     """Validate the complete manifest and all DBs; never deserialize the source."""
-    if _integer(manifest.get("schemaVersion"), 1) != 1:
+    if _integer(manifest.get("schemaVersion"), 1) != 2:
         raise ValueError("Unsupported snapshot manifest version")
     if (
         manifest.get("status") != "complete"
@@ -202,7 +206,7 @@ def parser_members(directory: Path, manifest: dict[str, Any]) -> dict[str, str]:
             if relative in members:
                 raise ValueError("Duplicate snapshot member")
             path = _member(directory, relative)
-            validate_member_structure(path, device, start, end)
+            validate_member_structure(path, device, start, end, schema_version=manifest["schemaVersion"])
             members[relative] = ""
             LOGGER.info("Snapshot cache member checked: %s", relative)
     return members

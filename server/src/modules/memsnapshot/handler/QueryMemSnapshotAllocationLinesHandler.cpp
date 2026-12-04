@@ -55,7 +55,10 @@ bool QueryMemSnapshotAllocationLinesHandler::HandleRequest(std::unique_ptr<Proto
     }
     const auto slice = resolved.slice;
     if (slice.has_value()) {
-        if (!memoryDatabase->QueryMemoryAllocationLineCache(request.params.deviceId, response.reservedLine)) {
+        if ((!memoryDatabase->HasCompleteMemoryAllocationCache(request.params.deviceId) &&
+                !FullDb::MemSnapshotDatabase::BuildMemoryAllocationCache(
+                    memoryDatabase->GetDbPath(), request.params.deviceId)) ||
+            !memoryDatabase->QueryMemoryAllocationLineCache(request.params.deviceId, response.reservedLine)) {
             errorMsg = "Failed to query precomputed memory allocation lines.";
             Server::ServerLog::Error(errorMsg);
             SendResponse(std::move(responsePtr), false, errorMsg);

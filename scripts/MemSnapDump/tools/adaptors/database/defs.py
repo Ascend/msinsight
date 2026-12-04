@@ -27,6 +27,7 @@ class EventFieldDefs:
     ACTIVE = "active"
     RESERVED = "reserved"
     CALLSTACK = "callstack"
+    CALLSTACK_ID = "callstackId"
 
 
 class BlockFieldDefs:

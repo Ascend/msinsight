@@ -13,6 +13,52 @@
 #include <algorithm>
 
 namespace Dic::Module::MemSnapshot {
+std::vector<Protocol::AllocationRecordDTO> MemSnapshotAllocationDataProcessor::SampleOverview(
+    const std::vector<Protocol::AllocationRecordDTO> &points, size_t maxPoints) {
+    if (points.size() <= maxPoints) {
+        return points;
+    }
+    if (maxPoints < 4) {
+        return {}; // 内部预算必须容纳首尾和至少一组极值。
+    }
+    const size_t buckets = (maxPoints - 2) / 2;
+    std::vector<Protocol::AllocationRecordDTO> sampled;
+    sampled.reserve(maxPoints);
+    sampled.push_back(points.front());
+    const long double span = static_cast<long double>(points.back().timestamp) - points.front().timestamp;
+    const auto bucketOf = [&](size_t index) {
+        return span <= 0
+            ? size_t{0}
+            : std::min(buckets - 1,
+                  static_cast<size_t>(
+                      (static_cast<long double>(points[index].timestamp) - points.front().timestamp) * buckets / span));
+    };
+    for (size_t begin = 1; begin + 1 < points.size();) {
+        size_t end = begin + 1;
+        const auto bucket = bucketOf(begin);
+        while (end + 1 < points.size() && bucketOf(end) == bucket) {
+            ++end;
+        }
+        size_t low = begin;
+        size_t high = begin;
+        for (size_t index = begin + 1; index < end; ++index) {
+            if (points[index].totalSize < points[low].totalSize) {
+                low = index;
+            }
+            if (points[index].totalSize > points[high].totalSize) {
+                high = index;
+            }
+        }
+        sampled.push_back(points[std::min(low, high)]);
+        if (low != high) {
+            sampled.push_back(points[std::max(low, high)]);
+        }
+        begin = end;
+    }
+    sampled.push_back(points.back());
+    return sampled;
+}
+
 std::vector<Protocol::AllocationRecordDTO> MemSnapshotAllocationDataProcessor::ExtractAllocationTurningPoints(
     const std::vector<Protocol::AllocationRecord> &records) {
     std::vector<Protocol::AllocationRecordDTO> result;
@@ -78,7 +124,7 @@ std::vector<Protocol::AllocationRecordDTO> MemSnapshotAllocationDataProcessor::E
     for (size_t index : sampledIndices) {
         result.emplace_back(records[index].timestamp, records[index].allocated);
     }
-    return result;
+    return SampleOverview(result);
 }
 
 std::vector<Protocol::ReservedRecordDTO> MemSnapshotAllocationDataProcessor::CompressReservedLine(

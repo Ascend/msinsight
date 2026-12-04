@@ -42,6 +42,29 @@ class SnapshotCacheTest(unittest.TestCase):
             validate_cache(self.directory, self.hash)
         self.assertEqual(output.getvalue().count("Snapshot cache member checked:"), 1)
 
+    def test_current_cache_is_reused_without_unpickling_or_rewriting(self):
+        from unittest.mock import patch
+
+        from tools.adaptors.snapshot2db import dump
+
+        self.assertEqual(self.hash, hashlib.sha256(b"mem_snapshot_parser_v4" + self.source.read_bytes()).hexdigest())
+        before = self.db.read_bytes()
+        manifest_before = (self.directory / "manifest.json").read_bytes()
+        with patch(
+            "tools.adaptors.snapshot2db.load_pickle_to_dict", side_effect=AssertionError("unexpected replay")
+        ) as loader:
+            self.assertTrue(dump(str(self.source), self.directory))
+            loader.assert_not_called()
+        self.assertEqual(self.db.read_bytes(), before)
+        self.assertEqual((self.directory / "manifest.json").read_bytes(), manifest_before)
+        self.assertEqual(validate_cache(self.directory, self.hash)["schemaVersion"], 2)
+
+    def test_old_manifest_is_rejected_even_with_current_hash(self):
+        self.manifest["schemaVersion"] = 1
+        self.save()
+        with self.assertRaisesRegex(ValueError, "Unsupported snapshot manifest version"):
+            validate_cache(self.directory, self.hash)
+
     def setUp(self):
         # unittest owns the resource until addCleanup runs after each test.
         self.temp = tempfile.TemporaryDirectory()  # pylint: disable=consider-using-with
@@ -54,17 +77,19 @@ class SnapshotCacheTest(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as conn:
             conn.executescript(
                 'CREATE TABLE trace_entry_0(id INTEGER PRIMARY KEY, action INTEGER, address INTEGER, '
-                'size INTEGER, stream INTEGER, allocated INTEGER, active INTEGER, reserved INTEGER, callstack TEXT);'
+                'size INTEGER, stream INTEGER, allocated INTEGER, active INTEGER, reserved INTEGER, callstackId INTEGER);'
+                'CREATE TABLE callstack(id INTEGER PRIMARY KEY, callstack TEXT);'
                 'CREATE TABLE block_0(id INTEGER PRIMARY KEY, address INTEGER, size INTEGER, requestedSize INTEGER, '
                 'state INTEGER, allocEventId INTEGER, freeEventId INTEGER);'
                 'CREATE TABLE dictionary("table" TEXT, "column" TEXT, "key" TEXT, "value" TEXT);'
-                "INSERT INTO trace_entry_0 VALUES(0,4,100,10,0,10,10,20,'stack');"
+                "INSERT INTO trace_entry_0 VALUES(0,4,100,10,0,10,10,20,0);"
+                "INSERT INTO callstack VALUES(0,'stack');"
                 "INSERT INTO block_0 VALUES(0,100,10,10,1,0,-1);"
                 "INSERT INTO dictionary VALUES('trace_entry_0','action','4','alloc');"
                 "INSERT INTO dictionary VALUES('block_0','state','1','active_allocated');"
             )
         self.manifest = {
-            "schemaVersion": 1,
+            "schemaVersion": 2,
             "status": "complete",
             "sourceFile": str(self.source),
             "cacheHash": self.hash,
@@ -116,7 +141,7 @@ class SnapshotCacheTest(unittest.TestCase):
     def test_source_hash_matches_shared_salt(self):
         raw, salted = source_hashes(self.source)
         self.assertEqual(raw, hashlib.sha256(self.source.read_bytes()).hexdigest())
-        self.assertEqual(salted, hashlib.sha256(b"mem_snapshot_parser_v3" + self.source.read_bytes()).hexdigest())
+        self.assertEqual(salted, hashlib.sha256(b"mem_snapshot_parser_v4" + self.source.read_bytes()).hexdigest())
 
     def test_previous_parser_version_requires_reparse(self):
         self.manifest["cacheHash"] = hashlib.sha256(b"mem_snapshot_parser_v2" + self.source.read_bytes()).hexdigest()

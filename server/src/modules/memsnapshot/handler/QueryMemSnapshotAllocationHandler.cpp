@@ -55,7 +55,10 @@ bool QueryMemSnapshotAllocationHandler::HandleRequest(std::unique_ptr<Protocol::
     }
     const auto slice = resolved.slice;
     if (slice.has_value()) {
-        if (!memoryDatabase->QueryMemoryAllocationOverviewCache(request.params.deviceId, response.allocations) ||
+        if ((!memoryDatabase->HasCompleteMemoryAllocationCache(request.params.deviceId) &&
+                !FullDb::MemSnapshotDatabase::BuildMemoryAllocationCache(
+                    memoryDatabase->GetDbPath(), request.params.deviceId)) ||
+            !memoryDatabase->QueryMemoryAllocationOverviewCache(request.params.deviceId, response.allocations) ||
             !memoryDatabase->QueryMemoryAllocationCacheMaxSize(request.params.deviceId, response.maxSize)) {
             errorMsg = "Failed to query precomputed memory allocation overview.";
             Server::ServerLog::Error(errorMsg);

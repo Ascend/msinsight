@@ -664,7 +664,7 @@ const destroyHandler = async (): Promise<void> => {
     memoryBlockData = { maxTimestamp: 0, minTimestamp: 0, maxSize: 0, minSize: 0, blocks: [] };
     memoryBlockMetadata = { maxTimestamp: 0, minTimestamp: 0, maxSize: 0, minSize: 0, batchCount: 0 };
     allocationLines = { reservedLine: [], processUsedLine: [], deviceUsedLine: [] };
-    blockGraphGlobalMaxSize = 0;
+    // 全局上限是文件级配置，分窗重建不能清零；切换文件/设备时由状态同步显式更新。
     transform = { x: 0, y: 0, scaleX: 1, scaleY: 1 };
     zoom = { x: 1, y: 1, offset: 0 };
     hoverItem = null;

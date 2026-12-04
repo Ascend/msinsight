@@ -59,8 +59,9 @@ class SnapshotDb(SqliteDB):
     TRACE_ENTRY_TABLE_NAME = "trace_entry"
     BLOCK_TABLE_NAME = "block"
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, *, intern_callstacks: bool = False):
         super().__init__(path, auto_create=True, with_dictionary_table=True)
+        self.intern_callstacks = intern_callstacks
         # Import builds a replaceable database, so favor write throughput over crash recovery.
         self.conn.execute("PRAGMA journal_mode = MEMORY")
         self.conn.execute("PRAGMA synchronous = OFF")
@@ -69,9 +70,10 @@ class SnapshotDb(SqliteDB):
         self._clear_old_tables()
 
     def create_trace_entry_table(self, device: int = 0):
-        self.create_table(
-            SqliteTable(self.get_trace_table_name_by_device(device), _TRACE_ENTRY_TABLE_COLUMNS), delete_if_exists=True
-        )
+        columns = _TRACE_ENTRY_TABLE_COLUMNS
+        if self.intern_callstacks:
+            columns = columns[:-1] + [SqliteColumn(name=EventFieldDefs.CALLSTACK_ID, data_type=int)]
+        self.create_table(SqliteTable(self.get_trace_table_name_by_device(device), columns), delete_if_exists=True)
         table = self.get_trace_entry_table(device)
         for column in (EventFieldDefs.ALLOCATED, EventFieldDefs.ACTIVE, EventFieldDefs.RESERVED):
             table.create_index(self.conn, column)

@@ -173,3 +173,44 @@ TEST(MemSnapshotAllocationDataProcessorTest, PaginatedResponseIncludesSeriesTota
     EXPECT_EQ((*overviewJson)["body"]["total"]["allocations"].GetUint64(), uint64_t{11});
     EXPECT_EQ((*linesJson)["body"]["total"]["reservedLine"].GetUint64(), uint64_t{7});
 }
+
+TEST(MemSnapshotAllocationDataProcessorTest, DenseOverviewKeepsEndpointsAndSpikesWithinBudget) {
+    std::vector<Dic::Protocol::AllocationRecordDTO> points;
+    for (int index = 0; index < 50000; ++index) {
+        points.emplace_back(index, index % 2 ? 1 : 100);
+    }
+    points[12345].totalSize = 10000;
+    const auto sampled = MemSnapshotAllocationDataProcessor::SampleOverview(points);
+    ASSERT_LE(sampled.size(), 16000U);
+    ASSERT_FALSE(sampled.empty());
+    EXPECT_EQ(sampled.front().timestamp, points.front().timestamp);
+    EXPECT_EQ(sampled.back().timestamp, points.back().timestamp);
+    EXPECT_TRUE(
+        std::any_of(sampled.begin(), sampled.end(), [](const auto &point) { return point.totalSize == 10000; }));
+    for (size_t index = 1; index < sampled.size(); ++index) {
+        EXPECT_LT(sampled[index - 1].timestamp, sampled[index].timestamp);
+    }
+}
+
+TEST(MemSnapshotAllocationDataProcessorTest, OverviewSamplingKeepsExtremaAtRepeatedTimestamps) {
+    std::vector<Dic::Protocol::AllocationRecordDTO> points;
+    for (int index = 0; index < 50000; ++index) {
+        points.emplace_back(index / 5, index % 2 ? 1 : 100);
+    }
+    points[12345].totalSize = 10000;
+    const auto sampled = MemSnapshotAllocationDataProcessor::SampleOverview(points);
+    ASSERT_FALSE(sampled.empty());
+    EXPECT_LE(sampled.size(), 16000U);
+    EXPECT_EQ(sampled.front().timestamp, points.front().timestamp);
+    EXPECT_EQ(sampled.back().timestamp, points.back().timestamp);
+    EXPECT_TRUE(std::any_of(sampled.begin(), sampled.end(), [](const auto &p) { return p.totalSize == 10000; }));
+    EXPECT_TRUE(std::is_sorted(sampled.begin(), sampled.end(),
+        [](const auto &left, const auto &right) { return left.timestamp < right.timestamp; }));
+
+    for (auto &point : points) {
+        point.timestamp = 7;
+    }
+    const auto sameTime = MemSnapshotAllocationDataProcessor::SampleOverview(points);
+    EXPECT_LE(sameTime.size(), 4U);
+    EXPECT_TRUE(std::any_of(sameTime.begin(), sameTime.end(), [](const auto &p) { return p.totalSize == 10000; }));
+}
