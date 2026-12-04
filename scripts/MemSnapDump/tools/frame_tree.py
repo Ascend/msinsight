@@ -103,7 +103,7 @@ class Sources:
         if (
             not isinstance(self.manifest, dict)
             or not is_integer(self.manifest.get("schemaVersion"))
-            or self.manifest["schemaVersion"] != 1
+            or self.manifest["schemaVersion"] != 2
             or self.manifest.get("status") != "complete"
         ):
             raise ValueError("Frame tree requires a completely parsed snapshot dataset")

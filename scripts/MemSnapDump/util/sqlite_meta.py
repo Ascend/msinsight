@@ -15,7 +15,9 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details.
 -------------------------------------------------------------------------
 """
+
 import os.path
+import ast
 import sqlite3
 from typing import Any, Dict, List, Optional, Type, Union, Iterable, get_origin, get_args
 
@@ -37,7 +39,8 @@ def _map_py_type_to_sqlite(py_type: Type) -> str:
     # 处理 Optional[T] => T（Optional 是 Union[T, None]）
     if origin is Union:
         args = get_args(py_type)
-        non_none = [t for t in args if t is not type(None)]
+        # 此处比较的是类型对象，不是运行时值。
+        non_none = [t for t in args if t is not type(None)]  # pylint: disable=unidiomatic-typecheck
         if len(non_none) == 1:
             return _map_py_type_to_sqlite(non_none[0])
     # 默认 fallback
@@ -59,9 +62,6 @@ def _sqlite_type_to_py_type(sqlite_type: str) -> type:
         return float
     # 兜底：可能是 NUMERIC 或自定义类型，按 TEXT 处理
     return str
-
-
-import ast
 
 
 def _parse_default_value(dflt_str: str) -> Any:
@@ -92,15 +92,15 @@ def _parse_default_value(dflt_str: str) -> Any:
 
 class SqliteColumn:
     def __init__(
-            self,
-            name: str,
-            data_type: Type = str,
-            primary_key: bool = False,  # 是否主键
-            autoincrement: bool = False,  # 是否自增
-            not_null: bool = False,  # 是否不可为空
-            unique: bool = False,  # 是否唯一
-            default: Optional[Any] = None,  # 缺省值,
-            value_map: Dict[Any, Any] = None,
+        self,
+        name: str,
+        data_type: Type = str,
+        primary_key: bool = False,  # 是否主键
+        autoincrement: bool = False,  # 是否自增
+        not_null: bool = False,  # 是否不可为空
+        unique: bool = False,  # 是否唯一
+        default: Optional[Any] = None,  # 缺省值,
+        value_map: Dict[Any, Any] = None,
     ):
         if autoincrement and not primary_key:
             raise ValueError("autoincrement requires primary_key=True")
@@ -204,20 +204,23 @@ class SqliteTable:
         """插入单条记录"""
         self.insert_records(conn, [record])
 
-    def insert_records(self, conn: sqlite3.Connection, records: List[Dict[str, Any]]):
+    def insert_records(self, conn: sqlite3.Connection, records: List[Dict[str, Any]], *, commit: bool = True):
         """批量插入多条记录"""
         if not records:
             return
         columns = SqliteTable.get_insert_columns_by_record(records[0])
         placeholders = SqliteTable.get_insert_placeholder_by_record(records[0])
-        sql = f"INSERT INTO {self.name} ({', '.join(columns)}) VALUES ({placeholders})"
+        table_name = '"' + self.name.replace('"', '""') + '"'
+        # 表/列来自 schema，标识符单独转义；记录值始终使用 SQLite 绑定参数。
+        sql = f"INSERT INTO {table_name} ({', '.join(columns)}) VALUES ({placeholders})"  # nosec B608
         values = self.get_insert_values_by_records(records)
         conn.executemany(sql, values)
-        conn.commit()
+        if commit:
+            conn.commit()
 
     @staticmethod
     def get_insert_columns_by_record(record: Dict[str, Any]):
-        return [f"`{key}`" for key in record.keys()]
+        return ['"' + key.replace('"', '""') + '"' for key in record.keys()]
 
     @staticmethod
     def get_insert_placeholder_by_record(record: Dict[str, Any]):
@@ -257,12 +260,9 @@ class SqliteDB:
         dictionary_table = self.get_table_by_name('dictionary')
         for column_name, value_map in table._column_value_map.items():
             for key, value in value_map.items():
-                dictionary_table.insert_record(self.conn, dict(
-                    table=table.name,
-                    column=column_name,
-                    key=value,
-                    value=key
-                ))
+                dictionary_table.insert_record(
+                    self.conn, dict(table=table.name, column=column_name, key=value, value=key)
+                )
         self.conn.commit()
 
     def delete_table(self, table_name: str):
@@ -274,7 +274,7 @@ class SqliteDB:
             SqliteColumn(name='table'),
             SqliteColumn(name='column'),
             SqliteColumn(name='key'),
-            SqliteColumn(name='value')
+            SqliteColumn(name='value'),
         ]
         _dictionary_table = SqliteTable('dictionary', _table_columns)
         _dictionary_table.create_table(self.conn, delete_if_exists=True)
@@ -284,12 +284,15 @@ class SqliteDB:
         if table_name in self.table_cache:
             return True
         cursor = self.conn.cursor()
-        cursor.execute("""
+        cursor.execute(
+            """
                        SELECT name
                        FROM sqlite_master
                        WHERE type = 'table'
                          AND name = ?
-                       """, (table_name,))
+                       """,
+            (table_name,),
+        )
         exist = cursor.fetchone() is not None
         if exist:
             self.table_cache[table_name] = self.get_table_by_name(table_name)
@@ -297,7 +300,7 @@ class SqliteDB:
 
     def get_table_by_name(self, table_name: str) -> SqliteTable:
         """
-            从数据库中读取表结构，还原为 SqliteTable 对象
+        从数据库中读取表结构，还原为 SqliteTable 对象
         """
         if table_name in self.table_cache:
             return self.table_cache[table_name]
@@ -322,9 +325,7 @@ class SqliteDB:
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence';"
                 )
                 if seq_cur.fetchone():
-                    seq_cur = self.conn.execute(
-                        "SELECT 1 FROM sqlite_sequence WHERE name = ?;", (table_name,)
-                    )
+                    seq_cur = self.conn.execute("SELECT 1 FROM sqlite_sequence WHERE name = ?;", (table_name,))
                     autoincrement = seq_cur.fetchone() is not None
 
             column = SqliteColumn(

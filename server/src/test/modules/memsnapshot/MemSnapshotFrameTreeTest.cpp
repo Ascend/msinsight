@@ -77,7 +77,7 @@ class MemSnapshotFrameTreeAdapterTest : public testing::Test {
             file << "source";
         }
         std::ofstream manifest(directory + "/manifest.json");
-        manifest << R"({"schemaVersion":1,"sourceFile":"test.pkl","cacheHash":"test","eventsPerSlice":3,
+        manifest << R"({"schemaVersion":2,"sourceFile":"test.pkl","cacheHash":"test","eventsPerSlice":3,
             "status":"complete","devices":{"0":{"eventCount":6,"sliceCount":2,"readySlices":[0,1],"slices":[
             {"index":0,"startEventId":0,"endEventId":2,"file":"device_0/slice_00000.db","ready":true},
             {"index":1,"startEventId":3,"endEventId":5,"file":"device_0/slice_00001.db","ready":true}]}}})";

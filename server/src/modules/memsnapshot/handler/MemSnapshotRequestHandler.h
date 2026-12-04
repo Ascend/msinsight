@@ -77,8 +77,8 @@ class MemSnapshotRequestHandler : public ModuleRequestHandler {
         }
         const auto dbKey = MemSnapshotSliceService::BuildDatabaseKey(dataKey, deviceId, resolved.slice->index);
         resolved.database = Timeline::DataBaseManager::Instance().GetMemSnapshotDatabase(dbKey);
-        if (resolved.database != nullptr && !resolved.database->IsOpen() &&
-            !resolved.database->OpenDbReadOnly(dbPath)) {
+        // 不能仅根据底层 isOpen 跳过初始化：并发首查时兼容视图/上下文可能仍在建立。
+        if (resolved.database != nullptr && !resolved.database->OpenDbReadOnly(dbPath)) {
             resolved.database = nullptr;
         }
         return resolved;

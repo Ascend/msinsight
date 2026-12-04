@@ -50,7 +50,7 @@ int MemSnapshotSliceServiceTest::caseSeq = 0;
 
 TEST_F(MemSnapshotSliceServiceTest, LoadsManifestAndDefaultsToLatestReadySlice) {
     WriteManifest(R"({
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "status": "building",
         "sourceFile": "snapshot.pkl",
         "cacheHash": "hash",
@@ -143,13 +143,25 @@ TEST_F(MemSnapshotSliceServiceTest, RejectsSlicePathOutsideArtifactDirectory) {
 }
 
 TEST_F(MemSnapshotSliceServiceTest, RejectsMalformedManifest) {
-    WriteManifest(R"({"schemaVersion":1,"status":"complete","devices":{}})");
+    WriteManifest(R"({"schemaVersion":2,"status":"complete","devices":{}})");
     EXPECT_FALSE(MemSnapshotSliceService::LoadManifest(snapshotPath).has_value());
+}
+
+TEST_F(MemSnapshotSliceServiceTest, RejectsLegacyManifestSchema) {
+    MemSnapshotSliceManifest manifest;
+    manifest.schemaVersion = 1;
+    manifest.sourceFile = "snapshot.pkl";
+    manifest.eventsPerSlice = 500000;
+    manifest.status = "complete";
+    manifest.devices.emplace("0", MemSnapshotDeviceSliceInfo{});
+    EXPECT_FALSE(manifest.IsValid());
+    manifest.schemaVersion = MEM_SNAPSHOT_SLICE_MANIFEST_SCHEMA_VERSION;
+    EXPECT_TRUE(manifest.IsValid());
 }
 
 TEST_F(MemSnapshotSliceServiceTest, RejectsManifestWithNonContiguousSliceRanges) {
     WriteManifest(R"({
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "status": "complete",
         "sourceFile": "snapshot.pkl",
         "cacheHash": "hash",
@@ -172,7 +184,7 @@ TEST_F(MemSnapshotSliceServiceTest, RejectsManifestWithNonContiguousSliceRanges)
 
 TEST_F(MemSnapshotSliceServiceTest, RejectsManifestWithDuplicateSliceFiles) {
     WriteManifest(R"({
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "status": "complete",
         "sourceFile": "snapshot.pkl",
         "cacheHash": "hash",
@@ -195,7 +207,7 @@ TEST_F(MemSnapshotSliceServiceTest, RejectsManifestWithDuplicateSliceFiles) {
 
 TEST_F(MemSnapshotSliceServiceTest, ReloadsManifestWhenFileChanges) {
     WriteManifest(R"({
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "status": "building",
         "sourceFile": "snapshot.pkl",
         "cacheHash": "hash",
@@ -216,7 +228,7 @@ TEST_F(MemSnapshotSliceServiceTest, ReloadsManifestWhenFileChanges) {
     EXPECT_EQ(first->status, "building");
 
     WriteManifest(R"({
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "status": "complete",
         "sourceFile": "snapshot.pkl",
         "cacheHash": "hash-reloaded",

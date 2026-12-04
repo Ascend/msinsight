@@ -248,7 +248,7 @@ class Snapshot2DbTest(unittest.TestCase):
     def testDatabaseInitializationFailureCleansTemporaryFile(self):
         dest = self.cache_dir / "database_init_failure"
 
-        def fail_snapshot_db(path):
+        def fail_snapshot_db(path, **_options):
             Path(path).touch()
             raise RuntimeError("database initialization failed")
 

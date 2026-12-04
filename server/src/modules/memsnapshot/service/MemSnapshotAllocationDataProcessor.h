@@ -22,6 +22,8 @@ class MemSnapshotAllocationDataProcessor {
         const std::vector<Protocol::AllocationRecord> &records);
     static std::vector<Protocol::ReservedRecordDTO> CompressReservedLine(
         const std::vector<Protocol::AllocationRecord> &records);
+    static std::vector<Protocol::AllocationRecordDTO> SampleOverview(
+        const std::vector<Protocol::AllocationRecordDTO> &points, size_t maxPoints = 16000);
 
   private:
     static constexpr int64_t MAX_TIMESTAMP_INTERVAL_COUNT = 1000;

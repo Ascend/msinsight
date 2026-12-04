@@ -18,9 +18,12 @@ import tempfile
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
+from base import TraceEntry
+from tools.adaptors.snapshot2db import DumpEventHooker, TruncatedBlockRegistry
 
 from tools.frame_tree import (
     MAX_UINT64,
@@ -33,6 +36,7 @@ from tools.frame_tree import (
     query_frame_tree,
     read_stack,
 )
+from util.snapshot_cache import validate_member_structure
 
 
 class FrameTreeTest(unittest.TestCase):
@@ -75,7 +79,7 @@ class FrameTreeTest(unittest.TestCase):
         """,
         )
         self.data = {
-            "schemaVersion": 1,
+            "schemaVersion": 2,
             "status": "complete",
             "extensions": {"ptSnapOrderedFrames": {"version": 2}},
             "devices": {
@@ -120,6 +124,57 @@ class FrameTreeTest(unittest.TestCase):
         self.assertEqual(nodes[2]["depth"], 2)
         self.assertEqual(nodes[2]["self"], [100, 80, 1])
         self.assertEqual(nodes[2]["frame"]["filename"], "模型.py")
+
+    def test_interned_manifest_preserves_ordered_frame_tree(self):
+        expected = self.query()
+        self.data["schemaVersion"] = 2
+        self.save_manifest()
+        self.assertEqual(self.query(), expected)
+
+    def test_real_schema_two_writer_recovers_cross_window_stack(self):
+        # PyTorch 原始帧按叶到根排列，公开树按根到叶恢复。
+        frames = [
+            {"filename": "inner.py", "line": 2, "name": "inner"},
+            {"filename": "outer.py", "line": 1, "name": "outer"},
+        ]
+        for index, path in enumerate(self.paths):
+            path.unlink()
+            hook = DumpEventHooker(str(path), [0], TruncatedBlockRegistry())
+            for event_id in range(index * 3, index * 3 + 3):
+                hook.pre_undo_event(
+                    TraceEntry(idx=event_id, action="alloc", _raw_frames=frames),
+                    SimpleNamespace(device=0, total_allocated=100, total_activated=100, total_reserved=128),
+                )
+            if index == 1:
+                hook.db_handler.insert_block(
+                    dict(
+                        id=0,
+                        address=16,
+                        size=100,
+                        requestedSize=80,
+                        state="active_allocated",
+                        allocEventId=0,
+                        freeEventId=5,
+                    )
+                )
+            hook.close()
+        self.data["schemaVersion"] = 2
+        self.save_manifest()
+        tree = self.query(3, include_static=False)
+        self.assertEqual(tree["coverage"], [1, 1, 1])
+        self.assertEqual(tree["nodes"][0]["total"], [100, 80, 1])
+        stack = [node["frame"]["name"] for node in tree["nodes"] if node.get("frame")]
+        self.assertEqual(stack, ["outer", "inner"])
+        # 派生文件及其活动 rollback journal 不属于源文件指纹，不能使拆解失效。
+        expected = self.query()
+        derived = Path(str(self.paths[0]) + ".allocations")
+        with closing(sqlite3.connect(derived)) as conn:
+            conn.execute("CREATE TABLE cache(value)")
+            conn.execute("INSERT INTO cache VALUES(1)")
+            self.assertTrue(Path(str(derived) + "-journal").is_file())
+            # 这也是 seal_manifest 使用的结构校验，构建期间不应被派生库事务打断。
+            validate_member_structure(self.paths[0], "0", 0, 2, schema_version=2)
+            self.assertEqual(self.query(), expected)
 
     def test_after_event_lifetime_and_include_static(self):
         self.assertEqual(self.query(4)["nodes"][0]["total"][0], 70)

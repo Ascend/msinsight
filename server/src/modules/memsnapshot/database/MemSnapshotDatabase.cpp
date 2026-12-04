@@ -22,6 +22,30 @@
 #include "ServerLog.h"
 
 namespace Dic::Module::FullDb {
+namespace {
+std::shared_ptr<std::mutex> GetAllocationCacheBuildMutex(const std::string &dbPath) {
+    static std::mutex registryMutex;
+    static std::vector<std::pair<fs::path, std::weak_ptr<std::mutex>>> buildMutexes;
+    const std::lock_guard<std::mutex> registryLock(registryMutex);
+    const auto path = fs::u8path(dbPath);
+    for (auto it = buildMutexes.begin(); it != buildMutexes.end();) {
+        auto existing = it->second.lock();
+        if (!existing) {
+            it = buildMutexes.erase(it);
+            continue;
+        }
+        std::error_code error;
+        if (fs::equivalent(path, it->first, error)) {
+            return existing;
+        }
+        ++it;
+    }
+    auto result = std::make_shared<std::mutex>();
+    buildMutexes.emplace_back(path, result);
+    return result;
+}
+} // namespace
+
 bool MemSnapshotDatabase::CheckAllTableExist() {
     blockTableNames = QueryTableNamesByPrefix(blockTablePrefix);
     if (blockTableNames.empty()) {
@@ -44,10 +68,12 @@ bool MemSnapshotDatabase::CheckAllTableExist() {
 }
 
 bool MemSnapshotDatabase::OpenDbReadOnly(const std::string &dbPath) {
+    // 打开连接、建立兼容视图和初始化上下文必须作为一个单元完成。
+    const std::lock_guard<std::recursive_mutex> initializationLock(mutex);
     if (isOpen) {
-        Server::ServerLog::Warn(LOG_TAG + "The database connection has been opened. Nothing to do.");
         return true;
     }
+    allocationCacheAttached = false;
     blockTableNames.clear();
     traceEntryTableNames.clear();
     deviceMaxEntryIdMap.clear();
@@ -370,6 +396,9 @@ bool MemSnapshotDatabase::InitDeviceIdsAndMaxEntryIdMap() {
 }
 
 bool MemSnapshotDatabase::InitContext() {
+    if (!PrepareCallstackViews()) {
+        return false;
+    }
     // 初始化dictionary
     if (!InitTableDictionaryMap()) {
         Server::ServerLog::Error(LOG_TAG +
@@ -381,6 +410,31 @@ bool MemSnapshotDatabase::InitContext() {
     if (!InitDeviceIdsAndMaxEntryIdMap()) {
         Server::ServerLog::Error(LOG_TAG + "Failed to initialize device ids and max entry id map.");
         return false;
+    }
+    return true;
+}
+
+bool MemSnapshotDatabase::PrepareCallstackViews() {
+    for (const auto &table : traceEntryTableNames) {
+        if (!CheckColumnExist(table, "callstackId")) {
+            continue; // 旧内联格式直接读取，不迁移、不改写用户数据库。
+        }
+        if (CheckColumnExist(table, "callstack") || !CheckColumnExist("callstack", "callstack") ||
+            !CheckColumnExist("callstack", "id") || table.size() <= traceEntryTablePrefix.size() ||
+            !std::all_of(table.begin() + traceEntryTablePrefix.size(), table.end(),
+                [](unsigned char c) { return std::isdigit(c); })) {
+            return false;
+        }
+        // 连接私有视图保持既有查询/过滤/分页语义；不展开或复制任何基础行。
+        // 显式 main 防止视图递归引用，LEFT JOIN 不会因缺失字典项吞掉事件。
+        const auto sql =
+            StringUtil::FormatString("CREATE TEMP VIEW \"{}\" AS SELECT t.id,t.action,t.address,t.size,t.stream,"
+                                     "t.allocated,t.active,t.reserved,c.callstack FROM main.\"{}\" t "
+                                     "LEFT JOIN main.callstack c ON c.id=t.callstackId",
+                table, table);
+        if (!ExecSql(sql)) {
+            return false;
+        }
     }
     return true;
 }
@@ -712,11 +766,52 @@ void MemSnapshotDatabase::QueryMemoryAllocations(const std::string &deviceId, st
 }
 
 std::string MemSnapshotDatabase::GetMemoryAllocationCacheTableName(const std::string &deviceId) {
-    return memoryAllocationCacheTablePrefix + deviceId;
+    return "allocation_cache." + memoryAllocationCacheTablePrefix + deviceId;
+}
+
+bool MemSnapshotDatabase::AttachAllocationCache(bool create) {
+    const std::lock_guard<std::recursive_mutex> lock(mutex);
+    if (allocationCacheAttached) {
+        return true;
+    }
+    // 派生数据不写入源分窗，避免改变封存校验及 frame-tree 所依赖的文件指纹。
+    const auto path = GetDbPath() + ".allocations";
+    std::error_code pathError;
+    if (fs::is_symlink(fs::symlink_status(path, pathError))) {
+        return false;
+    }
+    if ((!create && !FileUtil::IsFilePathExist(path)) ||
+        (FileUtil::IsFilePathExist(path) && !FileUtil::CheckPathSecurity(path, CHECK_FILE_READ))) {
+        return false;
+    }
+    if (create && !FileUtil::IsFilePathExist(path)) {
+        // 源连接以 READWRITE（不含 CREATE）打开，先用公共建库流程创建派生文件。
+        Database cacheFile(mutex);
+        if (!cacheFile.OpenDb(path, false)) {
+            return false;
+        }
+    }
+    // Database::OpenDb 已设置连接级 busy_timeout，附加库沿用同样的等待策略。
+    sqlite3_stmt *stmt = nullptr;
+    if (sqlite3_prepare_v2(db, "ATTACH DATABASE ? AS allocation_cache", -1, &stmt, nullptr) != SQLITE_OK) {
+        return false;
+    }
+#ifdef _WIN32
+    const auto attachPath = FileUtil::ConvertToLongPath(path);
+#else
+    const auto &attachPath = path;
+#endif
+    sqlite3_bind_text(stmt, 1, attachPath.c_str(), -1, SQLITE_TRANSIENT);
+    allocationCacheAttached = sqlite3_step(stmt) == SQLITE_DONE;
+    sqlite3_finalize(stmt);
+    return allocationCacheAttached;
 }
 
 bool MemSnapshotDatabase::QueryMemoryAllocationCache(const std::string &deviceId,
     std::vector<AllocationRecordDTO> &allocations, std::vector<ReservedRecordDTO> &reservedLine) {
+    if (!AttachAllocationCache()) {
+        return false;
+    }
     const auto tableName = GetMemoryAllocationCacheTableName(deviceId);
     const auto querySql =
         StringUtil::FormatString("SELECT lineType, timestamp, size FROM {} ORDER BY lineType, timestamp", tableName);
@@ -742,6 +837,9 @@ bool MemSnapshotDatabase::QueryMemoryAllocationCache(const std::string &deviceId
 
 bool MemSnapshotDatabase::QueryMemoryAllocationOverviewCache(
     const std::string &deviceId, std::vector<AllocationRecordDTO> &allocations) {
+    if (!AttachAllocationCache()) {
+        return false;
+    }
     const auto querySql =
         StringUtil::FormatString("SELECT timestamp, size FROM {} WHERE lineType = ? ORDER BY timestamp",
             GetMemoryAllocationCacheTableName(deviceId));
@@ -763,6 +861,9 @@ bool MemSnapshotDatabase::QueryMemoryAllocationOverviewCache(
 
 bool MemSnapshotDatabase::QueryMemoryAllocationLineCache(
     const std::string &deviceId, std::vector<ReservedRecordDTO> &reservedLine) {
+    if (!AttachAllocationCache()) {
+        return false;
+    }
     const auto querySql =
         StringUtil::FormatString("SELECT timestamp, size FROM {} WHERE lineType = ? ORDER BY timestamp",
             GetMemoryAllocationCacheTableName(deviceId));
@@ -782,6 +883,9 @@ bool MemSnapshotDatabase::QueryMemoryAllocationLineCache(
 }
 
 bool MemSnapshotDatabase::QueryMemoryAllocationCacheMaxSize(const std::string &deviceId, uint64_t &maxSize) {
+    if (!AttachAllocationCache()) {
+        return false;
+    }
     const auto querySql =
         StringUtil::FormatString("SELECT MAX(size) FROM {}", GetMemoryAllocationCacheTableName(deviceId));
     sqlite3_stmt *stmt = nullptr;
@@ -799,13 +903,22 @@ bool MemSnapshotDatabase::QueryMemoryAllocationCacheMaxSize(const std::string &d
 }
 
 bool MemSnapshotDatabase::HasCompleteMemoryAllocationCache(const std::string &deviceId) {
-    if (!CheckTableExist(GetMemoryAllocationCacheTableName(deviceId))) {
+    const std::lock_guard<std::recursive_mutex> lock(mutex);
+    if (!AttachAllocationCache()) {
         return false;
     }
-    std::vector<AllocationRecordDTO> allocations;
-    std::vector<ReservedRecordDTO> reservedLine;
-    return QueryMemoryAllocationCache(deviceId, allocations, reservedLine) && !allocations.empty() &&
-        !reservedLine.empty();
+    const auto sql = StringUtil::FormatString("SELECT EXISTS(SELECT 1 FROM {} WHERE lineType=0 LIMIT 1),"
+                                              "EXISTS(SELECT 1 FROM {} WHERE lineType=1 LIMIT 1)",
+        GetMemoryAllocationCacheTableName(deviceId), GetMemoryAllocationCacheTableName(deviceId));
+    sqlite3_stmt *stmt = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        sqlite3_finalize(stmt);
+        return false;
+    }
+    const bool complete =
+        sqlite3_step(stmt) == SQLITE_ROW && sqlite3_column_int(stmt, 0) != 0 && sqlite3_column_int(stmt, 1) != 0;
+    sqlite3_finalize(stmt);
+    return complete;
 }
 
 bool MemSnapshotDatabase::HasMemoryAllocationCache(const std::string &dbPath, const std::string &deviceId) {
@@ -818,6 +931,16 @@ bool MemSnapshotDatabase::HasMemoryAllocationCache(const std::string &dbPath, co
 }
 
 bool MemSnapshotDatabase::BuildMemoryAllocationCache(const std::string &dbPath, const std::string &deviceId) {
+    // 同一源库（含路径别名）串行建表，不阻塞其它分窗；弱引用随构建结束回收锁。
+    auto lockPath = FileUtil::GetRealPath(dbPath);
+    if (lockPath.empty()) {
+        return false;
+    }
+#ifdef _WIN32
+    lockPath = FileUtil::ConvertToLongPath(lockPath);
+#endif
+    const auto buildMutex = GetAllocationCacheBuildMutex(lockPath);
+    const std::lock_guard<std::mutex> buildLock(*buildMutex);
     std::recursive_mutex sqlMutex;
     MemSnapshotDatabase database(sqlMutex);
     if (!database.OpenDb(dbPath, false)) {
@@ -827,8 +950,7 @@ bool MemSnapshotDatabase::BuildMemoryAllocationCache(const std::string &dbPath, 
     if (database.HasCompleteMemoryAllocationCache(deviceId)) {
         return true;
     }
-    if (database.CheckTableExist(tableName) &&
-        !database.ExecSql(StringUtil::FormatString("DROP TABLE IF EXISTS {}", tableName))) {
+    if (!database.AttachAllocationCache(true)) {
         return false;
     }
 
@@ -846,6 +968,10 @@ bool MemSnapshotDatabase::BuildMemoryAllocationCache(const std::string &dbPath, 
         return false;
     }
     if (!database.StartTransaction()) {
+        return false;
+    }
+    if (!database.ExecSql(StringUtil::FormatString("DROP TABLE IF EXISTS {}", tableName))) {
+        database.RollbackTransaction();
         return false;
     }
     const auto createSql = StringUtil::FormatString(
@@ -923,7 +1049,7 @@ int64_t MemSnapshotDatabase::QueryTraceEntriesTable(
 
 int64_t MemSnapshotDatabase::QueryTraceEntriesTableCount(const MemSnapshotEventParams &queryParams) {
     int64_t count = 0;
-    std::string queryColumns = " COUNT(*) ";
+    std::string queryColumns = "COUNT(*)";
     sqlite3_stmt *stmt = BuildQueryTraceEntriesTableByQueryParamsAndBindParam(queryColumns, queryParams, false);
     if (stmt == nullptr) {
         Server::ServerLog::Error(LOG_TAG + "Failed to query trace entries table: failed to prepare sql.");
@@ -952,7 +1078,7 @@ std::string MemSnapshotDatabase::GetSelectTraceEntriesTableFullColumns() {
 }
 
 std::string MemSnapshotDatabase::BuildQueryTraceEntriesTableConditionSqlByParams(
-    MemSnapshotEventParams &queryParams, bool &eventIdxRangeCondition, bool &filtersCondition) {
+    MemSnapshotEventParams &queryParams, bool &eventIdxRangeCondition, bool &filtersCondition, bool &needsCallstack) {
     std::string conditionSql = StringUtil::FormatString(" WHERE  {} >= 0 ", TraceEntryTableColumn::ID);
     // 构造事件索引范围参数
     if (queryParams.endEventIdx >= queryParams.startEventIdx && queryParams.endEventIdx > 0) {
@@ -967,6 +1093,8 @@ std::string MemSnapshotDatabase::BuildQueryTraceEntriesTableConditionSqlByParams
         // 此处可能会修改`params.rangeFilters`中的计算值范围过滤列，将其替换为计算列
         conditionSql.append(BuildMemSnapshotRangeFiltersParamSql(queryParams));
     }
+    // 依赖由实际生成的条件决定，避免 COUNT 快路径与过滤构造分别维护字段白名单。
+    needsCallstack = conditionSql.find(TraceEntryTableColumn::CALLSTACK) != std::string::npos;
     return conditionSql;
 }
 
@@ -974,13 +1102,18 @@ sqlite3_stmt *MemSnapshotDatabase::BuildQueryTraceEntriesTableByQueryParamsAndBi
     const std::string &selectColumns, const MemSnapshotEventParams &queryParams, const bool withPagination) {
     bool eventIdxRangeCondition = false;
     bool filtersCondition = false;
+    bool needsCallstack = false;
     auto paramsCopy = queryParams;
-    std::string conditionSql =
-        BuildQueryTraceEntriesTableConditionSqlByParams(paramsCopy, eventIdxRangeCondition, filtersCondition);
-    std::string sql = StringUtil::FormatString(
-        "select {} from {} {} ", selectColumns, GetTraceEntryTableNameByDeviceId(queryParams.deviceId), conditionSql);
+    std::string conditionSql = BuildQueryTraceEntriesTableConditionSqlByParams(
+        paramsCopy, eventIdxRangeCondition, filtersCondition, needsCallstack);
+    auto tableName = GetTraceEntryTableNameByDeviceId(queryParams.deviceId);
+    if (!withPagination && selectColumns == "COUNT(*)" && !needsCallstack) {
+        // 计数只依赖基础字段时绕开兼容视图，避免逐行访问调用栈字典。
+        tableName = "main." + tableName;
+    }
+    std::string sql = StringUtil::FormatString("select {} from {} {} ", selectColumns, tableName, conditionSql);
     // 构造排序参数
-    if (!paramsCopy.orderBy.empty()) {
+    if (withPagination && !paramsCopy.orderBy.empty()) {
         sql.append(Database::BuildQueryOrderSql(paramsCopy.orderBy, paramsCopy.desc));
     }
     if (withPagination) {
