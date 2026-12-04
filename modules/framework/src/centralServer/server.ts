@@ -298,7 +298,7 @@ const afterImportProject = (params: ImportProjectParams, data: ImportResultBody)
 export const request = async <T>(
     moduleName: ModuleName,
     args: DataRequest,
-    options?: RequestOptions,
+    options?: RequestOptions & { timeoutMs?: number },
 ): Promise<T | ErrorMsg> => {
     const host = getActualHost();
     const connection: Connection | undefined = CONNECTION_MAP.get(getConnectionMapKey(host));
@@ -307,7 +307,7 @@ export const request = async <T>(
         return Promise.reject(Error('no connection'));
     }
 
-    const res = await connection?.fetch<T>(moduleName, args);
+    const res = await connection.fetch<T>(moduleName, args, options?.timeoutMs);
 
     if ((res as Response)?.command === 'import/action') {
         return res;

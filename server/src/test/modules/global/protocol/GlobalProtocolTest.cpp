@@ -19,7 +19,30 @@
 #include "JsonUtil.h"
 #include "GlobalProtocolResponse.h"
 #include "GlobalProtocol.h"
+#include "WhatsNewProtocol.h"
 class GlobalProtocolTest : public ::testing::Test {};
+
+TEST_F(GlobalProtocolTest, WhatsNewCommandsAreRegistered) {
+    Dic::Protocol::GlobalProtocol protocol;
+    protocol.Register();
+    for (const auto &command : {Dic::Protocol::REQ_RES_WHATS_NEW_STATE_GET,
+        Dic::Protocol::REQ_RES_WHATS_NEW_STATE_MERGE}) {
+        Dic::document_t json;
+        const std::string content = R"({"id":1,"type":"request","moduleName":"global","command":")" +
+            command + R"(","params":)" +
+            (command == Dic::Protocol::REQ_RES_WHATS_NEW_STATE_GET ? "{}" : R"({"version":"26.3.0"})") + "}";
+        json.Parse(content.data(), content.size());
+        std::string error;
+        const auto request = protocol.FromJson(json, error);
+        ASSERT_NE(request, nullptr);
+        EXPECT_EQ(request->command, command);
+        Dic::Protocol::WhatsNewStateResponse response(command);
+        response.result = true;
+        const auto result = protocol.ToJson(response, error);
+        ASSERT_TRUE(result.has_value());
+        EXPECT_TRUE((*result)["body"]["highestShownVersion"].IsNull());
+    }
+}
 
 TEST_F(GlobalProtocolTest, ToHeartCheckRequestTest) {
     const uint64_t tempId = 89;

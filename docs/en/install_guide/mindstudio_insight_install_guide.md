@@ -1081,7 +1081,7 @@ Based on your actual scenario, refer to [Uninstalling MindStudio Insight](#unins
     **Figure 2** Uninstall
     ![](./figures/install_guide/uninstall_1.png "Uninstall")
 
-3. Select **Remove cache data** to clear cache data, and click **Uninstall**.
+3. To remove all product user data, select **Remove cache data**, then click **Uninstall**. This also deletes logs, settings, and What's New display records shared by other installed versions under the same account. Leave it unselected to retain user data during a normal uninstall and reinstall.
 
     **Figure 3** Clear cache data
     ![](./figures/install_guide/clear_cache_data_1.png "Clear cache data")

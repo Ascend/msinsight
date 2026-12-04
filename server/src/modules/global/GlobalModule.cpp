@@ -28,6 +28,7 @@
 #include "ProtocolDefs.h"
 #include "GetModuleConfigHandler.h"
 #include "ClearProjectExplorerHandler.h"
+#include "WhatsNewStateHandler.h"
 
 namespace Dic::Module {
 using namespace Dic::Module;
@@ -51,6 +52,10 @@ void GlobalModule::RegisterRequestHandlers() {
     requestHandlerMap.emplace(REQ_RES_PROJECT_SET_BASELINE, std::make_unique<SetBaselineHandler>());
     requestHandlerMap.emplace(REQ_RES_PROJECT_CANCEL_BASELINE, std::make_unique<CancelBaselineHandler>());
     requestHandlerMap.emplace(REQ_RES_GET_MODULE_CONFIG, std::make_unique<GetModuleConfigHandler>());
+    requestHandlerMap.emplace(REQ_RES_WHATS_NEW_STATE_GET,
+        std::make_unique<WhatsNewStateHandler>(REQ_RES_WHATS_NEW_STATE_GET));
+    requestHandlerMap.emplace(REQ_RES_WHATS_NEW_STATE_MERGE,
+        std::make_unique<WhatsNewStateHandler>(REQ_RES_WHATS_NEW_STATE_MERGE));
 }
 
 void GlobalModule::OnRequest(std::unique_ptr<Protocol::Request> request) { BaseModule::OnRequest(std::move(request)); }

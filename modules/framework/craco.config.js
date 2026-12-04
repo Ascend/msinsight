@@ -17,24 +17,38 @@
  */
 const isVscode = process.env.REACT_APP_IS_VSCODE === 'true';
 const { webpackCfg, configureConfig } = isVscode
-  ? require('../build-vscode-config')
-  : require('../build-config');
+    ? require('../build-vscode-config')
+    : require('../build-config');
 
-const path = require("path");
+const path = require('path');
 
 const libPath = path.resolve(__dirname, '../lib/src');
 const echartsPath = require.resolve('echarts');
+const catalogPath = path.resolve(__dirname, 'src/onboarding/whatsNew/content/catalog.cjs');
 
 module.exports = {
-  devServer: {
-    port: 5174,
-    open: false,
-    historyApiFallback: false,
-  },
-  webpack: {
-    configure: webpackConfig => {
-      return configureConfig(webpackConfig, [libPath, echartsPath]);
+    devServer: {
+        port: 5174,
+        open: false,
+        historyApiFallback: false,
     },
-    alias: webpackCfg.alias,
-  },
+    webpack: {
+        configure: webpackConfig => {
+            const config = configureConfig(webpackConfig, [libPath, echartsPath]);
+            const oneOf = config.module.rules.find(rule => rule.oneOf)?.oneOf;
+            if (oneOf) {
+                oneOf.unshift({
+                    include: [catalogPath, path.resolve(__dirname, 'src/onboarding/whatsNew/inlineMarkdown.cjs')],
+                    type: 'javascript/auto',
+                });
+            }
+            config.module.rules.unshift({
+                include: catalogPath,
+                enforce: 'pre',
+                use: path.resolve(__dirname, 'scripts/whats-new/webpack-loader.cjs'),
+            });
+            return config;
+        },
+        alias: webpackCfg.alias,
+    },
 };

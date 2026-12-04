@@ -14,6 +14,7 @@ add_executable(${PROJECT_NAME} ${SERVER_SRC_LIST})
 
 set_target_properties(uv PROPERTIES EXCLUDE_FROM_ALL ON)
 if (CMAKE_SYSTEM_NAME MATCHES "Windows")
+    target_link_libraries(${PROJECT_NAME} userenv advapi32)
     if ((NOT CMAKE_BUILD_TYPE MATCHES "Debug") AND (NOT CMAKE_BUILD_TYPE MATCHES "PROFILE"))
         target_link_libraries(${PROJECT_NAME} -lwinpthread -lgcc_eh)
     endif()

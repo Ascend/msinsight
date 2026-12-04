@@ -173,7 +173,7 @@ UninstPage custom un.onCustomUninstallPage un.onCustomUninstallPageLeave
 
 Var RemoveCacheData
 Function un.onCustomUninstallPage
-    !insertmacro MUI_HEADER_TEXT "Whether To Delete Cache Files" "eg log,setting..."
+    !insertmacro MUI_HEADER_TEXT "Remove User Data" "Deletes logs, settings and What's New display records."
 
     nsDialogs::Create 1018
     Pop $0

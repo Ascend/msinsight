@@ -21,6 +21,13 @@ import { ClusterFile } from '@/entity/session';
 import { ProjectAction } from '@/utils/enum';
 import { ErrorMsg } from '@/centralServer/websocket/connection';
 import { CompareData } from '@/utils/Compare';
+import type { WhatsNewStateRequest } from '@/onboarding/whatsNew/storage';
+
+export const requestWhatsNewState: WhatsNewStateRequest = async (input) =>
+    request('global', input.kind === 'read'
+        ? { command: 'whatsNew/state/get' }
+        : { command: 'whatsNew/state/merge', params: { version: input.version } },
+    { silent: true, timeoutMs: 2000 });
 
 export interface ImportProjectParams extends Record<string, unknown> {
     projectName: string;

@@ -1077,7 +1077,7 @@ python resources/profiler/plugin_install.py install --path="plugin package path"
     **图 2**  卸载
     ![](./figures/install_guide/uninstall_1.png "卸载")
 
-3. 勾选“Remove cache data”清理缓存数据，单击“Uninstall”卸载。
+3. 如需清理全部产品用户数据，勾选“Remove cache data”，再单击“Uninstall”卸载。该选项会同时删除日志、设置和新版本特性的展示记录，并影响当前账户的其他安装版本；正常卸载重装且保留用户数据时不要勾选。
 
     **图 3**  清理缓存数据
     ![](./figures/install_guide/clear_cache_data_1.png "清理缓存数据")

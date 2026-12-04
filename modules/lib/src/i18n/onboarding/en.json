@@ -1,0 +1,35 @@
+{
+  "onboarding": {
+    "whatsNew": {
+      "entry": "What's New",
+      "close": "Close release notes",
+      "emptyTitle": "No release notes for this version",
+      "empty": "This installed version has no bundled What's New content.",
+      "releaseTitle": "MindStudio Insight Release Notes",
+      "directory": "Contents",
+      "details": "Release details",
+      "restore": "Expand release notes",
+      "minimize": "Minimize release notes",
+      "located": "Switched to the corresponding module and opened Insight Bot on the right.",
+      "moduleUnavailable": "“{{module}}” is unavailable in this workspace. Open a dataset that supports this tab.",
+      "closeGuide": "Dismiss guide",
+      "dismiss": "Close",
+      "zoom": "Open preview",
+      "closePreview": "Close preview",
+      "previewViewport": "Enlarged illustration",
+      "assistantGuide": {
+        "settings": "Select the gear icon to view or change assistant settings.",
+        "new-chat": "Select New chat to start a separate conversation.",
+        "history": "Select Chat history to view and reopen earlier conversations."
+      },
+      "zoomIn": "Zoom in",
+      "zoomOut": "Zoom out",
+      "play": "Play",
+      "pause": "Pause",
+      "seek": "Playback position",
+      "mute": "Mute",
+      "unmute": "Unmute",
+      "help": "Help"
+    }
+  }
+}

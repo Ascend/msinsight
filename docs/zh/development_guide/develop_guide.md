@@ -231,6 +231,18 @@ python3 build.py
 
 产物位于项目根目录 `out` 目录下。Windows 和 macOS 出包需要额外准备 Rust、平台运行时、打包工具和集成 Python 解释器，详见[开发环境搭建](./environment_setup.md#5-本地出包环境)。
 
+如果本次出包需要展示“新版本特性”，按[发版模板](../../../modules/framework/src/onboarding/whatsNew/templates/release.template.yml)中的步骤创建发布配置和素材目录，并在出包前校验。
+
+“新版本特性”的展示状态通过现有 `global` 请求通道读写，命令为 `whatsNew/state/get` 和 `whatsNew/state/merge`。后端将 `schemaVersion` 与 `highestShownVersion` 保存到运行账户主目录下的 `.mindstudio_insight/onboarding/whats-new.json`，不使用浏览器存储、安装目录或当前选中的业务项目目录。Windows 提权但未切换账户时不追加 `admin` 子目录。
+
+前端按内容版本的三个数字段比较，忽略 V/v 前缀和 `.beta` 展示身份差异，标题仍显示 YAML 原文。启动先读取状态再决定是否自动展示，自动与手动正文渲染后均更新最高值。旧浏览器记录只在文件不存在时取最高有效值迁移，不删除旧键、不再作为正常写入位置。读取失败沿用本次最多展示一次的兜底，持久化失败不阻塞主界面。
+
+文件写入在跨进程锁内重新读取并取最大值，再通过同目录临时文件原子替换；权限、未知 schema 等错误不得覆盖原文件。文件不能加入安装包或更新受管资源，普通卸载和升级应保留，明确清理全部产品用户数据时才重置。浏览器与 JupyterLab 以产品后端进程的系统账户为保存主体，不应将其描述为访问者电脑的配置或 Web 账户隔离。
+
+本次不新增 VS Code 扩展或其通信协议，保留已有前端适配代码。版本、迁移和界面测试在 `modules/framework/src/onboarding/`；文件及协议测试在 `server/src/test/modules/global/`，版本比较用例共用 `server/src/test/test_data/whats_new/versions.json`。本地文件测试必须注入临时用户目录，不能清空开发者真实配置来测试首启。
+
+联调文件持久化时必须同时使用包含这两个新请求的后端产物。仅热更新前端并连接旧后端，只能触发读取失败的展示兜底，不能据此验证本地文件已保存。
+
 #### 2.7.1 构建预激活 RAG 软件包
 
 RAG 软件包通过环境变量提供知识包和 ONNX 模型输入，构建命令不再显式传递这些路径。路径变量全部设置时构建预激活 RAG；全部未设置时执行 code-only 构建；只设置部分变量会在清理和编译前直接报错。

@@ -50,6 +50,8 @@ import tritonEn from './triton/en.json';
 import tritonZh from './triton/zh.json';
 import insightWebAgentEn from './insight-web-agent/en.json';
 import insightWebAgentZh from './insight-web-agent/zh.json';
+import onboardingEn from './onboarding/en.json';
+import onboardingZh from './onboarding/zh.json';
 
 export const resources = {
     enUS: {
@@ -69,6 +71,7 @@ export const resources = {
         ...rlEn,
         ...tritonEn,
         ...insightWebAgentEn,
+        ...onboardingEn,
     },
     zhCN: {
         ...zh,
@@ -87,6 +90,7 @@ export const resources = {
         ...rlZh,
         ...tritonZh,
         ...insightWebAgentZh,
+        ...onboardingZh,
     },
 };
 

@@ -22,11 +22,12 @@ mod common;
 pub mod webview2err;
 
 use crate::resource::resolve_frontend_resource_path;
+use crate::frontend_asset::{read_frontend_asset, AssetRequest};
 use common::{
     extract_mimetype, frontend_index_url, handle_open_project_msg, handle_open_url_msg,
     open_in_explorer, resource_name_for_log, rust_log_level_from_ipc, MIMETYPE_HTML,
 };
-use std::{borrow::Cow, fs::read, path::PathBuf, sync::Arc};
+use std::{borrow::Cow, path::PathBuf, sync::Arc};
 #[cfg(target_os = "macos")]
 use muda::{Menu, PredefinedMenuItem, Submenu};
 pub use wry::webview_version;
@@ -99,8 +100,16 @@ fn create_webview(
                     return build_protocol_response(404, MIMETYPE_HTML, Cow::Borrowed(b"Not Found".as_slice()));
                 }
             };
-            let content = match read(resource) {
-                Ok(content) => Cow::Owned(content),
+            // Without validators, an If-Range condition cannot be satisfied.
+            let asset_request = match request.method().as_str() {
+                "HEAD" => AssetRequest::Head,
+                "GET" if !request.headers().contains_key("if-range") => {
+                    AssetRequest::Get(request.headers().get("range").and_then(|value| value.to_str().ok()))
+                }
+                _ => AssetRequest::Get(None),
+            };
+            let asset = match read_frontend_asset(&resource, asset_request) {
+                Ok(asset) => asset,
                 Err(_) => {
                     tracing::warn!(
                         target: "msinsight_platform",
@@ -120,7 +129,13 @@ fn create_webview(
                 response_mime = mimetype
             );
 
-            build_protocol_response(200, mimetype, content)
+            let mut response = build_protocol_response(asset.status, mimetype, Cow::Owned(asset.body));
+            response.headers_mut().insert("accept-ranges", "bytes".parse().unwrap());
+            response.headers_mut().insert("content-length", asset.content_length.to_string().parse().unwrap());
+            if let Some(range) = asset.content_range {
+                response.headers_mut().insert("content-range", range.parse().unwrap());
+            }
+            response
         })
         .with_url(frontend_index_url(port, acp_port, capability_token, acp_status, acp_node_version).as_str())
         .with_file_drop_handler(move |ev| {
