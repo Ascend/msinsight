@@ -16,6 +16,7 @@ jest.mock('@/vscode-adapter', () => ({
     onDivLoad: jest.fn(), isVscodePluginEnvironment: jest.fn(() => false), isVscodeEnv: jest.fn(() => false),
 }), { virtual: true });
 jest.mock('@insight/lib/utils', () => ({ safeJSONParse: jest.fn() }), { virtual: true });
+jest.mock('@insight/lib/WorkspaceInput', () => jest.requireActual('../../../../lib/src/WorkspaceInput'), { virtual: true });
 
 const config = (name: string, flags: Partial<ModuleConfig> = {}): ModuleConfig => ({
     name, requestName: 'timeline', attributes: {}, ...flags,

@@ -34,6 +34,9 @@ mod local_port;
 #[cfg(any(all(not(debug_assertions), feature = "default"), test))]
 #[path = "webview/resource.rs"]
 mod resource;
+#[cfg(any(all(not(debug_assertions), feature = "default"), test))]
+#[path = "webview/asset.rs"]
+mod frontend_asset;
 #[cfg(all(not(debug_assertions), feature = "default"))]
 mod default;
 #[cfg(all(not(debug_assertions), feature = "default"))]

@@ -12,6 +12,8 @@
     "staging": "cross-env NODE_OPTIONS=--openssl-legacy-provider craco start",
     "build": "cross-env NODE_OPTIONS=--openssl-legacy-provider NODE_ENV=production GENERATE_SOURCEMAP=false CI=false craco build",
     "test": "react-scripts test",
+    "whats-new:check": "node scripts/whats-new/check.cjs",
+    "whats-new:test": "node --test scripts/whats-new/compiler.test.cjs",
     "test:update": "react-scripts test --watchAll=false --runInBand --testPathPattern=src/update/",
     "test:update:coverage": "npm run test:update -- --coverage --coverageDirectory=coverage/update --collectCoverageFrom=src/update/state.ts --collectCoverageFrom=src/update/useUpdateStatus.ts --collectCoverageFrom=src/update/UpdatePanel.tsx --collectCoverageFrom=src/update/UpdateNotice.tsx --collectCoverageFrom=src/update/AboutUpdateContent.tsx --collectCoverageFrom=src/components/ToolBox/Version.tsx",
     "eject": "react-scripts eject"
@@ -39,6 +41,8 @@
       "@insight/lib/AgentReport": "<rootDir>/../lib/src/AgentReport/index.ts",
       "@insight/lib/FrontendAgentCommand": "<rootDir>/../lib/src/FrontendAgentCommand/index.ts",
       "@insight/lib/WindowMessageRouter": "<rootDir>/../lib/src/WindowMessageRouter/index.ts",
+      "^@insight/lib/WhatsNewGuide$": "<rootDir>/../lib/src/WhatsNewGuide/index.ts",
+      "^@insight/lib/WorkspaceInput$": "<rootDir>/../lib/src/WorkspaceInput/index.ts",
       "^@insight/lib$": "<rootDir>/../lib/index.ts",
       "^@insight/lib/icon$": "<rootDir>/../lib/src/icon/index.ts",
       "^@insight/lib/hooks$": "<rootDir>/../lib/src/hooks/index.ts",

@@ -257,6 +257,16 @@ not install old versions or allow downgrades.
 > same names. SHA-256 and the package size verify integrity, not the publisher's
 > identity. Never bypass operating system security checks to install an update.
 
+## What's New
+
+When the package includes release content, **What's New** opens automatically if its content version is newer than the highest version already shown. With no saved record, it opens on first use. The same or an older content version does not reopen automatically. This comparison uses the release content version, not the installer version.
+
+Select **Help > What's New** at any time to open the currently bundled content. Both automatic and manual display record the highest content version after the text renders; you do not have to finish reading or close the page. An empty page does not create a record. This page does not provide a release history. To check for software updates, select **Help > About**.
+
+The record is stored in `.mindstudio_insight/onboarding/whats-new.json` under the product process user's home directory, not in browser storage. Installations and versions run by the same system account share the record. Clearing browser data does not reset it; explicitly clearing all product user data does. In browser or JupyterLab deployments, the file belongs to the product backend's system account on its host, not to the visitor's browser computer. A shared service account does not provide separate records for individual browser visitors.
+
+If reading the configuration fails, the existing first-use fallback displays the content at most once in that page session. A failed write does not block the application, but the content may appear again after restarting.
+
 ## Help Documentation
 
 This section describes the document viewing feature of the MindStudio Insight tool. If you encounter any issues, you can first click ![](./figures/basic_operations/en-us_image_0000002500056862.png) in the upper right corner of the MindStudio Insight tool interface, and select "Help Documentation" to view the documentation for this tool. If the issue persists, click "[Help and Feedback](#help-and-feedback)" to go to the community and submit an issue for assistance.

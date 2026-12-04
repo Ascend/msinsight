@@ -46,7 +46,9 @@ const createRequestHead = function (
         type: 'request',
         command,
         fileId,
-        projectName: store.sessionStore.activeSession?.activeDataSource?.projectName ?? '',
+        projectName: module === 'global' && (command === 'whatsNew/state/get' || command === 'whatsNew/state/merge')
+            ? undefined
+            : store.sessionStore.activeSession?.activeDataSource?.projectName ?? '',
         params,
     };
 };
@@ -158,6 +160,7 @@ export class Connection {
                 reject(new Error('connect failed.'));
             };
             this._ws.onclose = (ev: Event): void => {
+                reject(new Error('connect failed.'));
                 Modal.error({
                     title: i18n.t('framework:error.ConnectionClosed'),
                     content: i18n.t('framework:error.ConnectionClosedMessage'),
@@ -169,7 +172,7 @@ export class Connection {
         }) as Promise<void>;
     }
 
-    async fetch<T>(module: ModuleName, dataRequest: DataRequest): Promise<T | ErrorMsg> {
+    async fetch<T>(module: ModuleName, dataRequest: DataRequest, timeoutMs?: number): Promise<T | ErrorMsg> {
         if (!this.isConnected) {
             return Promise.reject(new Error(i18n.t('framework:error.ConnectionNotAvailable')));
         }
@@ -189,8 +192,13 @@ export class Connection {
                 dataRequest.command,
                 dataRequest.params,
             );
-            this.request(msg);
-            const reqCallback = this.getCallback(resolve);
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const clear = (): void => {
+                if (timer !== undefined) clearTimeout(timer);
+                this._responseHandlers.delete(id);
+                this._requestMsg.delete(id);
+            };
+            const reqCallback = this.getCallback<T>((value) => { clear(); resolve(value); });
             if (this._responseHandlers.size > MAX_RESPONSE_HANDLERS) {
                 const firstKey = this._responseHandlers.keys().next().value;
                 this._responseHandlers.delete(firstKey);
@@ -198,6 +206,10 @@ export class Connection {
             }
             this._responseHandlers.set(id, reqCallback);
             this._requestMsg.set(id, msg);
+            if (timeoutMs !== undefined) {
+                timer = setTimeout(() => { clear(); reject(new Error('Request timed out')); }, timeoutMs);
+            }
+            void this.request(msg).catch(error => { clear(); reject(error); });
         });
     }
 

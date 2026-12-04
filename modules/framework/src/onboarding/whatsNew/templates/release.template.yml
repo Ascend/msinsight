@@ -1,0 +1,89 @@
+# 新版本特性：发版填写说明
+#
+# 本文件是发版参考，不参与构建。没有正式 release.yml 时，启动不弹窗，
+# 从帮助菜单打开“新版本特性”会显示空态。
+#
+# 1. 从仓库根目录运行以下 PowerShell 命令，创建正式内容目录并生成 release.yml。
+#    如果 release.yml 已存在，直接编辑它，不要覆盖已有文案。
+#      $current = 'modules/framework/src/onboarding/whatsNew/content/current'
+#      New-Item -ItemType Directory -Force -Path $current
+#      if (-not (Test-Path -LiteralPath "$current/release.yml")) {
+#          Copy-Item 'modules/framework/src/onboarding/whatsNew/templates/release.template.yml' "$current/release.yml"
+#      }
+# 2. 填写显示版本，替换所有 <…> 占位文案和示例链接；删掉本次不使用的
+#    分组、章节、内容块和引导。保留的文案须填写 zh 和 en。
+# 3. 如果本次有图片或视频，在 release.yml 同级创建素材目录：
+#      New-Item -ItemType Directory -Force -Path "$current/assets"
+#    将素材放入该目录；如使用子目录，先创建对应的子目录。
+#    以 release.yml 所在目录为起点填写路径。例如文件放在 assets/memory/example.png，
+#    就填写 src: assets/memory/example.png。文件名大小写须和实际文件一致。
+#    不使用绝对路径或 URL。没有图片和视频时，删除 image、video 内容块，
+#    不需要创建 assets/；也不要留下指向未提供素材的 srcEn 或 poster。
+# 4. 在仓库根目录运行：
+#      pnpm --dir modules/framework run whats-new:check --require-release
+#    看到 Validated What's New: <实际版本> 后，预览两种语言并逐一检查链接和素材。
+#    该命令校验结构和引用，不检查正文占位符或外部网站是否可访问。
+#
+# version 原样显示在窗口标题中，例如 '26.3.0' 或 'V26.3.0.beta'。
+# 不会修改安装包版本；同一基础版本的 V/v 前缀和 .beta 后缀不触发重复弹窗。
+version: '<version>'
+
+# 可选：给正文中实际使用的模块/助手定位链接配提示。键填链接目标，而非显示文字。
+# text 是定位后的提示正文；title 可省略，省略时以链接文字作为提示标题。
+# 不需要单独的提示时可删掉对应条目，也可删掉整个 guides。
+guides:
+  'insight://module/Timeline':
+    title: { zh: '<填写模块引导标题>', en: '<Module guide title>' }
+    text: { zh: '<填写模块引导正文>', en: '<Module guide text>' }
+  'insight://assistant/settings':
+    text: { zh: '<填写设置引导>', en: '<Settings guide>' }
+  'insight://assistant/new-chat':
+    text: { zh: '<填写新建对话引导>', en: '<New chat guide>' }
+  'insight://assistant/history':
+    text: { zh: '<填写历史对话引导>', en: '<Chat history guide>' }
+
+# groups、sections、blocks 各至少保留一项，顺序就是页面显示顺序。
+# 分组与章节共用同一套 id，必须唯一；用小写字母开头，可带数字和连字符。
+# title 同时作为正文标题和默认目录名；navTitle 仅改目录名；intro 是分组导语。
+# navTitle 和 intro 均可删除。外部链接用 http(s)，页内链接用 #加实际 id。
+groups:
+  - id: group-id
+    title: { zh: '<填写分组标题>', en: '<Group title>' }
+    navTitle: { zh: '<填写分组目录标题>', en: '<Group navigation title>' }
+    intro: { zh: '<填写分组导语>', en: '<Group introduction>' }
+    sections:
+      - id: section-id
+        title: { zh: '<填写章节标题>', en: '<Section title>' }
+        navTitle: { zh: '<填写章节目录标题>', en: '<Section navigation title>' }
+        blocks:
+          # 正文支持行内加粗、代码和链接。模块和助手定位需要可用的工作区或助手。
+          - template: paragraph
+            text:
+              zh: '<正文>、**加粗**、`代码`、[页内跳转](#group-id)、[外链](https://example.com)、[模块定位](insight://module/Timeline)、[助手设置](insight://assistant/settings)、[新建对话](insight://assistant/new-chat)、[历史对话](insight://assistant/history)。'
+              en: '<Body>, **bold**, `code`, [section link](#group-id), [external link](https://example.com), [module](insight://module/Timeline), [settings](insight://assistant/settings), [new chat](insight://assistant/new-chat), [chat history](insight://assistant/history).'
+          - template: subheading
+            text: { zh: '<填写小标题>', en: '<Subheading>' }
+          - template: minorHeading
+            text: { zh: '<填写下一级小标题>', en: '<Minor heading>' }
+          # 每个列表项都要有两种语言；按需要增删 items。
+          - template: bullets
+            items:
+              - { zh: '<填写列表项>', en: '<List item>' }
+          # 图片格式：png / jpg / jpeg / svg / gif / webp。src 必填；srcEn 可用来
+          # 指定英文版素材，省略时共用 src；alt 是替代文本，caption 是可见图注，均可省略。
+          - template: image
+            src: assets/image.png
+            srcEn: assets/image-en.png
+            alt: { zh: '<填写图片替代文字>', en: '<Image alt text>' }
+            caption: { zh: '<填写图片说明>', en: '<Image caption>' }
+          # 视频格式：mp4 / webm，共用同一文件。src 必填；poster、caption 和
+          # 四个开关均可省略。默认不自动播放、不循环、显示控件并静音。
+          # 单个视频最多 16 MiB。不自动播放时，请保留播放控件。
+          - template: video
+            src: assets/video.mp4
+            poster: assets/video-poster.png
+            caption: { zh: '<填写视频说明>', en: '<Video caption>' }
+            autoPlay: false
+            controls: true
+            loop: false
+            muted: false

@@ -33,7 +33,7 @@ import {
 import styled from '@emotion/styled';
 import { SessionAction } from '@/utils/enum';
 import { useTranslation } from 'react-i18next';
-import { getModuleConfig } from '@/utils/Request';
+import { getModuleConfig, requestWhatsNewState } from '@/utils/Request';
 import { updateSession } from '@/connection/notificationHandler';
 import connector from '@/connection';
 import { getModuleFrames } from '@/connection/targetWindow';
@@ -44,6 +44,8 @@ import {
 } from '@/vscode-adapter';
 import { WindowMessageDebugger } from './WindowMessageDebugger';
 import { ACP_SESSION_GAP, ACP_SESSION_MIN_WIDTH, WebAgentSessionPanel } from './WebAgentSessionPanel';
+import { OnboardingRuntime } from '@/onboarding/OnboardingRuntime';
+import { createWhatsNewStorage } from '@/onboarding/whatsNew/storage';
 import { frontendAgentCommandController } from '@/agent/frontendAgentCommandController';
 import { useSwitchModuleCommand } from './useSwitchModuleCommand';
 import { useWorkspaceInput } from './useWorkspaceInput';
@@ -53,6 +55,7 @@ import { useReportTabs } from './useReportTabs';
 import { store } from '@/store';
 
 const MODULE_FRAME_MIN_WIDTH = 360;
+const whatsNewStorage = createWhatsNewStorage(input => requestWhatsNewState(input));
 
 const Container = styled.div`
     width: 100%;
@@ -227,11 +230,12 @@ function moduleFrameSrc({ attributes: { src }, workspaceGutter }: ModuleConfig):
 
 interface TabPaneProps {
     onCloseSessionPanel: () => void;
+    onOpenSessionPanel: () => void;
     session: Session;
     showSessionPanel: boolean;
 }
 
-const Index = observer(({ onCloseSessionPanel, session, showSessionPanel }: TabPaneProps) => {
+const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, showSessionPanel }: TabPaneProps) => {
     const { t } = useTranslation('framework', { keyPrefix: 'tabs' });
     const { t: reportT } = useTranslation('insightWebAgent');
     const [scene, setScene] = useState<Scene>('Default');
@@ -268,6 +272,12 @@ const Index = observer(({ onCloseSessionPanel, session, showSessionPanel }: TabP
     // iframe rendering still uses availableModules and keeps the existing lifecycle.
     const selectableModules = useMemo(() => getSelectableModules(availableModules), [availableModules]);
     const selectableModuleIds = useMemo(() => selectableModules.map(module => module.name), [selectableModules]);
+    const locateReleaseModule = (name: string): boolean => {
+        if (!selectableModuleIds.includes(name)) return false;
+        setActiveModule(name);
+        onOpenSessionPanel();
+        return true;
+    };
     const { reports, openReport, closeReport } = useReportTabs({ activeModule, setActiveModule, moduleIds: selectableModuleIds });
     const allSelectableModules = useMemo(() => [...selectableModules, ...reports.map((report): ModuleConfig => ({
         name: reportTabKey(report), requestName: 'report', attributes: {},
@@ -275,7 +285,7 @@ const Index = observer(({ onCloseSessionPanel, session, showSessionPanel }: TabP
     const allSelectableIds = useMemo(() => allSelectableModules.map((module) => module.name), [allSelectableModules]);
     useSwitchModuleCommand(frontendAgentCommandController, activeModule, allSelectableIds, setActiveModule);
     const items: MenuProps['items'] = useMemo(() => [...selectableModules.map(config => ({
-        label: getIcon(config.name),
+        label: <span data-whats-new-module={config.name}>{getIcon(config.name)}</span>,
         key: config.name,
     })), ...reports.map((report) => ({
         key: reportTabKey(report),
@@ -509,6 +519,7 @@ const Index = observer(({ onCloseSessionPanel, session, showSessionPanel }: TabP
         {process.env.NODE_ENV === 'development'
             ? <WindowMessageDebugger open={showWindowMessageDebugger} onClose={() => setShowWindowMessageDebugger(false)} />
             : null}
+        <OnboardingRuntime storage={whatsNewStorage} onSwitchModule={locateReleaseModule} onOpenAssistant={onOpenSessionPanel} />
     </Container>;
 });
 

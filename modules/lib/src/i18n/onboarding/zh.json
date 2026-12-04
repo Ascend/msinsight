@@ -1,0 +1,35 @@
+{
+  "onboarding": {
+    "whatsNew": {
+      "entry": "新版本特性",
+      "close": "关闭版本更新",
+      "emptyTitle": "本版本暂无更新说明",
+      "empty": "当前安装版本没有内置的新版本特性内容。",
+      "releaseTitle": "MindStudio Insight 版本特性",
+      "directory": "更新目录",
+      "details": "更新详情",
+      "restore": "展开版本更新",
+      "minimize": "最小化版本更新",
+      "located": "已切换至相应模块，右侧已打开 Insight Bot。",
+      "moduleUnavailable": "当前工作区无法打开「{{module}}」。请先打开支持此页签的数据。",
+      "assistantGuide": {
+        "settings": "点击齿轮图标，查看或修改助手设置。",
+        "new-chat": "点击新建对话按钮，开始一段独立的对话。",
+        "history": "点击历史对话按钮，查看和打开之前的对话。"
+      },
+      "closeGuide": "关闭指引",
+      "dismiss": "关闭",
+      "zoom": "放大查看",
+      "closePreview": "关闭预览",
+      "previewViewport": "放大配图",
+      "zoomIn": "放大",
+      "zoomOut": "缩小",
+      "play": "播放",
+      "pause": "暂停",
+      "seek": "播放进度",
+      "mute": "静音",
+      "unmute": "取消静音",
+      "help": "帮助"
+    }
+  }
+}

@@ -21,6 +21,7 @@
 #include "GlobalProtocolResponse.h"
 #include "GlobalProtocolUtil.h"
 #include "GlobalProtocol.h"
+#include "WhatsNewProtocol.h"
 
 namespace Dic {
 namespace Protocol {
@@ -35,6 +36,8 @@ void GlobalProtocol::RegisterJsonToRequestFuncs() {
     jsonToReqFactory.emplace(REQ_RES_PROJECT_SET_BASELINE, ToSetBaselineRequest);
     jsonToReqFactory.emplace(REQ_RES_PROJECT_CANCEL_BASELINE, ToCancelBaselineRequest);
     jsonToReqFactory.emplace(REQ_RES_GET_MODULE_CONFIG, ToHeartCheckRequest);
+    jsonToReqFactory.emplace(REQ_RES_WHATS_NEW_STATE_GET, WhatsNewStateGetRequest::FromJson);
+    jsonToReqFactory.emplace(REQ_RES_WHATS_NEW_STATE_MERGE, WhatsNewStateMergeRequest::FromJson);
 }
 
 void GlobalProtocol::RegisterResponseToJsonFuncs() {
@@ -48,6 +51,8 @@ void GlobalProtocol::RegisterResponseToJsonFuncs() {
     resToJsonFactory.emplace(REQ_RES_PROJECT_SET_BASELINE, ToSetBaselineResponseJson);
     resToJsonFactory.emplace(REQ_RES_PROJECT_CANCEL_BASELINE, ToCancelBaselineResponseJson);
     resToJsonFactory.emplace(REQ_RES_GET_MODULE_CONFIG, ToGetModuleConfigResponseJson);
+    resToJsonFactory.emplace(REQ_RES_WHATS_NEW_STATE_GET, CommonResponseToJson);
+    resToJsonFactory.emplace(REQ_RES_WHATS_NEW_STATE_MERGE, CommonResponseToJson);
 }
 
 void GlobalProtocol::RegisterEventToJsonFuncs() {

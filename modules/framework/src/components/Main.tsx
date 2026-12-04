@@ -33,7 +33,6 @@ const Main = observer(({ session }: IProps) => {
         setShowSessionPanel(open);
         localStorageService.setItem(LocalStorageKey.INSIGHT_BOT_PANEL_OPEN, open);
     };
-
     return <div style={{ height: '100%' }}>
         <ToolBox
             insightBotActive={showSessionPanel}
@@ -41,6 +40,7 @@ const Main = observer(({ session }: IProps) => {
         />
         <TabPane
             onCloseSessionPanel={() => updateSessionPanel(false)}
+            onOpenSessionPanel={() => updateSessionPanel(true)}
             session={session}
             showSessionPanel={showSessionPanel}
         />

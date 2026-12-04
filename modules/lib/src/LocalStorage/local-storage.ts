@@ -23,6 +23,8 @@ export enum LocalStorageKey {
     INSIGHT_BOT_PANEL_OPEN = 'insight_bot_panel_open',
     LAST_FILE_PATH = 'last_file_path',
     OVERALL_METRICS_CLASSIFICATION_RULES = 'overall_metrics_classification_rules',
+    WHATS_NEW_SHOWN = 'insight_whats_new_seen_version',
+    WHATS_NEW_SHOWN_VERSIONS = 'insight_whats_new_seen_versions',
 }
 
 class LocalStorageService {

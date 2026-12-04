@@ -28,11 +28,12 @@ pub enum AppEvent {
     FileDrop(PathBuf),
 }
 use crate::resource::resolve_frontend_resource_path;
+use crate::frontend_asset::{read_frontend_asset, AssetRequest};
 use common::{
     extract_mimetype, frontend_index_url, handle_open_project_msg, handle_open_url_msg,
     open_in_explorer, resource_name_for_log, rust_log_level_from_ipc, MIMETYPE_HTML,
 };
-use std::{fs::read, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 pub use wry024::webview::webview_version;
 use wry024::{
@@ -90,8 +91,15 @@ fn create_webview(
                     return Err(wry024::Error::Io(e));
                 }
             };
-            let content = match read(resource) {
-                Ok(content) => content.into(),
+            let asset_request = match request.method().as_str() {
+                "HEAD" => AssetRequest::Head,
+                "GET" if !request.headers().contains_key("if-range") => {
+                    AssetRequest::Get(request.headers().get("range").and_then(|value| value.to_str().ok()))
+                }
+                _ => AssetRequest::Get(None),
+            };
+            let asset = match read_frontend_asset(&resource, asset_request) {
+                Ok(asset) => asset,
                 Err(e) => {
                     tracing::warn!(
                         target: "msinsight_platform",
@@ -111,10 +119,15 @@ fn create_webview(
                 response_mime = mimetype
             );
 
-            Response::builder()
+            let mut response = Response::builder()
+                .status(asset.status)
                 .header(CONTENT_TYPE, mimetype)
-                .body(content)
-                .map_err(Into::into)
+                .header("accept-ranges", "bytes")
+                .header("content-length", asset.content_length);
+            if let Some(range) = asset.content_range {
+                response = response.header("content-range", range);
+            }
+            response.body(asset.body.into()).map_err(Into::into)
         })
         .with_url(
             frontend_index_url(port, acp_port, capability_token, acp_status, acp_node_version)

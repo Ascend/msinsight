@@ -22,6 +22,8 @@ import VersionInfo from '../version_info.json';
 import { RELEASES_PAGE_URL, UPDATE_EVENT, type UpdateState } from './state';
 import { candidate, installMediaQuery, installUpdateHost, renderUpdate, state } from './testing/fixtures';
 
+// The history fixtures compare against a fixed installed build, not the checkout's build metadata.
+jest.mock('../version_info.json', () => ({ version: '7.0.RC1', modifyTime: '2026/11/06' }));
 jest.mock('@/components/KbdShortcuts', () => ({ ShortcutsModal: () => null }));
 jest.mock('@/utils', () => ({
     HELP_LINKS: {
@@ -29,13 +31,6 @@ jest.mock('@/utils', () => ({
         help_feedback: 'https://example.invalid/issues',
     },
 }));
-jest.mock('@insight/lib/icon', () => ({
-    HelpIcon: () => <svg aria-hidden="true" />,
-}), { virtual: true });
-jest.mock('@insight/lib/components', () => ({
-    Popover: jest.requireActual('../../../lib/src/components/MIPopover').MIPopover,
-}), { virtual: true });
-
 const { act, fireEvent, screen, waitFor, within } = testing;
 let nativeState: UpdateState;
 let postMessage: jest.Mock;
@@ -46,6 +41,17 @@ const publish = (next: UpdateState): void => {
     nativeState = next;
     window.dispatchEvent(new CustomEvent(UPDATE_EVENT, { detail: next }));
 };
+
+test.each([['dark', '#2a2f37', '#3e4551'], ['light', '#EBEFF6', '#DFE5EF']] as const)(
+    'uses the %s theme colors for the portal help menu', async (theme, background, hover) => {
+        renderUpdate(<Version />, { theme });
+        fireEvent.click(screen.getByRole('button', { name: 'Help' }));
+        const menu = await screen.findByRole('menu');
+        const style = getComputedStyle(menu);
+        expect(style.getPropertyValue('--wn-help-bg').trim()).toBe(background);
+        expect(style.getPropertyValue('--wn-help-hover').trim()).toBe(hover);
+    },
+);
 
 test('the version entry propagates native installation capability to the notice and About', async () => {
     nativeState = state({ installationSupported: false });
@@ -122,6 +128,27 @@ test('startup notification is non-modal and dismissing it preserves unread state
     await waitFor(() => { expect(postMessage).toHaveBeenCalledWith(`updater|check|${VersionInfo.version}|startup`); });
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
     expect(within(screen.getByRole('button', { name: 'Help' })).getByRole('img', { name: 'Unread software update' })).toBeInTheDocument();
+});
+
+test('help menu supports keyboard navigation and skips disabled items', () => {
+    Reflect.deleteProperty(window, 'ipc');
+    renderUpdate(<Version />);
+    const help = screen.getByRole('button', { name: 'Help' });
+    fireEvent.click(help);
+    const menu = screen.getByRole('menu');
+    const [shortcuts, logs, documentation, , , about] = within(menu).getAllByRole('menuitem');
+
+    expect(logs).toBeDisabled();
+    expect(shortcuts).toHaveFocus();
+    fireEvent.keyDown(shortcuts, { key: 'ArrowDown' });
+    expect(documentation).toHaveFocus();
+    fireEvent.keyDown(documentation, { key: 'ArrowUp' });
+    expect(shortcuts).toHaveFocus();
+    fireEvent.keyDown(shortcuts, { key: 'ArrowUp' });
+    expect(about).toHaveFocus();
+    fireEvent.keyDown(about, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(help).toHaveFocus();
 });
 
 test('help and About have unread dots; reading details clears both without downloading', async () => {

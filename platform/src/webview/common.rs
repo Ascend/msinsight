@@ -137,16 +137,73 @@ pub(super) fn open_in_explorer(path: &str) {
 pub(super) fn extract_mimetype(path: &str) -> &str {
     let mut mimetype = MIMETYPE_HTML;
     if let Some((_, ext)) = path.rsplit_once('.') {
-        mimetype = match ext {
+        mimetype = match ext.to_ascii_lowercase().as_str() {
             "html" => "text/html",
             "js" => "text/javascript",
             "css" => "text/css",
             "svg" => "image/svg+xml",
             "png" => "image/png",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            "jpg" | "jpeg" => "image/jpeg",
+            "mp4" => "video/mp4",
+            "webm" => "video/webm",
             "wasm" => "application/wasm",
             _ => MIMETYPE_HTML,
         }
     }
 
     mimetype
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_mimetype;
+
+    #[test]
+    fn extract_mimetype_recognizes_frontend_asset_types() {
+        for (path, expected) in [
+            ("/resources/profiler/frontend/index.html", "text/html"),
+            (
+                "/resources/profiler/frontend/static/js/main.js",
+                "text/javascript",
+            ),
+            ("/resources/profiler/frontend/static/css/main.css", "text/css"),
+            (
+                "/resources/profiler/frontend/static/media/timeline.svg",
+                "image/svg+xml",
+            ),
+            ("/resources/profiler/frontend/static/media/shot.png", "image/png"),
+            (
+                "/resources/profiler/frontend/static/media/reset-timeline.gif",
+                "image/gif",
+            ),
+            (
+                "/resources/profiler/frontend/static/media/demo.webp",
+                "image/webp",
+            ),
+            (
+                "/resources/profiler/frontend/static/media/photo.jpg",
+                "image/jpeg",
+            ),
+            (
+                "/resources/profiler/frontend/static/media/photo.jpeg",
+                "image/jpeg",
+            ),
+            ("/resources/profiler/frontend/static/media/demo.mp4", "video/mp4"),
+            ("/resources/profiler/frontend/static/media/demo.HASH.MP4", "video/mp4"),
+            ("/resources/profiler/frontend/static/media/poster.HASH.JPG", "image/jpeg"),
+            (
+                "/resources/profiler/frontend/static/media/demo.webm",
+                "video/webm",
+            ),
+            (
+                "/resources/profiler/frontend/static/wasm/module.wasm",
+                "application/wasm",
+            ),
+            ("/resources/profiler/frontend/unknown", "text/html"),
+        ] {
+            assert_eq!(extract_mimetype(path), expected, "{path:?}");
+        }
+    }
 }

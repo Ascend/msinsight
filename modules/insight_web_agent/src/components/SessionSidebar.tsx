@@ -17,12 +17,13 @@
  */
 import styled from '@emotion/styled';
 import { CheckCircleOutlined, CloseCircleOutlined } from '@ant-design/icons';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Dropdown, Tooltip } from '@insight/lib/components';
 import { useTranslation } from 'react-i18next';
 import { resolveAgentKind } from '../agentBrand';
 import { AgentKindIcon } from './AgentKindIcon';
 import { requestHostClose } from '../connection';
+import { registerWhatsNewGuideAnchors } from '../bridge/whatsNewGuide';
 import { useChatState } from '../hooks/useChatState';
 import addIcon from '../icons/add.svg';
 import closeIcon from '../icons/close.svg';
@@ -258,7 +259,16 @@ export const SessionSidebar = (): JSX.Element => {
     const [exportMenuOpen, setExportMenuOpen] = useState(false);
     const [createAgentOnOpen, setCreateAgentOnOpen] = useState(false);
     const [historyAttention, setHistoryAttention] = useState(false);
+    const newChatButtonRef = useRef<HTMLButtonElement>(null);
     const historyButtonRef = useRef<HTMLButtonElement>(null);
+    const settingsButtonRef = useRef<HTMLButtonElement>(null);
+    useEffect(() => registerWhatsNewGuideAnchors((control) => {
+        switch (control) {
+            case 'new-chat': return newChatButtonRef.current;
+            case 'history': return historyButtonRef.current;
+            case 'settings': return settingsButtonRef.current;
+        }
+    }), []);
     const { t } = useTranslation('insightWebAgent');
     const openSettings = (createAgent: boolean): void => {
         setCreateAgentOnOpen(createAgent);
@@ -311,7 +321,7 @@ export const SessionSidebar = (): JSX.Element => {
             </div>
             {agentError && <span className="agent-error" title={agentError}>{t('agentError')}</span>}
             <div className="toolbar-actions">
-                <button className="icon-button" onClick={() => createSession()} title={t('newChat')} type="button">
+                <button className="icon-button" onClick={() => createSession()} ref={newChatButtonRef} title={t('newChat')} type="button">
                     <img src={newSessionIcon} alt="" />
                 </button>
                 <button
@@ -365,7 +375,8 @@ export const SessionSidebar = (): JSX.Element => {
                         <img src={exportIcon} alt="" />
                     </button>
                 </Dropdown>
-                <button aria-label={t('agentSettings')} className="icon-button" onClick={() => openSettings(false)} title={t('agentSettings')} type="button">
+                <button aria-label={t('agentSettings')} className="icon-button" onClick={() => openSettings(false)}
+                    ref={settingsButtonRef} title={t('agentSettings')} type="button">
                     <img src={settingsIcon} alt="" />
                 </button>
                 <button className="icon-button" onClick={requestHostClose} title={t('close')} type="button">
