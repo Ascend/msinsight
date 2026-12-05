@@ -1085,6 +1085,38 @@ TEST_F(DbTraceDatabaseTest, TestQueryThreadSameOperatorsDetailsWhenCANN) {
     EXPECT_EQ(result, true);
 }
 
+TEST_F(DbTraceDatabaseTest, QueryThreadSameOperatorsDetailsTreatsQuotedPidAsLiteral) {
+    std::recursive_mutex testMutex;
+    MockDatabase2 database(testMutex);
+    sqlite3 *db = nullptr;
+    DatabaseTestCaseMockUtil::OpenDB(db);
+    DatabaseTestCaseMockUtil::CreateTablesFromList(db, {TableName::DB_STRING_IDS, TableName::DB_CANN_API});
+    DatabaseTestCaseMockUtil::InsertData(db, "INSERT INTO STRING_IDS(id, value) VALUES (1, 'op');");
+    DatabaseTestCaseMockUtil::InsertData(db,
+        "INSERT INTO CANN_API(startNs, endNs, type, globalTid, name, depth) VALUES (10, 20, 0, 42, 1, 0);");
+    database.SetDbPtr(db);
+
+    Dic::Protocol::UnitThreadsOperatorsParams params;
+    params.rankId = "0";
+    params.metaTypeList = {"CANN_API"};
+    params.name = "op";
+    params.endTime = 20;
+    params.orderBy = "timestamp";
+    params.current = 1;
+    params.pageSize = 10;
+    auto &tracks = TrackInfoManager::Instance();
+    Dic::Protocol::UnitThreadsOperatorsBody matchingBody;
+    ASSERT_TRUE(database.QueryThreadSameOperatorsDetails(params, matchingBody, 0,
+        {tracks.GetTrackId(params.rankId, "42", "0")}));
+    ASSERT_EQ(matchingBody.sameOperatorsDetails.size(), 1);
+    EXPECT_EQ(matchingBody.sameOperatorsDetails.front().pid, "42");
+
+    Dic::Protocol::UnitThreadsOperatorsBody quotedBody;
+    ASSERT_TRUE(database.QueryThreadSameOperatorsDetails(params, quotedBody, 0,
+        {tracks.GetTrackId(params.rankId, "42';worker", "0")}));
+    EXPECT_TRUE(quotedBody.sameOperatorsDetails.empty());
+}
+
 TEST_F(DbTraceDatabaseTest, TestQueryThreadSameOperatorsDetailsWhenMstx) {
     std::recursive_mutex testMutex;
     MockDatabase2 database(testMutex);

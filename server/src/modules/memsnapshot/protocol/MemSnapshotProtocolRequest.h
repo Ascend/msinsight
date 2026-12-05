@@ -260,8 +260,7 @@ struct MemSnapshotFrameTreeParams {
     int64_t pageSize{0};
 
     bool CommonCheck(std::string &error) const {
-        if (deviceId.empty() || deviceId.size() > 20 || deviceId.find_first_not_of("0123456789") != std::string::npos ||
-            (deviceId.size() > 1 && deviceId.front() == '0') || eventId < 0 || eventId > 9007199254740991LL) {
+        if (!IsValidSnapshotDeviceId(deviceId) || eventId < 0 || eventId > 9007199254740991LL) {
             error = "Invalid frame tree deviceId or eventId";
             return false;
         }
