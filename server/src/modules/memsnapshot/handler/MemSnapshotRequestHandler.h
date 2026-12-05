@@ -27,12 +27,14 @@
 #include "MemSnapshotProtocolRequest.h"
 #include "MemSnapshotProtocolResponse.h"
 #include "MemSnapshotDatabase.h"
+#include "MemSnapshotDefs.h"
 #include "MemSnapshotSliceService.h"
 
 namespace Dic::Module::MemSnapshot {
 struct MemSnapshotResolvedRequest {
     std::shared_ptr<FullDb::MemSnapshotDatabase> database;
     std::optional<MemSnapshotSliceInfo> slice;
+    bool invalidDeviceId{false};
 };
 
 class MemSnapshotRequestHandler : public ModuleRequestHandler {
@@ -60,6 +62,10 @@ class MemSnapshotRequestHandler : public ModuleRequestHandler {
     static inline MemSnapshotResolvedRequest ResolveMemSnapshotRequest(
         const Protocol::Request &request, const std::string &deviceId, int sliceIndex) {
         MemSnapshotResolvedRequest resolved;
+        if (!IsValidSnapshotDeviceId(deviceId)) {
+            resolved.invalidDeviceId = true;
+            return resolved;
+        }
         const auto dataKey = GetMemSnapshotDataKey(request);
         const auto manifest = MemSnapshotSliceService::LoadManifest(dataKey);
         if (!manifest.has_value()) {
@@ -90,7 +96,7 @@ class MemSnapshotRequestHandler : public ModuleRequestHandler {
 
     // Manifest 尚未写出或目标分窗未就绪时，查询早于解析，不应报成连库失败。
     static inline bool IsMemSnapshotQueryPending(const MemSnapshotResolvedRequest &resolved) {
-        return !HasOpenMemSnapshotDatabase(resolved) && !resolved.slice.has_value();
+        return !resolved.invalidDeviceId && !HasOpenMemSnapshotDatabase(resolved) && !resolved.slice.has_value();
     }
 
     static inline std::shared_ptr<FullDb::MemSnapshotDatabase> GetMemSnapshotDatabaseByRequest(
