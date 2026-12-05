@@ -41,7 +41,7 @@ class JsonUtil {
     constexpr static size_t MAX_JSON_LEAF_NUMBER =
         500ull * 1000ull * 1000ull; // 限制最大叶节点数50000w，以int32为例，50000w节点占用内存2G
     static inline bool IsJsonKeyValid(const json_t &json, std::string_view key) {
-        return json.HasMember(key.data()) && !json[key.data()].IsNull();
+        return json.IsObject() && json.HasMember(key.data()) && !json[key.data()].IsNull();
     }
 
     template <typename T> static inline void SetByJsonKeyValue(T &src, const json_t &json, std::string_view key) {

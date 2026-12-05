@@ -17,6 +17,7 @@
  */
 
 #include "SourceInstructionParser.h"
+#include <algorithm>
 #include <unordered_map>
 #include "SafeFile.h"
 #include "ServerLog.h"
@@ -51,7 +52,8 @@ bool SourceInstructionParser::ConvertToData(std::string &filePath, std::vector<P
             ServerLog::Error("Failed to read file path buffer.");
             break;
         }
-        std::string sourceFilePath(filePathBuffer.data());
+        const auto pathEnd = std::find(filePathBuffer.cbegin(), filePathBuffer.cend(), '\0');
+        const std::string sourceFilePath(filePathBuffer.cbegin(), pathEnd);
         sourceFiles[sourceFilePath] = {start + filePathLengthConst, end};
     }
 

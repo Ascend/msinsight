@@ -218,6 +218,17 @@ TEST_F(MemSnapshotHandlerTest, QueryAllocationsWithValidParams) {
     EXPECT_TRUE(result);
 }
 
+TEST_F(MemSnapshotHandlerTest, QueryAllocationsRejectsDeviceIdWithTrailingSpaceInLegacyDatabase) {
+    QueryMemSnapshotAllocationHandler handler;
+    auto request = std::make_unique<MemSnapshotAllocationsRequest>();
+    request->moduleName = MODULE_MEM_SCOPE;
+    request->projectName = testDbPath;
+    request->params.deviceId = "0 ";
+    request->params.eventType = "BLOCK";
+
+    EXPECT_FALSE(handler.HandleRequest(std::move(request)));
+}
+
 TEST_F(MemSnapshotHandlerTest, QueryAllocationsWithPagination) {
     QueryMemSnapshotAllocationHandler handler;
     std::unique_ptr<MemSnapshotAllocationsRequest> requestPtr = std::make_unique<MemSnapshotAllocationsRequest>();
@@ -318,6 +329,26 @@ TEST_F(MemSnapshotHandlerTest, QueryLeakStatsWhileManifestMissingReturnsEmptySuc
 
     bool result = handler.HandleRequest(std::move(requestPtr));
     EXPECT_TRUE(result);
+}
+
+TEST_F(MemSnapshotHandlerTest, QueryLeakStatsValidatesDeviceIdBeforeReturningPendingResult) {
+    QueryMemSnapshotLeakStatsHandler handler;
+    const std::vector<std::pair<std::string, bool>> cases = {
+        {"12", true},
+        {std::string(20, '1'), true},
+        {std::string(21, '1'), false},
+        {"", false},
+        {"01", false},
+        {"0 1", false},
+        {"abc", false},
+    };
+    for (const auto &[deviceId, expectedSuccess] : cases) {
+        auto request = std::make_unique<MemSnapshotLeakStatsRequest>();
+        request->moduleName = MODULE_MEM_SCOPE;
+        request->fileId = testDbPath + ".missing";
+        request->params.deviceId = deviceId;
+        EXPECT_EQ(handler.HandleRequest(std::move(request)), expectedSuccess) << "deviceId=[" << deviceId << "]";
+    }
 }
 
 TEST_F(MemSnapshotHandlerTest, QueryDetailWhileManifestMissingReturnsEmptySuccess) {
