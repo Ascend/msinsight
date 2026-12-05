@@ -10,6 +10,7 @@
  * See the Mulan PSL v2 for more details.
  */
 #include "MemSnapshotFrameTreeService.h"
+#include "MemSnapshotDefs.h"
 #include "MemSnapshotSliceService.h"
 #include "JsonUtil.h"
 #include "FileUtil.h"
@@ -80,8 +81,7 @@ struct Sources {
 };
 
 Sources Resolve(const std::string &dataKey, const std::string &deviceId, int64_t eventId) {
-    if (deviceId.empty() || deviceId.size() > 20 || deviceId.find_first_not_of("0123456789") != std::string::npos ||
-        (deviceId.size() > 1 && deviceId.front() == '0') || eventId < 0 || eventId > 9007199254740991LL) {
+    if (!IsValidSnapshotDeviceId(deviceId) || eventId < 0 || eventId > 9007199254740991LL) {
         throw std::runtime_error("Invalid frame tree device or event ID");
     }
     const auto manifestFingerprint = Fingerprint(MemSnapshotSliceService::GetManifestPath(dataKey), true);

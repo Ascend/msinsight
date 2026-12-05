@@ -17,7 +17,10 @@
  */
 
 #include "SourceInstructionParserTest.h"
+#include <chrono>
+#include <fstream>
 #include <gtest/gtest.h>
+#include "FileUtil.h"
 #include "SourceInstructionParser.h"
 #include "NumberUtil.h"
 #include "../handler/ComputeSourceFile.h"
@@ -54,6 +57,24 @@ class SourceInstructionParserDerived : public SourceInstructionParser {
 
     void PreprocessInstrWrapper(document_t &doc) { SourceInstructionParser::PreprocessInstr(doc); }
 };
+
+TEST(SourceInstructionParserTest, ConvertToDataPreservesFullLengthSourcePath) {
+    constexpr int64_t fieldSize = 4096;
+    const std::string expected(fieldSize, 'a');
+    const auto id = std::chrono::steady_clock::now().time_since_epoch().count();
+    auto filePath = FileUtil::SplicePath(testing::TempDir(), "source_path_" + std::to_string(id) + ".txt");
+    std::ofstream file(filePath, std::ios::binary);
+    file << expected;
+    file.close();
+    ASSERT_TRUE(file);
+
+    SourceInstructionParser parser;
+    std::vector<Position> paths{{0, fieldSize}};
+    std::vector<Position> empty;
+    EXPECT_TRUE(parser.ConvertToData(filePath, paths, empty, empty));
+    EXPECT_EQ(parser.GetSourceList(), std::vector<std::string>{expected});
+    EXPECT_TRUE(FileUtil::RemoveFile(filePath));
+}
 
 TEST(SourceInstructionParserTest, testConvertApiInstrNewWithValidJsonData) {
     SourceInstructionParserDerived parser;

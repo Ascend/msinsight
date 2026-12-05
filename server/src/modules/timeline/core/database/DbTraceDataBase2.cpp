@@ -648,7 +648,7 @@ bool DbTraceDataBase::QueryThreadSameOperatorsDetails(const Protocol::UnitThread
             ServerLog::Error("There is an SQL injection attack in track id. Error param: % ", trackInfo.threadId);
             return false;
         }
-        pidList.emplace_back(trackInfo.processId);
+        pidList.emplace_back(CheckSqlString(trackInfo.processId));
         tidList.emplace_back(trackInfo.threadId);
     }
     std::string orderByAndPage =
