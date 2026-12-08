@@ -38,8 +38,8 @@ export interface ModuleConfig {
 
 // Keep menu selection, agent validation and observation aligned in special modes.
 export function getSelectableModules(availableModules: ModuleConfig[]): ModuleConfig[] {
-    if (availableModules.some(module => module.isLeaks && module.name === MEM_SCOPE_MODULE_NAME)) {
-        return availableModules.filter(module => module.name === MEM_SCOPE_MODULE_NAME);
+    if (availableModules.some(module => module.isLeaks && isMemoryApplication(module.name))) {
+        return availableModules.filter(module => isMemoryApplication(module.name));
     }
     if (availableModules.some(module => module.isTriton && module.name === ON_CHIP_MEMORY_MODULE_NAME)) {
         return availableModules.filter(module => module.name === ON_CHIP_MEMORY_MODULE_NAME);
@@ -49,6 +49,7 @@ export function getSelectableModules(availableModules: ModuleConfig[]): ModuleCo
 
 const isDev = process.env.REACT_APP_ENV === 'development';
 export const MEM_SCOPE_MODULE_NAME = 'MemScope';
+export const MEM_SNAPSHOT_MODULE_NAME = 'MemSnapshot';
 export const ON_CHIP_MEMORY_MODULE_NAME = 'On-Chip Memory'; // 原 Triton
 export const NUMA_MODULE_NAME = 'NUMA';
 export const modulesConfig: ModuleConfig[] = [
@@ -152,7 +153,15 @@ export const modulesConfig: ModuleConfig[] = [
         name: MEM_SCOPE_MODULE_NAME,
         requestName: 'leaks',
         attributes: {
-            src: isDev ? 'http://localhost:3007/' : './plugins/Leaks/index.html',
+            src: isDev ? 'http://localhost:3007/' : './plugins/MemScope/index.html',
+        },
+        isLeaks: true,
+    },
+    {
+        name: MEM_SNAPSHOT_MODULE_NAME,
+        requestName: 'leaks',
+        attributes: {
+            src: isDev ? 'http://localhost:3012/' : './plugins/MemSnapshot/index.html',
         },
         isLeaks: true,
     },
@@ -185,3 +194,11 @@ export const modulesConfig: ModuleConfig[] = [
 ];
 
 export const ACP_SESSION_SRC = isDev ? 'http://localhost:3011' : './plugins/InsightWebAgent/index.html';
+// Independent host entries; both retain the existing backend protocol.
+export type MemoryApplicationName = 'MemScope' | 'MemSnapshot';
+export const getMemoryApplicationName = (module: string, selectedFilePath: string = ''): MemoryApplicationName =>
+    (/\.(pkl|pickle)$/i.test(selectedFilePath) || (selectedFilePath === '' && module === 'memsnapshot')) ? 'MemSnapshot' : 'MemScope';
+export const isMemoryApplication = (name: string): name is MemoryApplicationName =>
+    name === MEM_SCOPE_MODULE_NAME || name === MEM_SNAPSHOT_MODULE_NAME;
+export const getMemoryApplicationSrc = (application: MemoryApplicationName): string =>
+    modulesConfig.find(config => config.name === application)?.attributes.src ?? '';

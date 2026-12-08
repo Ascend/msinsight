@@ -42,7 +42,8 @@ MODULES_MAP = {
     'operator': 'Operator',
     'compute': 'Compute',
     'statistic': 'Statistic',
-    'leaks': 'Leaks',
+    'memscope': 'MemScope',
+    'memsnapshot': 'MemSnapshot',
     'memory-on-chip': 'MemoryOnChip',
     'timeline': 'Timeline',
     'numa': 'NUMA',
@@ -79,8 +80,10 @@ def prepare_dependencies(install_dependencies=True):
     pnpm_cmd = 'pnpm.cmd' if platform.system() == 'Windows' else 'pnpm'
     command = [pnpm_cmd, 'install']
     if not install_dependencies:
-        logging.warning('Offline frontend dependencies are missing (%s); falling back to dependency installation.',
-                        ', '.join(missing))
+        logging.warning(
+            'Offline frontend dependencies are missing (%s); falling back to dependency installation.',
+            ', '.join(missing),
+        )
         command.extend(['--force', '--prod=false', '--frozen-lockfile'])
     result = execute_cmd('modules', MODULES_DIR, command)
     if result != 0:
@@ -167,8 +170,11 @@ def main():
         multiprocessing.set_start_method('fork')
 
     parser = argparse.ArgumentParser()
-    parser.add_argument('--no-install', action='store_true',
-                        help='reuse prepared dependencies; force-install if required frontend dependencies are missing')
+    parser.add_argument(
+        '--no-install',
+        action='store_true',
+        help='reuse prepared dependencies; force-install if required frontend dependencies are missing',
+    )
     args = parser.parse_args()
 
     clean()

@@ -13,6 +13,8 @@
         "lint": "eslint \"**/src/**/*.{js,jsx,ts,tsx}\" --max-warnings=0",
         "test": "node testing/run.cjs",
         "testFramework": "node testing/run.cjs --module framework",
+        "testMemScope": "node testing/run.cjs --module memscope",
+        "testMemSnapshot": "node testing/run.cjs --module memsnapshot",
         "testCluster": "node testing/run.cjs --module cluster",
         "testMemory": "node testing/run.cjs --module memory",
         "testTimeline": "node testing/run.cjs --module timeline",
@@ -20,7 +22,7 @@
         "test:coverage": "node testing/run.cjs --coverage",
         "test:watch": "node testing/run.cjs --watch",
         "test:infra": "node testing/run-infra.cjs",
-        "test:browser": "node leaks/tests/tooltip-layout/run.cjs"
+        "test:browser": "node memscope/tests/tooltip-layout/run.cjs && node memsnapshot/tests/tooltip-layout/run.cjs"
     },
     "dependencies": {
         "@ai-sdk/anthropic": "3.0.94",

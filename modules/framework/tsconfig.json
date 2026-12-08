@@ -4,7 +4,7 @@
     "paths": {
       "@/*": ["src/*"],
       "@insight/lib/*": ["../lib/src/*"],
-      "@insight/lib": ["../lib/src"]
+      "@insight/lib": ["../lib/index.ts"]
     },
     "experimentalDecorators": true,
     "target": "es2020",

@@ -15,6 +15,7 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import { MemoryApplicationFrame } from './MemoryApplicationFrame';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { observer } from 'mobx-react';
 import type { Scene, Session } from '@/entity/session';
@@ -26,7 +27,8 @@ import {
     type ModuleConfig,
     modulesConfig,
     getSelectableModules,
-    MEM_SCOPE_MODULE_NAME,
+    getMemoryApplicationName,
+    isMemoryApplication,
     ON_CHIP_MEMORY_MODULE_NAME,
     NUMA_MODULE_NAME,
 } from '@/moduleConfig';
@@ -52,7 +54,6 @@ import { useWorkspaceInput } from './useWorkspaceInput';
 import { reportTabKey } from '@insight/lib/AgentReport';
 import { AgentReportFrame } from './AgentReportFrame';
 import { useReportTabs } from './useReportTabs';
-import { store } from '@/store';
 
 const MODULE_FRAME_MIN_WIDTH = 360;
 const whatsNewStorage = createWhatsNewStorage(input => requestWhatsNewState(input));
@@ -189,8 +190,13 @@ export function getAvailableModules(
     configs: ModuleConfig[],
     scene: Scene,
     dataCompose: Record<string, boolean>,
+    module: string = '',
+    selectedFilePath: string = '',
 ): ModuleConfig[] {
-    const availableModules = configs.filter(config => isAvailable(config, scene, dataCompose));
+    const application = getMemoryApplicationName(module, selectedFilePath);
+    const availableModules = configs.filter(config =>
+        (isAvailable(config, scene, dataCompose) || (config.name === 'MemSnapshot' && /\.(pkl|pickle)$/i.test(selectedFilePath))) &&
+        (!isMemoryApplication(config.name) || config.name === application));
     // 保持其他页签的原始顺序，并将 NUMA 页签统一放到最后。
     return [
         ...availableModules.filter(config => config.name !== NUMA_MODULE_NAME),
@@ -240,7 +246,7 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
     const { t: reportT } = useTranslation('insightWebAgent');
     const [scene, setScene] = useState<Scene>('Default');
     const [dataCompose, setDataCompose] = useState<Record<string, boolean>>({});
-    const [activeModule, setActiveModule] = useState('Timeline');
+    const [selectedModule, setActiveModule] = useState('Timeline');
     const [showWindowMessageDebugger, setShowWindowMessageDebugger] = useState(false);
     const [mergedModulesConfig, setMergedModulesConfig] = useState(modulesConfig);
     const iframeLoadHandlersRef = useRef<Map<HTMLIFrameElement, () => void>>(new Map());
@@ -248,11 +254,16 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
     const moduleBridgeCleanupRef = useRef(new Map<string, () => void>());
     const tabBodyRef = useRef<HTMLDivElement>(null);
 
-    const availableModules = useMemo(() => getAvailableModules(mergedModulesConfig, scene, dataCompose)
-        , [scene, dataCompose, mergedModulesConfig]);
+    const activeSessionRef = useRef(session);
+    activeSessionRef.current = session;
+    const memoryApplication = session.isLeaks || /\.(pkl|pickle)$/i.test(session.activeDataSource.selectedFilePath)
+        ? getMemoryApplicationName(session.module, session.activeDataSource.selectedFilePath)
+        : undefined;
+    const activeModule = selectedModule.startsWith('report:') ? selectedModule : memoryApplication ?? selectedModule;
+    const availableModules = useMemo(() => getAvailableModules(mergedModulesConfig, scene, dataCompose,
+        session.module, session.activeDataSource.selectedFilePath)
+    , [scene, dataCompose, mergedModulesConfig, session.module, session.activeDataSource.selectedFilePath]);
     useWorkspaceInput(frontendAgentCommandController.workspaceControl, tabBodyRef, activeModule, availableModules);
-    const isLeaks = useMemo(() => availableModules.some(module => module.isLeaks && module.name === MEM_SCOPE_MODULE_NAME)
-        , [availableModules]);
     const isTriton = useMemo(() => availableModules.some(module => module.isTriton && module.name === ON_CHIP_MEMORY_MODULE_NAME)
         , [availableModules]);
     const getIcon = (tabTitle: string): React.ReactElement => {
@@ -398,7 +409,7 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
             // 再为新增或替换后的真实 DOM 实例注册 bridge，同一实例不重复注册。
             currentFrames.forEach((frame, moduleId) => {
                 const onLoadHandler = (): void => {
-                    const currentSession = store.sessionStore.activeSession;
+                    const currentSession = activeSessionRef.current;
                     connector.send({
                         ...sendBody,
                         body: {
@@ -442,24 +453,18 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
             });
             iframeLoadHandlersRef.current.clear();
         };
-    }, [availableModules]);
+    }, [availableModules, session]);
 
     useEffect(() => {
         setActiveModule((current) => current.startsWith('report:') ? current : getActive(session, scene, current, availableModules));
     }, [scene, availableModules]);
     useEffect(() => {
         const { type, value } = session.actionListener;
-        const allModuleName = mergedModulesConfig.map(module => module.name);
-        if (type === SessionAction.SWITCH_ACTIVE_MODULE && allModuleName.includes(value)) {
+        const visibleModuleNames = memoryApplication ? [memoryApplication] : mergedModulesConfig.map(module => module.name);
+        if (type === SessionAction.SWITCH_ACTIVE_MODULE && visibleModuleNames.includes(value)) {
             setActiveModule(value);
         }
     }, [session.actionListener]);
-
-    useEffect(() => {
-        if (isLeaks) {
-            setActiveModule(MEM_SCOPE_MODULE_NAME);
-        }
-    }, [isLeaks]);
 
     useEffect(() => {
         if (isTriton) {
@@ -480,27 +485,31 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
         </div>
         <div className={hasRightGutter ? 'tab-body has-right-gutter' : 'tab-body'} ref={tabBodyRef}>
             <div className="module-frame-area">{availableModules.map(moduleConfig => (
-                (isVscodeEnv() && isVscodePluginEnvironment())
-                    ? <div
-                        {...moduleConfig.attributes}
-                        {...(moduleConfig.workspaceGutter ? { [WORKSPACE_GUTTER_ATTRIBUTE]: '' } : {})}
-                        key={`frame-${moduleConfig.name}`}
-                        id={moduleConfig.name}
-                        style={{ display: activeModule === moduleConfig.name ? 'block' : 'none' }}
-                        ref={(devRef) => {
-                            if (devRef) {
-                                onDivLoad(moduleConfig.name);
-                            }
-                        }}
-                    />
-                    : <iframe
-                        {...moduleConfig.attributes}
-                        src={moduleFrameSrc(moduleConfig)}
-                        key={`frame-${moduleConfig.name}`}
-                        id={moduleConfig.name}
-                        name={moduleConfig.name}
-                        style={{ display: activeModule === moduleConfig.name ? 'block' : 'none' }}
-                    />
+                isMemoryApplication(moduleConfig.name)
+                    ? <MemoryApplicationFrame key={moduleConfig.name} application={moduleConfig.name}
+                        attributes={moduleConfig.attributes} visible={activeModule === moduleConfig.name}
+                        onLoad={() => undefined} />
+                    : (isVscodeEnv() && isVscodePluginEnvironment())
+                        ? <div
+                            {...moduleConfig.attributes}
+                            {...(moduleConfig.workspaceGutter ? { [WORKSPACE_GUTTER_ATTRIBUTE]: '' } : {})}
+                            key={`frame-${moduleConfig.name}`}
+                            id={moduleConfig.name}
+                            style={{ display: activeModule === moduleConfig.name ? 'block' : 'none' }}
+                            ref={(devRef) => {
+                                if (devRef) {
+                                    onDivLoad(moduleConfig.name);
+                                }
+                            }}
+                        />
+                        : <iframe
+                            {...moduleConfig.attributes}
+                            src={moduleFrameSrc(moduleConfig)}
+                            key={`frame-${moduleConfig.name}`}
+                            id={moduleConfig.name}
+                            name={moduleConfig.name}
+                            style={{ display: activeModule === moduleConfig.name ? 'block' : 'none' }}
+                        />
             ))}
             {reports.map((report) => <AgentReportFrame key={report.artifactId} report={report}
                 active={activeModule === reportTabKey(report)} onClose={() => closeReport(report.artifactId)} />)}

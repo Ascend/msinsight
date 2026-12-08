@@ -256,13 +256,15 @@ importers:
         specifier: 3.4.0
         version: 3.4.0
 
-  leaks: {}
-
   lib: {}
 
   memory: {}
 
   memory-on-chip: {}
+
+  memscope: {}
+
+  memsnapshot: {}
 
   numa: {}
 

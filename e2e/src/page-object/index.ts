@@ -25,5 +25,6 @@ export { SummaryPage } from './summary';
 export { CommunicationPage } from './communication';
 export { SourcePage } from './source';
 export { DetailsPage } from './details';
-export { LeaksPage } from './leaks';
+export { MemScopePage } from './memscope';
+export { MemSnapshotPage } from './memsnapshot';
 export { RLPage } from './reinforcementLearning';
