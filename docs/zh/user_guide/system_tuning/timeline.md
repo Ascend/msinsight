@@ -394,18 +394,18 @@
   </tr>
   <tr>
     <td class="tg-0pky">NIC</td>
-    <td class="tg-0pky">具体泳道信息详见：<br>1. 《DB格式性能数据文件参考》文档中“<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/zh/user_guide/profile_data_file_references_db.md#nic">NIC</a>”章节“表 1 格式”字段名列；<br>2. 《性能数据文件参考》文档“Text格式性能数据”章节中“<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/zh/user_guide/profile_data_file_references.md#nic%E6%AF%8F%E4%B8%AA%E6%97%B6%E9%97%B4%E8%8A%82%E7%82%B9%E7%BD%91%E7%BB%9C%E4%BF%A1%E6%81%AF">nic（每个时间节点网络信息）</a>”章节“表 1 字段说明”字段名列和“表 2 字段说明”字段名列。</td>
-    <td class="tg-0pky">具体泳道含义详见：<br>1. 《DB格式性能数据文件参考》文档中“<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/zh/user_guide/profile_data_file_references_db.md#nic">NIC</a>”章节“表 1 格式”含义列；<br>2. 《性能数据文件参考》文档“Text格式性能数据”章节中“<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/zh/user_guide/profile_data_file_references.md#nic%E6%AF%8F%E4%B8%AA%E6%97%B6%E9%97%B4%E8%8A%82%E7%82%B9%E7%BD%91%E7%BB%9C%E4%BF%A1%E6%81%AF">nic（每个时间节点网络信息）</a>”章节“表 1 字段说明”字段含义列和“表 2 字段说明”字段含义列。</td>
+    <td class="tg-0pky">具体泳道信息详见：<br>1. 《DB格式性能数据文件参考》文档中“<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/zh/user_guide/profile_data_file_references_db.md#nic">NIC</a>”章节“表 1 格式”字段名列；<br>2. 《性能数据文件参考》文档“Text格式性能数据”章节中“<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/zh/user_guide/profile_data_file_references.md#nic%E6%AF%8F%E4%B8%AA%E6%97%B6%E9%97%B4%E8%8A%82%E7%82%B9%E7%BD%91%E7%BB%9C%E4%BF%A1%E6%81%AF">nic（每个时间节点网络信息）</a>”章节“表 1 字段说明”字段名列和“表 2 字段说明”字段名列。</td>
+    <td class="tg-0pky">具体泳道含义详见：<br>1. 《DB格式性能数据文件参考》文档中“<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/zh/user_guide/profile_data_file_references_db.md#nic">NIC</a>”章节“表 1 格式”含义列；<br>2. 《性能数据文件参考》文档“Text格式性能数据”章节中“<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/zh/user_guide/profile_data_file_references.md#nic%E6%AF%8F%E4%B8%AA%E6%97%B6%E9%97%B4%E8%8A%82%E7%82%B9%E7%BD%91%E7%BB%9C%E4%BF%A1%E6%81%AF">nic（每个时间节点网络信息）</a>”章节“表 1 字段说明”字段含义列和“表 2 字段说明”字段含义列。</td>
   </tr>
   <tr>
     <td class="tg-0pky">RoCE</td>
-    <td class="tg-0pky">具体泳道信息详见：<br>1. 《DB格式性能数据文件参考》文档中“<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/zh/user_guide/profile_data_file_references_db.md#roce">ROCE</a>”章节“表 1 格式”字段名列<br>2. 《性能数据文件参考》文档“Text格式性能数据”章节中“<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/zh/user_guide/profile_data_file_references.md#roceroce%E9%80%9A%E4%BF%A1%E6%8E%A5%E5%8F%A3%E5%B8%A6%E5%AE%BD">roce（RoCE通信接口带宽）</a>”章节“表 1 字段说明”字段名列和“表 2 字段说明”字段名列。</td>
-    <td class="tg-0pky">具体泳道含义详见：<br>1. 《DB格式性能数据文件参考》文档中“<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/zh/user_guide/profile_data_file_references_db.md#roce">ROCE</a>”章节“表 1 格式”含义列<br>2. 《性能数据文件参考》文档“Text格式性能数据”章节中“<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/zh/user_guide/profile_data_file_references.md#roceroce%E9%80%9A%E4%BF%A1%E6%8E%A5%E5%8F%A3%E5%B8%A6%E5%AE%BD">roce（RoCE通信接口带宽）</a>”章节“表 1 字段说明”字段含义列和“表 2 字段说明”字段含义列。</td>
+    <td class="tg-0pky">具体泳道信息详见：<br>1. 《DB格式性能数据文件参考》文档中“<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/zh/user_guide/profile_data_file_references_db.md#roce">ROCE</a>”章节“表 1 格式”字段名列<br>2. 《性能数据文件参考》文档“Text格式性能数据”章节中“<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/zh/user_guide/profile_data_file_references.md#roceroce%E9%80%9A%E4%BF%A1%E6%8E%A5%E5%8F%A3%E5%B8%A6%E5%AE%BD">roce（RoCE通信接口带宽）</a>”章节“表 1 字段说明”字段名列和“表 2 字段说明”字段名列。</td>
+    <td class="tg-0pky">具体泳道含义详见：<br>1. 《DB格式性能数据文件参考》文档中“<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/zh/user_guide/profile_data_file_references_db.md#roce">ROCE</a>”章节“表 1 格式”含义列<br>2. 《性能数据文件参考》文档“Text格式性能数据”章节中“<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/zh/user_guide/profile_data_file_references.md#roceroce%E9%80%9A%E4%BF%A1%E6%8E%A5%E5%8F%A3%E5%B8%A6%E5%AE%BD">roce（RoCE通信接口带宽）</a>”章节“表 1 字段说明”字段含义列和“表 2 字段说明”字段含义列。</td>
   </tr>
   <tr>
     <td class="tg-0pky">NetDev Stats</td>
-    <td class="tg-0pky">具体泳道信息详见《DB格式性能数据文件参考》文档中“<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/zh/user_guide/profile_data_file_references_db.md#netdev_stats">NETDEV_STATS</a>”章节“表 1 格式”字段名列</td>
-    <td class="tg-0pky">具体泳道含义详见《DB格式性能数据文件参考》文档中“<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/zh/user_guide/profile_data_file_references_db.md#netdev_stats">NETDEV_STATS</a>”章节“表 1 格式”含义列</td>
+    <td class="tg-0pky">具体泳道信息详见《DB格式性能数据文件参考》文档中“<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/zh/user_guide/profile_data_file_references_db.md#netdev_stats">NETDEV_STATS</a>”章节“表 1 格式”字段名列</td>
+    <td class="tg-0pky">具体泳道含义详见《DB格式性能数据文件参考》文档中“<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/zh/user_guide/profile_data_file_references_db.md#netdev_stats">NETDEV_STATS</a>”章节“表 1 格式”含义列</td>
   </tr>
   <tr>
     <td class="tg-0pky" rowspan="4">PCIe</td>

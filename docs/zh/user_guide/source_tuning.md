@@ -20,7 +20,7 @@ MTE3泳道：UB--> GM
 
 FixPipe泳道：L0->GM/L1
 
-> 存储单元介绍可以参考：[存储单元-搬运单元介绍](https://gitcode.com/cann/asc-devkit/blob/master/docs/zh/guide/programming_guide/advanced_programming/hardware_implementation/basic_architecture.md#%E5%AD%98%E5%82%A8%E5%8D%95%E5%85%83%E5%92%8C%E6%90%AC%E8%BF%90%E5%8D%95%E5%85%83)
+> 存储单元介绍可以参考：[存储单元-搬运单元介绍](https://gitcode.com/cann/asc-devkit/blob/9.3.0/docs/zh/guide/programming_guide/advanced_programming/hardware_implementation/basic_architecture.md#%E5%AD%98%E5%82%A8%E5%8D%95%E5%85%83%E5%92%8C%E6%90%AC%E8%BF%90%E5%8D%95%E5%85%83)
 
 **控制流**
 
@@ -100,7 +100,7 @@ Vector 算子保证数据对齐、mask 合理、单次处理长度足够大。
 
 检查是否存在大量 scalar 计算、地址计算、动态分支拖慢主循环。
 
-**pip之间有较大的空洞：同步/队列/流水编排问题**
+**pipe之间有较大的空洞：同步/队列/流水编排问题**
 
 ```mermaid
 sequenceDiagram
