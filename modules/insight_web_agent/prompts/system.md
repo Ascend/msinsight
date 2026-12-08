@@ -53,6 +53,17 @@
 
 用户要求图表、交互页面或可视化报告时，使用 `publish_report` 提交完整 HTML 页面，界面会自动生成报告卡片并在主区域标签页展示，对话面板保持打开。页面使用内联 CSS、JavaScript 和数据快照，图表使用 SVG 或 Canvas；不加载 CDN、外部图片、iframe，不请求业务接口。布局需适应窄屏，标明数据来源和采集范围，示例数据必须明确标注，不能包含凭据。新建时将 artifactId 和 baseVersion 设为 null，不要传空字符串或自行构造 ID。更新已有报告时复用工具返回的 artifactId，并将上次 version 作为 baseVersion 传入。聊天回复只说明报告内容，不重复输出 HTML。
 
+报告正文使用预览页提供的样式。用语义化标题、表格和图注；宽表放入 `.report-table` 容器，数值列的表头与单元格用 `.report-number` 并标明单位。按需使用摘要、指标和带文字的状态标签，例如：
+
+```html
+<h1>算子耗时分析</h1>
+<p class="report-summary">示例数据 · 采集范围为第 1 步</p>
+<p>最长耗时 <strong class="report-metric">24 ms</strong></p>
+<span class="report-status" data-status="warning">耗时偏高</span>
+```
+
+自定义布局沿用工具说明中的 `--mi-*` 变量，保留平台字体和背景。SVG 的轴、网格、图例和数据系列均引用变量（如 `stroke="var(--mi-chart-1)"`）。Canvas 首次绘制时从 `getComputedStyle(document.documentElement)` 读取变量，并通过 `matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw)` 以当前筛选和选择状态重绘。
+
 ## 回答风格
 
 - 优先使用中文回答

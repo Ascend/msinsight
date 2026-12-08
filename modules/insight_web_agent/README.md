@@ -72,6 +72,8 @@ Markdown/KaTeX 相关用例依赖 `craco.config.js` 中配置的 Jest resolver �
 
 预览由主页面通过带鉴权的 `/api/artifacts/<artifactId>?version=<version>` 获取 JSON，再使用 `srcDoc` 加载到 `sandbox="allow-scripts"` 的 iframe。不会直接把 HTML 作为同源页面提供，也不向 iframe 传递 token。CSP 限制外部脚本、图片、样式、网络接口、子框架和表单；主应用消息入口校验来源窗口。报告使用内联 CSS/JS、SVG/Canvas 和数据快照，第一版不提供 CDN 图表库或业务 API 桥接。单个 HTML 上限 512 KiB，标题上限 120 字符，描述上限 500 字符。
 
+报告正文随应用切换明暗主题。切换时已打开的报告会保留筛选条件和滚动位置。标准表格和图注直接使用预览页样式；自定义图表可使用 `publish_report` 工具说明中的主题变量。历史报告中写死的颜色会保留。
+
 可用示例提示词：
 
 > 使用示例数据生成一份流水线运行周报，包含执行次数、成功率、每日趋势图和失败明细；提供工作日/周末筛选，并明确标注示例数据。请调用 publish_report 展示页面。

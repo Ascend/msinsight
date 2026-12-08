@@ -23,7 +23,10 @@ export const PUBLISH_REPORT_CAPABILITY = Object.freeze({
         properties: {
             title: { type: "string", minLength: 1, maxLength: 120 },
             description: { type: ["string", "null"], maxLength: 500 },
-            html: { type: "string", minLength: 1, maxLength: 524288 },
+            html: {
+                type: "string", minLength: 1, maxLength: 524288,
+                description: "The viewer styles semantic headings, tables and captions. Use .report-summary, .report-metric, .report-table (scroll wrapper), .report-number (numeric cells) and .report-status with data-status=success|warning|danger and visible text. Use the viewer's CSS variables for custom styles and SVG: --mi-bg-color, --mi-bg-color-light, --mi-text-color-primary, --mi-text-color-secondary, --mi-border-color, --mi-color-primary, --mi-color-success, --mi-color-warning, --mi-color-danger, --mi-chart-1 through --mi-chart-3. Keep the platform font and avoid fixed colors. For Canvas, read variables from getComputedStyle(document.documentElement) on each draw and redraw with the current state on matchMedia('(prefers-color-scheme: dark)') changes.",
+            },
             artifactId: { type: ["string", "null"], description: "Set null for a NEW report. For updates use the exact ID returned by the earlier publish_report call. Never invent an ID or use an empty string." },
             baseVersion: { type: ["integer", "null"], minimum: 1, description: "Set null for a NEW report. For updates use the previously returned version." },
         },
