@@ -27,15 +27,15 @@
     "server": "cross-env ACP_CAPABILITY_TOKEN=msinsight-local-development-only ACP_ALLOWED_ORIGINS=http://localhost:3011,http://127.0.0.1:3011 node server/index.mjs --host 127.0.0.1 --port 9090",
     "server:build": "node scripts/build-server.mjs",
     "server:build:test": "node --test server/test/integration/nativeAgentPackagedEntry.test.mjs server/test/integration/ragPackagedEntry.test.mjs server/test/integration/ragPackagedSmoke.test.mjs",
-    "test:bot-ui": "react-scripts test --watchAll=false --runInBand --testPathPattern=src/test/",
+    "test:bot-ui": "node ../testing/run.cjs --module insight_web_agent --watchAll=false --runInBand --testPathPattern=src/test/",
     "rag": "node server/rag-cli.mjs",
     "rag:test": "node --test --test-concurrency=1 server/test/services/rag/*.test.mjs server/test/integration/rag*.test.mjs",
     "rag:coverage": "node scripts/check-rag-coverage.mjs",
     "rag:preview:scan": "node scripts/scan-rag-preview.mjs --root dist-server",
     "rag:smoke:required": "node scripts/run-required-rag-smoke.mjs",
     "build": "cross-env DISABLE_ESLINT_PLUGIN=true craco build",
-    "test": "cross-env CI=true craco test --watchAll=false --runInBand",
-    "test:dev": "craco test"
+    "test": "node ../testing/run.cjs --module insight_web_agent",
+    "test:dev": "node ../testing/run.cjs --module insight_web_agent --watch"
   },
   "jest": {
     "testMatch": [

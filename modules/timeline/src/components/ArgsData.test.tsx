@@ -19,7 +19,7 @@
 import { render } from '@testing-library/react';
 import React from 'react';
 import type { AscendSliceDetail } from '../entity/data';
-import { ArgsData } from './SelectedDataBottomPanel';
+import { ArgsData } from './ArgsData';
 
 jest.mock('antd/es/locale/zh_CN', () => ({ __esModule: true, default: {} }));
 jest.mock('antd/es/locale/en_US', () => ({ __esModule: true, default: {} }));
@@ -42,6 +42,7 @@ jest.mock('react-i18next', () => ({
 }));
 
 jest.mock('@insight/lib/icon', () => ({
+    ...jest.requireActual('@insight/lib/icon'),
     CaretDownIcon: (): JSX.Element => <span/>,
     AlarmIcon: (): JSX.Element => <span data-testid="alarm-icon"/>,
 }));
@@ -49,6 +50,7 @@ jest.mock('@insight/lib/icon', () => ({
 let mockTooltipProps: any;
 
 jest.mock('@insight/lib/components', () => ({
+    ...jest.requireActual('@insight/lib/components'),
     Tooltip: (props: { children: React.ReactNode }): JSX.Element => {
         mockTooltipProps = props;
         return <>{props.children}</>;

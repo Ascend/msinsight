@@ -71,7 +71,7 @@ const setRange = (from: string, to: string) => {
 };
 
 beforeEach(() => {
-    jest.useFakeTimers();
+    jest.useFakeTimers().setSystemTime(new Date(filters.createdTo));
     jest.resetAllMocks();
     queryMock.mockResolvedValue({ jobId: 'job-1' });
     batchMock.mockResolvedValue({ jobId: 'job-1' });

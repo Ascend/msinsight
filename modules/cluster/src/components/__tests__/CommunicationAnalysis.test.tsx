@@ -15,6 +15,7 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import i18n from '@insight/lib/i18n';
 import React from 'react';
 import * as testingLibrary from '@testing-library/react';
 import '@testing-library/jest-dom';
@@ -32,6 +33,8 @@ import {
     queryOperators,
     queryStages,
 } from '../../utils/RequestUtils';
+
+beforeAll(async () => { await i18n.changeLanguage('enUS'); });
 
 jest.mock('../../utils/RequestUtils', () => ({
     getSlowRankList: jest.fn(),
