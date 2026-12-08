@@ -385,44 +385,23 @@ msprof --analyze=on --output=<dir>
 
 ---
 
-## 采集vllm服务的profiling数据，MindStudio Insight 打不开
+## vLLM 服务采集的原始 Profiling 数据无法导入
 
 ### 问题描述
 
-采用/start_profile接口采集vllm服务的profiling数据，通过 MindStudio Insight 打开报错The nesting depth of the imported sub-file exceeds 5 or the sub-file path length exceeds，目录超深或路径超长，但实际未超深或超长。
+通过 `/start_profile` 接口采集 vLLM 服务的 Profiling 数据后，导入尚未解析的原始采集目录或文件时，MindStudio Insight 可能提示 `No parsable files found`。
 
-![](figures/Import_Issues/nodata-6.png)
-
-采集的profiling数据中没有mindstudio_profiler_output目录。
+![导入原始 Profiling 数据时提示 No parsable files found](figures/Import_Issues/nodata-6.png)
 
 ### 解决方法
 
-若导入目录下相关文件（如 trace_view.json）的完整路径长度均未超过 260 个字符，且导入目录到 trace_view.json 文件的嵌套层数未超过 5 层（排查方法参见 [FAQ](../faq.md) 第 14 条），可怀疑是交付件有损坏或不完整。MindStudio Insight 新版本已增加此提示。
+1. 检查采集目录是否包含可导入的解析结果，例如 `ASCEND_PROFILER_OUTPUT` 中的 `trace_view.json` 或主 Profiler DB。如果只有 `PROF_*`、`FRAMEWORK` 等原始采集内容，请先进行离线解析。
+2. [Ascend PyTorch Profiler 离线解析](https://www.hiascend.com/document/detail/zh/mindstudio/latest/msTT_msIT/ascend_pytorch_profiler/docs/zh/developer_notes/ascend_pytorch_profiler_user_guide.md#%E7%A6%BB%E7%BA%BF%E8%A7%A3%E6%9E%90)
+3. 离线解析完成后，选择包含解析结果的采集目录重新导入。下图中，① 为原始采集数据，② 为离线解析结果。
 
-常见导致profiler交付件不完整的原因，一种是profiler数据**仅采集，未解析**，**缺少解析相关交付件**。
+   ![Ascend PyTorch Profiler 原始数据和离线解析结果](figures/Import_Issues/profiling-parsing-flow.png)
 
-可按照profiler官方文档，根据采集方式，确认交付件是否完整。
-
-vllm-ascend应该封装了Ascend PyTorch Profiler接口，按照该命令离线解析即可
-
-![a2-collection-data.png](figures/Import_Issues/nodata-7.png)
-
-[离线解析-MindStudio8.1.RC1-昇腾社区](https://www.hiascend.com/document/detail/zh/mindstudio/81RC1/T&ITools/Profiling/atlasprofiling_16_0091.html)
-
-①(PROF_XXX、FRAMEWORK)经过解析，得到交付件②(ASCEND_PROFILER_OUTPUT)
-
-![a2-collection-data.png](figures/Import_Issues/profiling-parsing-flow.png)
-
-用户回复：确认是没有解析，建议优化错误提示。
-
-通过如下脚本解析后可以正常加载。
-
-```python
-from torch_npu.profiler.profiler import analyse
-
-if __name__ == "__main__":
-    analyse(profiler_path="path/to/profiling")
-```
+如果界面提示目录嵌套过深，或错误详情显示路径长度超限，请按导入数据规格检查路径。[导入数据规格](../../user_guide/overview.md#导入数据规格)
 
 ---
 

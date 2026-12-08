@@ -88,7 +88,11 @@ MindStudio Insight supports system, operator, serving, and memory tuning, and vi
 
 ## Constraints
 
+### Import Data Specifications
+
 MindStudio Insight allows you to import and display profile data files in various formats and provides suggestions and restrictions on file specifications.
+
+During import, the absolute paths of files and directories are measured in UTF-8 bytes. Each path must be shorter than **4096 bytes** on Windows and shorter than the system `PATH_MAX` (typically **4096 bytes**) on Linux.
 
 | File Type| Suggestions                                           | Specification Restrictions              |
 | ----------- | --------------------------------------------- | ---------------------- |
@@ -96,3 +100,15 @@ MindStudio Insight allows you to import and display profile data files in variou
 | BIN | A single file of up to 10 GB is recommended. Confirm to continue if the file exceeds 10 GB. | Single files must not exceed 20 GB. |
 | DB | A single file of up to 10 GB is recommended. Confirm to continue if the file exceeds 10 GB. | Single files must not exceed 20 GB. |
 | CSV | CSV files are stored in text data. A single file of up to 2 GB is recommended. Confirm to continue if the file exceeds 2 GB. | Single files must not exceed 20 GB. |
+
+#### Directory Import Constraints
+
+- The maximum directory depth is **8**, counting the selected import directory as depth 0. Files in directories at depth 8 pass the depth check. If MindStudio Insight finds any subdirectory at depth 9 or deeper during import, it reports **Directory nesting is too deep**, regardless of whether that subdirectory contains parsable data. The entire import is blocked even if shallower directories contain parsable data.
+- MindStudio Insight checks up to **1,000,000 paths per import**, including the selected directory, its subdirectories, and files. If the count exceeds this limit, it reports **Too many files and folders** and blocks the import.
+
+### Export Data Specifications
+
+| Export Feature | File Format | Single-File Size Threshold |
+| --- | --- | --- |
+| Operator statistics and details | CSV | 2 GB |
+| Affinity API in Timeline expert advice | CSV | 2 GB |

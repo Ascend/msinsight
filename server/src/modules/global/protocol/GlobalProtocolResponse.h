@@ -43,6 +43,8 @@ enum class ProjectErrorType {
     EXCEEDS_MXIMUN_LENGTH = 5,
     FILE_NOT_EXISTS = 6,
     IS_NOT_REGULAR_FILE = 7,
+    FILE_TOO_DEEP = 8,
+    TOO_MANY_PATHS = 9,
     OTHER = -1
 };
 

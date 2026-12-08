@@ -41,14 +41,13 @@ std::vector<TaskInfo> ServitizationOpenApi::ComputeTaskInfo(const std::string &p
         res.emplace_back(taskInfo);
         return res;
     }
-    const int maxDepth = 5;
     std::queue<std::pair<std::string, int>> queue;
     queue.emplace(path, 0);
     std::vector<std::string> validFiles;
     while (!queue.empty()) {
         auto [node, depth] = queue.front();
         queue.pop();
-        if (depth > maxDepth) {
+        if (depth > FileUtil::MAX_DIRECTORY_SCAN_DEPTH) {
             break;
         }
         std::vector<std::string> folders;

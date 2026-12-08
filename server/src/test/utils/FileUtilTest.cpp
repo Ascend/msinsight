@@ -595,6 +595,24 @@ TEST(FileUtilTest, FindFoldersReturnsUnsafeNamesWhenNotStrictOnWindows) {
 }
 #endif
 
+TEST(FileUtilTest, FindFoldersKeepsResultsWhenTheFileCountLimitIsExceeded) {
+    Dic::Test::Utf8TempDirectory directory;
+    ASSERT_TRUE(Dic::Test::Utf8TempDirectory::Write(directory.Path("entry.txt"), "data"));
+    constexpr size_t fileCountLimit = 1000000;
+    std::vector<std::string> folders;
+    // Seed the results to exercise the limit with a single file on disk.
+    std::vector<std::string> files;
+    files.reserve(fileCountLimit + 1);
+    files.resize(fileCountLimit);
+    std::string error;
+    EXPECT_TRUE(FileUtil::IsWithinRecursionLimit(files, 0, error));
+    ASSERT_TRUE(FileUtil::FindFolders(directory.Path(), folders, files, false));
+    ASSERT_EQ(fileCountLimit + 1, files.size());
+    EXPECT_EQ("entry.txt", files.back());
+    EXPECT_FALSE(FileUtil::IsWithinRecursionLimit(files, 0, error));
+    Dic::Common::SetCommonError(Dic::Common::ErrorCode::RESET_ERROR);
+}
+
 TEST(FileUtilTest, FindIfDbTypeByRegex) {
     auto testDbDir = TestSuit::GetTestDataFile("full_db");
     const std::string DB_REG =

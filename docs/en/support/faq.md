@@ -264,23 +264,18 @@ unset HTTPS_PROXY
 unset HTTP_PROXY
 ```
 
-## 14. What should I do if I encounter an error about excessively long paths or too many nested directories when importing files?
+## 14. What should I do if import reports "No parsable files found"?
 
 **Symptom**
 
-The nesting depth of the imported sub-file exceeds 5 or the sub-file path length exceeds
+No parsable files found
 
-![image.png](./figures/FAQ/Import_Path_Too_Long/path-too-long-error.png)
+![No parsable files found](figures/FAQ/No_Parsable_Files_Found/no-parsable-files-found-error.png)
 
 **Solution**
 
-1. First, check whether the file path is too long. If the **file path length exceeds 260**, modify the file path name.
-2. Then, check whether the file nesting is too deep. For example, determine whether the **nesting depth from the import directory to the `trace_view.json` file** exceeds 5 levels. If it exceeds 5 levels, modify the nesting depth.
-
-   ![image.png](./figures/FAQ/Import_Path_Too_Long/nesting-depth-check.png)
-3. Check whether the number of files exceeds the import limit of 100,000.
-4. Check whether the imported file contains valid data and whether the file is corrupted or incomplete.
-5. If none of the above methods resolves the issue, contact the MindStudio Insight tool contact person for further diagnosis.
+1. Check that the imported file contains valid data and is complete and uncorrupted.
+2. If the issue persists, contact your MindStudio Insight representative for further assistance.
 
 ## 15. What should I do if the System View and Operator tabs have no content?
 

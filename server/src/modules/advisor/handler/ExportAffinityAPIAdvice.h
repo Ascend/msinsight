@@ -47,7 +47,7 @@ class ExportAffinityAPIAdvice : public AdvisorRequestHandler {
 
     std::ofstream ofs;
     uint64_t currentFileSize = 0;
-    const uint64_t maxFileSize = 1024ULL * 1024 * 1024; // 1GB
+    const uint64_t maxFileSize = 2ULL * 1024 * 1024 * 1024; // 2GB
 };
 
 } // Dic::Module::Advisor

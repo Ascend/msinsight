@@ -63,6 +63,7 @@ MindStudio Insight supports three data import modes. This section describes how 
 | --- | --- | --- |
 | The target tab is not displayed after import. | The imported data lacks the files required for the tab, or the collection switch is not enabled. | Check whether the data files are complete by referring to the data description in the corresponding tuning guide. |
 | The page is empty after importing a directory. | An incorrect directory level was selected, or there are no parsable files in the directory. | Select the root directory containing the profile data files again, or specify the files. |
+| The import reports that directory nesting is too deep. | A subdirectory exceeds depth 8, with the selected import directory counted as depth 0. | Select a subdirectory closer to the target data and import it again. |
 | Dragging a file has no effect. | Restricted by network disk access, system permissions, or drag‑and‑drop capabilities. | Use the "Select profile Data Path" or "Enter profile Data Path" method to import. |
 | Importing a large file takes a long time. | The data volume is large or preprocessing is required. | Wait for parsing to complete. For large-scale cluster data, it is recommended to preprocess it with the corresponding tool before importing. |
 | The cause still cannot be identified. | Logs or FAQs need to be checked. | For the log path, see [Managing Logs](#managing-logs). For common issues, see [FAQs](../support/faq.md). |

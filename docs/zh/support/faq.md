@@ -264,23 +264,18 @@ unset HTTPS_PROXY
 unset HTTP_PROXY
 ```
 
-## 14. 导入文件时提示路径过长或嵌套层数过深怎么办？
+## 14. 导入文件时提示找不到可解析文件怎么办？
 
 **问题现象**
 
-The nesting depth of the imported sub-file exceeds 5 or the sub-file path length exceeds
+No parsable files found
 
-![image.png](./figures/FAQ/Import_Path_Too_Long/path-too-long-error.png)
+![image.png](figures/FAQ/No_Parsable_Files_Found/no-parsable-files-found-error.png)
 
 **解决方案**
 
-1. 首先排查文件路径是否过长，如果**文件路径长度超过260**则可以修改文件路径名称；
-2. 然后排查文件嵌套是否过深，如以**导入目录到trace_view.json文件的嵌套层数**是否超过5层来判断，如果超过5层则可以修改嵌套深度；
-
-   ![image.png](./figures/FAQ/Import_Path_Too_Long/nesting-depth-check.png)
-3. 然后排查文件数量是否过多，最多支持导入100000个文件；
-4. 检查导入文件是否为有效数据，文件是否有损坏或不完整；
-5. 如果以上方法均无法解决问题，请联系 MindStudio Insight 工具接口人进一步定位。
+1. 检查导入文件是否为有效数据，文件是否有损坏或不完整；
+2. 如果以上方法均无法解决问题，请联系 MindStudio Insight 工具接口人进一步定位。
 
 ## 15. System view 和 Operator 页签没有内容怎么办？
 

@@ -16,6 +16,7 @@
  * -------------------------------------------------------------------------
  */
 #include <gtest/gtest.h>
+#include <mockcpp/mockcpp.hpp>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -23,6 +24,7 @@
 #include <sys/stat.h>
 #include <utime.h>
 #endif
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include "ProtocolDefs.h"
@@ -44,6 +46,7 @@
 #include "WsSessionManager.h"
 #include "WsSessionImpl.h"
 #include "FileUtil.h"
+#include "utils/Utf8TestUtil.h"
 #include "GlobalProtocolResponse.h"
 #include "WsSessionManager.h"
 
@@ -125,13 +128,14 @@ TEST_F(GlobalHandlerTest, CheckProjectValidHandlerTraversesWindowsLongPath) {
 
     std::vector<std::string> dirs = {rootPath};
     std::string currentPath = rootPath;
-    while (currentPath.size() <= MAX_PATH + 20) {
-        currentPath = Dic::FileUtil::SplicePath(currentPath, "long_path_segment_1234567890");
+    for (int depth = 0; depth < Dic::FileUtil::MAX_DIRECTORY_SCAN_DEPTH; ++depth) {
+        currentPath = Dic::FileUtil::SplicePath(currentPath, "long_path_segment_0123456789abcdef");
         ASSERT_NE(CreateDirectoryW(Dic::FileUtil::ConvertToLongPathW(currentPath).c_str(), nullptr), 0);
         dirs.emplace_back(currentPath);
     }
 
     std::string filePath = Dic::FileUtil::SplicePath(currentPath, "trace_view.json");
+    EXPECT_GT(filePath.size(), MAX_PATH + 20U);
     HANDLE hFile = CreateFileW(Dic::FileUtil::ConvertToLongPathW(filePath).c_str(), GENERIC_WRITE, 0, nullptr,
         CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     ASSERT_NE(hFile, INVALID_HANDLE_VALUE);
@@ -143,12 +147,59 @@ TEST_F(GlobalHandlerTest, CheckProjectValidHandlerTraversesWindowsLongPath) {
     EXPECT_EQ(ProjectErrorType::NO_ERRORS, error);
     EXPECT_TRUE(errors.empty());
 
+    const std::string tooDeepPath = Dic::FileUtil::SplicePath(currentPath, "too_deep");
+    ASSERT_NE(CreateDirectoryW(Dic::FileUtil::ConvertToLongPathW(tooDeepPath).c_str(), nullptr), 0);
+    dirs.emplace_back(tooDeepPath);
+
+    error = ProjectErrorType::NO_ERRORS;
+    errors.clear();
+    EXPECT_FALSE(CheckProjectValidHandler::CheckPathByBfs({rootPath}, error, errors));
+    EXPECT_EQ(ProjectErrorType::FILE_TOO_DEEP, error);
+    EXPECT_EQ(1U, errors.size());
+    if (!errors.empty()) {
+        EXPECT_EQ(static_cast<int>(ProjectErrorType::FILE_TOO_DEEP), errors.front().error);
+        EXPECT_EQ(Dic::FileUtil::MAX_DIRECTORY_SCAN_DEPTH + 1, errors.front().layer);
+        EXPECT_EQ(tooDeepPath, errors.front().path);
+    }
+
     EXPECT_NE(DeleteFileW(Dic::FileUtil::ConvertToLongPathW(filePath).c_str()), 0);
     for (auto iter = dirs.rbegin(); iter != dirs.rend(); ++iter) {
         EXPECT_NE(RemoveDirectoryW(Dic::FileUtil::ConvertToLongPathW(*iter).c_str()), 0);
     }
 }
 #endif
+
+TEST_F(GlobalHandlerTest, CheckProjectValidHandlerPrioritizesBlockingErrorsOverWarnings) {
+    Dic::Test::Utf8TempDirectory directory;
+    const std::string largeFile = directory.Path("large.csv");
+    ASSERT_TRUE(Dic::Test::Utf8TempDirectory::Write(largeFile, "data"));
+    std::string deepDirectory = directory.Path();
+    for (int depth = 0; depth <= Dic::FileUtil::MAX_DIRECTORY_SCAN_DEPTH; ++depth) {
+        deepDirectory = Dic::FileUtil::SplicePath(deepDirectory, "nested");
+        ASSERT_TRUE(std::filesystem::create_directory(Dic::Test::Utf8TempDirectory::NativePath(deepDirectory)));
+    }
+
+    constexpr long long largeCsvSize = 2LL * 1024 * 1024 * 1024 + 1;
+    MOCKER(Dic::FileUtil::GetFileSize).stubs().will(returnValue(largeCsvSize));
+
+    ProjectErrorType error = ProjectErrorType::NO_ERRORS;
+    std::vector<ProjectCheckBody::ErrorDetail> errors;
+    EXPECT_FALSE(CheckProjectValidHandler::CheckPathByBfs({largeFile}, error, errors));
+    EXPECT_EQ(ProjectErrorType::EXISTING_LARGE_FILES, error);
+    EXPECT_EQ(1U, errors.size());
+
+    error = ProjectErrorType::NO_ERRORS;
+    errors.clear();
+    EXPECT_FALSE(CheckProjectValidHandler::CheckPathByBfs({directory.Path()}, error, errors));
+    GlobalMockObject::reset();
+
+    EXPECT_EQ(ProjectErrorType::FILE_TOO_DEEP, error);
+    ASSERT_EQ(2U, errors.size());
+    EXPECT_EQ(static_cast<int>(ProjectErrorType::EXISTING_LARGE_FILES), errors[0].error);
+    EXPECT_EQ(largeFile, errors[0].path);
+    EXPECT_EQ(static_cast<int>(ProjectErrorType::FILE_TOO_DEEP), errors[1].error);
+    EXPECT_EQ(deepDirectory, errors[1].path);
+}
 
 TEST_F(GlobalHandlerTest, TestDeleteProjectExplorerHandler) {
     auto requestPtr = std::make_unique<ProjectExplorerInfoDeleteRequest>();
