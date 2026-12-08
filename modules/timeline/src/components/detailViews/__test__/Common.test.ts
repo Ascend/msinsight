@@ -45,6 +45,7 @@ describe('getVisibleStatsSystemViewItems', () => {
         const expected = itemsWithDynamicLayer.filter(item => !ftraceTypes.includes(item.name));
 
         expect(getNames(visibleItems)).toEqual(getNames(expected));
+        expect(getNames(visibleItems)).toContain('Free Time Attribution');
         expect(visibleItems.map(item => item.originIndex)).toEqual(
             expected.map(item => itemsWithDynamicLayer.indexOf(item)),
         );

@@ -63,8 +63,18 @@ class DataBaseManager {
     bool CreateTraceConnectionPool(const std::string &rankId, const std::string &dbPath);
     bool CreateDerivedTraceConnectionPool(
         const std::string &fileId, const std::string &dbPath, bool sharedMemory = false);
+    bool PublishDerivedTextTraceConnectionPool(
+        const std::string &fileId, const std::string &rankId, const std::string &dbPath);
+    bool AliasDerivedTextTraceConnectionPool(
+        const std::string &aliasFileId, const std::string &aliasRankId, const std::string &existingFileId);
     std::shared_ptr<VirtualTraceDatabase> GetTraceDatabaseByRankId(const std::string &rankId);
     std::shared_ptr<VirtualTraceDatabase> GetTraceDatabaseByFileId(const std::string &fileId);
+    // A derived TEXT source or baseline is addressed by its registered file ID, not the pool's cache path.
+    std::shared_ptr<VirtualTraceDatabase> GetTraceDatabase(
+        const std::string &rankId, const std::string &dbPath, std::string *derivedFileId = nullptr);
+    // A stable, non-owning source identity for caches. Unlike a leased connection,
+    // this token expires when the source is released or reimported.
+    std::weak_ptr<void> GetTraceDatabasePoolToken(const std::string &fileId);
 
     std::vector<DBConnectionPool<VirtualTraceDatabase> *> GetAllTraceDatabase();
     std::vector<std::string> GetAllRankId();
@@ -167,6 +177,7 @@ class DataBaseManager {
     std::map<HostId, std::vector<DbPath>> host2DbPath;
     std::unordered_set<std::string> databasePathSet;
     std::map<FileId, std::shared_ptr<DBConnectionPool<VirtualTraceDatabase>>> traceDatabaseMap;
+    std::set<FileId> derivedTextFileIds;
     std::map<ClusterDbPath, std::shared_ptr<DBConnectionPool<VirtualClusterDatabase>>> clusterDatabaseMap;
     std::map<FileId, std::shared_ptr<DBConnectionPool<VirtualClusterDatabase>>> communicationDetailDatabaseMap;
     std::map<FileId, CommunicationDetailSourceMode> communicationDetailSourceModeMap;

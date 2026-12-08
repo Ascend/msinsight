@@ -235,6 +235,7 @@ export const statsSystemViewItems: SystemViewItem[] = [
     { name: 'Communication Summary', tips: 'CommunicationSummaryTips' },
     { name: 'Communication Trace', tips: 'CommunicationTraceTips' },
     { name: 'Overlap Analysis', tips: 'OverlapAnalysisTips' },
+    { name: 'Free Time Attribution', tips: 'FreeTimeAttributionTips' },
     { name: 'Kernel Dispatch Duration Breakdown', tips: 'KernelE2ETimeTips' },
     { name: 'Kernel Details', tips: 'KernelDetailsTips' },
     { name: 'Kernel Summary', tips: 'KernelSummaryTips' },
@@ -265,12 +266,16 @@ export const getVisibleStatsSystemViewItems = (
     items: SystemViewItem[],
     hasFtraceData: boolean,
     hasNonFtraceData: boolean,
+    hasFtraceSummary = true,
 ): IndexedSystemViewItem[] => {
     return items.map((item, index) => ({ ...item, originIndex: index })).filter((item) => {
         if (item.name === KERNEL_MFU_VIEW_NAME) {
             return true;
         }
         const isFtraceItem = ftraceTypes.includes(item.name);
+        if (isFtraceItem && !hasFtraceSummary) {
+            return false;
+        }
         if (hasFtraceData && !hasNonFtraceData) {
             return isFtraceItem;
         }
