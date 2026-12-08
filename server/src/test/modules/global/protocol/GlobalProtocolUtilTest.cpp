@@ -104,21 +104,29 @@ TEST_F(GlobalProtocolUtilTest, TestProjectCheckValidResponseToJson) {
 
 TEST_F(GlobalProtocolUtilTest, TestProjectCheckValidResponseToJsonWithErrors) {
     Dic::Protocol::ProjectCheckValidResponse response;
-    response.body.result = static_cast<int>(Dic::Protocol::ProjectErrorType::IS_UNSAFE_PATH);
+    response.body.result = static_cast<int>(Dic::Protocol::ProjectErrorType::TOO_MANY_PATHS);
     response.body.errorDetail.emplace_back(Dic::Protocol::ProjectCheckBody::ErrorDetail{
         .layer = 1,
-        .error = static_cast<int>(Dic::Protocol::ProjectErrorType::IS_UNSAFE_PATH),
-        .path = "/tmp/bad_file.json",
-        .message = "The path contains invalid characters.",
+        .error = static_cast<int>(Dic::Protocol::ProjectErrorType::EXISTING_LARGE_FILES),
+        .path = "/tmp/profiling/large.json",
+        .message = "The file size exceeds the limit.",
+    });
+    response.body.errorDetail.emplace_back(Dic::Protocol::ProjectCheckBody::ErrorDetail{
+        .layer = 0,
+        .error = static_cast<int>(Dic::Protocol::ProjectErrorType::TOO_MANY_PATHS),
+        .path = "/tmp/profiling",
+        .message = "The number of files and folders in this import exceeds 1000000.",
     });
     auto jsonOp = Dic::Protocol::ToResponseJson(response);
     EXPECT_EQ(jsonOp.has_value(), true);
     const std::string json = Dic::JsonUtil::JsonDump(jsonOp.value());
-    const std::string jsonStr =
-        "{\"type\":\"response\",\"id\":0,\"requestId\":0,\"result\":false,\"command\":\"files/"
-        "checkProjectValid\",\"moduleName\":\"unknown\",\"body\":{\"result\":2,\"errorDetail\":[{\"layer\":1,\"error\":"
-        "2,"
-        "\"path\":\"/tmp/bad_file.json\",\"message\":\"The path contains invalid characters.\"}]}}";
+    const std::string jsonStr = "{\"type\":\"response\",\"id\":0,\"requestId\":0,\"result\":false,\"command\":\"files/"
+                                "checkProjectValid\",\"moduleName\":\"unknown\",\"body\":{\"result\":9,\"errorDetail\":"
+                                "[{\"layer\":1,\"error\":3,"
+                                "\"path\":\"/tmp/profiling/large.json\",\"message\":\"The file size exceeds the "
+                                "limit.\"},{\"layer\":0,\"error\":9,"
+                                "\"path\":\"/tmp/profiling\",\"message\":\"The number of files and folders in this "
+                                "import exceeds 1000000.\"}]}}";
     EXPECT_EQ(json, jsonStr);
 }
 

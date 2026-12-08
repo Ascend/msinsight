@@ -103,7 +103,7 @@ bool ExportAffinityAPIAdvice::HandleRequest(std::unique_ptr<Protocol::Request> r
         if (!withinLimit) {
             break;
         }
-        // 与算子导出一致：写完一整行后判断1GB阈值，超限即停止，不再生成剩余行。
+        // 与算子导出一致，写完一整行后检查文件大小，超限后停止写入。
         withinLimit = AppendFileContent(GenerateCsvRow(item));
     }
     const bool writeSucceeded = ofs.good();
@@ -248,7 +248,7 @@ bool ExportAffinityAPIAdvice::AppendFileContent(const std::string &str) {
     }
     currentFileSize += str.length();
     if (currentFileSize > maxFileSize) {
-        ServerLog::Warn("[Advisor] The file exceeds 1GB in export affinity API");
+        ServerLog::Warn("[Advisor] The file exceeds 2GB in export affinity API");
         return false;
     }
     return true;

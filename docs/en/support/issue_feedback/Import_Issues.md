@@ -379,45 +379,23 @@ msprof --analyze=on --output=<dir>
 
 ---
 
-## Unable to Open Profile Data Collected from the vllm Service in MindStudio Insight
+## Unable to Import Raw Profiling Data Collected from a vLLM Service
 
 ### Problem Description
 
-When the `/start_profile` API is used to collect profile data of the vllm service, opening the data via MindStudio Insight reports the error "The nesting depth of the imported sub-file exceeds 5 or the sub-file path length exceeds," indicating that the directory depth is too deep or the path is too long, but the actual depth or length does not exceed the limit.
+After profiling a vLLM service using the `/start_profile` API, MindStudio Insight may display `No parsable files found` when you import a directory or file containing unparsed profiling data.
 
-![](figures/Import_Issues/nodata-6.png)
-
-The collected profile data does not contain the `mindstudio_profiler_output` directory.
+![No parsable files found error when importing raw profiling data](figures/Import_Issues/nodata-6.png)
 
 ### Solution
 
-If no excessively long or deep directories exist, the deliverables may be damaged or incomplete. This prompt has been added in the latest version of Insight.
+1. Check whether the profiling directory contains importable results, such as `trace_view.json` or the main profiler database in `ASCEND_PROFILER_OUTPUT`. If it contains only raw data such as `PROF_*` and `FRAMEWORK`, parse the data offline first.
+2. [Ascend PyTorch Profiler Offline Parsing](https://www.hiascend.com/en-sg/document/detail/en/mindstudio/latest/TITools/ascend_pytorch_profiler/docs/en/developer_notes/ascend_pytorch_profiler_user_guide.md#offline-parsing-)
+3. When offline parsing is complete, import the profiling directory that contains the parsed results. In the figure below, ① marks the raw profiling data and ② marks the offline parsing results.
 
-A common cause of incomplete profiler deliverables is that the profiler data was **only collected but not parsed**, resulting in **missing parsing-related deliverables**.
+   ![Raw Ascend PyTorch Profiler data and offline parsing results](figures/Import_Issues/profiling-parsing-flow.png)
 
-Follow the official profiler documentation to confirm whether the deliverables are complete based on the collection method.
-
-vllm-ascend should have encapsulated the Ascend PyTorch Profiler interface. Perform offline parsing using the corresponding command.
-
-![a2-collection-data.png](figures/Import_Issues/nodata-7.png)
-
-[Offline Parsing - MindStudio 8.1.RC1 - Ascend Community](https://www.hiascend.com/document/detail/en/mindstudio/81RC1/T&ITools/Profiling/atlasprofiling_16_0091.html)
-
-① (PROF_XXX, FRAMEWORK) After parsing, the deliverable ② (ASCEND_PROFILER_OUTPUT) is obtained.
-
-![a2-collection-data.png](figures/Import_Issues/profiling-parsing-flow.png)
-
-User reply: Confirmed that parsing was not performed. It is recommended to optimize the error message.
-
-After parsing via the following script, the data can be loaded normally.
-
-```python
-from torch_npu.profiler.profiler import analyse
-
-if __name__ == "__main__":
-    analyse(profiler_path="path/to/profiling")
-​
-```
+If MindStudio Insight reports excessive directory nesting or a path length error, check the path against the [import data specifications](../../user_guide/overview.md#import-data-specifications).
 
 ---
 

@@ -27,7 +27,7 @@ The **Operator** tab page consists of the parameter configuration area (area 1),
     - When **Group By** is set to **Computing Operator**, **Computing Operator Type**, or **Computing Operator Name and Input Shape**, two pie charts are displayed. The left pie chart shows the duration percentage of different computing operator types. This view is affected by the **Top** configuration in area 1 and displays only the percentage of top *N* or all computing operators or computing operator types. The right pie chart shows the duration percentage of top *N* or all computing operators or computing operator types by accelerator core, such as AI Core and AICPU.
     - When **Group By** is set to **Communication Operator** or **Communication Operator Type**, one pie chart is displayed, showing the duration percentage of different communication operator types. This view is affected by the **Top** configuration in area 1 and displays only the percentage of top *N* or all communication operators or communication operator types.
 
-- Area 3: duration statistics and details data table, which displays operator statistics or details. You can click `See more` to view details. You can also click `Export` in the upper right corner of the table to export all data in the operator details table to a .csv file.
+- Area 3: duration statistics and details data table, which displays operator statistics or details. You can click `See more` to view details. You can also click `Export` in the upper right corner of the table to export all data in the operator details table to a .csv file. The export limit is **2 GB** per CSV file.
 
 ## Usage Description
 
