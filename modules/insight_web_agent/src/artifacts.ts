@@ -15,6 +15,7 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import { reportStyles } from './reportStyles';
 import type { ToolCallItem } from './types';
 import { reportBodyInputScript } from './bridge/reportInput';
 
@@ -75,5 +76,5 @@ export const reportSrcDoc = (html: string, workspaceInput = false): string => `<
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<style>html{color-scheme:light}body{margin:0;padding:24px;font-family:system-ui,sans-serif;color:#202632;background:#fff;box-sizing:border-box}*,*:before,*:after{box-sizing:border-box}img,svg,canvas{max-width:100%}</style>
+<style>${reportStyles}</style>
 ${workspaceInput ? reportBodyInputScript : ''}</head><body>${html}</body></html>`;

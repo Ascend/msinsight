@@ -27,23 +27,23 @@ const Preview = styled.section`
     background: ${(p): string => p.theme.bgColorLight};
     .report-toolbar { display: flex; align-items: center; gap: 8px; padding: 14px 16px; flex-wrap: wrap; }
     .report-heading { flex: 1; min-width: 80px; }
-    .report-heading small { font-size: 10px; letter-spacing: 1px; color: #547de8; }
+    .report-heading small { font-size: 10px; letter-spacing: 1px; color: ${(p): string => p.theme.primaryColor}; }
     h2 { font-size: 14px; line-height: 22px; margin: 3px 0 0; overflow-wrap: anywhere;
         color: ${(p): string => p.theme.textColorPrimary}; }
     button, select { padding: 6px 9px; border: 1px solid ${(p): string => p.theme.borderColor};
         border-radius: 5px; background: ${(p): string => p.theme.bgColor}; color: inherit; cursor: pointer; font-size: 12px; }
-    button:hover { border-color: #547de8; }
-    button:focus-visible, select:focus-visible { outline: 2px solid #547de8; outline-offset: 2px; }
+    button:hover { border-color: ${(p): string => p.theme.primaryColor}; }
+    button:focus-visible, select:focus-visible { outline: 2px solid ${(p): string => p.theme.primaryColor}; outline-offset: 2px; }
     .report-version-select { position: relative; display: inline-flex; }
     .report-version-select select { appearance: none; min-width: 72px; padding: 6px 32px 6px 12px; }
     .report-version-select::after { content: ''; position: absolute; right: 12px; top: 50%;
         width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
         transform: translateY(-70%) rotate(45deg); pointer-events: none; }
     .report-canvas { position: relative; flex: 1; min-height: 0; margin: 0 12px 12px; border-radius: 8px;
-        overflow: hidden; border: 1px solid ${(p): string => p.theme.borderColor}; background: white; }
-    iframe { display: block; width: 100%; height: 100%; border: 0; background: white; }
+        overflow: hidden; border: 1px solid ${(p): string => p.theme.borderColor}; background: ${(p): string => p.theme.bgColor}; }
+    iframe { color-scheme: ${(p): string => p.theme.mode}; display: block; width: 100%; height: 100%; border: 0; background: ${(p): string => p.theme.bgColor}; }
     .report-state { display: flex; height: 100%; padding: 24px; flex-direction: column; align-items: center;
-        justify-content: center; gap: 16px; color: #687182; text-align: center; font-size: 13px; }
+        justify-content: center; gap: 16px; color: ${(p): string => p.theme.textColorSecondary}; text-align: center; font-size: 13px; }
     .report-footer { padding: 0 16px 12px; font-size: 11px; opacity: .6; }
 `;
 

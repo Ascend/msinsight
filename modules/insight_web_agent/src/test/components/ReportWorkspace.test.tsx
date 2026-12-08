@@ -16,6 +16,9 @@
  * -------------------------------------------------------------------------
  */
 import React from 'react';
+import { ThemeProvider, type Theme } from '@emotion/react';
+import { light } from '@insight/lib/theme/light';
+import { dark } from '@insight/lib/theme/dark';
 // React Testing Library re-exports screen/waitFor; the repository's import resolver misses these exports.
 // eslint-disable-next-line import/named
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -146,6 +149,21 @@ test('loads authenticated HTML into an opaque sandbox, supports version selectio
     expect(fetchReport).toHaveBeenLastCalledWith(report.artifactId, 2, expect.any(AbortSignal));
     fireEvent.click(screen.getByLabelText('Close report'));
     expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test('switches the embedding color scheme without replacing or fetching the report document', async () => {
+    const preview = (theme: Theme): JSX.Element => <ThemeProvider theme={theme}>
+        <ReportPreview report={report} onClose={jest.fn()} />
+    </ThemeProvider>;
+    const view = render(preview(dark));
+    const frame = await screen.findByTitle(report.title);
+    const srcDoc = frame.getAttribute('srcdoc');
+    expect(getComputedStyle(frame).colorScheme).toBe('dark');
+    view.rerender(preview(light));
+    expect(getComputedStyle(frame).colorScheme).toBe('light');
+    expect(screen.getByTitle(report.title)).toBe(frame);
+    expect(frame.getAttribute('srcdoc')).toBe(srcDoc);
+    expect(fetchReport).toHaveBeenCalledTimes(1);
 });
 
 test('standalone history starts closed, cards reopen it, switching session closes it and new live reports auto-open', async () => {
