@@ -29,6 +29,8 @@ import type { OffsetSide } from '../../insight/units/offset';
 
 // Use the distributed CommonJS bundle so pnpm's nested ESM package path works in Jest.
 jest.mock('d3', () => jest.requireActual(require.resolve('d3').replace(/src[\\/]index.js$/, 'dist/d3.min.js')));
+// No mounted search handler navigates to another lane in these chart tests.
+jest.mock('../../utils/jumpToUnitOperator', () => jest.fn());
 jest.mock('./hooks', () => ({
     useBatchedRender: jest.fn(),
     useClick: jest.fn(),

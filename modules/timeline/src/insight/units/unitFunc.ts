@@ -81,15 +81,15 @@ export function recursiveExpandUnit<T extends keyof MetaDataEnumType>(metaDataLi
         if (!metaData.metadata.dbPath) {
             metaData.metadata.dbPath = parentUnit.metadata.dbPath as string;
         }
+        const subtreeOffsetSide = containsPythonStack(metaData) ? OFFSET_SIDE.HOST : undefined;
         const existingUnit = parentUnit?.children?.find(unit => checkMetaData(unit.metadata, metaData));
         if (existingUnit) {
-            // 后到的 Python Stack 要把已经展开的 Text 泳道改到 host。
-            if (containsPythonStack(metaData)) {
+            // Late Python Stack metadata also reclassifies lanes that were expanded earlier.
+            if (subtreeOffsetSide !== undefined || parentUnit.metadata.offsetSide === OFFSET_SIDE.HOST) {
                 existingUnit.metadata.offsetSide = OFFSET_SIDE.HOST;
             }
             recursiveExpandUnit(metaData.children ?? [], existingUnit, depth + 1);
         } else {
-            const subtreeOffsetSide = containsPythonStack(metaData) ? OFFSET_SIDE.HOST : undefined;
             const newUnit = newLane(metaData, parentUnit.metadata, subtreeOffsetSide);
             if (newUnit !== undefined) {
                 parentUnit.children = parentUnit.children ?? [];

@@ -15,10 +15,13 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import i18n from '@insight/lib/i18n';
 import * as React from 'react';
 import { render, screen } from '@testing-library/react';
 import { tableData, tableConfig } from '../__mock__/table.mock';
 import { AntTableChart } from '../AntTableChart';
+
+beforeAll(async () => { await i18n.changeLanguage('enUS'); });
 
 // AntTableChart组件测试，通过构造模拟数据和指定配置项进行测试
 describe('test Table in memory', () => {
