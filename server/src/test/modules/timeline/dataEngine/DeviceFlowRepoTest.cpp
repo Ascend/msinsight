@@ -106,15 +106,14 @@ TEST_F(DeviceFlowRepoTest, AddHardWareMstxFlowPointExecuteSQLTest) {
     std::string currPath = Dic::FileUtil::GetCurrPath();
     int index = currPath.find("server");
     currPath = currPath.substr(0, index);
-    std::string dbPath = R"(test/data/msprof/)";
-    std::string completePath = currPath + dbPath + "DeviceFlowRepoTest.db";
+    std::string completePath = Dic::FileUtil::SplicePath(currPath, "test", "data", "msprof", "DeviceFlowRepoTest.db");
     std::recursive_mutex mutex;
     std::shared_ptr<VirtualTraceDatabase> database = std::make_shared<DbTraceDataBase>(mutex);
-    database->OpenDb(completePath, false);
-    database->ExecSql(taskCreate);
-    database->ExecSql(mstxCreate);
-    database->ExecSql(taskInsert);
-    database->ExecSql(mstxInsert);
+    ASSERT_TRUE(database->OpenDb(completePath, false));
+    ASSERT_TRUE(database->ExecSql(taskCreate));
+    ASSERT_TRUE(database->ExecSql(mstxCreate));
+    ASSERT_TRUE(database->ExecSql(taskInsert));
+    ASSERT_TRUE(database->ExecSql(mstxInsert));
 
     FlowQuery flowQuery;
     flowQuery.minTimestamp = 0;
