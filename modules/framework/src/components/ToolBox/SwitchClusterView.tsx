@@ -81,7 +81,7 @@ const SwitchClusterView = observer(({ session }: { session: Session }) => {
         onClick={switchVersion}>
         {modern ? null : label}
     </ToolButton>;
-    return <Tooltip placement="bottom" title={modern ? label : disabled ? t('clusterView.exitCompare') : undefined}>
+    return <Tooltip placement="bottomRight" title={modern ? label : disabled ? t('clusterView.exitCompare') : undefined}>
         {disabled ? <span style={{ display: 'inline-flex', cursor: 'not-allowed' }}>{button}</span> : button}
     </Tooltip>;
 });
