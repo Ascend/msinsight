@@ -99,7 +99,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # ---- Create application directories ----
 RUN mkdir -p /opt/insight/backend /opt/insight/python-scripts /opt/insight/data \
-    /var/log/supervisor /etc/nginx/templates
+    /run/insight /var/log/insight /var/log/nginx /etc/nginx/templates
 
 # ---- Copy artifacts from Stage 1 ----
 # Zip structure after unzip:
@@ -120,12 +120,16 @@ RUN chmod +x /opt/insight/backend/profiler_server 2>/dev/null || true
 COPY nginx.conf       /etc/nginx/templates/nginx.conf
 COPY nginx-http.conf  /etc/nginx/templates/nginx-http.conf
 COPY ws-map.conf      /etc/nginx/conf.d/ws-map.conf
-COPY supervisord.conf /etc/supervisor/conf.d/insight.conf
+COPY nginx-main.conf  /etc/nginx/nginx.conf
+COPY supervisord.conf /etc/insight/supervisord.conf
 COPY entrypoint.sh    /entrypoint.sh
 COPY requirements.txt /opt/insight/python-scripts/requirements.txt
 
-RUN rm -f /etc/nginx/sites-enabled/default \
-    && chmod +x /entrypoint.sh
+RUN chmod 0755 /entrypoint.sh \
+    && chmod 0644 /etc/nginx/templates/*.conf /etc/nginx/conf.d/ws-map.conf \
+        /etc/nginx/nginx.conf /etc/insight/supervisord.conf \
+    && chmod -R o+rX,go-w /opt/insight/backend /opt/insight/python-scripts \
+    && ln -sf /dev/stderr /var/log/nginx/error.log
 
 # ---- Install Python dependencies ----
 RUN pip3 install --no-cache-dir --index-url https://mirrors.aliyun.com/pypi/simple/ -r /opt/insight/python-scripts/requirements.txt
@@ -143,4 +147,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 
 # ---- Entrypoint ----
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["/usr/bin/supervisord", "-n", "-c", "/etc/supervisor/supervisord.conf"]
+CMD ["/usr/bin/supervisord", "-n", "-c", "/etc/insight/supervisord.conf"]

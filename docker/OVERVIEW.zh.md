@@ -53,6 +53,7 @@ docker/
 ├── Dockerfile.ubuntu           # Ubuntu 22.04 镜像 Dockerfile
 ├── Dockerfile.openEuler        # openEuler 24.03 LTS 镜像 Dockerfile
 ├── entrypoint.sh               # 容器启动脚本
+├── nginx-main.conf              # 共用的 nginx 主配置
 ├── nginx.conf                  # HTTPS + mTLS nginx 配置
 ├── nginx-http.conf             # HTTP nginx 配置
 ├── ws-map.conf                 # WebSocket Upgrade 请求检测配置
@@ -89,6 +90,8 @@ https://gitcode.com/Ascend/msinsight/releases/download/tag_MindStudio_${TAG}/Min
 
 ### 运行
 
+建议使用有 Docker 操作权限的宿主机普通用户执行以下 `docker run` 命令，避免以 root 用户或通过 `sudo` 执行。`--user` 将当前用户的 UID 和 GID 传给容器，该用户需有权访问挂载的数据和 mTLS 证书。
+
 #### 推荐：HTTPS + mTLS 模式运行
 
 **强烈建议在生产环境下使用 HTTPS + mTLS 模式。**
@@ -110,6 +113,7 @@ ca.crt
 ```bash
 # 示例中将容器 443 端口映射到宿主机 9443 端口，可按需替换宿主机端口
 docker run -d \
+  --user "$(id -u):$(id -g)" \
   -p <host_https_port>:443 \
   -v /path/to/profile_data:/opt/insight/data \
   -v /path/to/certs:/etc/nginx/certs:ro \
@@ -130,6 +134,7 @@ HTTPS + mTLS 模式下，浏览器还会通过客户端证书完成双向认证�
 ```bash
 # 示例中将容器 80 端口映射到宿主机 9880 端口，可按需替换宿主机端口
 docker run -d \
+  --user "$(id -u):$(id -g)" \
   -p <host_http_port>:80 \
   -v /path/to/profile_data:/opt/insight/data \
   --name msinsight \

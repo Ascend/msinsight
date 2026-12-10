@@ -158,6 +158,8 @@
 
 #### 方式二：使用Docker命令运行镜像
 
+建议使用有 Docker 操作权限的宿主机普通用户执行 `docker run`，避免以 root 用户或通过 `sudo` 执行。`--user "$(id -u):$(id -g)"` 使容器以当前宿主机用户的 UID 和 GID 运行。请确保该用户有权访问挂载的性能数据和 mTLS 证书。
+
 - HTTPS + mTLS模式（推荐）
 
     1. 按照[方式一](#使用streamer脚本运行镜像)中的证书要求准备证书。
@@ -165,6 +167,7 @@
 
         ```shell
         docker run -d \
+          --user "$(id -u):$(id -g)" \
           -p {host_https_port}:443 \
           -v /path/to/profile_data:/opt/insight/data \
           -v /path/to/certs:/etc/nginx/certs:ro \
@@ -184,6 +187,7 @@
 
         ```shell
         docker run -d \
+          --user "$(id -u):$(id -g)" \
           -p {host_http_port}:80 \
           -v /path/to/profile_data:/opt/insight/data \
           --name msinsight \

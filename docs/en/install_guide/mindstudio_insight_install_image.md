@@ -158,6 +158,8 @@ It is recommended to use the MindStudio Insight Streamer script to control conta
 
 #### Method 2: Using Docker Commands to Run an Image
 
+Run `docker run` as an ordinary host user with Docker access. Avoid running it as root or with `sudo`. The `--user "$(id -u):$(id -g)"` option runs the container with the calling user's UID and GID. Ensure that this user can access the mounted profile data and any mTLS certificates.
+
 - HTTPS + mTLS mode (recommended)
 
     1. Prepare certificates as required in [Method 1](#using-the-streamer-script-to-run-the-image).
@@ -165,6 +167,7 @@ It is recommended to use the MindStudio Insight Streamer script to control conta
 
         ```shell
         docker run -d \
+          --user "$(id -u):$(id -g)" \
           -p {host_https_port}:443 \
           -v /path/to/profile_data:/opt/insight/data \
           -v /path/to/certs:/etc/nginx/certs:ro \
@@ -184,6 +187,7 @@ It is recommended to use the MindStudio Insight Streamer script to control conta
 
         ```shell
         docker run -d \
+          --user "$(id -u):$(id -g)" \
           -p {host_http_port}:80 \
           -v /path/to/profile_data:/opt/insight/data \
           --name msinsight \

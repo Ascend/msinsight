@@ -19,6 +19,7 @@
 # It discovers local msinsight images, mounts data/cert directories, and prints access URLs.
 
 import argparse
+import io
 import json
 import logging
 import os
@@ -27,6 +28,7 @@ import shutil
 import socket
 import subprocess  # nosec B404
 import sys
+import tarfile
 
 # Download page shown when no local msinsight image is available.
 ASCENDHUB_URL = "https://www.hiascend.com/developer/ascendhub"
@@ -41,6 +43,8 @@ DEFAULT_HTTPS_PORT = 8443
 DEFAULT_DATA_MOUNT = "/opt/insight/data"
 DEFAULT_CERT_MOUNT = "/etc/nginx/certs"
 DEFAULT_CONTAINER_NAME = "msinsight-streamer"
+HOST_USER_HOME = "/var/lib/insight"
+HOST_USER_TMPFS = ("/run/insight", "/var/log/insight", "/var/log/nginx", HOST_USER_HOME)
 
 # The image entrypoint and nginx.conf both use these exact filenames under /etc/nginx/certs.
 REQUIRED_CERT_FILES = ("server.crt", "server.key", "ca.crt")
@@ -163,6 +167,26 @@ def stop_existing_container(container_name, auto_yes):
     subprocess.run([get_docker_command(), "rm", "-f", container_name], check=True)  # nosec B603
 
 
+def confirm_root_startup():
+    """Require explicit confirmation before launching a root container."""
+    if not sys.platform.startswith("linux") or os.geteuid() != 0:
+        return
+
+    logging.warning(
+        "Running Streamer as root also runs the container as root. "
+        "It can modify host files on writable mounts with elevated privileges. "
+        "Run Streamer without sudo to use your normal account."
+    )
+    if not sys.stdin.isatty():
+        sys.exit("Root startup requires interactive confirmation. Exiting.")
+    try:
+        answer = input("Continue as root? [y/N]: ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        sys.exit("Root startup canceled.")
+    if answer not in {"y", "yes"}:
+        sys.exit("Root startup canceled.")
+
+
 def parse_args():
     """Parse script arguments and preserve raw Docker arguments after '--'."""
     parser = argparse.ArgumentParser(
@@ -274,11 +298,141 @@ def build_volume_args(volumes, data_mount):
     return args
 
 
+def build_host_user_args(docker_args):
+    """Match the caller's credentials and indicate whether non-root setup is needed."""
+    if not sys.platform.startswith("linux"):
+        sys.exit("Streamer requires Linux to run the container with the caller's UID and GIDs.")
+    if any(arg == "--user" or arg.startswith(("--user=", "-u")) for arg in docker_args):
+        sys.exit("Streamer uses the caller's identity; do not pass Docker's --user or -u.")
+
+    uid, gid = os.geteuid(), os.getegid()
+    args = ["--user", f"{uid}:{gid}"]
+    for group in sorted(set(os.getgroups()) - {gid}):
+        args.extend(["--group-add", str(group)])
+    if uid == 0:
+        # Root can write image runtime directories without Streamer's tmpfs mounts.
+        return args, False
+
+    docker = get_docker_command()
+    endpoint = None if os.getenv("DOCKER_CONTEXT") else os.getenv("DOCKER_HOST")
+    if not endpoint:
+        endpoint = run_command([docker, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]).stdout.strip()
+    if not endpoint.startswith("unix://"):
+        sys.exit("Running as a non-root host user requires a local Docker daemon using a Unix socket.")
+    options = json.loads(run_command([docker, "info", "--format", "{{json .SecurityOptions}}"]).stdout) or []
+    if any(option.split(",", 1)[0] in ("name=rootless", "name=userns") for option in options):
+        sys.exit("Running as a non-root host user is not supported with rootless Docker or user namespace remapping.")
+
+    # Earlier host-user images use this flag; shared-runtime images do not require it.
+    args.extend(
+        [
+            "-e",
+            "INSIGHT_RUN_AS_HOST_USER=1",
+            "-e",
+            f"HOME={HOST_USER_HOME}",
+            "-e",
+            "TMPDIR=/run/insight",
+            "--sysctl",
+            "net.ipv4.ip_unprivileged_port_start=80",
+        ]
+    )
+    for directory in HOST_USER_TMPFS:
+        args.extend(["--tmpfs", f"{directory}:uid={uid},gid={gid},mode=0750"])
+    return args, True
+
+
+def add_account_entry(contents, account_id, name, fallback, fields):
+    entries = [line.split(b":") for line in contents.splitlines() if not line.startswith(b"#")]
+    if any(len(entry) > 2 and entry[2].isdigit() and int(entry[2]) == account_id for entry in entries):
+        return contents
+    names = {entry[0] for entry in entries}
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.@-]*\$?", name) or name.encode() in names:
+        name = fallback
+        while name.encode() in names:
+            name += "_"
+    return contents.rstrip(b"\n") + b"\n" + ":".join((name, *fields)).encode() + b"\n"
+
+
+def read_account_file(docker, container, filename):
+    result = subprocess.run(  # nosec B603
+        [docker, "cp", f"{container}:/etc/{filename}", "-"], capture_output=True, check=False
+    )
+    if result.returncode:
+        return None
+    with tarfile.open(fileobj=io.BytesIO(result.stdout)) as tar:
+        entry = tar.getmember(filename)
+        return tar.extractfile(entry).read() if entry.isfile() else None
+
+
+def register_host_accounts(docker, container):
+    """Add display names for missing host IDs to the stopped container."""
+    import grp
+    import pwd
+
+    config = json.loads(run_command([docker, "inspect", container]).stdout)[0]
+    host_config = config["HostConfig"]
+    destinations = [mount["Destination"] for mount in config.get("Mounts", [])]
+    destinations.extend((host_config.get("Tmpfs") or {}).keys())
+    files = ("passwd", "group")
+    # Do not copy through a mount into the host's account files.
+    if host_config.get("ReadonlyRootfs") or any(
+        f"/etc/{name}" == dst or f"/etc/{name}".startswith(dst.rstrip("/") + "/")
+        for dst in destinations
+        for name in files
+    ):
+        return
+
+    uid, gid = os.geteuid(), os.getegid()
+    current = {name: read_account_file(docker, container, name) for name in files}
+    if any(contents is None for contents in current.values()):
+        # Minimal images can run with numeric IDs even without account files.
+        return
+    try:
+        username = pwd.getpwuid(uid).pw_name
+    except KeyError:
+        username = f"host-uid-{uid}"
+    passwd = add_account_entry(
+        current["passwd"],
+        uid,
+        username,
+        f"host-uid-{uid}",
+        ("!", str(uid), str(gid), "", HOST_USER_HOME, "/sbin/nologin"),
+    )
+    group = current["group"]
+    for group_id in sorted(set(os.getgroups()) | {gid}):
+        fallback = f"host-gid-{group_id}"
+        try:
+            group_name = grp.getgrgid(group_id).gr_name
+        except KeyError:
+            group_name = fallback
+        group = add_account_entry(group, group_id, group_name, fallback, ("x", str(group_id), ""))
+
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w") as tar:
+        for name, contents in (("passwd", passwd), ("group", group)):
+            if contents != current[name]:
+                entry = tarfile.TarInfo(name)
+                entry.mode, entry.size = 0o644, len(contents)
+                tar.addfile(entry, io.BytesIO(contents))
+    if passwd != current["passwd"] or group != current["group"]:
+        subprocess.run([docker, "cp", "-", f"{container}:/etc/"], input=archive.getvalue(), check=True)  # nosec B603
+
+
 def run_docker_container(
-    container_name, image, http_port=None, https_port=None, volume_args=None, cert_dir=None, docker_args=None
+    container_name,
+    image,
+    http_port=None,
+    https_port=None,
+    volume_args=None,
+    cert_dir=None,
+    docker_args=None,
+    host_user_args=None,
+    prepare_host_accounts=False,
 ):
     """Build and execute the docker run command from explicit high-level parameters."""
-    docker_cmd = [get_docker_command(), "run", "-d", "--rm", "--name", container_name]
+    docker = get_docker_command()
+    startup = ["create"] if prepare_host_accounts else ["run", "-d"]
+    docker_cmd = [docker, *startup, "--rm", "--name", container_name]
 
     # The image listens on 80 in HTTP mode and on 443 in HTTPS+mTLS mode.
     if https_port is not None:
@@ -293,6 +447,8 @@ def run_docker_container(
     if cert_dir:
         docker_cmd.extend(["-v", f"{cert_dir}:{DEFAULT_CERT_MOUNT}:ro"])
 
+    if host_user_args:
+        docker_cmd.extend(host_user_args)
     if docker_args:
         docker_cmd.extend(docker_args)
 
@@ -300,11 +456,21 @@ def run_docker_container(
 
     logging.info("Running Docker container with command:")
     logging.info("%s", " ".join(docker_cmd))
-    subprocess.run(docker_cmd, check=True)  # nosec B603
+    if not prepare_host_accounts:
+        subprocess.run(docker_cmd, check=True)  # nosec B603
+        return
+    container = subprocess.check_output(docker_cmd, text=True).strip()  # nosec B603
+    try:
+        register_host_accounts(docker, container)
+        subprocess.run([docker, "start", container], check=True)  # nosec B603
+    except (Exception, KeyboardInterrupt):
+        run_command([docker, "rm", "-f", container], check=False)
+        raise
 
 
 def main():
     args = parse_args()
+    confirm_root_startup()
     image = resolve_image(args.image)
 
     # auto mode keeps HTTP as the simple default and switches to mTLS when certificates are provided.
@@ -315,6 +481,8 @@ def main():
     if args.cert_dir:
         args.cert_dir = os.path.abspath(os.path.expanduser(args.cert_dir))
         check_cert_dir(args.cert_dir)
+
+    host_user_args, prepare_host_accounts = build_host_user_args(args.docker_args)
 
     http_port = None
     https_port = None
@@ -333,6 +501,8 @@ def main():
         volume_args=build_volume_args(args.volume, args.data_mount),
         cert_dir=args.cert_dir if mtls_enabled else None,
         docker_args=args.docker_args,
+        host_user_args=host_user_args,
+        prepare_host_accounts=prepare_host_accounts,
     )
 
     if mtls_enabled:
