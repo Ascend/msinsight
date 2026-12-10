@@ -33,16 +33,55 @@ EOF
 echo "=== MindStudio Insight Container Starting ==="
 echo "Architecture: $(uname -m)"
 
+if (( EUID != 0 )); then
+    umask 027
+fi
+
+is_writable_dir() {
+    [[ -d "$1" && -w "$1" && -x "$1" ]]
+}
+
+INSIGHT_RUNTIME_DIR=/run/insight
+INSIGHT_LOG_DIR=/var/log/insight
+INSIGHT_NGINX_CONF=/etc/nginx/nginx.conf
+NGINX_LOG_DIR=/var/log/nginx
+if ! is_writable_dir "$INSIGHT_RUNTIME_DIR" || ! is_writable_dir "$INSIGHT_LOG_DIR" ||
+   ! is_writable_dir "$NGINX_LOG_DIR"; then
+    INSIGHT_RUNTIME_DIR=$(mktemp -d /tmp/insight.XXXXXX) || {
+        echo "ERROR: MindStudio Insight needs a writable runtime directory at /run/insight or /tmp." >&2
+        exit 1
+    }
+    INSIGHT_LOG_DIR="$INSIGHT_RUNTIME_DIR/logs"
+    NGINX_LOG_DIR="$INSIGHT_RUNTIME_DIR/nginx-logs"
+    INSIGHT_NGINX_CONF="$INSIGHT_RUNTIME_DIR/nginx.conf"
+    mkdir -p "$INSIGHT_LOG_DIR" "$NGINX_LOG_DIR"
+    # Render the fallback configuration from the image's read-only template.
+    sed "s|/run/insight/|$INSIGHT_RUNTIME_DIR/|g" /etc/nginx/nginx.conf > "$INSIGHT_NGINX_CONF"
+fi
+if ! is_writable_dir "${HOME:-}"; then
+    export HOME="$INSIGHT_RUNTIME_DIR/home"
+    mkdir -p "$HOME"
+fi
+if ! is_writable_dir "${TMPDIR:-/tmp}"; then
+    export TMPDIR="$INSIGHT_RUNTIME_DIR"
+fi
+export INSIGHT_RUNTIME_DIR INSIGHT_LOG_DIR INSIGHT_NGINX_CONF
+
 # ---- Detect TLS mode ----
 NGINX_TEMPLATE_DIR="/etc/nginx/templates"
-NGINX_ACTIVE_CONF="/etc/nginx/conf.d/insight.conf"
+NGINX_ACTIVE_CONF="$INSIGHT_RUNTIME_DIR/site.conf"
 
 if [ -f /etc/nginx/certs/server.crt ] && [ -f /etc/nginx/certs/server.key ] && [ -f /etc/nginx/certs/ca.crt ]; then
     echo "TLS mode: HTTPS + mTLS (certificates detected)"
-    cp "${NGINX_TEMPLATE_DIR}/nginx.conf" "${NGINX_ACTIVE_CONF}"
+    NGINX_SITE_TEMPLATE="$NGINX_TEMPLATE_DIR/nginx.conf"
 else
     echo "TLS mode: HTTP (no certificates mounted)"
-    cp "${NGINX_TEMPLATE_DIR}/nginx-http.conf" "${NGINX_ACTIVE_CONF}"
+    NGINX_SITE_TEMPLATE="$NGINX_TEMPLATE_DIR/nginx-http.conf"
+fi
+if [[ "$NGINX_LOG_DIR" == /var/log/nginx ]]; then
+    cp "$NGINX_SITE_TEMPLATE" "$NGINX_ACTIVE_CONF"
+else
+    sed "s|/var/log/nginx/|$NGINX_LOG_DIR/|g" "$NGINX_SITE_TEMPLATE" > "$NGINX_ACTIVE_CONF"
 fi
 
 # ---- Verify backend binary ----
@@ -51,11 +90,8 @@ if [ ! -x /opt/insight/backend/profiler_server ]; then
     exit 1
 fi
 
-# ---- Ensure log directories ----
-mkdir -p /var/log/nginx /var/log/supervisor
-
 # ---- Validate nginx configuration ----
-nginx -t 2>&1 || { echo "ERROR: nginx config test failed" >&2; exit 1; }
+nginx -t -c "$INSIGHT_NGINX_CONF" 2>&1 || { echo "ERROR: nginx config test failed" >&2; exit 1; }
 
 echo "All checks passed. Starting services..."
 

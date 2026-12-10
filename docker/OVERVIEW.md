@@ -53,6 +53,7 @@ docker/
 ├── Dockerfile.ubuntu           # Dockerfile for Ubuntu 22.04 image
 ├── Dockerfile.openEuler        # Dockerfile for openEuler 24.03 LTS image
 ├── entrypoint.sh               # Container startup script
+├── nginx-main.conf              # Shared nginx main configuration
 ├── nginx.conf                  # HTTPS + mTLS nginx configuration
 ├── nginx-http.conf             # HTTP nginx configuration
 ├── ws-map.conf                 # WebSocket upgrade detection map
@@ -89,6 +90,8 @@ The corresponding `.sha256` file is also downloaded and verified. If checksum ve
 
 ### Run
 
+Run the following `docker run` commands as an ordinary host user with Docker access. Avoid running them as root or with `sudo`. The `--user` option passes the current user's UID and GID to the container. This user must have access to the mounted data and any mTLS certificates.
+
 #### Recommended: Run in HTTPS + mTLS Mode
 
 **HTTPS + mTLS mode is strongly recommended for production environments.**
@@ -110,6 +113,7 @@ Example:
 ```bash
 # This example maps container port 443 to host port 9443. Replace the host port as needed.
 docker run -d \
+  --user "$(id -u):$(id -g)" \
   -p <host_https_port>:443 \
   -v /path/to/profile_data:/opt/insight/data \
   -v /path/to/certs:/etc/nginx/certs:ro \
@@ -130,6 +134,7 @@ In HTTPS + mTLS mode, the browser also completes mutual authentication by using 
 ```bash
 # This example maps container port 80 to host port 9880. Replace the host port as needed.
 docker run -d \
+  --user "$(id -u):$(id -g)" \
   -p <host_http_port>:80 \
   -v /path/to/profile_data:/opt/insight/data \
   --name msinsight \

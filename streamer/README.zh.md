@@ -45,6 +45,10 @@ https://www.hiascend.com/developer/ascendhub
 
 以下命令请在 `streamer` 目录下执行。
 
+> **安全提示：** 不建议以 root 权限运行 Streamer（包括使用 `sudo`）。容器以启动脚本的用户身份运行；若以 root 启动，容器进程可能以高权限修改或删除可写挂载中的宿主机文件。请使用有权访问 Docker 的普通用户运行。
+>
+> 以 root 启动时，脚本会提示风险并要求交互确认。非交互环境下会退出，`-y` 只确认替换同名容器。
+
 ### HTTP 模式
 
 ```bash
@@ -201,6 +205,12 @@ python3 run_insight_streamer.py \
 ```
 
 ## 数据目录挂载
+
+在 Linux 上，容器以启动 Streamer 的用户 UID、GID 和附加组运行。要直接导入自己的数据，用该账号执行：
+
+```bash
+python3 run_insight_streamer.py -v /path/to/profile_data
+```
 
 `-v` 参数表示宿主机数据目录，不是完整的 Docker `host:container` 语法。
 
