@@ -31,11 +31,6 @@
 #include "MsprofFtraceImportService.h"
 #include "MsprofFtraceReader.h"
 #include "DataBaseManager.h"
-#include "DataEngine.h"
-#include "RepositoryFactory.h"
-#define private public
-#include "RenderEngine.h"
-#undef private
 #include "TextTraceDatabase.h"
 #include "document.h"
 #include "prettywriter.h"
@@ -223,16 +218,6 @@ struct BenchmarkResourceCleanup {
     ~BenchmarkResourceCleanup() { MsprofFtraceImportService::Instance().Remove(resourceId); }
 };
 
-struct BenchmarkRenderAssembly {
-    std::shared_ptr<Timeline::DataEngineInterface> previous;
-    BenchmarkRenderAssembly() {
-        previous = Timeline::RenderEngine::Instance()->dataEngine;
-        auto engine = std::make_shared<Timeline::DataEngine>();
-        engine->SetRepositoryFactory(std::make_shared<Timeline::RepositoryFactory>());
-        Timeline::RenderEngine::Instance()->SetDataEngineInterface(engine);
-    }
-    ~BenchmarkRenderAssembly() { Timeline::RenderEngine::Instance()->SetDataEngineInterface(previous); }
-};
 }
 
 // Explicitly opt in with --gtest_also_run_disabled_tests and this test's exact filter.
@@ -348,7 +333,6 @@ TEST(MsprofFtracePerformanceTest, DISABLED_200ThousandSchedulingEvents) {
     number("peak_rss_before_import_bytes", PeakRssBytes());
     text("source_path", source.u8string());
     auto &service = MsprofFtraceImportService::Instance();
-    BenchmarkRenderAssembly assembly;
     const auto resourceId = MsprofFtraceImportService::ResourceId(source.u8string());
     BenchmarkResourceCleanup cleanup{resourceId};
     std::string error;

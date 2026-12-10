@@ -17,16 +17,20 @@
  */
 
 #include <gtest/gtest.h>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
+#include <memory>
+#include <mutex>
 #include "pch.h"
 #include "SummaryDef.h"
 #include "ThreadPool.h"
 #include "TextSummaryDataBase.h"
 #include "FileParser.h"
 #include "ConstantDefs.h"
-#define private public
 #include "KernelParse.h"
-#undef private
 #include "DataBaseManager.h"
 #include "TestSuit.h"
 #include "FileUtil.h"
@@ -105,98 +109,97 @@ TEST_F(KernelParseTest, GetPyTorchKernelFilesSuccess) {
     EXPECT_EQ(result.at(0), Dic::FileUtil::SplicePath(paths[0], "ASCEND_PROFILER_OUTPUT", "kernel_details.csv"));
 }
 
-class KernelParseConcurrencyEnvironment : public ::testing::Environment {
-  public:
-    void TearDown() override {
-        const auto *tests = ::testing::UnitTest::GetInstance();
-        for (int i = 0; i < tests->total_test_suite_count(); ++i) {
-            const auto *suite = tests->GetTestSuite(i);
-            if (suite->should_run() && std::string(suite->name()) == "KernelParseConcurrencyTest") {
-                KernelParse::Instance().threadPool->ShutDown();
-                return;
-            }
-        }
-    }
+namespace {
+struct KernelParseNotifications {
+    std::mutex mutex;
+    std::condition_variable received;
+    std::vector<std::string> completed;
 };
 
-[[maybe_unused]] const auto kernelParseConcurrencyEnvironment =
-    ::testing::AddGlobalTestEnvironment(new KernelParseConcurrencyEnvironment);
-
-TEST(KernelParseConcurrencyTest, ConcurrentDeviceRanksReuseOneParsedDatabase) {
-    const auto folder = std::filesystem::path(::testing::TempDir()) / "kernel_shared_device_parse";
-    std::filesystem::create_directories(folder);
+void CheckConcurrentDeviceRanksReuseOneParsedDatabase() {
+    const auto folder = std::filesystem::path(::testing::TempDir()) /
+        ("kernel_shared_device_parse_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    ASSERT_TRUE(std::filesystem::create_directory(folder));
     const auto csvPath = folder / "kernel_details.csv";
-    const auto dbPath = folder / "mindstudio_insight_data.db";
-    for (const std::string suffix : {"", "-wal", "-shm"}) {
-        std::filesystem::remove(dbPath.string() + suffix);
-    }
+    const auto dbPath = FileUtil::GetDbPath(csvPath.string());
+    constexpr int deviceCount = 4;
     {
         std::ofstream csv(csvPath);
         csv << "Device_id,Name,Type,Accelerator Core,Start Time(us),Duration(us),Wait Time(us),Block Dim\n";
-        for (int device = 0; device < 4; ++device) {
+        for (int device = 0; device < deviceCount; ++device) {
             csv << device << ",Add,Add,AI_CORE,100,1,0,1\n";
         }
+        ASSERT_TRUE(csv.good());
     }
     auto &manager = DataBaseManager::Instance();
-    manager.SetDataType(DataType::TEXT, dbPath.string());
+    manager.SetDataType(DataType::TEXT, dbPath);
     auto &parser = KernelParse::Instance();
-    std::mutex callbacksMutex;
-    std::vector<std::string> completed;
+    auto &status = ParserStatusManager::Instance();
+    auto notifications = std::make_shared<KernelParseNotifications>();
     std::function<void(const std::string, const std::string, bool, const std::string)> callback =
-        [&](const std::string rank, const std::string file, bool result, const std::string) {
-            std::lock_guard lock(callbacksMutex);
+        [notifications, dbPath](const std::string rank, const std::string file, bool result, const std::string) {
+            std::lock_guard lock(notifications->mutex);
             EXPECT_TRUE(result);
-            EXPECT_EQ(file, dbPath.string());
-            completed.push_back(rank);
+            EXPECT_EQ(file, dbPath);
+            notifications->completed.push_back(rank);
+            notifications->received.notify_one();
         };
     parser.SetParseEndCallBack(callback);
     for (int iteration = 0; iteration < 2; ++iteration) {
-        completed.clear();
-        std::promise<void> start;
-        auto ready = start.get_future().share();
-        std::vector<std::future<bool>> tasks;
-        for (int device = 0; device < 4; ++device) {
+        status.ResetParse();
+        for (int device = 0; device < deviceCount; ++device) {
             const std::string rank = "kernel_shared_device_" + std::to_string(device);
-            manager.UpdateRankIdToDeviceId(dbPath.string(), rank, std::to_string(device));
-            ParserStatusManager::Instance().SetParserStatus(KERNEL_PREFIX + rank, ParserStatus::INIT);
-            tasks.emplace_back(parser.threadPool->AddTask(
-                [&, ready, rank] {
-                    ready.wait();
-                    std::string message;
-                    return KernelParse::InitParser({csvPath.string()}, rank, dbPath.string(), message);
-                },
-                ""));
+            manager.UpdateRankIdToDeviceId(dbPath, rank, std::to_string(device));
+            EXPECT_TRUE(parser.Parse({}, rank, csvPath.string(), dbPath));
         }
-        start.set_value();
-        for (auto &task : tasks) {
-            EXPECT_TRUE(task.get());
+        status.NotifyStartParse();
+        std::vector<std::string> completed;
+        {
+            std::unique_lock lock(notifications->mutex);
+            ASSERT_TRUE(notifications->received.wait_for(lock, std::chrono::seconds(10),
+                [&] { return notifications->completed.size() >= deviceCount * deviceCount; }));
+            completed.swap(notifications->completed);
         }
         // Both cold parsing and cache reuse must notify every associated rank.
-        for (int device = 0; device < 4; ++device) {
+        ASSERT_EQ(completed.size(), deviceCount * deviceCount);
+        for (int device = 0; device < deviceCount; ++device) {
             const std::string rank = "kernel_shared_device_" + std::to_string(device);
-            for (int csvDevice = 0; csvDevice < 4; ++csvDevice) {
+            for (int csvDevice = 0; csvDevice < deviceCount; ++csvDevice) {
                 EXPECT_EQ(std::count(
                               completed.begin(), completed.end(), "[MSPROF]" + rank + "__" + std::to_string(csvDevice)),
                     1);
             }
-            EXPECT_EQ(ParserStatusManager::Instance().GetParserStatus(KERNEL_PREFIX + rank), ParserStatus::FINISH);
+            EXPECT_EQ(status.GetParserStatus(KERNEL_PREFIX + rank), ParserStatus::FINISH);
         }
-        auto database = manager.GetSummaryDataBaseByFileId(dbPath.string());
+        auto database = manager.GetSummaryDataBaseByFileId(dbPath);
         ASSERT_NE(database, nullptr);
         auto statement = database->CreatPreparedStatement("SELECT COUNT(*) AS row_count FROM kernel_detail");
         ASSERT_NE(statement, nullptr);
         auto rows = statement->ExecuteQuery();
         ASSERT_NE(rows, nullptr);
         ASSERT_TRUE(rows->Next());
-        EXPECT_EQ(rows->GetInt64("row_count"), 4);
+        EXPECT_EQ(rows->GetInt64("row_count"), deviceCount);
     }
+    parser.Reset();
     callback = nullptr;
     parser.SetParseEndCallBack(callback);
-    parser.Reset();
-    ParserStatusManager::Instance().ClearAllParserStatus();
+    status.ClearAllParserStatus();
     std::filesystem::remove(csvPath);
     std::filesystem::remove(dbPath);
     std::filesystem::remove(folder);
+}
+} // namespace
+
+TEST(KernelParseConcurrencyTest, ConcurrentDeviceRanksReuseOneParsedDatabase) {
+    // Isolate the singleton's worker threads from the test runner's static teardown.
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(
+        {
+            CheckConcurrentDeviceRanksReuseOneParsedDatabase();
+            std::fflush(stdout);
+            std::_Exit(::testing::Test::HasFailure() ? EXIT_FAILURE : EXIT_SUCCESS);
+        },
+        ::testing::ExitedWithCode(EXIT_SUCCESS), "");
 }
 
 TEST_F(KernelParseTest, GetMsProfKernelFilesSuccess) {

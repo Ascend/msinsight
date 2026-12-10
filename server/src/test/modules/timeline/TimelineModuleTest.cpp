@@ -16,16 +16,11 @@
  * -------------------------------------------------------------------------
  */
 #include <gtest/gtest.h>
+#include <cstdio>
+#include <cstdlib>
 #include <unordered_set>
 #include "TimelineModule.h"
-#include "RenderEngineInterface.h"
-#include "DataBaseManager.h"
-#include "RepositoryFactoryInterface.h"
-#include "DataEngineInterface.h"
-#define private public
-#include "DataEngine.h"
 #include "RenderEngine.h"
-#undef private
 #define protected public
 #include "TimelineRequestHandler.h"
 #undef protected
@@ -33,19 +28,7 @@ using namespace Dic;
 using namespace Dic::Module;
 using namespace Dic::Module::Timeline;
 namespace {
-class TimelineModuleTest : public ::testing::Test {
-  protected:
-    std::shared_ptr<DataEngineInterface> originalDataEngine;
-    std::shared_ptr<RepositoryFactoryInterface> originalRepositoryFactory;
-    void SetUp() override {
-        originalDataEngine = RenderEngine::Instance()->dataEngine;
-        originalRepositoryFactory = DataEngine::Instance()->respotoryFactory;
-    }
-    void TearDown() override {
-        RenderEngine::Instance()->SetDataEngineInterface(originalDataEngine);
-        DataEngine::Instance()->SetRepositoryFactory(originalRepositoryFactory);
-    }
-};
+class TimelineModuleTest : public ::testing::Test {};
 class InspectableTimelineModule : public TimelineModule {
   public:
     using BaseModule::requestHandlerMap;
@@ -64,7 +47,8 @@ class RecordingTimelineHandler : public ModuleRequestHandler {
         return true;
     }
 };
-TEST_F(TimelineModuleTest, RegistersEverySupportedCommandAndReplacesOldHandlers) {
+
+void CheckHandlerRegistration() {
     InspectableTimelineModule module;
     EXPECT_EQ(module.moduleName, MODULE_TIMELINE);
     const std::vector<std::string> expected = {REQ_RES_UNIT_THREAD_TRACES, REQ_RES_UNIT_THREAD_TRACES_SUMMARY,
@@ -89,7 +73,8 @@ TEST_F(TimelineModuleTest, RegistersEverySupportedCommandAndReplacesOldHandlers)
         module.requestHandlerMap.emplace("stale", std::make_unique<RecordingTimelineHandler>());
     }
 }
-TEST_F(TimelineModuleTest, InjectsSharedRendererIntoHandlersThatRequireIt) {
+
+void CheckSharedRendererInjection() {
     InspectableTimelineModule module;
     module.RegisterRequestHandlers();
     for (const auto &command : {REQ_RES_UNIT_THREAD_TRACES, REQ_RES_UNIT_THREAD_DETAIL, REQ_RES_FLOW_CATEGORY_EVENTS}) {
@@ -98,6 +83,27 @@ TEST_F(TimelineModuleTest, InjectsSharedRendererIntoHandlersThatRequireIt) {
         EXPECT_EQ(handler->renderEngine, RenderEngine::Instance());
     }
 }
+
+void CheckInIsolatedTimelineProcess(void (*check)()) {
+    // RegisterRequestHandlers updates the shared renderer and repository factory.
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(
+        {
+            check();
+            std::fflush(stdout);
+            std::_Exit(::testing::Test::HasFailure() ? EXIT_FAILURE : EXIT_SUCCESS);
+        },
+        ::testing::ExitedWithCode(EXIT_SUCCESS), "");
+}
+
+TEST_F(TimelineModuleTest, RegistersEverySupportedCommandAndReplacesOldHandlers) {
+    CheckInIsolatedTimelineProcess(CheckHandlerRegistration);
+}
+
+TEST_F(TimelineModuleTest, InjectsSharedRendererIntoHandlersThatRequireIt) {
+    CheckInIsolatedTimelineProcess(CheckSharedRendererInjection);
+}
+
 TEST_F(TimelineModuleTest, DispatchesRequestPayloadAndUnknownCommandDoesNotInvokeHandler) {
     InspectableTimelineModule module;
     auto handler = std::make_unique<RecordingTimelineHandler>();

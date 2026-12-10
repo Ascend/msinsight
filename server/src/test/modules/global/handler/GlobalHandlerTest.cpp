@@ -18,15 +18,11 @@
 
 #include <gtest/gtest.h>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
-#include <mutex>
-#include <unordered_map>
 #include "GlobalProtocolResponse.h"
-#include "SystemMemoryDatabase.h"
-#define private public
 #include "ProjectExplorerManager.h"
-#include "TraceTime.h"
-#undef private
 #include "../../timeline/handler/HandlerTest.cpp"
 #include "BaselineManager.h"
 #include "BaselineManagerService.h"
@@ -38,6 +34,9 @@
 #include "SetBaselineHandler.h"
 #include "GetModuleConfigHandler.h"
 #include "ClearProjectExplorerHandler.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 using namespace Dic::Module;
 
@@ -57,65 +56,84 @@ class ScopedHandlerError {
     Dic::Protocol::ErrorMessage previousError;
 };
 
-class ScopedTraceTime {
+constexpr const char *BASELINE_TEST_DIRECTORY_TOKEN = "MSINSIGHT_BASELINE_HANDLER_TEST_DIRECTORY_TOKEN";
+
+std::string ReadBaselineDirectoryToken() {
+#ifdef _WIN32
+    char token[32] = {};
+    const auto length = GetEnvironmentVariableA(BASELINE_TEST_DIRECTORY_TOKEN, token, sizeof(token));
+    return length > 0 && length < sizeof(token) ? std::string(token, length) : std::string{};
+#else
+    const auto *value = std::getenv(BASELINE_TEST_DIRECTORY_TOKEN);
+    return value == nullptr ? std::string{} : std::string(value);
+#endif
+}
+
+bool SetBaselineDirectoryToken(const char *token) {
+#ifdef _WIN32
+    return SetEnvironmentVariableA(BASELINE_TEST_DIRECTORY_TOKEN, token) != 0;
+#else
+    return token != nullptr ? setenv(BASELINE_TEST_DIRECTORY_TOKEN, token, 1) == 0
+                            : unsetenv(BASELINE_TEST_DIRECTORY_TOKEN) == 0;
+#endif
+}
+
+class BaselineProjectDirectory {
   public:
-    ScopedTraceTime() {
-        auto &time = Timeline::TraceTime::Instance();
-        std::lock_guard<std::mutex> lock(time.mutex);
-        minTimestamp = time.minTimestamp;
-        maxTimestamp = time.maxTimestamp;
-        cardTimeDurationMap = time.cardTimeDurationMap;
-        rankMinTimestampMap = time.rankMinTimestampMap;
-        cardGroupTimeDurations = time.cardGroupTimeDurations;
-        isSimulation = time.isSimulation;
-    }
-    ~ScopedTraceTime() {
-        auto &time = Timeline::TraceTime::Instance();
-        std::lock_guard<std::mutex> lock(time.mutex);
-        time.minTimestamp = minTimestamp;
-        time.maxTimestamp = maxTimestamp;
-        time.cardTimeDurationMap = std::move(cardTimeDurationMap);
-        time.rankMinTimestampMap = std::move(rankMinTimestampMap);
-        time.cardGroupTimeDurations = std::move(cardGroupTimeDurations);
-        time.isSimulation = isSimulation;
+    void Prepare() {
+        std::error_code error;
+        const auto temporaryDirectory = std::filesystem::temp_directory_path(error);
+        ASSERT_FALSE(error) << error.message();
+        const auto inheritedToken = ReadBaselineDirectoryToken();
+        const auto token = inheritedToken.empty()
+            ? std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())
+            : inheritedToken;
+        ASSERT_EQ(token.find_first_not_of("0123456789"), std::string::npos);
+        directory = temporaryDirectory / ("set-baseline-handler-ut-" + token);
+        if (!inheritedToken.empty()) {
+            ASSERT_TRUE(std::filesystem::is_empty(directory, error)) << error.message();
+            return;
+        }
+        ownsDirectory = std::filesystem::create_directory(directory, error);
+        ASSERT_TRUE(ownsDirectory) << error.message();
+        tokenExported = SetBaselineDirectoryToken(token.c_str());
+        ASSERT_TRUE(tokenExported);
     }
 
+    ~BaselineProjectDirectory() {
+        if (!ownsDirectory) {
+            return;
+        }
+        if (tokenExported) {
+            EXPECT_TRUE(SetBaselineDirectoryToken(nullptr));
+        }
+        // The child has exited, so Windows can remove the project's SQLite files.
+        std::error_code error;
+        std::filesystem::remove_all(directory, error);
+        EXPECT_FALSE(error) << error.message();
+    }
+
+    const std::filesystem::path &Path() const { return directory; }
+
   private:
-    uint64_t minTimestamp;
-    uint64_t maxTimestamp;
-    std::unordered_map<std::string, std::pair<uint64_t, uint64_t>> cardTimeDurationMap;
-    std::unordered_map<std::string, uint64_t> rankMinTimestampMap;
-    std::vector<Timeline::CardGroup> cardGroupTimeDurations;
-    bool isSimulation;
+    std::filesystem::path directory;
+    bool ownsDirectory = false;
+    bool tokenExported = false;
 };
 
 class BaselineProject {
   public:
-    void Create() {
+    void Create(const std::filesystem::path &directory) {
         std::error_code error;
-        const auto temporaryDirectory = std::filesystem::temp_directory_path(error);
-        ASSERT_FALSE(error) << error.message();
-        projectName =
-            "set-baseline-handler-ut-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
-        directory = temporaryDirectory / projectName;
-        directoryCreated = std::filesystem::create_directory(directory, error);
-        ASSERT_FALSE(error) << error.message();
-        ASSERT_TRUE(directoryCreated);
+        projectName = directory.filename().string();
         filePath = (directory / "ascend_pytorch_profiler.db").string();
         auto source = std::filesystem::path(TestSuit::GetTestDataFile("full_db", "ascend_pytorch_profiler.db"));
         ASSERT_TRUE(std::filesystem::copy_file(source.make_preferred(), filePath, error)) << error.message();
         ASSERT_FALSE(error) << error.message();
 
         auto &projects = Global::ProjectExplorerManager::Instance();
-        {
-            // Do not depend on another suite having initialized the project store or log path.
-            std::lock_guard<std::recursive_mutex> lock(projects.mutex);
-            previousProjectDatabase = std::move(projects.db);
-            previousProjectDatabasePath = projects.systemMemoryDbPath;
-            projects.db = std::make_unique<Global::SystemMemoryDatabase>(projects.mutex);
-            projects.InitSystemMemoryDbPath(directory.string());
-            projectStoreInstalled = true;
-        }
+        projects.InitSystemMemoryDbPath(directory.string());
+        projectStoreInstalled = true;
         ASSERT_TRUE(projects.QueryProjectExplorer(projectName, {}).empty());
         Global::ProjectExplorerInfo project;
         project.projectName = projectName;
@@ -144,7 +162,7 @@ class BaselineProject {
     }
 
     ~BaselineProject() {
-        if (!directoryCreated) {
+        if (filePath.empty()) {
             return;
         }
         if (baselineRequested) {
@@ -161,13 +179,7 @@ class BaselineProject {
             auto &projects = Global::ProjectExplorerManager::Instance();
             EXPECT_TRUE(projects.DeleteProjectAndFilePath(projectName, {}));
             EXPECT_TRUE(projects.QueryProjectExplorer(projectName, {}).empty());
-            std::lock_guard<std::recursive_mutex> lock(projects.mutex);
-            projects.db = std::move(previousProjectDatabase);
-            projects.systemMemoryDbPath = std::move(previousProjectDatabasePath);
         }
-        std::error_code error;
-        std::filesystem::remove_all(directory, error);
-        EXPECT_FALSE(error) << error.message();
     }
 
     std::string projectName;
@@ -175,12 +187,7 @@ class BaselineProject {
     bool baselineRequested = false;
 
   private:
-    ScopedTraceTime traceTime;
-    std::unique_ptr<Global::SystemMemoryDatabase> previousProjectDatabase;
-    std::string previousProjectDatabasePath;
     bool projectStoreInstalled = false;
-    std::filesystem::path directory;
-    bool directoryCreated = false;
 };
 } // namespace
 
@@ -192,38 +199,57 @@ TEST_F(HandlerTest, GetProjectExplorerInfoWithEmptyResult) {
 }
 
 TEST_F(HandlerTest, SetBaselineHandler) {
-    ResponseCapture capture;
-    ScopedHandlerError requestError;
-    BaselineProject project;
-    ASSERT_NO_FATAL_FAILURE(project.Create());
-    auto request = std::make_unique<BaselineSettingRequest>();
-    request->id = 73;
-    request->projectName = project.projectName;
-    request->params.projectName = project.projectName;
-    request->params.filePath = project.filePath;
-    request->fileId = project.filePath;
-    const auto command = request->command;
-    SetBaselineHandler handler;
-    project.baselineRequested = true;
-    ASSERT_TRUE(handler.HandleRequest(std::move(request)));
-    ASSERT_EQ(capture.session->responses.size(), 1U);
-    const auto *response =
-        dynamic_cast<const Dic::Protocol::BaselineSettingResponse *>(capture.session->responses.front().get());
-    ASSERT_NE(response, nullptr);
-    EXPECT_EQ(response->requestId, 73U);
-    EXPECT_EQ(response->command, command);
-    EXPECT_TRUE(response->result);
-    // SendResponse populates the optional error object even for a successful response.
-    ASSERT_TRUE(response->error.has_value());
-    EXPECT_TRUE(response->error->message.empty()) << response->error->message;
-    EXPECT_TRUE(response->body.errorMessage.empty()) << response->body.errorMessage;
-    EXPECT_FALSE(response->body.isCluster);
-    EXPECT_EQ(response->body.fileId, project.filePath);
-    EXPECT_NE(response->body.host.find(project.projectName), std::string::npos);
-    ASSERT_FALSE(response->body.rankId.empty());
-    EXPECT_EQ(response->body.cardId, "Baseline_" + response->body.rankId);
-    EXPECT_EQ(Global::BaselineManager::Instance().GetBaselineId(), response->body.cardId);
-    EXPECT_NE(Timeline::DataBaseManager::Instance().GetTraceDatabaseByFileId(response->body.cardId), nullptr);
+    BaselineProjectDirectory directory;
+    ASSERT_NO_FATAL_FAILURE(directory.Prepare());
+    const auto checkBaseline = [&] {
+        auto &sessions = Dic::Server::WsSessionManager::Instance();
+        ASSERT_EQ(sessions.GetSessionPtr(), nullptr);
+        auto session = std::make_shared<ResponseSession>();
+        sessions.AddSession(session);
+        struct SessionGuard {
+            ~SessionGuard() { Dic::Server::WsSessionManager::Instance().RemoveSession(); }
+        } sessionGuard;
+        ScopedHandlerError requestError;
+        BaselineProject project;
+        ASSERT_NO_FATAL_FAILURE(project.Create(directory.Path()));
+        auto request = std::make_unique<BaselineSettingRequest>();
+        request->id = 73;
+        request->projectName = project.projectName;
+        request->params.projectName = project.projectName;
+        request->params.filePath = project.filePath;
+        request->fileId = project.filePath;
+        const auto command = request->command;
+        SetBaselineHandler handler;
+        project.baselineRequested = true;
+        ASSERT_TRUE(handler.HandleRequest(std::move(request)));
+        ASSERT_EQ(session->responses.size(), 1U);
+        const auto *response =
+            dynamic_cast<const Dic::Protocol::BaselineSettingResponse *>(session->responses.front().get());
+        ASSERT_NE(response, nullptr);
+        EXPECT_EQ(response->requestId, 73U);
+        EXPECT_EQ(response->command, command);
+        EXPECT_TRUE(response->result);
+        // SendResponse populates the optional error object even for a successful response.
+        ASSERT_TRUE(response->error.has_value());
+        EXPECT_TRUE(response->error->message.empty()) << response->error->message;
+        EXPECT_TRUE(response->body.errorMessage.empty()) << response->body.errorMessage;
+        EXPECT_FALSE(response->body.isCluster);
+        EXPECT_EQ(response->body.fileId, project.filePath);
+        EXPECT_NE(response->body.host.find(project.projectName), std::string::npos);
+        ASSERT_FALSE(response->body.rankId.empty());
+        EXPECT_EQ(response->body.cardId, "Baseline_" + response->body.rankId);
+        EXPECT_EQ(Global::BaselineManager::Instance().GetBaselineId(), response->body.cardId);
+        EXPECT_NE(Timeline::DataBaseManager::Instance().GetTraceDatabaseByFileId(response->body.cardId), nullptr);
+    };
+
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(
+        {
+            checkBaseline();
+            std::fflush(stdout);
+            std::_Exit(::testing::Test::HasFailure() ? EXIT_FAILURE : EXIT_SUCCESS);
+        },
+        ::testing::ExitedWithCode(EXIT_SUCCESS), "");
 }
 
 TEST_F(HandlerTest, GetModuleConfigHandler) {

@@ -16,13 +16,13 @@
  * -------------------------------------------------------------------------
  */
 #include <gtest/gtest.h>
+#include <cstdio>
+#include <cstdlib>
 #include <future>
 #include <map>
 #include <shared_mutex>
 #include "GlobalDefs.h"
-#define private public
 #include "ParserStatusManager.h"
-#undef private
 #include "ConstantDefs.h"
 using namespace Dic::Module::Timeline;
 namespace {
@@ -127,34 +127,40 @@ TEST_F(ParserStatusManagerTest, WaitAllFinishedIncludesKernelAndMemoryBeforeRetu
     const auto status = done.wait_for(std::chrono::seconds(5));
     EXPECT_EQ(status, std::future_status::ready);
     if (status != std::future_status::ready) {
-        // Release the worker even if the tested transition failed to finish or notify it.
+        // The next timed wake observes that there are no unfinished tasks.
         manager.ClearAllParserStatus();
-        manager.parseCv.notify_all();
     }
     done.get();
     EXPECT_TRUE(manager.IsKernelAndMemoryFinished(file));
 }
 TEST_F(ParserStatusManagerTest, ImportNotificationReleasesWaiterAfterReset) {
-    manager.ResetParse();
-    std::promise<void> entered;
-    auto done = std::async(std::launch::async, [&] {
-        entered.set_value();
-        manager.WaitStartParse();
-    });
-    entered.get_future().wait();
-    EXPECT_EQ(done.wait_for(std::chrono::milliseconds(10)), std::future_status::timeout);
-    manager.NotifyStartParse();
-    const auto status = done.wait_for(std::chrono::seconds(5));
-    EXPECT_EQ(status, std::future_status::ready);
-    if (status != std::future_status::ready) {
-        // Cleanup must not depend on NotifyStartParse, which is the method under test.
+    // An unnotified waiter can only be abandoned safely in a separate process.
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(
         {
-            std::lock_guard lock(manager.importMutex);
-            manager.importRes.store(true);
-        }
-        manager.importResCv.notify_all();
-    }
-    done.get();
-    manager.WaitStartParse();
+            manager.ResetParse();
+            std::promise<void> entered;
+            auto done = std::async(std::launch::async, [&] {
+                entered.set_value();
+                manager.WaitStartParse();
+                manager.WaitStartParse();
+            });
+            if (entered.get_future().wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+                std::fputs("The import waiter did not start.\n", stderr);
+                std::_Exit(EXIT_FAILURE);
+            }
+            if (done.wait_for(std::chrono::milliseconds(10)) != std::future_status::timeout) {
+                std::fputs("The import waiter returned before notification.\n", stderr);
+                std::_Exit(EXIT_FAILURE);
+            }
+            manager.NotifyStartParse();
+            if (done.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+                std::fputs("The import notification did not release the waiter.\n", stderr);
+                std::_Exit(EXIT_FAILURE);
+            }
+            done.get();
+            std::_Exit(EXIT_SUCCESS);
+        },
+        ::testing::ExitedWithCode(EXIT_SUCCESS), "");
 }
 }

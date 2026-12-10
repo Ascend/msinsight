@@ -27,13 +27,13 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
+#include <utility>
 #include "ProtocolDefs.h"
 #include "GlobalProtocolRequest.h"
 #include "CancelBaselineHandler.h"
 #include "FilesGetHandler.h"
-#define private public
 #include "CheckProjectValidHandler.h"
-#undef private
 #include "ClearProjectExplorerHandler.h"
 #include "DeleteProjectExplorerInfoHandler.h"
 #include "GetModuleConfigHandler.h"
@@ -54,6 +54,11 @@ using namespace Dic::Server;
 using namespace Dic::Module::Global;
 using namespace Dic::Module;
 using namespace Dic::Protocol;
+
+namespace {
+std::optional<ProjectCheckBody> CheckProjectPaths(std::vector<std::string> paths, std::string projectName = {});
+}
+
 class GlobalHandlerTest : public ::testing::Test {
   public:
     static void SetUpTestCase() {}
@@ -99,22 +104,17 @@ TEST_F(GlobalHandlerTest, TestCheckProjectValidHandlerCollectsPathSecurityErrors
     outfile.open(secondLayerInvalidFile, std::ios::out | std::ios::trunc);
     outfile.close();
 
-    ProjectCheckParams params;
-    params.projectName = "test";
-    params.dataPath = {deleteFolderPath};
-    ProjectErrorType error = ProjectErrorType::NO_ERRORS;
-    std::vector<ProjectCheckBody::ErrorDetail> errors;
-
-    EXPECT_FALSE(CheckProjectValidHandler::CheckRequestParamsValid(params, error, errors));
+    const auto result = CheckProjectPaths({deleteFolderPath}, "test");
+    system(removeCommand.c_str());
+    ASSERT_TRUE(result.has_value());
+    const auto &errors = result->errorDetail;
     ASSERT_EQ(2, errors.size());
-    EXPECT_EQ(ProjectErrorType::IS_UNSAFE_PATH, error);
+    EXPECT_EQ(ProjectErrorType::IS_UNSAFE_PATH, result->error);
     EXPECT_EQ(1, errors[0].layer);
     EXPECT_EQ(2, errors[1].layer);
     EXPECT_EQ(static_cast<int>(ProjectErrorType::IS_UNSAFE_PATH), errors[0].error);
     EXPECT_EQ(firstLayerInvalidFile, errors[0].path);
     EXPECT_EQ(secondLayerInvalidFile, errors[1].path);
-
-    system(removeCommand.c_str());
 }
 #endif
 
@@ -141,31 +141,30 @@ TEST_F(GlobalHandlerTest, CheckProjectValidHandlerTraversesWindowsLongPath) {
     ASSERT_NE(hFile, INVALID_HANDLE_VALUE);
     CloseHandle(hFile);
 
-    ProjectErrorType error = ProjectErrorType::NO_ERRORS;
-    std::vector<ProjectCheckBody::ErrorDetail> errors;
-    EXPECT_TRUE(CheckProjectValidHandler::CheckPathByBfs({rootPath}, error, errors));
-    EXPECT_EQ(ProjectErrorType::NO_ERRORS, error);
-    EXPECT_TRUE(errors.empty());
+    // An empty project name reaches the conflict check without opening a project database.
+    const auto validPath = CheckProjectPaths({rootPath});
 
     const std::string tooDeepPath = Dic::FileUtil::SplicePath(currentPath, "too_deep");
     ASSERT_NE(CreateDirectoryW(Dic::FileUtil::ConvertToLongPathW(tooDeepPath).c_str(), nullptr), 0);
     dirs.emplace_back(tooDeepPath);
 
-    error = ProjectErrorType::NO_ERRORS;
-    errors.clear();
-    EXPECT_FALSE(CheckProjectValidHandler::CheckPathByBfs({rootPath}, error, errors));
-    EXPECT_EQ(ProjectErrorType::FILE_TOO_DEEP, error);
-    EXPECT_EQ(1U, errors.size());
-    if (!errors.empty()) {
-        EXPECT_EQ(static_cast<int>(ProjectErrorType::FILE_TOO_DEEP), errors.front().error);
-        EXPECT_EQ(Dic::FileUtil::MAX_DIRECTORY_SCAN_DEPTH + 1, errors.front().layer);
-        EXPECT_EQ(tooDeepPath, errors.front().path);
-    }
+    const auto deepPath = CheckProjectPaths({rootPath});
 
     EXPECT_NE(DeleteFileW(Dic::FileUtil::ConvertToLongPathW(filePath).c_str()), 0);
     for (auto iter = dirs.rbegin(); iter != dirs.rend(); ++iter) {
         EXPECT_NE(RemoveDirectoryW(Dic::FileUtil::ConvertToLongPathW(*iter).c_str()), 0);
     }
+
+    ASSERT_TRUE(validPath.has_value());
+    EXPECT_EQ(ProjectErrorType::OTHER, validPath->error);
+    EXPECT_TRUE(validPath->errorDetail.empty());
+    ASSERT_TRUE(deepPath.has_value());
+    EXPECT_EQ(ProjectErrorType::FILE_TOO_DEEP, deepPath->error);
+    ASSERT_EQ(1U, deepPath->errorDetail.size());
+    const auto &detail = deepPath->errorDetail.front();
+    EXPECT_EQ(static_cast<int>(ProjectErrorType::FILE_TOO_DEEP), detail.error);
+    EXPECT_EQ(Dic::FileUtil::MAX_DIRECTORY_SCAN_DEPTH + 1, detail.layer);
+    EXPECT_EQ(tooDeepPath, detail.path);
 }
 #endif
 
@@ -182,18 +181,17 @@ TEST_F(GlobalHandlerTest, CheckProjectValidHandlerPrioritizesBlockingErrorsOverW
     constexpr long long largeCsvSize = 2LL * 1024 * 1024 * 1024 + 1;
     MOCKER(Dic::FileUtil::GetFileSize).stubs().will(returnValue(largeCsvSize));
 
-    ProjectErrorType error = ProjectErrorType::NO_ERRORS;
-    std::vector<ProjectCheckBody::ErrorDetail> errors;
-    EXPECT_FALSE(CheckProjectValidHandler::CheckPathByBfs({largeFile}, error, errors));
-    EXPECT_EQ(ProjectErrorType::EXISTING_LARGE_FILES, error);
-    EXPECT_EQ(1U, errors.size());
-
-    error = ProjectErrorType::NO_ERRORS;
-    errors.clear();
-    EXPECT_FALSE(CheckProjectValidHandler::CheckPathByBfs({directory.Path()}, error, errors));
+    const auto warningOnly = CheckProjectPaths({largeFile});
+    const auto warningAndError = CheckProjectPaths({directory.Path()});
     GlobalMockObject::reset();
 
-    EXPECT_EQ(ProjectErrorType::FILE_TOO_DEEP, error);
+    ASSERT_TRUE(warningOnly.has_value());
+    EXPECT_EQ(ProjectErrorType::EXISTING_LARGE_FILES, warningOnly->error);
+    EXPECT_EQ(1U, warningOnly->errorDetail.size());
+
+    ASSERT_TRUE(warningAndError.has_value());
+    EXPECT_EQ(ProjectErrorType::FILE_TOO_DEEP, warningAndError->error);
+    const auto &errors = warningAndError->errorDetail;
     ASSERT_EQ(2U, errors.size());
     EXPECT_EQ(static_cast<int>(ProjectErrorType::EXISTING_LARGE_FILES), errors[0].error);
     EXPECT_EQ(largeFile, errors[0].path);
@@ -240,6 +238,33 @@ class CapturingWsSession : public Dic::Server::WsSession {
     void SetStatus(Status) override {}
     void WaitForExit(int) override {}
 };
+
+namespace {
+std::optional<ProjectCheckBody> CheckProjectPaths(std::vector<std::string> paths, std::string projectName) {
+    auto &manager = WsSessionManager::Instance();
+    if (manager.GetSessionPtr() != nullptr) {
+        ADD_FAILURE() << "Expected no active session before checking project paths";
+        return std::nullopt;
+    }
+    auto capture = std::make_shared<CapturingWsSession>();
+    manager.AddSession(capture);
+    struct SessionGuard {
+        ~SessionGuard() { WsSessionManager::Instance().RemoveSession(); }
+    } sessionGuard;
+
+    auto request = std::make_unique<ProjectCheckValidRequest>();
+    request->params.projectName = std::move(projectName);
+    request->params.dataPath = std::move(paths);
+    CheckProjectValidHandler handler;
+    EXPECT_TRUE(handler.HandleRequest(std::move(request)));
+    auto *response = dynamic_cast<ProjectCheckValidResponse *>(capture->response.get());
+    if (response == nullptr) {
+        ADD_FAILURE() << "Expected a project check response";
+        return std::nullopt;
+    }
+    return std::move(response->body);
+}
+} // namespace
 
 bool SetHandlerMtimeSec(const std::string &path, int64_t unixSeconds) {
 #ifdef _WIN32

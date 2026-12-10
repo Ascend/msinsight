@@ -26,18 +26,17 @@
 #include <gtest/gtest.h>
 
 #include "DataBaseManager.h"
-#define private public
 #include "FullDbParser.h"
-#undef private
 #include "ParserStatusManager.h"
 
 namespace Dic::Module::FullDb {
-namespace {
-namespace fs = std::filesystem;
-using namespace Timeline;
 
 class FullDbParserTestAccessor {
   public:
+    static bool InitPlatform(const std::string &rankId, const std::string &filePath) {
+        return FullDbParser::InitPlatform(rankId, filePath);
+    }
+
     static void EndParseTask(const std::vector<std::string> &rankIds, const std::string &filePath,
         const std::shared_ptr<std::vector<std::future<bool>>> &futures,
         const std::string &embeddedPlatformRankId = "") {
@@ -45,6 +44,10 @@ class FullDbParserTestAccessor {
             rankIds, filePath, futures, std::chrono::high_resolution_clock::now(), embeddedPlatformRankId);
     }
 };
+
+namespace {
+namespace fs = std::filesystem;
+using namespace Timeline;
 
 class FullDbParserTest : public ::testing::Test {
   protected:
@@ -75,7 +78,7 @@ TEST_F(FullDbParserTest, ReusesAlreadyOpenedPlatformDatabase) {
     ASSERT_NE(alreadyOpenedDatabase, nullptr);
     ASSERT_TRUE(alreadyOpenedDatabase->OpenDb(databasePath, false));
 
-    EXPECT_TRUE(FullDbParser::InitPlatform("platform-rank", databasePath));
+    EXPECT_TRUE(FullDbParserTestAccessor::InitPlatform("platform-rank", databasePath));
 
     auto databaseByPlatformRank = manager.GetPlatformDatabaseByRankId("platform-rank");
     ASSERT_NE(databaseByPlatformRank, nullptr);
