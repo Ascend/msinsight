@@ -1,4 +1,6 @@
 preview
 target
 Cargo.lock
+!/Cargo.lock
+!/linux/Cargo.lock
 .idea
