@@ -86,6 +86,9 @@ It is recommended to use the MindStudio Insight Streamer script to control conta
 
 #### Method 1: Using the Streamer Script to Run the Image (Recommended)
 
+> [!WARNING]
+> Normally, run Streamer as a non-root user with Docker access. To start a previously released `msinsight` image from version 26.2.0 or earlier that lacks non-root startup support, run Streamer as root or with `sudo` and confirm the prompt. The container then runs as root and can modify or delete host files on writable mounts. Mount only the directories needed for analysis. Images rebuilt with non-root startup support can run as an ordinary user even if they retain a 26.2.0 tag.
+
 1. Obtain the `streamer` directory from the [MindStudio Insight Code Repository](https://gitcode.com/Ascend/msinsight) and navigate to this directory on the server.
 2. Select an image based on the image name after obtaining the image:
 

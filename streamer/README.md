@@ -48,6 +48,8 @@ Run the following commands from the `streamer` directory.
 
 > **Security note:** Running Streamer as root, including through `sudo`, is not recommended. The container runs as the user who launches Streamer. If that user is root, container processes can modify or delete host files on writable mounts with elevated privileges. Run Streamer as a non-root user who can access Docker.
 >
+> **Legacy images:** To start a previously released `msinsight` image from version 26.2.0 or earlier that lacks non-root startup support, run Streamer as root or with `sudo`. Elevate privileges only when you need such an image, and mount only the host directories needed for analysis. Images rebuilt with non-root startup support can run as an ordinary user even if they retain a 26.2.0 tag.
+>
 > Starting Streamer as root requires interactive confirmation. Non-interactive root invocations exit, and `-y` only confirms replacement of an existing container.
 
 ### HTTP mode
