@@ -88,6 +88,9 @@
 
 #### 方式一：使用Streamer脚本运行镜像（推荐）
 
+> [!WARNING]
+> 建议使用有 Docker 操作权限的普通用户运行 Streamer。启动已发布的、尚不支持普通用户启动的 26.2.0 及更早版本 `msinsight` 镜像时，需使用 `sudo` 或以 root 用户执行脚本，并在提示后确认。此时容器以 root 运行，可修改或删除可写挂载中的宿主机文件，请只挂载分析所需的目录。已用支持普通用户启动的 Dockerfile 重新构建的镜像，即使沿用 26.2.0 标签，也可用普通用户启动。
+
 1. 从[MindStudio Insight代码仓](https://gitcode.com/Ascend/msinsight)获取`streamer`目录，并在服务器上进入该目录。
 2. 根据获取镜像后的镜像名称选择镜像：
 

@@ -320,11 +320,8 @@ def build_host_user_args(docker_args):
     if any(option.split(",", 1)[0] in ("name=rootless", "name=userns") for option in options):
         sys.exit("Running as a non-root host user is not supported with rootless Docker or user namespace remapping.")
 
-    # Earlier host-user images use this flag; shared-runtime images do not require it.
     args.extend(
         [
-            "-e",
-            "INSIGHT_RUN_AS_HOST_USER=1",
             "-e",
             f"HOME={HOST_USER_HOME}",
             "-e",
