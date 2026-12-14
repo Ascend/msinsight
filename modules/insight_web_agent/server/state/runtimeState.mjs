@@ -20,6 +20,7 @@ import { publicCapabilities } from "../services/capabilityService.mjs";
 export const createRuntimeState = () => ({
     initialized: false,
     runtimeReloading: false,
+    agentServersUpdating: false,
     ragStatus: { enabled: false, phase: "disabled", reason: "disabled" },
     agentDiscoveryLoading: false,
     sessions: [],

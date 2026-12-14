@@ -438,6 +438,26 @@ test.each(['cancel', 'unmount'])('receipt %s aborts the active send without rese
     expect(message.warning).not.toHaveBeenCalled();
 });
 
+test('removing an inactive agent does not reload any cached sessions', async () => {
+    const ready = { initialized: true, activeAgentName: 'agent-a', agentCapabilities: { loadSession: true } };
+    emit({ type: 'state', state: ready });
+    (api.fetchState as jest.Mock).mockResolvedValue(ready);
+    (api.loadSession as jest.Mock).mockImplementation(async (sessionId: string) => ({
+        messages: [{ id: sessionId, role: 'assistant', content: [] }],
+    }));
+    for (const sessionId of ['first', 'second']) {
+        await act(async () => { await chat.selectSession({ sessionId }); });
+    }
+    expect(api.loadSession).toHaveBeenCalledTimes(2);
+    (api.loadSession as jest.Mock).mockClear();
+    await act(async () => { await chat.applyAgentConfigSnapshot(savedConfig, { refreshSessionOptions: false }); });
+    expect(chat.currentSessionId).toBe('second');
+    expect(chat.messages[0].id).toBe('second');
+    await act(async () => { await chat.selectSession({ sessionId: 'first' }); });
+    expect(chat.messages[0].id).toBe('first');
+    expect(api.loadSession).not.toHaveBeenCalled();
+});
+
 test('saving the same agent refreshes draft and cached session models without replacing conversations', async () => {
     emit({ type: 'state', state: { configOptions: modelOptions('old', ['old']) } });
     await send('first');

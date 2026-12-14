@@ -6,7 +6,7 @@
  * MindStudio is licensed under Mulan PSL v2.
  * -------------------------------------------------------------------------
  */
-import { fetchAgentConfig, fetchBuiltinAgentModels, saveAgentServersConfig, saveBuiltinAgentConfig } from '../api';
+import { fetchAgentConfig, fetchBuiltinAgentModels, removeAgentServer, saveAgentServersConfig, saveBuiltinAgentConfig } from '../api';
 import { clearBackendConnectionFailure } from '../backendConnection';
 import { sealEnvSecrets, sealSecretInput } from '../secretSeal';
 
@@ -26,6 +26,20 @@ const cryptoConfig = { alg: 'rsa-oaep-aes-gcm-v1', publicKey: 'public' };
 afterEach(() => {
     clearBackendConnectionFailure();
     jest.restoreAllMocks();
+});
+
+test('removing a custom agent sends only its name and returns the updated snapshot', async () => {
+    const snapshot = { activeAgentName: 'msinsight-native', agentServers: [] };
+    const fetchMock = jest.fn(async () => ({
+        ok: true, status: 200, text: async () => JSON.stringify({ ok: true, snapshot }),
+    }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    expect(await removeAgentServer('My Agent / 1')).toEqual(snapshot);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith('http://127.0.0.1:9090/api/agent-config/servers', expect.objectContaining({
+        method: 'DELETE', body: JSON.stringify({ name: 'My Agent / 1' }),
+        headers: expect.objectContaining({ Authorization: 'Bearer test-token' }),
+    }));
 });
 
 test('sends capability tokens as Bearer headers and seals secrets before save', async () => {

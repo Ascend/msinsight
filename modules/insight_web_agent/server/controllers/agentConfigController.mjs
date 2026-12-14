@@ -36,6 +36,11 @@ export const createAgentConfigController = ({ agentConfigService }) => ({
         return json(res, normalizeBody(result), result.status ?? 200);
     },
 
+    async removeAgentServer(_req, res, body) {
+        const result = await agentConfigService.removeAgentServer(body?.name);
+        return json(res, normalizeBody(result), result.status ?? 200);
+    },
+
     async saveBuiltinAgent(_req, res, body) {
         const result = await agentConfigService.saveBuiltinAgent(body);
         return json(res, normalizeBody(result), result.status ?? 200);

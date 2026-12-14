@@ -22,7 +22,8 @@ import { strict as assert } from "node:assert";
 import test from "node:test";
 import { createRuntimeState, getSessionContext } from "../../state/runtimeState.mjs";
 import { presentCatalogAgents } from "../../services/agentDiscoveryService.mjs";
-import { createAgentConfigService } from "../../services/agentConfigService.mjs";
+import { createAgentController } from "../../controllers/agentController.mjs";
+import { createAgentConfigService, isBusy } from "../../services/agentConfigService.mjs";
 import { createSecretCrypto, isAtRestEnvelope } from "../../security/secretCrypto.mjs";
 import { SECRET_PLACEHOLDER } from "../../security/secretProjection.mjs";
 
@@ -409,6 +410,124 @@ test("removes matching transient agents before runtime reload", async () => {
 
     assert.equal(result.ok, true);
     assert.deepEqual(calls, ["before:NewAgent", "reload"]);
+});
+
+test("removal accepts only an existing custom entry and refuses busy runtimes", async (t) => {
+    const fixture = await createFixture();
+    t.after(() => rm(fixture.rootDir, { recursive: true, force: true }));
+    const path = join(fixture.rootDir, "agent-servers.json");
+    const before = await readText(path);
+    for (const name of ["msinsight-native", "Codex", "Claude Code", "missing", "", undefined]) {
+        assert.equal((await fixture.service.removeAgentServer(name)).error, "agent_not_removable");
+    }
+    fixture.state.runtimeReloading = true;
+    assert.equal((await fixture.service.removeAgentServer("Claude")).error, "agent_busy");
+    assert.equal(await readText(path), before);
+    assert.equal(fixture.reloads.length, 0);
+});
+
+test("removing one custom agent preserves other entries and their encrypted secrets", async (t) => {
+    const fixture = await createFixture();
+    t.after(() => rm(fixture.rootDir, { recursive: true, force: true }));
+    const path = join(fixture.rootDir, "agent-servers.json");
+    await fixture.service.saveAgentServers(agentConfigFrom(sealForSave(validSnapshot(), fixture.crypto)));
+    const before = await readJson(path);
+    const result = await fixture.service.removeAgentServer("Claude");
+    assert.equal(result.snapshot.activeAgentName, "OpenCode");
+    assert.equal(result.snapshot.agentServers.at(-1).env.TOKEN, SECRET_PLACEHOLDER);
+    assert.deepEqual(await readJson(path), {
+        ...before, agentServers: before.agentServers.filter(({ name }) => name !== "Claude"),
+    });
+});
+
+test("overlapping server writes cannot restore an agent while removal is pending", async (t) => {
+    const fixture = await createFixture();
+    t.after(() => rm(fixture.rootDir, { recursive: true, force: true }));
+    const snapshot = await fixture.service.readSnapshot();
+    const removal = fixture.service.removeAgentServer("Claude");
+    assert.equal((await fixture.service.saveAgentServers(agentConfigFrom(snapshot))).error, "agent_busy");
+    assert.equal((await fixture.service.removeAgentServer("OpenCode")).error, "agent_busy");
+    assert.equal((await removal).ok, true);
+    assert.deepEqual((await fixture.service.readSnapshot()).agentServers.map(({ name }) => name), ["OpenCode"]);
+});
+
+for (const [name, expectedActive] of [["Claude", "OpenCode"], ["OpenCode", "msinsight-native"]]) {
+    test(`removing ${name} blocks concurrent switches until the configuration is saved`, async (t) => {
+        let switchRequest;
+        const response = {
+            writeHead(status) { this.status = status; },
+            end(body) { this.body = JSON.parse(body); },
+        };
+        const fixture = await createFixture({
+            // Start the switch after the final busy check, just before writing the temporary file.
+            tempId: () => {
+                switchRequest = controller.switch(null, response, { name: "Other" });
+                return "removal";
+            },
+        });
+        t.after(() => rm(fixture.rootDir, { recursive: true, force: true }));
+        const controller = createAgentController({
+            state: fixture.state,
+            agentService: { switchAgent: async () => ({ ok: true }) },
+        });
+
+        const result = await fixture.service.removeAgentServer(name);
+        await switchRequest;
+        assert.equal(response.status, 409);
+        assert.equal(response.body.error, "agent_busy");
+        assert.equal(result.ok, true);
+        assert.equal(isBusy(fixture.state), false);
+        const saved = await readJson(join(fixture.rootDir, "agent-servers.json"));
+        assert.equal(saved.activeAgent, expectedActive);
+        await controller.switch(null, response, { name: "Other" });
+        assert.equal(response.status, 200);
+    });
+}
+
+test("removal preserves a different saved selection when the runtime is overridden", async (t) => {
+    const fixture = await createFixture();
+    t.after(() => rm(fixture.rootDir, { recursive: true, force: true }));
+    fixture.state.activeAgentName = "msinsight-native";
+    const result = await fixture.service.removeAgentServer("Claude");
+    assert.equal(result.snapshot.activeAgentName, "msinsight-native");
+    assert.equal((await readJson(join(fixture.rootDir, "agent-servers.json"))).activeAgent, "OpenCode");
+});
+
+test("a failed switch on removal restores the original configuration", async (t) => {
+    const fixture = await createFixture();
+    t.after(() => rm(fixture.rootDir, { recursive: true, force: true }));
+    const path = join(fixture.rootDir, "agent-servers.json");
+    const before = await readText(path);
+    const service = createAgentConfigService({
+        rootDir: fixture.rootDir, state: fixture.state, secretCrypto: fixture.crypto,
+        reloadRuntime: async () => { throw new Error("cannot start fallback"); },
+    });
+    assert.equal((await service.removeAgentServer("OpenCode")).error, "agent_switch_failed");
+    assert.equal(isBusy(fixture.state), false);
+    assert.equal(await readText(path), before);
+});
+
+test("failed rollback reports the persisted removal and updates the picker without changing the running agent", async (t) => {
+    const fixture = await createFixture();
+    t.after(() => rm(fixture.rootDir, { recursive: true, force: true }));
+    const path = join(fixture.rootDir, "agent-servers.json");
+    const removed = [];
+    let attempt = 0;
+    await mkdir(`${path}.${process.pid}.2.tmp`);
+    const service = createAgentConfigService({
+        rootDir: fixture.rootDir, state: fixture.state, secretCrypto: fixture.crypto,
+        tempId: () => String(++attempt),
+        reloadRuntime: async () => { throw new Error("cannot start fallback"); },
+        onAgentRemoved: (name) => removed.push(name),
+    });
+    const result = await service.removeAgentServer("OpenCode");
+    assert.equal(result.error, "config_write_failed");
+    assert.equal(result.saved, true);
+    assert.deepEqual(removed, ["OpenCode"]);
+    assert.equal(fixture.state.activeAgentName, "OpenCode");
+    assert.equal((await readJson(path)).activeAgent, "msinsight-native");
+    assert.deepEqual((await service.readSnapshot()).agentServers.map(({ name }) => name), ["Claude"]);
+    assert.equal(isBusy(fixture.state), false);
 });
 
 test("adds a new agent and switches active agent only when requested by the snapshot", async () => {

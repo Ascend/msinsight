@@ -40,9 +40,10 @@ const DEFAULT_AUTO_COMPACT_THRESHOLD = 80;
 
 export const createAgentConfigService = ({
     rootDir,
-    state,
+    state = {},
     beforeReload,
     reloadRuntime,
+    onAgentRemoved,
     tempId = randomUUID,
     getDiscoveredAgents,
     getConfiguredAgents,
@@ -54,9 +55,9 @@ export const createAgentConfigService = ({
     const sessionConfigPath = join(rootDir, SESSION_CONFIG_FILE);
     const nativeConfigPath = join(rootDir, NATIVE_CONFIG_FILE);
 
-    const readPersisted = async () => {
+    const readPersisted = async (serversConfig = readJson(agentConfigPath)) => {
         const [agentConfig, sessionConfig, builtinAgent] = await Promise.all([
-            readJson(agentConfigPath),
+            serversConfig,
             readOptionalJson(sessionConfigPath),
             readJson(nativeConfigPath),
         ]);
@@ -78,9 +79,21 @@ export const createAgentConfigService = ({
         catalogAgents: catalogAgents().filter((agent) => !snapshot.agentServers.some((configured) => configured.name === agent.name)),
     });
 
-    const saveAgentServers = async (input) => {
+    // Switches also write agent-servers.json. Block them from the first read through any rollback.
+    // The update itself may still need to acquire the runtime reload lock.
+    const updateServers = (operation) => async (input) => {
+        if (isBusy(state) || state.agentDiscoveryLoading) return structuredError("agent_busy", "Agent is busy", 409);
+        state.agentServersUpdating = true;
+        try {
+            return await operation(input);
+        } finally {
+            state.agentServersUpdating = false;
+        }
+    };
+
+    const saveAgentServers = updateServers(async (input) => {
         const currentSnapshot = await readSnapshot();
-        if (isBusy(state)) return structuredError("agent_busy", "Agent is busy", 409);
+        if (isRuntimeBusy(state)) return structuredError("agent_busy", "Agent is busy", 409);
         const validation = validateAgentConfig(input, currentSnapshot, catalogAgents());
         if (validation.error) return validation;
         try {
@@ -108,7 +121,41 @@ export const createAgentConfigService = ({
             tempId,
             section: "agentServers",
         });
-    };
+    });
+
+    const removeAgentServer = updateServers(async (name) => {
+        // Only persisted custom entries can be removed. Catalog entries are discovered independently.
+        const original = await readJson(agentConfigPath);
+        const servers = Array.isArray(original.agentServers) ? original.agentServers : [];
+        const index = servers.findIndex((server) => String(server?.name ?? "").trim() === name);
+        if (!name || name === BUILTIN_AGENT_NAME || index < 0) {
+            return structuredError("agent_not_removable", "Only a configured custom agent can be removed", 400);
+        }
+        const savedAgent = String(original.activeAgent ?? "").trim();
+        const current = state.activeAgentName || savedAgent || BUILTIN_AGENT_NAME;
+        const activeAgent = current === name ? BUILTIN_AGENT_NAME : current;
+        // ACP_AGENT can override the saved selection. Only replace it if its entry is removed.
+        const next = { ...original, agentServers: servers.filter((_, position) => position !== index) };
+        if (savedAgent === name) next.activeAgent = activeAgent;
+        const snapshot = { ...await readPersisted(next), activeAgentName: activeAgent };
+        if (isRuntimeBusy(state) || state.agentDiscoveryLoading) return structuredError("agent_busy", "Agent is busy", 409);
+        const writeError = await writeSection(agentConfigPath, next, tempId);
+        if (writeError) return writeError;
+        let rollbackError;
+        if (current === name) {
+            try {
+                await reloadRuntime?.(projectSnapshot(snapshot, secretCrypto), "agentServers");
+            } catch (error) {
+                // The previous client is still running. Restore its entry if possible.
+                rollbackError = await writeSection(agentConfigPath, original, tempId);
+                if (!rollbackError) return structuredError("agent_switch_failed", error.message, 502);
+            }
+        }
+        // Even a failed rollback leaves the entry deleted on disk.
+        await onAgentRemoved?.(name, agentLaunchKey(servers[index]));
+        if (rollbackError) return { ...rollbackError, saved: true };
+        return { ok: true, snapshot: projectSnapshot(withCatalogAgents(snapshot), secretCrypto) };
+    });
 
     const saveBuiltinAgent = async (input) => {
         if (isBusy(state)) return structuredError("agent_busy", "Agent is busy", 409);
@@ -179,7 +226,7 @@ export const createAgentConfigService = ({
         }
     };
 
-    return { readSnapshot, saveAgentServers, saveBuiltinAgent, saveSessionConfig, fetchBuiltinModels };
+    return { readSnapshot, saveAgentServers, removeAgentServer, saveBuiltinAgent, saveSessionConfig, fetchBuiltinModels };
 };
 
 const readJson = async (path) => JSON.parse((await readFile(path, "utf8")).replace(/^﻿/, ""));
@@ -482,7 +529,7 @@ const validateDefaultAllowlist = (input = {}, errors) => {
     };
 };
 
-const saveSection = async ({ path, value, readSnapshot, beforeReload, reloadRuntime, tempId, section }) => {
+const writeSection = async (path, value, tempId) => {
     const tempPath = `${path}.${process.pid}.${tempId()}.tmp`;
     try {
         await writeFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
@@ -495,7 +542,11 @@ const saveSection = async ({ path, value, readSnapshot, beforeReload, reloadRunt
         }
         return structuredError("config_write_failed", error.message, 500, { details: { cause: error.message } });
     }
+};
 
+const saveSection = async ({ path, value, readSnapshot, beforeReload, reloadRuntime, tempId, section }) => {
+    const writeError = await writeSection(path, value, tempId);
+    if (writeError) return writeError;
     let rollbackBeforeReload;
     try {
         const snapshot = await readSnapshot();
@@ -508,6 +559,6 @@ const saveSection = async ({ path, value, readSnapshot, beforeReload, reloadRunt
     }
 };
 
-export const isBusy = isRuntimeBusy;
+export const isBusy = (state) => Boolean(state?.agentServersUpdating) || isRuntimeBusy(state);
 
 const structuredError = (error, message, status, extra = {}) => ({ error, message, status, ...extra });

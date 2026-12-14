@@ -19,7 +19,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { message } from 'antd';
 import '@testing-library/jest-dom';
 import i18n from '@insight/lib/i18n';
-import { ApiRequestError } from '../../api';
+import { ApiRequestError, removeAgentServer } from '../../api';
 import { fetchAgentConfig, fetchBuiltinAgentModels, saveAgentServersConfig, saveAgentSessionConfig, saveBuiltinAgentConfig } from '../../api';
 import { useChatState } from '../../hooks/useChatState';
 import { AgentSettingsDialog } from '../../components/AgentSettingsDialog';
@@ -68,6 +68,7 @@ jest.mock('../../api', () => ({
     ApiRequestError: jest.requireActual('../../api').ApiRequestError,
     fetchAgentConfig: jest.fn(),
     fetchBuiltinAgentModels: jest.fn(),
+    removeAgentServer: jest.fn(),
     saveAgentServersConfig: jest.fn(),
     saveAgentSessionConfig: jest.fn(),
     saveBuiltinAgentConfig: jest.fn(),
@@ -211,7 +212,7 @@ test('requires a valid new agent before saving session changes', async () => {
     expect(screen.getByText('Command cannot be empty.')).toBeVisible();
 
     fireEvent.change(screen.getByLabelText('Session operation timeout'), { target: { value: '50' } });
-    fireEvent.click(screen.getByRole('button', { name: /OpenCode/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'OpenCode' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save changes' }));
     expect(mockSaveAgentSessionConfig).not.toHaveBeenCalled();
     expect(mockSaveAgentServersConfig).not.toHaveBeenCalled();
@@ -443,7 +444,7 @@ test.each([
 test.each(['MS Insight_Native', 'Add agent'])('asks before %s and can cancel or discard the edits', async (destination) => {
     await openSettings();
     fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'unsaved-command' } });
-    fireEvent.click(screen.getByRole('button', { name: /OpenCode/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'OpenCode' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: destination }));
     const modal = screen.getByRole('dialog');
@@ -452,7 +453,7 @@ test.each(['MS Insight_Native', 'Add agent'])('asks before %s and can cancel or 
     expect(screen.getByLabelText('Command')).toHaveValue('unsaved-command');
     fireEvent.click(screen.getByRole('button', { name: destination }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: "Don't save" }));
-    fireEvent.click(screen.getByRole('button', { name: /OpenCode/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'OpenCode' }));
     expect(screen.getByLabelText('Command')).toHaveValue('opencode');
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(mockSaveAgentServersConfig).not.toHaveBeenCalled();
@@ -466,7 +467,7 @@ test.each(['MS Insight_Native', 'Add agent'])('saves the current agent before co
     await waitFor(() => expect(mockSaveAgentServersConfig).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getByLabelText('Agent name')).toHaveValue(destination === 'Add agent' ? '' : 'MS Insight_Native'));
     expect(screen.getByText('Agent Configuration')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: /OpenCode/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'OpenCode' }));
     expect(screen.getByLabelText('Command')).toHaveValue('saved-command');
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
 });
@@ -476,14 +477,14 @@ test('preserves new agent drafts when cancelling and saves a draft before adding
     fireEvent.click(screen.getByRole('button', { name: 'Add agent' }));
     fireEvent.change(screen.getByLabelText('Agent name'), { target: { value: 'Claude' } });
     fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'claude' } });
-    fireEvent.click(screen.getByRole('button', { name: /OpenCode/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'OpenCode' }));
     expect(screen.getByRole('dialog')).toHaveTextContent('Do you want to save your changes to Claude?');
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
     expect(screen.getByLabelText('Agent name')).toHaveValue('Claude');
     fireEvent.click(screen.getByRole('button', { name: 'Add agent' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(screen.getByLabelText('Agent name')).toHaveValue(''));
-    expect(screen.getByRole('button', { name: /Claude/ })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Claude' })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
 });
 
@@ -555,6 +556,28 @@ test('native JSON editor preserves and saves a maintainable model catalog', asyn
     await waitFor(() => expect(mockSaveBuiltinAgentConfig).toHaveBeenCalledWith(expect.objectContaining({ model: snapshot.builtinAgent.model, models })));
 });
 
+test.each([
+    ['Command', 'enter only opencode', '命令', '只填 opencode'],
+    ['Args', 'in order, one per row', '参数', '按顺序添加，每行一个'],
+    ['Env', 'variable name (such as OPENAI_API_KEY)', '环境变量', '右侧填对应的值'],
+])('form help for %s works on keyboard focus and hover for existing and new agents', async (label, hint, zhLabel, zhHint) => {
+    await openSettings();
+    const help = screen.getByRole('button', { name: `About ${label}` });
+    act(() => help.focus());
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(hint);
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    act(() => help.blur());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add agent' }));
+    try {
+        await act(async () => { await i18n.changeLanguage('zhCN'); });
+        fireEvent.mouseEnter(screen.getByRole('button', { name: `关于${zhLabel}` }));
+        expect(await screen.findByRole('tooltip')).toHaveTextContent(zhHint);
+    } finally {
+        await act(async () => { await i18n.changeLanguage('enUS'); });
+    }
+});
+
 test('script configuration shows a format help example for the current agent type', async () => {
     await openSettings();
     fireEvent.click(screen.getByRole('tab', { name: 'Script configuration' }));
@@ -619,6 +642,138 @@ test('prevents editing or leaving the form while save is in flight', async () =>
     expect(mockSaveAgentServersConfig).toHaveBeenCalledTimes(1);
 });
 
+test('only saved custom agents offer removal, and cancelling leaves the current selection unchanged', async () => {
+    mockFetchAgentConfig.mockResolvedValueOnce({
+        ...snapshot,
+        catalogAgents: [
+            { name: 'Codex', command: 'codex-acp', args: [], env: {}, available: true },
+            { name: 'Claude Code', command: 'claude-agent-acp', args: [], env: {}, available: false },
+        ],
+    });
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Add agent' }));
+    fireEvent.change(screen.getByLabelText('Agent name'), { target: { value: 'Draft' } });
+    expect(screen.getAllByRole('button', { name: /Remove agent/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove agent “OpenCode”' }));
+    const dialog = screen.getByRole('dialog', { name: 'Remove agent' });
+    expect(dialog).toHaveTextContent('configuration for “OpenCode”');
+    expect(dialog).toHaveTextContent('locally installed agent will be unaffected');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(removeAgentServer).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Agent name')).toHaveValue('Draft');
+});
+
+test('removing the selected custom agent immediately selects the fallback and preserves session edits', async () => {
+    const saved = { ...snapshot, activeAgentName: 'msinsight-native', agentServers: [] };
+    (removeAgentServer as jest.Mock).mockResolvedValueOnce(saved);
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Session Config' }));
+    fireEvent.change(screen.getByLabelText('Session operation timeout'), { target: { value: '42' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove agent “OpenCode”' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(removeAgentServer).toHaveBeenCalledWith('OpenCode');
+    expect(screen.queryByRole('button', { name: 'OpenCode' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'MS Insight_Native' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('Session operation timeout')).toHaveValue('42');
+    expect(mockSaveAgentSessionConfig).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockSaveAgentSessionConfig).toHaveBeenCalledTimes(1));
+    expect(mockSaveAgentServersConfig).not.toHaveBeenCalled();
+});
+
+test('removal does not commit or discard a different custom agent being edited', async () => {
+    mockFetchAgentConfig.mockResolvedValueOnce({
+        ...snapshot, agentServers: [...snapshot.agentServers, { name: 'My Bot', command: 'bot', args: [], env: {} }],
+    });
+    (removeAgentServer as jest.Mock).mockResolvedValueOnce(snapshot);
+    await openSettings();
+    fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'unsaved' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove agent “My Bot”' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'My Bot' })).not.toBeInTheDocument());
+    expect(screen.getByLabelText('Command')).toHaveValue('unsaved');
+    expect(mockSaveAgentServersConfig).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockSaveAgentServersConfig).toHaveBeenCalledTimes(1));
+    expect(mockSaveAgentServersConfig.mock.calls[0][0].agentServers).toEqual([{ ...snapshot.agentServers[0], command: 'unsaved' }]);
+});
+
+test('removal accepts remote changes without marking untouched settings as local edits', async () => {
+    mockFetchAgentConfig.mockResolvedValueOnce({
+        ...snapshot, agentServers: [...snapshot.agentServers, { name: 'Other', command: 'other', args: [], env: {} }],
+    });
+    (removeAgentServer as jest.Mock).mockResolvedValueOnce({
+        ...snapshot,
+        builtinAgent: { ...snapshot.builtinAgent, model: 'remote' },
+        agentServers: [{ ...snapshot.agentServers[0], command: 'remote-command' }],
+        sessionConfig: { ...snapshot.sessionConfig, requestTimeoutMs: 75000 },
+    });
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove agent “Other”' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(screen.getByLabelText('Command')).toHaveValue('remote-command'));
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'edited' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockSaveAgentServersConfig).toHaveBeenCalledTimes(1));
+    expect(mockSaveAgentSessionConfig).not.toHaveBeenCalled();
+    expect(mockSaveBuiltinAgentConfig).not.toHaveBeenCalled();
+});
+
+test('removal merges edited script fields with remote changes to the same agent', async () => {
+    mockFetchAgentConfig.mockResolvedValueOnce({
+        ...snapshot, agentServers: [...snapshot.agentServers, { name: 'Other', command: 'other', args: [], env: {} }],
+    });
+    (removeAgentServer as jest.Mock).mockResolvedValueOnce({
+        ...snapshot, agentServers: [{ ...snapshot.agentServers[0], args: ['remote'], env: { ACP_DEBUG: '1', REMOTE: 'yes' } }],
+    });
+    await openSettings();
+    fireEvent.click(screen.getByRole('tab', { name: 'Script configuration' }));
+    const editor = await screen.findByRole('textbox', { name: 'Script configuration' }) as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: JSON.stringify({ command: 'local', args: ['acp'], env: { LOCAL: 'yes' } }) } });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove agent “Other”' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    const merged = { command: 'local', args: ['remote'], env: { LOCAL: 'yes', REMOTE: 'yes' } };
+    await waitFor(() => expect(JSON.parse(editor.value)).toEqual(merged));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockSaveAgentServersConfig).toHaveBeenCalledTimes(1));
+    expect(mockSaveAgentServersConfig.mock.calls[0][0].agentServers).toEqual([{ name: 'OpenCode', ...merged }]);
+});
+
+test('failed rollback rereads disk, updates the picker and keeps only edited timeouts', async () => {
+    await openSettings();
+    const persisted = {
+        ...snapshot,
+        activeAgentName: 'msinsight-native',
+        agentServers: [],
+        sessionConfig: { ...snapshot.sessionConfig, requestTimeoutMs: 75000 },
+    };
+    mockFetchAgentConfig.mockResolvedValueOnce(persisted);
+    (removeAgentServer as jest.Mock).mockRejectedValueOnce(new ApiRequestError(500, '/api/agent-config/servers', {
+        code: 'config_write_failed', saved: true,
+    }));
+    fireEvent.click(screen.getByRole('button', { name: 'Session Config' }));
+    fireEvent.change(screen.getByLabelText('Permission timeout'), { target: { value: '42' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove agent “OpenCode”' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByText(/configuration was removed, but switching/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Remove agent “OpenCode”' })).not.toBeInTheDocument();
+    expect(mockUseChatState().applyAgentConfigSnapshot).toHaveBeenCalledWith(persisted, { refreshSessionOptions: false });
+    expect(screen.getByLabelText('Session operation timeout')).toHaveValue('75');
+    expect(screen.getByLabelText('Permission timeout')).toHaveValue('42');
+});
+
+test('failed removal keeps the original agent and allows retry', async () => {
+    (removeAgentServer as jest.Mock).mockRejectedValueOnce(new Error('Removal failed'));
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove agent “OpenCode”' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByText('Removal failed')).toBeVisible();
+    expect(screen.getByLabelText('Command')).toHaveValue('opencode');
+    expect(screen.getByRole('button', { name: 'Remove agent “OpenCode”' })).toBeEnabled();
+});
+
 test('settings entry opens and displays current config snapshot', async () => {
     render(<AgentSettingsDialog trigger={<button type="button">Open settings</button>} />);
 
@@ -626,7 +781,7 @@ test('settings entry opens and displays current config snapshot', async () => {
 
     expect(await screen.findByText('Agent Configuration')).toBeVisible();
     expect(mockFetchAgentConfig).toHaveBeenCalledTimes(1);
-    expect(await screen.findByRole('button', { name: /OpenCode/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(await screen.findByRole('button', { name: 'OpenCode' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByLabelText('Command')).toHaveValue('opencode');
     expect(screen.getByDisplayValue('acp')).toBeVisible();
     expect(screen.getByDisplayValue('ACP_DEBUG')).toBeVisible();
@@ -650,7 +805,7 @@ test('switches to edited non-active existing agent on save', async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open settings' }));
     await screen.findByText('Agent Configuration');
 
-    fireEvent.click(await screen.findByRole('button', { name: /Claude/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Claude' }));
     fireEvent.change(screen.getByLabelText('Command'), { target: { value: 'claude-code' } });
     fireEvent.click(screen.getByRole('button', { name: 'Remove arg 1' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add arg' }));
@@ -679,7 +834,7 @@ test('switches to edited non-active existing agent on save', async () => {
 test('rejects empty args before save', async () => {
     renderChatPanelWithSettings();
     await screen.findByText('Agent Configuration');
-    await screen.findByRole('button', { name: /OpenCode/ });
+    await screen.findByRole('button', { name: 'OpenCode' });
 
     fireEvent.change(screen.getByDisplayValue('acp'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -892,7 +1047,12 @@ test('shows auto-detected agents as read-only and copies them into a custom draf
     fireEvent.click(screen.getByRole('button', { name: 'Open settings' }));
     await screen.findByText('Agent Configuration');
 
-    fireEvent.click(await screen.findByRole('button', { name: /Claude Code \(Unavailable\)/ }));
+    const card = await screen.findByRole('button', { name: 'Claude Code Not detected' });
+    expect(within(card).getByText('Claude Code')).toBeVisible();
+    expect(within(card).getByText('Not detected')).toBeVisible();
+    expect(card).toHaveAttribute('title', 'This agent was not detected. Check that it is installed and the launch command is correct.');
+    expect(screen.getAllByText('Not detected')).toHaveLength(1);
+    fireEvent.click(card);
     expect(screen.getByRole('alert')).toHaveTextContent('This agent was not detected, so it cannot be switched to or edited.');
     expect(screen.getByLabelText('Command')).toHaveValue('claude-agent-acp');
     expect(screen.getByLabelText('Command')).toHaveProperty('readOnly', true);
@@ -942,9 +1102,10 @@ test('shows a clear busy message and disables save while a prompt is in flight',
 
     renderChatPanelWithSettings();
     await screen.findByText('Agent Configuration');
-    await screen.findByRole('button', { name: /OpenCode/ });
+    await screen.findByRole('button', { name: 'OpenCode' });
 
     expect(screen.getByText('Agent is busy. Wait for the current prompt to finish before saving settings.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Remove agent “OpenCode”' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(mockSaveAgentServersConfig).not.toHaveBeenCalled();
 });

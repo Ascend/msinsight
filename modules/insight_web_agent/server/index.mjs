@@ -31,9 +31,9 @@ import { config, reloadConfig, saveActiveAgent, secretCrypto } from "./config/in
 import { resolveMcpServers } from "./config/mcpConfig.mjs";
 import { createAcpAdapter } from "./infrastructure/acpAdapter.mjs";
 import { createAuditLogger } from "./observability/auditLogger.mjs";
-import { createAgentConfigService } from "./services/agentConfigService.mjs";
-import { isRuntimeBusy, withRuntimeReload } from "./services/runtimeOperationService.mjs";
-import { agentConfigForLog, discoverAgents, presentListedAgentServers, presentRunnableAgentServers, resolveAgentServer, sameAgentLaunch } from "./services/agentDiscoveryService.mjs";
+import { createAgentConfigService, isBusy } from "./services/agentConfigService.mjs";
+import { withRuntimeReload } from "./services/runtimeOperationService.mjs";
+import { ACP_AGENT_CATALOG, agentConfigForLog, discoverAgents, presentListedAgentServers, presentRunnableAgentServers, resolveAgentServer, sameAgentLaunch } from "./services/agentDiscoveryService.mjs";
 import { agentLaunchKey } from "./services/agentIdentityService.mjs";
 import { createChatService } from "./services/chatService.mjs";
 import { getNativeConfigurationError } from "./native-agent/config/modelConfiguration.mjs";
@@ -501,8 +501,6 @@ const refreshDiscoveredAgents = async () => {
     return agentRefreshPromise;
 };
 
-const isAgentRuntimeBusy = () => isRuntimeBusy(state);
-
 const agentService = {
     list() {
         return {
@@ -549,7 +547,7 @@ const agentService = {
     },
 
     async refreshAgents() {
-        if (isAgentRuntimeBusy()) {
+        if (isBusy(state)) {
             return errorResult(
                 "agent_busy",
                 "Agent discovery cannot run while a message or permission request is pending",
@@ -569,11 +567,32 @@ const agentService = {
     },
 };
 
+// Startup discovery skips configured launches. Removing the last alias makes its catalog entry eligible again.
+const probeUncoveredLaunch = async (launchKey) => {
+    if (!autoDiscoveryEnabled || config.configuredAgentServers.some((agent) => agentLaunchKey(agent) === launchKey)) return;
+    const catalog = ACP_AGENT_CATALOG.filter((candidate) => agentLaunchKey(candidate.config) === launchKey);
+    if (!catalog.length) return;
+    try {
+        const discovery = await discoverAgents({ cwd: config.cwd, catalog });
+        discoveredAgentServers = discoveredAgentServers.filter((agent) => agentLaunchKey(agent) !== launchKey)
+            .concat(discovery.agentServers);
+    } catch (error) {
+        // A probe failure must not undo a committed removal.
+        console.warn(`Agent discovery after removal failed: ${error.message}`);
+    }
+};
+
 const agentConfigService = createAgentConfigService({
     rootDir: config.rootDir,
     state,
     getDiscoveredAgents: () => discoveredAgentServers,
     getConfiguredAgents: () => config.configuredAgentServers,
+    onAgentRemoved: async (name, launchKey) => {
+        config.configuredAgentServers = config.configuredAgentServers.filter((agent) => agent.name !== name);
+        config.agentServers = config.agentServers.filter((agent) => agent.name !== name);
+        await probeUncoveredLaunch(launchKey);
+        syncListedAgentServers();
+    },
     secretCrypto,
     reloadRuntime: async (snapshot) => reloadRuntime({ activeAgentName: snapshot.activeAgentName, reloadFromDisk: true }),
 });

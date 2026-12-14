@@ -203,6 +203,75 @@ test("refresh HTTP responses and SSE notifications share a unique discovery batc
     }
 });
 
+test("removing custom agents updates the picker and switches only when the active entry is removed", { timeout: 15000 }, async (t) => {
+    const fixture = await createServerFixture();
+    const configPath = join(fixture.rootDir, "agent-servers.json");
+    await writeJson(configPath, {
+        activeAgent: "Stable",
+        agentServers: [stableAgent(fixture.fakeAgentPath), { name: "My Agent", command: "custom", args: [], env: {} }],
+    });
+    await mkdir(join(fixture.rootDir, "native-agent"));
+    await writeFile(join(fixture.rootDir, "native-agent", "index.mjs"), fakeAgentSource);
+    const server = launchServer(fixture, { autoDiscovery: false });
+    t.after(async () => { await stopProcess(server); await rm(fixture.rootDir, { recursive: true, force: true }); });
+    await waitFor(async () => (await requestJson(fixture.port, "/api/state")).body.initialized, { timeoutMs: 5000 });
+    const remove = (name) => requestJson(fixture.port, "/api/agent-config/servers", { method: "DELETE", body: { name } });
+    const list = async () => (await requestJson(fixture.port, "/api/agents")).body;
+    assert.equal((await remove("Codex")).status, 400);
+    assert.equal((await remove("My Agent")).status, 200);
+    assert.equal((await list()).agentServers.some(({ name }) => name === "My Agent"), false);
+    assert.equal((await list()).activeAgentName, "Stable");
+    assert.equal((await readText(fixture.logPath)).match(/start:ok:/g)?.length, 1);
+    const result = await remove("Stable");
+    assert.equal(result.status, 200);
+    assert.equal(result.body.snapshot.activeAgentName, "msinsight-native");
+    assert.deepEqual(result.body.snapshot.agentServers, []);
+    assert.equal((await list()).activeAgentName, "msinsight-native");
+    assert.equal((await list()).agentServers.some(({ name }) => name === "Stable"), false);
+    assert.deepEqual(JSON.parse(await readText(configPath)), { activeAgent: "msinsight-native", agentServers: [] });
+});
+
+for (const activeAgent of ["Stable", "MyOpenCode"]) {
+    test(`removal probes the uncovered catalog launch with ${activeAgent} active`, { timeout: 15000 }, async (t) => {
+        const fixture = await createServerFixture();
+        const { rootDir, fakeAgentPath, port } = fixture;
+        const agent = { ...stableAgent(fakeAgentPath), name: "MyOpenCode", args: [fakeAgentPath, "catalog"] };
+        await writeJson(join(rootDir, "agent-servers.json"), {
+            activeAgent, agentServers: [stableAgent(fakeAgentPath), agent],
+        });
+        await mkdir(join(rootDir, "native-agent"));
+        await writeFile(join(rootDir, "native-agent", "index.mjs"), fakeAgentSource);
+        // Use a private catalog in the child process so no installed tools are started.
+        const entry = join(rootDir, "test-entry.mjs");
+        const discovery = new URL("../../services/agentDiscoveryService.mjs", import.meta.url);
+        const host = new URL("../../index.mjs", import.meta.url);
+        const catalog = [
+            { id: "opencode", config: { ...agent, name: "OpenCode" } },
+            { id: "other", config: { ...agent, name: "Other", args: [fakeAgentPath, "other"] } },
+        ];
+        await writeFile(entry, `
+            import { ACP_AGENT_CATALOG } from "${discovery.href}";
+            ACP_AGENT_CATALOG.splice(0, ACP_AGENT_CATALOG.length, ...${JSON.stringify(catalog)});
+            await import("${host.href}");
+        `);
+        const server = launchServer(fixture, { entry, autoDiscovery: true });
+        t.after(async () => { await stopProcess(server); await rm(rootDir, { recursive: true, force: true }); });
+        const list = async () => (await requestJson(port, "/api/agents")).body;
+        await waitFor(async () => !(await list()).discoveryLoading, { timeoutMs: 5000 });
+        const countStarts = async (mode) => (await readText(fixture.logPath)).split(`start:${mode}:`).length - 1;
+        const before = await countStarts("catalog");
+        assert.equal(before, activeAgent === "MyOpenCode" ? 1 : 0);
+        const result = await requestJson(port, "/api/agent-config/servers", { method: "DELETE", body: { name: "MyOpenCode" } });
+        assert.equal(result.status, 200);
+        const picker = await list();
+        assert.equal(picker.agentServers.some(({ name }) => name === "MyOpenCode"), false);
+        assert.equal(picker.agentServers.find(({ name }) => name === "OpenCode").available, true);
+        assert.equal(result.body.snapshot.catalogAgents.find(({ name }) => name === "OpenCode").available, true);
+        assert.equal(await countStarts("catalog"), before + 1);
+        assert.equal(await countStarts("other"), 1);
+    });
+}
+
 test("refresh reloads the active agent when only its MCP connection scope changes", { timeout: 15000 }, async (t) => {
     const fixture = await createServerFixture();
     const configPath = join(fixture.rootDir, "agent-servers.json");

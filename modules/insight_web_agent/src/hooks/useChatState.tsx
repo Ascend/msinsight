@@ -90,7 +90,7 @@ interface ChatStateValue {
     setMode: (mode: string, sessionId?: string) => Promise<void>;
     setAgent: (name: string) => Promise<void>;
     refreshAgents: () => Promise<void>;
-    applyAgentConfigSnapshot: (snapshot: AgentConfigSnapshot) => Promise<void>;
+    applyAgentConfigSnapshot: (snapshot: AgentConfigSnapshot, options?: { refreshSessionOptions?: boolean }) => Promise<void>;
     respondToPermission: (sessionId: string, requestId: string, decision: PermissionDecision) => Promise<void>;
 }
 
@@ -1124,7 +1124,7 @@ export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.El
         }
     };
 
-    const applyAgentConfigSnapshot = async (snapshot: AgentConfigSnapshot): Promise<void> => {
+    const applyAgentConfigSnapshot = async (snapshot: AgentConfigSnapshot, { refreshSessionOptions = true } = {}): Promise<void> => {
         let discoveryRevision: number;
         let agents: Awaited<ReturnType<typeof fetchAgents>>;
         do {
@@ -1167,7 +1167,7 @@ export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.El
             };
         });
         if (!changed) {
-            await refreshSessionConfigOptions(effectiveAgentName);
+            if (refreshSessionOptions) await refreshSessionConfigOptions(effectiveAgentName);
             return;
         }
         setState((current) => ({ ...current, switchingAgent: true }));

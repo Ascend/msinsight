@@ -24,6 +24,7 @@ import { ChatPanel } from '../../components/ChatPanel';
 import { SessionSidebar } from '../../components/SessionSidebar';
 
 jest.mock('antd', () => ({
+    Modal: ({ children, footer, title }: any) => <section aria-label={title} role="dialog">{children}{footer}</section>,
     Drawer: ({ children, open, title }: any) => open ? <section aria-label="Agent Settings"><h2>{title}</h2>{children}</section> : null,
     message: {
         error: jest.fn(),
@@ -33,6 +34,8 @@ jest.mock('antd', () => ({
 }));
 
 jest.mock('@insight/lib/components', () => ({
+    Alert: ({ message }: any) => <div role="alert">{message}</div>,
+    Checkbox: jest.requireActual('antd').Checkbox,
     // Sidebar now uses the real menu primitive; keep this integration's form mocks unchanged.
     Dropdown: jest.requireActual('antd').Dropdown,
     Button: ({ children, size: _size, type: _buttonType, ...props }: any) => <button {...props} type="button">{children}</button>,
@@ -95,6 +98,7 @@ jest.mock('../../api', () => ({
     loadSession: jest.fn(),
     respondPermission: jest.fn(),
     refreshAgents: jest.fn(),
+    removeAgentServer: jest.fn(),
     saveAgentServersConfig: jest.fn(),
     saveAgentSessionConfig: jest.fn(),
     saveBuiltinAgentConfig: jest.fn(),
@@ -386,6 +390,55 @@ test('settings save for the same agent preserves the visible conversation', asyn
     expect(mockSendPrompt).toHaveBeenCalledWith('prompt after event reload', false, 'session-open', [], undefined, undefined, undefined);
 });
 
+test('removing the active agent synchronizes the native fallback even when its state event arrives first', async () => {
+    render(<ChatStateProvider><SessionSidebar /><ChatPanel /><ChatStateProbe /></ChatStateProvider>);
+    expect(await screen.findByText(previousAssistantReply)).toBeVisible();
+    const activeAgentName = 'msinsight-native';
+    (api.removeAgentServer as jest.Mock).mockImplementationOnce(async () => {
+        const state = { initialized: true, activeAgentName };
+        mockFetchState.mockResolvedValue(state);
+        mockFetchSessions.mockResolvedValue([]);
+        mockFetchAgents.mockResolvedValue({ activeAgentName, agentServers: [{ name: activeAgentName, available: true }] });
+        fakeEventSourceInstances[0].emit({ type: 'state', state });
+        return { ...snapshot, activeAgentName, agentServers: [] };
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Agent settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove agent “OpenCode”' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(screen.getByLabelText('agent servers')).toHaveTextContent(/^msinsight-native$/));
+    expect(screen.getByLabelText('active agent')).toHaveTextContent(activeAgentName);
+    expect(screen.getByLabelText('current session')).toBeEmptyDOMElement();
+    expect(screen.queryByText(previousAssistantReply)).not.toBeInTheDocument();
+    expect(api.deleteSession).not.toHaveBeenCalled();
+});
+
+test('removing an inactive agent updates the home picker without replacing the current conversation', async () => {
+    mockFetchState.mockResolvedValue({ initialized: true, activeAgentName: 'OpenCode', agentCapabilities: { loadSession: true } });
+    const active = { name: 'OpenCode', available: true };
+    mockFetchAgents.mockResolvedValue({ activeAgentName: active.name, discoveryLoading: false, agentServers: [active, { name: 'Claude', available: true }] });
+    (api.removeAgentServer as jest.Mock).mockImplementationOnce(async () => {
+        mockFetchAgents.mockResolvedValue({ activeAgentName: active.name, discoveryLoading: false, agentServers: [active] });
+        return { ...snapshot, agentServers: [snapshot.agentServers[0]] };
+    });
+    render(<ChatStateProvider><SessionSidebar /><ChatPanel /><ChatStateProbe /></ChatStateProvider>);
+    expect(await screen.findByText(previousAssistantReply)).toBeVisible();
+    expect(screen.getByLabelText('agent servers')).toHaveTextContent('OpenCode,Claude');
+    mockLoadSession.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Agent settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove agent “Claude”' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(screen.getByLabelText('agent servers')).toHaveTextContent(/^OpenCode$/));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove agent' })).not.toBeInTheDocument());
+    expect(mockLoadSession).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('current session')).toHaveTextContent('session-open');
+    expect(screen.getByText(previousAssistantReply)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(screen.getByRole('button', { name: /OpenCode/ }));
+    await waitFor(() => expect(screen.getByText('Switch Agent')).toBeVisible());
+    expect(screen.getByRole('option', { name: /OpenCode/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('option', { name: /Claude/ })).not.toBeInTheDocument();
+});
+
 test.each([false, true])('settings save-and-switch replaces the old conversation and routes the next prompt to the new session (SSE first: %s)', async (eventFirst) => {
     render(
         <ChatStateProvider>
@@ -415,7 +468,7 @@ test.each([false, true])('settings save-and-switch replaces the old conversation
 
     fireEvent.click(screen.getByRole('button', { name: 'Agent settings' }));
     expect(await screen.findByText('Agent Configuration')).toBeVisible();
-    fireEvent.click(await screen.findByRole('button', { name: /Claude/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Claude' }));
     fireEvent.click(screen.getByLabelText('Save and switch to selected agent'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 

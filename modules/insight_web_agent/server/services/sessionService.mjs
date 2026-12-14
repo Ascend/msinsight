@@ -207,6 +207,7 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
         if (context.collectingHistory || context.pendingPrompt) {
             return errorResult("session_busy", "Session history cannot be loaded while another operation is running", 409);
         }
+        const previousMessages = refreshConfigOnly ? context.messages : undefined;
         context.messages = [];
         context.replayingHistory = true;
         context.collectingHistory = true;
@@ -220,13 +221,14 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
             context.messages = filterHistoryMessages(context.messages, [config.memoryTuningPrompt, config.slowCardAnalysisPrompt]);
             if (citationService) {
                 // Citations are display metadata. A read failure must not bubble into this try,
-                // whose catch clears context.messages and drops the session context.
+                // whose catch rolls back the history replay.
                 await Promise.all(context.messages.map((message) => citationService.restoreMessage(targetSessionId, message, { broadcast: false })
                     .catch((error) => console.warn(`Citation receipt restore failed: ${error?.code ?? "read_failed"}`))));
             }
         } catch (error) {
             const cause = errorCause(error);
-            context.messages = [];
+            // A failed options refresh must not erase the history used by single-session export.
+            context.messages = previousMessages ?? [];
             // 失败的 load 不能留下空消息的桩上下文，否则后续导出会静默产出空文档。
             if (!hadExistingContext) state.sessionContexts.delete(targetSessionId);
             console.error(`Load session failed: sessionId=${targetSessionId}, error=${cause}`);

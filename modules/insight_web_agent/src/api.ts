@@ -393,6 +393,14 @@ export const saveAgentServersConfig = async (config: { activeAgentName: string; 
     });
 };
 
+export const removeAgentServer = async (name: string): Promise<AgentConfigSnapshot> => {
+    const { snapshot } = await requestJson<{ snapshot: AgentConfigSnapshot }>('/api/agent-config/servers', {
+        method: 'DELETE',
+        body: JSON.stringify({ name }),
+    });
+    return snapshot;
+};
+
 export const saveBuiltinAgentConfig = async (config: BuiltinAgentConfig): Promise<AgentConfigSaveResult> => {
     const crypto = (await fetchAgentConfig()).crypto;
     return requestJson<AgentConfigSaveResult>('/api/agent-config/builtin', {

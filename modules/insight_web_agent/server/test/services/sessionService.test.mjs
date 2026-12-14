@@ -276,6 +276,24 @@ for (const fails of [false, true]) {
     });
 }
 
+test("failed configuration refresh preserves cached history for single-session export", async () => {
+    const state = createRuntimeState();
+    state.agentCapabilities = { loadSession: true };
+    state.sessionContexts.set("session-1", {
+        sessionId: "session-1",
+        messages: [{ id: "m1", role: "user", content: [{ id: "t1", type: "text", text: "original history" }] }],
+    });
+    const service = createSessionService({
+        state, config: { cwd: "/tmp" },
+        acpClient: { request: async () => { throw new Error("load failed"); } },
+    });
+    const result = await service.loadSessionById("session-1", { refreshConfigOnly: true });
+    assert.equal(result.error, "session_load_failed");
+    const exported = await service.exportSessionById("session-1");
+    assert.equal(exported.messages.length, 1);
+    assert.match(exported.markdown, /original history/);
+});
+
 test("exportSessionById uses cached messages without calling session/load", async () => {
     await withExportDir(async (sessionExportDir) => {
         const calls = [];

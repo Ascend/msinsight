@@ -24,12 +24,12 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Alert, Button, Checkbox, Input, InputNumber, PasswordInput, Tooltip } from '@insight/lib/components';
 import { copyToClipboard } from '@insight/lib/utils';
-import { resolveAgentKind } from '../agentBrand';
-import { AgentKindIcon } from './AgentKindIcon';
+import { AgentCardGrid } from './AgentCardGrid';
+import { ConfirmDialog } from './feedback/ConfirmDialog';
 import { AgentSelect } from './AgentSelect';
 import { uniqueCopiedAgentName } from '../copiedAgentName';
 import { apiErrorMessage } from '../apiErrorMessage';
-import { ApiRequestError, fetchAgentConfig, fetchBuiltinAgentModels, isBackendUnavailableError, saveAgentServersConfig, saveAgentSessionConfig, saveBuiltinAgentConfig } from '../api';
+import { ApiRequestError, fetchAgentConfig, fetchBuiltinAgentModels, isBackendUnavailableError, removeAgentServer, saveAgentServersConfig, saveAgentSessionConfig, saveBuiltinAgentConfig } from '../api';
 import { useChatState } from '../hooks/useChatState';
 import { showMessage } from './feedback/showMessage';
 import { isSecretEnvKey, SECRET_PLACEHOLDER } from '../secretFields';
@@ -244,105 +244,6 @@ const Container = styled.div`
         text-transform: uppercase;
     }
 
-    .agent-grid {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 8px;
-    }
-
-    .agent-card {
-        position: relative;
-        min-width: 0;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 10px;
-        border: 1px solid ${(props): string => props.theme.borderColor};
-        border-radius: ${(props): string => props.theme.borderRadiusLarge};
-        padding: 14px 12px;
-        background: ${(props): string => props.theme.bgColor};
-        color: ${(props): string => props.theme.textColorPrimary};
-        cursor: pointer;
-        transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
-    }
-
-    .agent-card:hover {
-        border-color: ${(props): string => props.theme.primaryColor};
-    }
-
-    .agent-card.selected {
-        border-color: ${(props): string => props.theme.primaryColor};
-        box-shadow: inset 0 0 0 1px ${(props): string => props.theme.primaryColor};
-    }
-
-    .agent-card-system-badge {
-        position: absolute;
-        top: 0;
-        right: 0;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        height: 20px;
-        padding: 0 8px;
-        border-radius: 0 calc(${(props): string => props.theme.borderRadiusLarge} - 1px) 0 8px;
-        background: linear-gradient(270deg, rgba(247, 191, 31, 1) 0%, rgba(247, 132, 31, 1) 100%);
-        color: #fff;
-        font-size: 12px;
-        font-weight: 400;
-        line-height: 20px;
-        white-space: nowrap;
-        pointer-events: none;
-    }
-
-    .agent-card-icon {
-        width: 26px;
-        height: 26px;
-        flex: 0 0 26px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        border-radius: ${(props): string => props.theme.borderRadiusCircle};
-        background: ${(props): string => props.theme.bgColorDark};
-        color: ${(props): string => props.theme.primaryColor};
-        font-size: 13px;
-        font-weight: 600;
-        text-transform: uppercase;
-    }
-
-    .agent-card-icon.logo {
-        border-radius: 0;
-        background: transparent;
-        color: ${(props): string => props.theme.textColorPrimary};
-    }
-
-    .agent-card-icon img,
-    .agent-card-icon [data-agent-icon] {
-        width: 26px;
-        height: 26px;
-        object-fit: contain;
-    }
-
-    .agent-card-name {
-        width: 100%;
-        overflow: hidden;
-        font-size: 14px;
-        font-weight: 400;
-        line-height: 20px;
-        text-align: center;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
-    .agent-card.unavailable:not(.selected),
-    .agent-card.unavailable.selected > * {
-        opacity: 0.72;
-    }
-
-    .agent-card.add-card {
-        color: ${(props): string => props.theme.textColorPrimary};
-    }
-
     .copy-agent-button {
         width: fit-content;
         display: inline-flex;
@@ -354,32 +255,6 @@ const Container = styled.div`
         color: ${(props): string => props.theme.primaryColor};
         font-size: 14px;
         cursor: pointer;
-    }
-
-    .add-icon {
-        position: relative;
-        width: 26px;
-        height: 26px;
-    }
-
-    .add-icon::before,
-    .add-icon::after {
-        position: absolute;
-        top: 50%;
-        left: 50%;
-        content: '';
-        background: ${(props): string => props.theme.textColorSecondary};
-        transform: translate(-50%, -50%);
-    }
-
-    .add-icon::before {
-        width: 22px;
-        height: 1px;
-    }
-
-    .add-icon::after {
-        width: 1px;
-        height: 22px;
     }
 
     .config-tabs {
@@ -437,7 +312,7 @@ const Container = styled.div`
         background: ${(props): string => props.theme.bgColorLight};
     }
 
-    .timeout-label {
+    .field-label-with-help {
         display: inline-flex;
         align-items: center;
         gap: 6px;
@@ -453,7 +328,7 @@ const Container = styled.div`
         line-height: 20px;
     }
 
-    .script-help-button {
+    .settings-help-button {
         width: 20px;
         height: 20px;
         display: inline-flex;
@@ -469,7 +344,8 @@ const Container = styled.div`
         cursor: pointer;
     }
 
-    .script-help-button:hover {
+    .settings-help-button:hover,
+    .settings-help-button:focus-visible {
         color: ${(props): string => props.theme.primaryColor};
     }
 
@@ -839,6 +715,43 @@ const findExternalAgent = (source: AgentConfigSnapshot | null | undefined, agent
         ?? source.agentServers.find((agent) => agent.name === agentName);
 };
 
+// Apply only edits made since the dialog opened. Lists such as args are edited as a unit.
+const mergeEditedFields = <T extends object>(initial: T, local: T, saved: T): T => {
+    if (isEqual(initial, local)) return saved;
+    const merged = new Map(Object.entries(saved));
+    const fields = new Set([...Object.keys(initial), ...Object.keys(local)] as Array<keyof T & string>);
+    for (const key of fields) {
+        if (isEqual(initial[key], local[key])) continue;
+        if (Object.hasOwn(local, key)) merged.set(key, local[key]);
+        else merged.delete(key);
+    }
+    return Object.fromEntries(merged) as T;
+};
+
+const mergeAfterRemoval = (initial: AgentConfigSnapshot, local: AgentConfigSnapshot, saved: AgentConfigSnapshot): AgentConfigSnapshot => {
+    const initialAgents = new Map(initial.agentServers.map((agent) => [agent.name, agent]));
+    const localAgents = new Map(local.agentServers.map((agent) => [agent.name, agent]));
+    return {
+        ...saved,
+        builtinAgent: mergeEditedFields(initial.builtinAgent, local.builtinAgent, saved.builtinAgent),
+        sessionConfig: {
+            ...mergeEditedFields(initial.sessionConfig, local.sessionConfig, saved.sessionConfig),
+            defaultAllowlist: mergeEditedFields(
+                initial.sessionConfig.defaultAllowlist, local.sessionConfig.defaultAllowlist, saved.sessionConfig.defaultAllowlist,
+            ),
+        },
+        agentServers: saved.agentServers.map((agent) => {
+            const before = initialAgents.get(agent.name);
+            const edited = localAgents.get(agent.name);
+            if (!before || !edited || before === edited) return agent;
+            return {
+                ...mergeEditedFields(before, edited, agent),
+                env: mergeEditedFields(before.env, edited.env, agent.env),
+            };
+        }),
+    };
+};
+
 export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpen = false, onOpenChange }: AgentSettingsDialogProps): JSX.Element => {
     const { t } = useTranslation('insightWebAgent');
     const { applyAgentConfigSnapshot, pendingPrompt } = useChatState();
@@ -866,6 +779,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
     const displayedError = error instanceof ApiRequestError ? apiErrorMessage(error.body)
         : error instanceof Error ? error.message : error;
     const [pendingNavigation, setPendingNavigation] = useState<SettingsNavigation | null>(null);
+    const [agentToRemove, setAgentToRemove] = useState<string | null>(null);
     const [validationAttempted, setValidationAttempted] = useState(false);
     const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({});
 
@@ -891,6 +805,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
         setLoading(true);
         setError(null);
         setPendingNavigation(null);
+        setAgentToRemove(null);
         setValidationAttempted(false);
         setTouchedFields({});
         setScriptError(null);
@@ -1174,7 +1089,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
     };
 
     const requestNavigation = (destination: SettingsNavigation): void => {
-        if (savingRef.current || pendingNavigation) return;
+        if (savingRef.current || pendingNavigation || agentToRemove) return;
         if (destination.type === 'select' && !draftAgent && destination.agentName === selectedAgentName) return;
         if (hasUnsavedChanges) setPendingNavigation(destination);
         else navigate(destination);
@@ -1266,6 +1181,23 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
         status: getFieldError(field) ? 'error' as const : undefined,
         onBlur: () => setTouchedFields((current) => ({ ...current, [field]: true })),
     });
+    const renderFieldLabel = (label: string, help: string, htmlFor?: string, placement: 'topLeft' | 'top' = 'topLeft'): JSX.Element => (
+        <div className="field-label-with-help">
+            <label htmlFor={htmlFor}>{label}</label>
+            <Tooltip
+                arrowPointAtCenter
+                overlayInnerStyle={{ maxWidth: 'min(320px, 65vw)' }}
+                placement={placement}
+                title={help}
+                trigger={['hover', 'focus']}
+                zIndex={1200}
+            >
+                <button aria-label={t('fieldHelpLabel', { field: label })} className="settings-help-button" type="button">
+                    <QuestionCircleOutlined />
+                </button>
+            </Tooltip>
+        </div>
+    );
     const renderFieldError = (field: string): React.ReactNode => {
         const fieldError = getFieldError(field);
         return fieldError ? <div className="error" id={`${field}-error`} role="alert">{fieldError}</div> : null;
@@ -1339,6 +1271,55 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
             }
         } finally {
             if (requestId === modelRequestRef.current) setFetchingModels(false);
+        }
+    };
+
+    const showConfigError = (nextError: unknown): void => {
+        if (isBackendUnavailableError(nextError)) return;
+        const errorMessage = nextError instanceof ApiRequestError ? apiErrorMessage(nextError.body)
+            : nextError instanceof Error ? nextError.message : String(nextError);
+        setError(nextError instanceof Error ? nextError : errorMessage);
+        showMessage('error', errorMessage);
+    };
+
+    const handleRemoveAgent = async (): Promise<void> => {
+        const initial = initialSnapshotRef.current;
+        if (!agentToRemove || !snapshot || !initial || pendingPrompt || savingRef.current || fetchingModels) return;
+        savingRef.current = true;
+        setSaving(true);
+        setError(null);
+        let rollbackFailed = false;
+        try {
+            let saved: AgentConfigSnapshot;
+            try {
+                saved = await removeAgentServer(agentToRemove);
+            } catch (removeError) {
+                if (!(removeError instanceof ApiRequestError && removeError.body?.saved === true)) throw removeError;
+                rollbackFailed = true;
+                saved = await fetchAgentConfig();
+            }
+            const next = mergeAfterRemoval(initial, snapshot, saved);
+            initialSnapshotRef.current = saved;
+            setSnapshot(next);
+            const selected = findExternalAgent(next, selectedAgentName);
+            if (selectedAgentName === agentToRemove || (!isBuiltinSelected && !selected && !draftAgent)) {
+                if (draftAgent) setSelectedAgentName(saved.activeAgentName);
+                else navigate({ type: 'select', agentName: saved.activeAgentName }, next);
+            } else if (configMode === 'script' && !draftAgent && !scriptError) {
+                const config = isBuiltinSelected
+                    ? getBuiltinScriptConfig(next.builtinAgent)
+                    : selected && getExternalScriptConfig(selected, false);
+                if (config && !isEqual(config, getScriptConfig())) setScriptValue(JSON.stringify(config, null, 2));
+            }
+            // A removal only needs the picker unless the runtime actually switched Agents.
+            await applyAgentConfigSnapshot(saved, { refreshSessionOptions: false });
+        } catch (nextError) {
+            if (!rollbackFailed) showConfigError(nextError);
+        } finally {
+            if (rollbackFailed) showConfigError(t('removeAgentRollbackFailed'));
+            setAgentToRemove(null);
+            savingRef.current = false;
+            setSaving(false);
         }
     };
 
@@ -1428,13 +1409,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
             navigate(destination, savedSnapshot);
             showMessage('success', t('settingsSaved'));
         } catch (nextError) {
-            if (isBackendUnavailableError(nextError)) {
-                return;
-            }
-            const errorMessage = nextError instanceof ApiRequestError ? apiErrorMessage(nextError.body)
-                : nextError instanceof Error ? nextError.message : String(nextError);
-            setError(nextError instanceof Error ? nextError : errorMessage);
-            showMessage('error', errorMessage);
+            showConfigError(nextError);
         } finally {
             savingRef.current = false;
             setSaving(false);
@@ -1444,6 +1419,15 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
     return (
         <Container>
             {trigger ? <span className="settings-trigger" onClick={() => setOpen(true)}>{trigger}</span> : null}
+            {open && agentToRemove && <ConfirmDialog
+                busy={saving}
+                confirmDisabled={pendingPrompt}
+                onCancel={() => setAgentToRemove(null)}
+                onConfirm={() => { void handleRemoveAgent(); }}
+                title={t('removeAgent')}
+            >
+                {t('removeAgentDescription', { name: agentToRemove })}
+            </ConfirmDialog>}
             {open && customModelOpen && <Modal
                 className="settings-confirm"
                 footer={[
@@ -1491,9 +1475,9 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                 className={`settings-drawer${panelScrollState.hasContentAbove ? ' content-scrolled' : ''}`}
                 closable={false}
                 getContainer={false}
-                keyboard={!saving && !pendingNavigation && !customModelOpen}
+                keyboard={!saving && !pendingNavigation && !customModelOpen && !agentToRemove}
                 mask
-                maskClosable={!saving && !pendingNavigation && !customModelOpen}
+                maskClosable={!saving && !pendingNavigation && !customModelOpen && !agentToRemove}
                 onClose={() => requestNavigation({ type: 'close' })}
                 open={open}
                 placement="right"
@@ -1519,43 +1503,16 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                     {snapshot && (editingAgent || isBuiltinSelected) ? (
                         <>
                             <div className="section">
-                                <div aria-label={t('agentToEdit')} className="agent-grid" role="group">
-                                    <button
-                                        aria-label={t('builtinAgentCardName')}
-                                        aria-pressed={isBuiltinSelected}
-                                        className={`agent-card${isBuiltinSelected ? ' selected' : ''}`}
-                                        onClick={() => requestNavigation({ type: 'select', agentName: 'msinsight-native' })}
-                                        title={t('builtinAgentCardName')}
-                                        type="button"
-                                    >
-                                        <span className="agent-card-system-badge">{t('systemAgentBadge')}</span>
-                                        <AgentCardIcon name="msinsight-native" />
-                                        <span className="agent-card-name">{t('builtinAgentCardName')}</span>
-                                    </button>
-                                    {([...snapshot.catalogAgents ?? [], ...snapshot.agentServers]).map((agent) => {
-                                        const selected = !isCreatingAgent && selectedAgentName === agent.name;
-                                        const unavailable = 'available' in agent && agent.available === false;
-                                        return <button
-                                            aria-pressed={selected}
-                                            className={`agent-card${selected ? ' selected' : ''}${unavailable ? ' unavailable' : ''}`}
-                                            key={agent.name}
-                                            onClick={() => requestNavigation({ type: 'select', agentName: agent.name })}
-                                            title={unavailable ? t('unavailableAgentHint') : agent.name}
-                                            type="button"
-                                        >
-                                            <AgentCardIcon name={agent.name} />
-                                            <span className="agent-card-name">{unavailable ? t('unavailableAgentLabel', { name: agent.name }) : agent.name}</span>
-                                        </button>;
-                                    })}
-                                    {isCreatingAgent ? <button aria-pressed="true" className="agent-card selected" type="button">
-                                        <AgentCardIcon name={draftAgent?.name} />
-                                        <span className="agent-card-name">{draftAgent?.name.trim() || t('newAgent')}</span>
-                                    </button> : null}
-                                    <button className="agent-card add-card" onClick={() => requestNavigation({ type: 'create' })} type="button">
-                                        <span aria-hidden="true" className="add-icon" />
-                                        <span className="agent-card-name">{t('addAgent')}</span>
-                                    </button>
-                                </div>
+                                <AgentCardGrid
+                                    catalogAgents={snapshot.catalogAgents}
+                                    customAgents={snapshot.agentServers}
+                                    draftName={draftAgent?.name}
+                                    onAdd={() => requestNavigation({ type: 'create' })}
+                                    onRemove={setAgentToRemove}
+                                    onSelect={(agentName) => requestNavigation({ type: 'select', agentName })}
+                                    removeDisabled={pendingPrompt || fetchingModels}
+                                    selectedName={selectedAgentName}
+                                />
                                 {isBuiltinSelected ? <Alert message={t('builtinAgentHint')} /> : null}
                                 {isCatalogSelected ? <Alert message={isCatalogAvailable ? t('discoveredAgentHint') : t('discoveredAgentUnavailableHint')} /> : null}
                                 {isCatalogSelected ? (
@@ -1703,12 +1660,12 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                 </div>
                                 </> : editingAgent ? <>
                                 <div className="row">
-                                    <label htmlFor="agent-command">{t('command')}</label>
+                                    {renderFieldLabel(t('command'), t('commandHelp'), 'agent-command')}
                                     <div className="field-control"><Input {...fieldProps('agent-command')} className="settings-input" id="agent-command" onChange={(event) => updateEditingAgent((agent) => ({ ...agent, command: event.target.value }))} readOnly={isReadOnlyAgent} type="text" value={editingAgent.command} />{renderFieldError('agent-command')}</div>
                                 </div>
                                 <div className="row">
                                     <div className="extra-path-header">
-                                        <label>{t('args')}</label>
+                                        {renderFieldLabel(t('args'), t('argsHelp'))}
                                         {isReadOnlyAgent ? null : <button className="path-add" onClick={() => updateEditingAgent((agent) => ({ ...agent, args: [...agent.args, ''] }))} type="button">
                                             <span aria-hidden="true" className="path-add-icon" />
                                             <span>{t('addArg')}</span>
@@ -1740,7 +1697,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                 </div>
                                 <div className="row">
                                     <div className="extra-path-header">
-                                        <label>{t('env')}</label>
+                                        {renderFieldLabel(t('env'), t('envHelp'))}
                                         {isReadOnlyAgent ? null : <button className="path-add" onClick={() => updateEditingEnv([...envEntries, ['', '']])} type="button">
                                             <span aria-hidden="true" className="path-add-icon" />
                                             <span>{t('addEnvEntry')}</span>
@@ -1786,7 +1743,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                                 <Tooltip placement="right" title={scriptConfigHelp} zIndex={1200}>
                                                     <button
                                                         aria-label={t('scriptConfigHelp')}
-                                                        className="script-help-button"
+                                                        className="settings-help-button"
                                                         type="button"
                                                     >
                                                         <QuestionCircleOutlined />
@@ -1825,14 +1782,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                 {showAdvanced ? <div className="session-content">
                                 <div className="hint" id="timeout-range">{t('timeoutRange', { min: MIN_TIMEOUT_SECONDS, max: MAX_TIMEOUT_SECONDS })}</div>
                                 {TIMEOUT_FIELDS.map(({ field, id, label, help }) => <div className="row" key={field}>
-                                    <div className="timeout-label">
-                                        <label htmlFor={id}>{t(label)}</label>
-                                        <Tooltip placement="right" title={t(help)} trigger={['hover', 'focus']} zIndex={1200}>
-                                            <button aria-label={t('timeoutHelpLabel', { field: t(label) })} className="script-help-button" type="button">
-                                                <QuestionCircleOutlined />
-                                            </button>
-                                        </Tooltip>
-                                    </div>
+                                    {renderFieldLabel(t(label), t(help), id, 'top')}
                                     <div className="number-field">
                                         <InputNumber
                                             {...fieldProps(id)}
@@ -1959,15 +1909,4 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
             </Drawer>
         </Container>
     );
-};
-
-const AgentCardIcon = ({
-    name,
-}: {
-    name?: string;
-}): JSX.Element => {
-    if (resolveAgentKind({ name })) {
-        return <span aria-hidden="true" className="agent-card-icon logo"><AgentKindIcon name={name} /></span>;
-    }
-    return <span aria-hidden="true" className="agent-card-icon">{name?.trim().charAt(0) || 'A'}</span>;
 };

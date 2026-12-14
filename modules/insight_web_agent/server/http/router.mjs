@@ -41,6 +41,10 @@ export const createRouter = ({ agentController, chatController, sessionControlle
             return agentConfigController.saveAgentServers(req, res, await readJson(req));
         }
 
+        if (req.method === "DELETE" && url.pathname === "/api/agent-config/servers") {
+            return agentConfigController.removeAgentServer(req, res, await readJson(req));
+        }
+
         if (req.method === "PUT" && url.pathname === "/api/agent-config/builtin") {
             return agentConfigController.saveBuiltinAgent(req, res, await readJson(req));
         }

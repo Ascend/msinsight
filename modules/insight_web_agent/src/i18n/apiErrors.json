@@ -18,6 +18,7 @@
   "request_failed": { "en": "The request failed. Please try again.", "zh": "请求失败，请重试。" },
   "agent_discovery_in_progress": {"en":"Wait for Agent discovery to finish before switching Agents.","zh":"请等待 Agent 自动扫描完成后再切换。"},
   "agent_unavailable": {"en":"The selected Agent is unavailable. Refresh the Agent list or check its configuration.","zh":"所选 Agent 不可用，请刷新 Agent 列表或检查配置。"},
+  "agent_not_removable": {"en":"Only a saved custom Agent can be removed.","zh":"只能移除已保存的自定义 Agent。"},
   "agent_switch_failed": {"en":"Failed to start the selected Agent. Check its startup command and service logs.","zh":"所选 Agent 启动失败，请检查启动命令及服务日志。"},
   "agent_discovery_failed": {"en":"Automatic Agent discovery failed. Check the service logs and try refreshing again.","zh":"Agent 自动扫描失败，请查看服务日志后重新刷新。"},
   "capability_invalid": {"en":"The capability configuration is invalid.","zh":"能力配置无效。"},
