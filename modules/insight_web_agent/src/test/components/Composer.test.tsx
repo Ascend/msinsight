@@ -15,8 +15,8 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
-import { fireEvent, render, screen } from '@testing-library/react';
-import { createRef } from 'react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import React, { createRef } from 'react';
 import '@testing-library/jest-dom';
 import { useChatState } from '../../hooks/useChatState';
 import { Composer } from '../../components/Composer';
@@ -49,6 +49,8 @@ const renderComposer = (overrides: Record<string, unknown> = {}) => {
         configOptions: [],
         images: [],
         input: 'hello',
+        browsingInputHistory: false,
+        moveInputHistory: jest.fn().mockReturnValue(false),
         pendingPrompt: false,
         queuedCount: 0,
         queuedPrompts: [],
@@ -219,10 +221,81 @@ const commandOptions = {
     availableCommands: [{ name: 'help' }, { name: 'status' }],
 };
 
+test.each([
+    ['help', 'code'],
+    ['analyze-memory', 'tool'],
+])('shows the menu icon for selected /%s while keeping its draft editable', (name, icon) => {
+    const state = renderComposer(commandOptions);
+    const input = screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.click(screen.getByRole('option', { name }));
+    expect(state.setInput).toHaveBeenCalledWith(`/${name} `);
+    mockUseChatState.mockReturnValue({ ...state, input: `/${name} ` });
+    state.rerender(<Composer />);
+    fireEvent.change(input, { target: { value: `/${name}` } });
+    expect(state.setInput).toHaveBeenLastCalledWith(`/${name}`);
+    mockUseChatState.mockReturnValue({ ...state, input: `/${name}` });
+    state.rerender(<Composer />);
+    expect(input).toHaveValue(`/${name}`);
+    expect(state.container.querySelector('.draft-chip')).toHaveTextContent(name);
+    expect(screen.queryByRole('listbox')).toBeNull();
+
+    const draft = `/${name} 参数`;
+    mockUseChatState.mockReturnValue({ ...state, input: draft });
+    state.rerender(<Composer />);
+
+    const chip = state.container.querySelector('.draft-chip') as HTMLElement;
+    expect(chip).toHaveTextContent(name);
+    expect(chip.querySelector('svg')).toHaveAttribute('data-icon', icon);
+    expect(getComputedStyle(chip).letterSpacing).toBe('normal');
+    expect(getComputedStyle(chip).letterSpacing).toBe(getComputedStyle(input).letterSpacing);
+    expect(input).toHaveValue(draft);
+
+    act(() => input.focus());
+    input.setSelectionRange(1, 1);
+    fireEvent.select(input);
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(0);
+    expect(state.container.querySelector('.draft-chip')).toHaveAttribute('data-selection', 'start');
+    expect(input).toHaveValue(draft);
+});
+
+test('moves and selects across a command as one unit while keeping its space separate', () => {
+    const state = renderComposer(commandOptions);
+    const input = screen.getByRole('textbox') as HTMLTextAreaElement;
+    fireEvent.click(screen.getByRole('option', { name: 'help' }));
+    mockUseChatState.mockReturnValue({ ...state, input: '/help 参数' });
+    state.rerender(<Composer />);
+
+    input.setSelectionRange(6, 6);
+    expect(fireEvent.keyDown(input, { key: 'ArrowLeft' })).toBe(true);
+    expect(fireEvent.keyDown(input, { key: 'Backspace' })).toBe(true);
+    expect(input.selectionStart).toBe(6);
+    expect(input.selectionEnd).toBe(6);
+
+    input.setSelectionRange(5, 5);
+    expect(fireEvent.keyDown(input, { key: 'ArrowLeft' })).toBe(false);
+    expect(input.selectionStart).toBe(0);
+    expect(fireEvent.keyDown(input, { key: 'ArrowRight', shiftKey: true })).toBe(false);
+    expect(input.selectionStart).toBe(0);
+    expect(input.selectionEnd).toBe(5);
+    expect(fireEvent.keyDown(input, { key: 'ArrowLeft', shiftKey: true })).toBe(false);
+    expect(input.selectionEnd).toBe(0);
+    expect(fireEvent.keyDown(input, { key: 'ArrowRight' })).toBe(false);
+    expect(input.selectionStart).toBe(5);
+    expect(input.selectionEnd).toBe(5);
+
+    for (const [key, caret] of [['Backspace', 5], ['Delete', 0]] as const) {
+        input.setSelectionRange(caret, caret);
+        expect(fireEvent.keyDown(input, { key })).toBe(true);
+        expect(input.selectionStart).toBe(0);
+        expect(input.selectionEnd).toBe(5);
+    }
+});
+
 test.each(['Enter', 'Tab'])('uses arrow navigation and %s to insert the highlighted completion', (key) => {
     const state = renderComposer(commandOptions);
     const input = screen.getByRole('textbox');
-    input.focus();
+    act(() => input.focus());
     expect(screen.getByRole('option', { name: 'analyze-memory' })).toHaveAttribute('aria-selected', 'true');
     expect(fireEvent.keyDown(input, { key: 'ArrowDown' })).toBe(false);
     const selected = screen.getByRole('option', { name: 'help' });
@@ -292,6 +365,32 @@ test('preserves normal arrow keys when there are no command matches', () => {
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     expect(fireEvent.keyDown(input, { key: 'ArrowDown' })).toBe(true);
     expect(fireEvent.keyDown(input, { key: 'ArrowUp' })).toBe(true);
+});
+
+test('recalls at the top of the draft and leaves multiline editing and IME selections alone', () => {
+    const state = renderComposer({ input: 'first\nsecond', moveInputHistory: jest.fn().mockReturnValue(true) });
+    const input = screen.getByRole('textbox') as HTMLTextAreaElement;
+    input.setSelectionRange(8, 8);
+    expect(fireEvent.keyDown(input, { key: 'ArrowUp' })).toBe(true);
+    input.setSelectionRange(0, 1);
+    expect(fireEvent.keyDown(input, { key: 'ArrowUp' })).toBe(true);
+    input.setSelectionRange(0, 0);
+    expect(fireEvent.keyDown(input, { key: 'ArrowUp', shiftKey: true })).toBe(true);
+    expect(state.moveInputHistory).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(input, { key: 'ArrowUp' })).toBe(false);
+    expect(state.moveInputHistory).toHaveBeenCalledWith(-1);
+    fireEvent.compositionStart(input);
+    expect(fireEvent.keyDown(input, { key: 'ArrowUp' })).toBe(true);
+    expect(state.moveInputHistory).toHaveBeenCalledTimes(1);
+});
+
+test('keeps a recalled slash command editable and lets Down return to the draft', () => {
+    const state = renderComposer({ ...commandOptions, input: '/help', browsingInputHistory: true, moveInputHistory: jest.fn().mockReturnValue(true) });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(state.container.querySelector('.draft-chip')).toHaveTextContent('help');
+    expect(fireEvent.keyDown(screen.getByRole('textbox'), { key: 'ArrowDown' })).toBe(false);
+    expect(state.moveInputHistory).toHaveBeenCalledWith(1);
+    expect(state.sendMessage).not.toHaveBeenCalled();
 });
 
 test('shows the command placeholder', () => {

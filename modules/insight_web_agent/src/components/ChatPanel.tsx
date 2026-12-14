@@ -16,10 +16,12 @@
  * -------------------------------------------------------------------------
  */
 import styled from '@emotion/styled';
+import React, { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatSessionTitle } from '../formatSessionTitle';
 import { useChatState } from '../hooks/useChatState';
 import { useChatScroll } from '../hooks/useChatScroll';
+import { getCompletionItems } from './CommandChip';
 import { Composer } from './Composer';
 import { MessageList, ModelSwitchNotice } from './MessageList';
 import { WelcomePanel } from './WelcomePanel';
@@ -201,7 +203,8 @@ const Container = styled.section`
 
 export const ChatPanel = (): JSX.Element => {
     const { t, i18n } = useTranslation('insightWebAgent');
-    const { currentSessionId, isDraftSession, messages, messagesRef, notices = [], pendingPrompt, respondToPermission, resumeWorkspaceAnalysis, sessions, scrollToLatestRequest = 0 } = useChatState();
+    const { availableCommands, availableSkills, currentSessionId, isDraftSession, messages, messagesRef, notices = [], pendingPrompt, respondToPermission, resumeWorkspaceAnalysis, sessions, scrollToLatestRequest = 0 } = useChatState();
+    const completions = useMemo(() => getCompletionItems(availableCommands, availableSkills), [availableCommands, availableSkills]);
     const { contentRef, showLatest, onScroll, onWheel, scrollToLatest } = useChatScroll({
         containerRef: messagesRef, messages, notices, sessionId: currentSessionId, isDraftSession, scrollRequest: scrollToLatestRequest,
     });
@@ -221,6 +224,7 @@ export const ChatPanel = (): JSX.Element => {
                     ? <section className="messages" ref={messagesRef} onScroll={onScroll} onWheel={onWheel}>
                         <div className="messages-content" ref={contentRef}>
                             <MessageList
+                                completions={completions}
                                 messages={messages}
                                 notices={notices}
                                 pendingPrompt={pendingPrompt}

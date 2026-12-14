@@ -35,6 +35,7 @@ import { deliverReceipt, prepareReceipt, type ReceiptBody } from '../bridge/fron
 import { subscribeEvents } from '../eventStream';
 import { showMessage } from '../components/feedback/showMessage';
 import { shouldPersistSessionExport } from '../env';
+import { getUserPromptText } from '../userPromptText';
 import type { AgentCapabilities, AgentConfigSnapshot, AgentInfo, AgentServerItem, AppState, AvailableCapability, AvailableCommand, AvailableSkill, ChatMessage, ConfigOption, ConfigOptionValue, ConversationNotice, ContextUsage, ImageAttachment, MessageContentBlock, PermissionDecision, QueuedPrompt, RagStatus, ServerEvent, SessionItem, SessionRecord, SessionStatus } from '../types';
 
 const EMPTY_NOTICES: ConversationNotice[] = [];
@@ -56,6 +57,8 @@ interface ChatStateValue {
     agentDiscoveryLoading: boolean;
     currentSessionId?: string;
     input: string;
+    browsingInputHistory: boolean;
+    moveInputHistory: (direction: -1 | 1) => boolean;
     images: ImageAttachment[];
     isDraftSession?: boolean;
     messages: ChatMessage[];
@@ -157,10 +160,34 @@ const showError = (error: unknown): void => {
 
 export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.Element => {
     const [state, setState] = useState<ChatState>(initialState);
-    const [draft, setDraft] = useState<{ text: string; promptPreset?: QueuedPrompt['promptPreset'] }>({ text: '' });
-    const input = draft.text;
+    const [draft, setDraft] = useState<{
+        text: string;
+        promptPreset?: QueuedPrompt['promptPreset'];
+        history?: { entries: string[]; index: number; sessionId?: string; agent?: string };
+    }>({ text: '' });
+    const history = draft.history?.sessionId === state.activeSessionId && draft.history?.agent === state.activeAgentName
+        ? draft.history
+        : undefined;
+    const input = history ? history.entries[history.index] : draft.text;
+    const moveInputHistory = (direction: -1 | 1): boolean => {
+        if (!history && direction === 1) return false;
+        const entries = history?.entries ?? activeMessages(state).flatMap(({ role, content, hasGeneratedImageTitle }) => {
+            if (role !== 'user' || hasGeneratedImageTitle) return [];
+            const text = getUserPromptText(content);
+            return text.trim() ? [text] : [];
+        });
+        if (!entries.length) return false;
+        const index = Math.max(0, (history?.index ?? entries.length) + direction);
+        setDraft({
+            ...draft,
+            history: index < entries.length
+                ? { entries, index, sessionId: state.activeSessionId, agent: state.activeAgentName }
+                : undefined,
+        });
+        return true;
+    };
     const setInput = (text: string): void => {
-        setDraft((current) => ({ text, promptPreset: text.trim() ? current.promptPreset : undefined }));
+        setDraft((current) => ({ text, promptPreset: text.trim() && !history ? current.promptPreset : undefined }));
     };
     const composerRef = useRef<HTMLTextAreaElement>(null);
     const [inputFocusRequest, setInputFocusRequest] = useState(0);
@@ -819,7 +846,7 @@ export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.El
         const promptImages = images;
         if (!text && !promptImages.length) return;
         setScrollToLatestRequest((current) => current + 1);
-        const promptPreset = draft.promptPreset;
+        const promptPreset = history ? undefined : draft.promptPreset;
         // Consume the explicit welcome selection even when the message is queued.
         setDraft({ text: '' });
         if (activePendingPrompt(state)) {
@@ -1170,6 +1197,8 @@ export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.El
         agentDiscoveryLoading: state.agentDiscoveryLoading,
         currentSessionId: state.activeSessionId,
         input,
+        browsingInputHistory: Boolean(history),
+        moveInputHistory,
         images,
         isDraftSession: state.isDraftSession,
         messages: activeMessages(state),

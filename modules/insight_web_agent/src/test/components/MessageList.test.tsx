@@ -400,6 +400,64 @@ test('renders a valid action from assistant XML text', () => {
     expect(screen.getByRole('button', { name: 'Block #123' })).toBeInTheDocument();
 });
 
+test('preserves Markdown syntax and whitespace in sent user text', () => {
+    const text = '# Heading\n\n  **bold** and [link](https://example.com)\n```js\n  let x = 1;\n```';
+    const { container } = render(<MessageList
+        messages={[{ id: 'prompt', role: 'user', content: [{ id: 'text', type: 'text', text }] }]}
+        onPermissionDecision={noopPermissionDecision}
+        pendingPrompt={false}
+    />);
+
+    const prompt = container.querySelector('.user-prompt-text') as HTMLElement;
+    expect(prompt.textContent).toBe(text);
+    expect(prompt.childElementCount).toBe(0);
+    expect(getComputedStyle(prompt).whiteSpace).toBe('pre-wrap');
+    expect(getComputedStyle(prompt).overflowWrap).toBe('anywhere');
+});
+
+test.each<[string, string | undefined]>([
+    ['/review', 'code'],
+    ['/review  **原文**\n下一行', 'code'],
+    ['/analyze-memory 参数', 'tool'],
+    ['/reviewer 参数', undefined],
+    ['/review/file.ts', undefined],
+    ['参考 /review', undefined],
+])('renders the leading command or skill in sent text %j', (text, icon) => {
+    const { container } = render(<MessageList
+        completions={[{ name: 'review', kind: 'command' }, { name: 'analyze-memory', kind: 'skill' }]}
+        messages={[{ id: 'prompt', role: 'user', content: [{ id: 'text', type: 'text', text }] }]}
+        onPermissionDecision={noopPermissionDecision}
+        pendingPrompt={false}
+    />);
+    const prompt = container.querySelector('.user-prompt-text');
+    expect(prompt?.textContent).toBe(text);
+    expect(prompt?.querySelector('.command-chip svg')?.getAttribute('data-icon')).toBe(icon);
+    expect(prompt?.querySelector('strong')).toBeNull();
+});
+
+test.each([
+    ['/rev', 'iew 参数', true],
+    ['/review', 'er 参数', false],
+] as const)('checks the command boundary across replay blocks %s and %s', (first, second, isCommand) => {
+    const { container } = render(<MessageList
+        completions={[{ name: 'review', kind: 'command' }]}
+        messages={[{
+            id: 'prompt',
+            role: 'user',
+            content: [
+                { id: 'a', type: 'text', text: first },
+                { id: 'b', type: 'text', text: second },
+            ],
+        }]}
+        onPermissionDecision={noopPermissionDecision}
+        pendingPrompt={false}
+    />);
+
+    const prompt = container.querySelector('.user-prompt-text');
+    expect(prompt?.textContent).toBe(first + second);
+    expect(prompt?.querySelector('.command-chip')?.textContent).toBe(isCommand ? '/review' : undefined);
+});
+
 test('does not turn user-authored XML into an action', () => {
     render(<MessageList
         messages={[{
@@ -840,7 +898,7 @@ test('styles sent user messages from the theme token and keeps a square top-righ
     </ThemeProvider>);
 
     const message = document.querySelector('.message.user') as HTMLElement;
-    expect(getComputedStyle(message).backgroundColor).toBe('rgb(237, 243, 254)');
+    expect(getComputedStyle(message).backgroundColor).toBe('rgb(235, 244, 255)');
     expect(getComputedStyle(message).borderRadius).toBe('16px 0 16px 16px');
 
     rerender(<ThemeProvider theme={themeInstance.getTheme().dark}>

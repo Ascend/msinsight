@@ -87,6 +87,7 @@ export interface ChatMessage {
     role: MessageRole;
     content: MessageContentBlock[];
     citations?: Record<string, CitationSource>;
+    hasGeneratedImageTitle?: boolean;
     activity?: AgentActivity;
     pending?: boolean;
     startedAt?: number;

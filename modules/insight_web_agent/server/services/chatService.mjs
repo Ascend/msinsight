@@ -176,8 +176,9 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
             const userMessage = {
                 id: crypto.randomUUID(),
                 role: "user",
+                ...(promptText ? {} : { hasGeneratedImageTitle: true }),
                 content: [
-                    ...(displayText ? [{ id: crypto.randomUUID(), type: "text", text: displayText }] : []),
+                    { id: crypto.randomUUID(), type: "text", text: displayText },
                     ...images.map((image) => ({ ...image, type: "image" })),
                 ],
             };

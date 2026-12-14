@@ -43,7 +43,7 @@ test("createPromptContent serializes pasted images as ACP image blocks", () => {
     ]);
 });
 
-for (const text of ["", "Explain these images"]) {
+for (const text of ["", "2 images", "Explain these images"]) {
     test(`prompt preserves sent images in messages and events with text=${JSON.stringify(text)}`, async () => {
         const { service, calls, events, state } = createPromptTestService();
         const images = [
@@ -58,8 +58,10 @@ for (const text of ["", "Explain these images"]) {
         const user = state.sessionContexts.get("session-1").messages.find((message) => message.role === "user");
         assert.deepEqual(user.content.filter((block) => block.type === "image"), images.map((image) => ({ ...image, type: "image" })));
         assert.deepEqual(user.content.filter((block) => block.type === "text").map((block) => block.text), [text || "2 images"]);
+        assert.equal(Boolean(user.hasGeneratedImageTitle), !text);
         assert.deepEqual(events.find((event) => event.type === "message_added" && event.message.role === "user").message, user);
         const prompt = calls.find((call) => call.method === "session/prompt").params.prompt;
+        assert.deepEqual(prompt.filter((block) => block.type === "text").map((block) => block.text), text ? [text] : []);
         assert.deepEqual(prompt.filter((block) => block.type === "image").map((block) => block.data), images.map((image) => image.data));
         assert.equal(state.localTitles.get("session-1"), text || "2 images");
     });

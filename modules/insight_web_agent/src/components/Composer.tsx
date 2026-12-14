@@ -16,9 +16,9 @@
  * -------------------------------------------------------------------------
  */
 import styled from '@emotion/styled';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { ArrowUpOutlined, CodeOutlined, ToolOutlined } from '@ant-design/icons';
+import { ArrowUpOutlined } from '@ant-design/icons';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Tooltip } from '@insight/lib/components';
@@ -30,6 +30,7 @@ import closeIcon from '../icons/close.svg';
 import stopIcon from '../icons/stop.svg';
 import agentIcon from '../icons/agent.svg';
 import modelIcon from '../icons/model.svg';
+import { CommandChip, CompletionIcon, findLeadingCompletion, getCompletionItems, type CompletionItem } from './CommandChip';
 import { AgentSelect } from './AgentSelect';
 
 const Container = styled.div`
@@ -325,6 +326,17 @@ const Container = styled.div`
         color: ${(props): string => props.theme.primaryColor};
     }
 
+    /* Overlay and caret measurements must use the textarea's text metrics. */
+    .draft-chip,
+    .draft-line-probe,
+    textarea {
+        font: inherit;
+        font-size: 14px;
+        line-height: 20px;
+        letter-spacing: normal;
+        text-rendering: auto;
+    }
+
     textarea {
         display: block;
         width: 100%;
@@ -336,9 +348,6 @@ const Container = styled.div`
         padding: 0;
         background: transparent;
         color: ${(props): string => props.theme.textColorPrimary};
-        font: inherit;
-        font-size: 14px;
-        line-height: 20px;
         outline: none;
     }
 
@@ -356,6 +365,57 @@ const Container = styled.div`
 
     .command-wrap {
         min-height: 0;
+    }
+
+    .draft-editor {
+        position: relative;
+        overflow: hidden;
+        --chip-leading: 20px;
+        --chip-trailing: 4px;
+    }
+
+    .draft-editor[data-chip-fits='true']:has(.draft-chip) :is(textarea, .draft-line-probe) {
+        text-indent: calc(var(--chip-leading) + var(--chip-trailing));
+    }
+
+    .draft-line-probe {
+        position: absolute;
+        visibility: hidden;
+        width: 100%;
+        white-space: pre-wrap;
+        overflow-wrap: break-word;
+    }
+
+    .draft-editor[data-chip-fits='true']:has(.draft-chip[data-selection='start']) textarea {
+        caret-color: transparent;
+    }
+
+    .draft-chip {
+        position: absolute;
+        inset: 0 auto auto 0;
+        background: var(--composer-surface);
+        color: var(--composer-blue);
+        white-space: pre;
+        pointer-events: none;
+    }
+
+    /* The textarea's first character is indented under the label. Show its start caret at the label's edge. */
+    .draft-chip[data-selection='start']::after {
+        position: absolute;
+        inset-block: 2px;
+        inset-inline-start: 0;
+        width: 1px;
+        background: ${(props): string => props.theme.textColorPrimary};
+        content: '';
+    }
+
+    .draft-chip[data-selection='selected'] .command-chip {
+        color: HighlightText;
+        background: Highlight;
+    }
+
+    .draft-editor[data-chip-fits='false'] .draft-chip {
+        visibility: hidden;
     }
 
     .command-menu {
@@ -397,7 +457,7 @@ const Container = styled.div`
         color: ${(props): string => props.theme.textColorPrimary};
     }
 
-    .command-icon {
+    .command-item .command-icon {
         flex: none;
         font-size: 16px;
     }
@@ -559,11 +619,22 @@ export const Composer = (): JSX.Element => {
     const activeCommandRef = useRef<HTMLButtonElement>(null);
     const commandMenuId = useId();
     const [selectedCommandIndex, setSelectedCommandIndex] = useState(0);
+    const [insertedItem, setInsertedItem] = useState<CompletionItem>();
+    const chipRef = useRef<HTMLSpanElement>(null);
+    const [chipSelection, setChipSelection] = useState<'start' | 'selected'>();
     const [queueExpanded, setQueueExpanded] = useState(true);
     const { t } = useTranslation('insightWebAgent');
-    const { activeAgentName, addImages, availableCommands, availableSkills, cancelMessage, clearQueuedPrompts, composerRef, configOptions, configOptionsLoading, contextUsage, currentSessionId, images, input, pendingPrompt, queuedCount, queuedPrompts, removeImage, removeQueuedPrompt, sendMessage, setInput, setMode, setModel } = useChatState();
+    const { activeAgentName, addImages, availableCommands, availableSkills, browsingInputHistory, moveInputHistory, cancelMessage, clearQueuedPrompts, composerRef, configOptions, configOptionsLoading, contextUsage, currentSessionId, images, input, pendingPrompt, queuedCount, queuedPrompts, removeImage, removeQueuedPrompt, sendMessage, setInput, setMode, setModel } = useChatState();
     const [typedDuringReply, setTypedDuringReply] = useState(false);
     const [inputFocused, setInputFocused] = useState(false);
+    const draftChip = insertedItem && findLeadingCompletion(input, [insertedItem]);
+    const chip = browsingInputHistory && input.startsWith('/')
+        ? findLeadingCompletion(input, getCompletionItems(availableCommands, availableSkills))
+        : draftChip;
+    const chipEnd = chip ? chip.name.length + 1 : 0;
+    useEffect(() => {
+        if (!browsingInputHistory && !draftChip) setInsertedItem(undefined);
+    }, [draftChip, browsingInputHistory]);
     useEffect(() => {
         setTypedDuringReply(false);
     }, [currentSessionId, pendingPrompt]);
@@ -571,6 +642,12 @@ export const Composer = (): JSX.Element => {
         const textarea = composerRef?.current;
         if (!textarea) return undefined;
         const resize = (): void => {
+            const badge = chipRef.current;
+            if (badge) {
+                // Show native text when the command is too wide for a single-line badge.
+                badge.parentElement?.setAttribute('data-chip-fits', String(badge.offsetWidth <= textarea.clientWidth));
+                badge.style.transform = `translateY(${-textarea.scrollTop}px)`;
+            }
             textarea.style.height = 'auto';
             const { minHeight, maxHeight } = getComputedStyle(textarea);
             const height = Math.max(parseFloat(minHeight), Math.min(textarea.scrollHeight, parseFloat(maxHeight)));
@@ -587,7 +664,7 @@ export const Composer = (): JSX.Element => {
         });
         observer.observe(textarea);
         return () => observer.disconnect();
-    }, [composerRef, input]);
+    }, [composerRef, input, chip]);
     const modelConfig = getModelConfig(configOptions);
     const modelOptions = flattenConfigValues(modelConfig?.options ?? []);
     const modeConfig = getModeConfig(configOptions);
@@ -605,7 +682,7 @@ export const Composer = (): JSX.Element => {
         placeholder: t('searchModels'), noResultsText: t('noMatchingModels'),
     });
     const modePicker = createConfigPicker(modeConfig, modeOptions, configOptionsLoading, setMode, agentIcon);
-    const commandQuery = getCommandQuery(input);
+    const commandQuery = browsingInputHistory || draftChip ? undefined : getCommandQuery(input);
     const commandMatches = getCompletionMatches(availableCommands, availableSkills, commandQuery);
     const showCommandMenu = commandQuery !== undefined && commandMatches.length > 0;
     const commandMatchesKey = JSON.stringify(commandMatches.map((item) => [item.kind, item.name]));
@@ -629,6 +706,8 @@ export const Composer = (): JSX.Element => {
     };
     const insertCompletion = (item: CompletionItem): void => {
         markDraftEdited();
+        setInsertedItem(item);
+        setChipSelection(undefined);
         setInput(`/${item.name} `);
     };
     const submitOrCancel = (): void => {
@@ -640,6 +719,21 @@ export const Composer = (): JSX.Element => {
         const textarea = composerRef?.current;
         if (textarea && document.activeElement !== textarea) {
             textarea.focus({ preventScroll: true });
+        }
+    };
+
+    const handleSelection = (textarea: HTMLTextAreaElement): void => {
+        if (!chipEnd) return;
+        const { selectionStart: start, selectionEnd: end, selectionDirection } = textarea;
+        if (start === end && start > 0 && start < chipEnd) {
+            const boundary = start * 2 < chipEnd ? 0 : chipEnd;
+            textarea.setSelectionRange(boundary, boundary);
+            setChipSelection(boundary === 0 ? 'start' : undefined);
+        } else if (start < chipEnd && start !== end) {
+            if (start !== 0 || end < chipEnd) textarea.setSelectionRange(0, Math.max(end, chipEnd), selectionDirection);
+            setChipSelection('selected');
+        } else {
+            setChipSelection(start === 0 ? 'start' : undefined);
         }
     };
 
@@ -656,6 +750,42 @@ export const Composer = (): JSX.Element => {
             const direction = event.key === 'ArrowDown' ? 1 : -1;
             setSelectedCommandIndex((activeCommandIndex + direction + commandMatches.length) % commandMatches.length);
             return;
+        }
+        if (isPlainArrow && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+            const textarea = event.currentTarget;
+            if (textarea.selectionStart !== textarea.selectionEnd) return;
+            if (!browsingInputHistory && (event.key === 'ArrowDown' || !onFirstInputLine(textarea))) return;
+            if (moveInputHistory(event.key === 'ArrowUp' ? -1 : 1)) {
+                event.preventDefault();
+                markDraftEdited();
+                setChipSelection(undefined);
+            }
+            return;
+        }
+        if (chipEnd && !event.altKey && !event.ctrlKey && !event.metaKey) {
+            const textarea = event.currentTarget;
+            const { selectionStart: start, selectionEnd: end, selectionDirection } = textarea;
+            const anchor = selectionDirection === 'backward' ? end : start;
+            const focus = selectionDirection === 'backward' ? start : end;
+
+            if (event.shiftKey || start === end) {
+                const left = event.key === 'ArrowLeft' && focus > 0 && focus <= chipEnd;
+                const right = event.key === 'ArrowRight' && focus < chipEnd;
+                if (left || right) {
+                    event.preventDefault();
+                    const target = left ? 0 : chipEnd;
+                    const fixed = event.shiftKey ? anchor : target;
+                    textarea.setSelectionRange(Math.min(fixed, target), Math.max(fixed, target), target < fixed ? 'backward' : 'forward');
+                    handleSelection(textarea);
+                    return;
+                }
+            }
+
+            // Let the textarea delete the selected range so input events and undo stay native.
+            if (start === end && ((event.key === 'Backspace' && start === chipEnd) || (event.key === 'Delete' && start === 0))) {
+                textarea.setSelectionRange(0, chipEnd);
+                return;
+            }
         }
         if (showCommandMenu && ((event.key === 'Tab' && !event.shiftKey) || isPlainEnter)) {
             event.preventDefault();
@@ -739,35 +869,48 @@ export const Composer = (): JSX.Element => {
                                     onClick={() => insertCompletion(item)}
                                     type="button"
                                 >
-                                    {item.kind === 'skill'
-                                        ? <ToolOutlined aria-hidden="true" className="command-icon" />
-                                        : <CodeOutlined aria-hidden="true" className="command-icon" />}
+                                    <CompletionIcon kind={item.kind} />
                                     <span className="command-name" title={item.name}>{item.name}</span>
                                     {item.description ? <span className="command-description" title={item.description}>{item.kind === 'skill' ? t('skillDescription', { description: item.description }) : item.description}</span> : null}
                                 </button>
                             ))}
                         </div>
                     ) : null}
-                    <textarea
-                        ref={composerRef}
-                        aria-autocomplete={showCommandMenu ? 'list' : undefined}
-                        aria-controls={showCommandMenu ? commandMenuId : undefined}
-                        aria-activedescendant={showCommandMenu ? `${commandMenuId}-${activeCommandIndex}` : undefined}
-                        onBlur={() => setInputFocused(false)}
-                        onChange={(event) => {
-                            markDraftEdited();
-                            setInput(event.target.value);
-                        }}
-                        onCompositionEnd={ime.onCompositionEnd}
-                        onCompositionStart={ime.onCompositionStart}
-                        onCompositionUpdate={ime.onCompositionUpdate}
-                        onFocus={() => setInputFocused(true)}
-                        onKeyDown={handleKeyDown}
-                        onPaste={handlePaste}
-                        placeholder={t('newMessagePlaceholder')}
-                        rows={3}
-                        value={input}
-                    />
+                    <div className="draft-editor">
+                        <textarea
+                            ref={composerRef}
+                            aria-autocomplete={showCommandMenu ? 'list' : undefined}
+                            aria-controls={showCommandMenu ? commandMenuId : undefined}
+                            aria-activedescendant={showCommandMenu ? `${commandMenuId}-${activeCommandIndex}` : undefined}
+                            onBlur={() => {
+                                setInputFocused(false);
+                                setChipSelection(undefined);
+                            }}
+                            onSelect={(event) => handleSelection(event.currentTarget)}
+                            onScroll={(event) => {
+                                if (chipRef.current) chipRef.current.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
+                            }}
+                            onChange={(event) => {
+                                markDraftEdited();
+                                if (browsingInputHistory) setInsertedItem(chip);
+                                setInput(event.target.value);
+                            }}
+                            onCompositionEnd={ime.onCompositionEnd}
+                            onCompositionStart={ime.onCompositionStart}
+                            onCompositionUpdate={ime.onCompositionUpdate}
+                            onFocus={() => setInputFocused(true)}
+                            onKeyDown={handleKeyDown}
+                            onPaste={handlePaste}
+                            placeholder={t('newMessagePlaceholder')}
+                            rows={3}
+                            value={input}
+                        />
+                        {chip && (
+                            <span aria-hidden="true" className="draft-chip" data-selection={chipSelection} ref={chipRef}>
+                                <CommandChip item={chip} />
+                            </span>
+                        )}
+                    </div>
                 </div>
                 {images.length ? (
                     <div className="attachments">
@@ -848,11 +991,24 @@ const getQueuedPromptPreview = (prompt: { text: string; images: unknown[] }, t: 
     return prompt.images.length === 1 ? t('image') : t('images', { count: prompt.images.length });
 };
 
-interface CompletionItem {
-    kind: 'command' | 'skill';
-    name: string;
-    description?: string;
-}
+// Let the browser move up through wrapped lines before recalling an older prompt.
+const onFirstInputLine = (textarea: HTMLTextAreaElement): boolean => {
+    const { value, selectionStart } = textarea;
+    if (!selectionStart) return true;
+    const beforeCaret = value.slice(0, selectionStart);
+    if (beforeCaret.includes('\n')) return false;
+    // The rest of a word can push the whole word onto the next visual line.
+    const probe = document.createElement('div');
+    probe.className = 'draft-line-probe';
+    if (textarea.offsetWidth !== textarea.clientWidth) probe.style.width = `${textarea.clientWidth}px`;
+    const afterCaret = document.createElement('span');
+    afterCaret.textContent = value.slice(selectionStart) || '\u200b';
+    probe.append(beforeCaret, afterCaret);
+    textarea.parentElement?.appendChild(probe);
+    const firstLine = afterCaret.offsetTop < parseFloat(getComputedStyle(textarea).lineHeight);
+    probe.remove();
+    return firstLine;
+};
 
 const getCommandQuery = (input: string): string | undefined => {
     const match = input.match(/^\/(\S*)$/);
@@ -861,10 +1017,7 @@ const getCommandQuery = (input: string): string | undefined => {
 
 const getCompletionMatches = (commands: AvailableCommand[], skills: AvailableSkill[], query: string | undefined): CompletionItem[] => {
     if (query === undefined) return [];
-    return [
-        ...skills.map((skill) => ({ kind: 'skill' as const, ...skill })),
-        ...commands.map((command) => ({ kind: 'command' as const, ...command })),
-    ]
+    return getCompletionItems(commands, skills)
         .filter((item) => item.name.toLowerCase().includes(query))
         .slice(0, 8);
 };

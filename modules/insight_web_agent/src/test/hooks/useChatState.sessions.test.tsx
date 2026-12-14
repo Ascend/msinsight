@@ -10,7 +10,7 @@ import React from 'react';
 import * as testingLibrary from '@testing-library/react';
 import * as api from '../../api';
 import { ChatStateProvider, useChatState } from '../../hooks/useChatState';
-import type { AgentConfigSnapshot, ConfigOption, ServerEvent } from '../../types';
+import type { AgentConfigSnapshot, ConfigOption, MessageContentBlock, ServerEvent } from '../../types';
 import { requestFrontendCommand } from '../../bridge/frontendAgentCommandTransport';
 import { message } from 'antd';
 
@@ -105,6 +105,56 @@ const modelOptions = (currentValue: string, ids: string[]): ConfigOption[] => [{
     options: ids.map((value) => ({ value, name: value })),
 }];
 const savedConfig = { activeAgentName: 'agent-a' } as AgentConfigSnapshot;
+
+test('browses loaded user inputs by session and restores the unsent draft after the newest entry', async () => {
+    (api.loadSession as jest.Mock).mockResolvedValueOnce({
+        messages: [
+            { id: '1', role: 'user', content: [{ type: 'text', text: 'first' }] },
+            { id: '2', role: 'assistant', content: [{ type: 'text', text: 'reply' }] },
+            { id: '3', role: 'user', content: [{ type: 'image' }] },
+            { id: '4', role: 'user', content: [{ type: 'text', text: 'second\n' }, { type: 'text', text: 'line' }] },
+        ],
+    });
+    await act(async () => { await chat.selectSession({ sessionId: 'history' }); });
+    act(() => chat.setInput('my draft'));
+    const move = (direction: -1 | 1): void => { act(() => { chat.moveInputHistory(direction); }); };
+    move(-1);
+    expect(chat.input).toBe('second\nline');
+    move(-1);
+    move(-1);
+    expect(chat.input).toBe('first');
+    move(1);
+    move(1);
+    expect(chat.input).toBe('my draft');
+    expect(chat.browsingInputHistory).toBe(false);
+    move(-1);
+    (api.loadSession as jest.Mock).mockResolvedValueOnce({ messages: [] });
+    await act(async () => { await chat.selectSession({ sessionId: 'empty' }); });
+    expect(chat.input).toBe('my draft');
+    move(-1);
+    expect(chat.input).toBe('my draft');
+    expect(mockSendPrompt).not.toHaveBeenCalled();
+});
+
+test('recalls split commands and only skips explicitly generated image titles', async () => {
+    const image = { type: 'image', id: 'pic' };
+    const text = (value: string, id = 'a'): MessageContentBlock => ({ type: 'text', id, text: value });
+    (api.loadSession as jest.Mock).mockResolvedValueOnce({
+        messages: [
+            { id: '1', role: 'user', content: [text('/rev'), text('iew 参数', 'b')] },
+            { id: '2', role: 'user', content: [text('/review'), text('er 参数', 'b')] },
+            { id: '3', role: 'user', content: [text('Image'), image] },
+            { id: '4', role: 'user', hasGeneratedImageTitle: true, content: [text('Image'), image] },
+            { id: '5', role: 'user', content: [text('2 images'), image, { ...image, id: 'pic2' }] },
+            { id: '6', role: 'user', hasGeneratedImageTitle: true, content: [text('2 images'), image, { ...image, id: 'pic2' }] },
+        ],
+    });
+    await act(async () => { await chat.selectSession({ sessionId: 'history' }); });
+    for (const expected of ['2 images', 'Image', '/reviewer 参数', '/review 参数']) {
+        act(() => { chat.moveInputHistory(-1); });
+        expect(chat.input).toBe(expected);
+    }
+});
 
 test('a state snapshot clears discovery loading after a missed completion event', () => {
     emit({ type: 'agent_discovery_started' });

@@ -23,8 +23,10 @@ import type React from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatMessage, ConversationNotice, MessageContentBlock, PermissionDecision, ToolCallItem } from '../types';
 import { isReportTool } from '../artifacts';
+import { getUserPromptText } from '../userPromptText';
 import { ReportCard } from './ReportWorkspace';
 import arrowDownIcon from '../icons/arrow-down.svg';
+import { CommandChip, findLeadingCompletion, type CompletionItem } from './CommandChip';
 import { ActionBlock } from './ActionBlock';
 import { ConfirmationActions, ConfirmationCard } from './messageActions';
 import { parseActionMarkup } from './actionMarkup';
@@ -148,6 +150,15 @@ const Container = styled.div`
         font-size: 14px;
         line-height: 1.55;
         transition: max-height 0.2s ease;
+    }
+
+    .user-prompt-text {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    .user-prompt-text .command-chip {
+        margin-inline-end: 4px;
     }
 
     .message.user.expanded .user-prompt-content {
@@ -733,6 +744,7 @@ const Container = styled.div`
 `;
 
 interface MessageListProps {
+    completions?: CompletionItem[];
     messages: ChatMessage[];
     notices?: ConversationNotice[];
     pendingPrompt: boolean;
@@ -742,7 +754,7 @@ interface MessageListProps {
 
 const EMPTY_NOTICES: ConversationNotice[] = [];
 
-const MessageListInner = ({ messages, notices = EMPTY_NOTICES, pendingPrompt, onPermissionDecision, onResumeWorkspace }: MessageListProps): JSX.Element => {
+const MessageListInner = ({ completions, messages, notices = EMPTY_NOTICES, pendingPrompt, onPermissionDecision, onResumeWorkspace }: MessageListProps): JSX.Element => {
     const { t } = useTranslation('insightWebAgent');
     const now = useToolClock(pendingPrompt);
     const [dismissedPause, setDismissedPause] = useState<string>();
@@ -773,7 +785,7 @@ const MessageListInner = ({ messages, notices = EMPTY_NOTICES, pendingPrompt, on
                         if (message.role === 'user') {
                             return (
                                 <Fragment key={message.id}>
-                                    <UserPromptCard message={message} />
+                                    <UserPromptCard message={message} completions={completions} />
                                     {attachedNotices}
                                 </Fragment>
                             );
@@ -869,7 +881,7 @@ const groupMessagesIntoTurns = (messages: ChatMessage[]): Array<Array<{ message:
 
 const COLLAPSED_PROMPT_HEIGHT = 65;
 
-const UserPromptCard = ({ message }: { message: ChatMessage }): JSX.Element => {
+const UserPromptCard = ({ message, completions }: { message: ChatMessage; completions?: CompletionItem[] }): JSX.Element => {
     const { t } = useTranslation('insightWebAgent');
     const stickyRef = useRef<HTMLDivElement>(null);
     const contentRef = useRef<HTMLDivElement>(null);
@@ -877,6 +889,8 @@ const UserPromptCard = ({ message }: { message: ChatMessage }): JSX.Element => {
     const [expanded, setExpanded] = useState(false);
     const [overflowing, setOverflowing] = useState(false);
     const [previewVisible, setPreviewVisible] = useState(false);
+    const text = getUserPromptText(message.content);
+    const completion = findLeadingCompletion(text, completions);
     const imageBlocks = message.content.filter((block) => block.type === 'image');
 
     useEffect(() => {
@@ -923,7 +937,7 @@ const UserPromptCard = ({ message }: { message: ChatMessage }): JSX.Element => {
             observer?.disconnect();
             window.removeEventListener('resize', measure);
         };
-    }, [message.content]);
+    }, [message.content, completion]);
 
     const handleWheel = (event: React.WheelEvent<HTMLDivElement>): void => {
         if (!expanded) return;
@@ -955,13 +969,18 @@ const UserPromptCard = ({ message }: { message: ChatMessage }): JSX.Element => {
                 <div>
                     <div className="user-prompt-shell">
                         <div className="user-prompt-content" onWheel={handleWheel} ref={contentRef}>
-                            {message.content.filter((block) => block.type !== 'image').map((block) => <ContentBlock allowActions={false} block={block} key={block.id} streaming={false} />)}
+                            {text && <div className="user-prompt-text">
+                                {completion ? <><CommandChip item={completion} />{text.slice(completion.name.length + 1)}</> : text}
+                            </div>}
+                            {message.content.map((block) => block.type === 'tool'
+                                ? <ContentBlock block={block} key={block.id} streaming={false} />
+                                : null)}
                         </div>
                     </div>
                     {imageBlocks.length
                         ? <div className="attachments">
                             <Image.PreviewGroup preview={{ visible: previewVisible, onVisibleChange: setPreviewVisible, rootClassName: 'message-image-preview' }}>
-                                {imageBlocks.map((block) => <ContentBlock allowActions={false} block={block} key={block.id} streaming={false} />)}
+                                {imageBlocks.map((block) => <ContentBlock block={block} key={block.id} streaming={false} />)}
                             </Image.PreviewGroup>
                         </div>
                         : null}
@@ -972,14 +991,12 @@ const UserPromptCard = ({ message }: { message: ChatMessage }): JSX.Element => {
     );
 };
 
-const ContentBlock = memo(function ContentBlock({ allowActions, block, streaming }: { allowActions: boolean; block: MessageContentBlock; streaming: boolean }): JSX.Element | null {
+const ContentBlock = memo(function ContentBlock({ block, streaming }: { block: MessageContentBlock; streaming: boolean }): JSX.Element | null {
     const segments = useMemo(
         () => (block.type === 'text'
-            ? (allowActions
-                ? parseActionMarkup(block.text, { streaming, keyPrefix: block.id })
-                : [{ key: block.id, type: 'markdown' as const, text: block.text }])
+            ? parseActionMarkup(block.text, { streaming, keyPrefix: block.id })
             : []),
-        [allowActions, block, streaming],
+        [block, streaming],
     );
     if (block.type === 'thinking') return null;
     if (block.type === 'image') {
@@ -1048,7 +1065,6 @@ const AssistantContent = ({
             ? <ReportCard key={block.id} tool={block.toolCall} />
             : null)}
         {answerBlocks.map((block) => <ContentBlock
-            allowActions={message.role === 'assistant'}
             block={block}
             key={block.id}
             streaming={streaming}
@@ -1129,7 +1145,7 @@ const TimelineNode = ({
 }): JSX.Element => {
     if (entry.type === 'text' || entry.type === 'image') return <div className="timeline-item progress completed">
         <span aria-hidden="true" className="timeline-marker" />
-        <ContentBlock allowActions block={entry} streaming={false} />
+        <ContentBlock block={entry} streaming={false} />
     </div>;
     if (entry.type === 'thinking') {
         return (
