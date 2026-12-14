@@ -18,7 +18,7 @@
 import { observer } from 'mobx-react';
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { drawFlowChart } from './FlowChart/draw';
+import { A6_MIX_HEIGHT, A6_SOC, drawFlowChart } from './FlowChart/draw';
 import * as d3 from 'd3';
 import { type Icondition } from './Filter';
 import { queryMemoryGraph } from '../../RequestUtils';
@@ -118,6 +118,10 @@ const chart = observer(({ condition, session }: {condition: Icondition;session: 
     useEffect(() => {
         let newStyle;
         const { blockType, chipType } = data;
+        if (chipType === A6_SOC && blockType === 'mix') {
+            setStyle({ height: `${A6_MIX_HEIGHT}px` });
+            return;
+        }
         const chartType = blockType + chipType.slice(0, 3);
         switch (chartType) {
             case 'mix910':

@@ -26,6 +26,7 @@ import {
     getDrawData,
     getSubCoreColor,
     getLegendData,
+    getCoreHeight,
 } from './draw';
 import { type ICondition } from './Filter';
 import { type Session } from '../../../entity/session';
@@ -88,6 +89,7 @@ const CoreChart = observer(({ condition, data }:
     const theme = useTheme();
     const legendData = useMemo(() => getLegendData(theme), [theme]);
     const opDetails = useMemo(() => data?.opDetails ?? [], [data]);
+    const coreHeight = getCoreHeight(data.soc);
 
     useEffect(() => {
         setLimit({ ...limit, overlimit: opDetails.length > limit.maxSize, current: opDetails.length });
@@ -103,11 +105,12 @@ const CoreChart = observer(({ condition, data }:
             <div className={'core-group'}>
                 {
                     drawData.map((core) => (
-                        <svg className={'core'} key={core.name}>
+                        <svg className={'core'} key={core.name}
+                            style={coreHeight === sizeConfig.core.height ? undefined : { height: coreHeight }}>
                             <g transform={`translate(${sizeConfig.core.border},${sizeConfig.core.border})`}>
                                 <rect className="core-border" rx="2" ry="2" fill="none"
                                     width={sizeConfig.core.width - (2 * sizeConfig.core.border)}
-                                    height={sizeConfig.core.height - (2 * sizeConfig.core.border)} ></rect>
+                                    height={coreHeight - (2 * sizeConfig.core.border)} ></rect>
                                 <text className="core-name" textAnchor="middle" dominantBaseline="middle"
                                     x={sizeConfig.core.width / 2} y={sizeConfig.core.title.top}>{core.name}</text>
                                 <g transform={`translate(${(sizeConfig.core.width - sizeConfig.subCore.width) / 2},${sizeConfig.subCore.top})`}

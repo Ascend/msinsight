@@ -29,6 +29,9 @@ const bodyStyle = window.getComputedStyle(document.body);
 const fontFamily = bodyStyle.fontFamily;
 const PLAIN_LINES = ['L1_TO_UB_UB', 'UB_TO_L1', 'UB_TO_L1__UB_TO_L1_2'];
 const LINES_HIDDEN_LABELS = ['L1_TO_UB_2', 'UB_TO_L1_2'];
+// Memory graph blocks use a different soc identifier from Core Occupancy.
+export const A6_SOC = '910A6';
+export const A6_MIX_HEIGHT = 520;
 
 const cubeCore: Inode = {
     name: '',
@@ -693,6 +696,34 @@ const vectorA5V2: Igraph = [
     { ...changeVectorParameter(changeVectorCore2A5UBParameter(vectorCoreModule1A5V2), 'V2'), x: 291, y: 100 },
 ];
 
+const getA6Graph = (blockType: string, hasDcacheWriteback: boolean): Igraph => {
+    if (blockType === 'cube') {
+        return cubeA5;
+    }
+    const withA6Paths = (node: Inode): Inode => ({
+        ...node,
+        line: node.line?.filter(line => hasDcacheWriteback || line.id !== 'Dcache_TO_L2'),
+    });
+    if (blockType === 'vector') {
+        const [memory, vector] = vectorA5V2;
+        return [memory, withA6Paths(vector)];
+    }
+    if (blockType === 'mix') {
+        // V2 has a direct UB-to-L1 arrow; the first Vector group needs no second group to complete its paths.
+        const [memory, cube, vector] = mixA5V2;
+        return [
+            {
+                ...memory,
+                rect: memory.rect?.map(rect => ({ ...rect, height: A6_MIX_HEIGHT - 45 })),
+                container: memory.container?.map(container => ({ ...container, height: A6_MIX_HEIGHT - 15 })),
+            },
+            cube,
+            withA6Paths(vector),
+        ];
+    }
+    return [];
+};
+
 const flow: Record<string, Igraph> = {
     cube910: cube,
     cube910V2: cubeV2,
@@ -1327,7 +1358,7 @@ const addLegend = (svg: d3.Selection<d3.BaseType, unknown, HTMLElement, any>, ti
         .attr('transform', 'translate(1180,10)');
     // 创建渐变色的矩形
     const size = { width: 15, height: 380 };
-    const X_VALUE = isModuleA5 ? 100 : 0;
+    const X_VALUE = useWideLegend ? 100 : 0;
     g.append('rect')
         .attr('width', size.width)
         .attr('height', size.height)
@@ -1378,12 +1409,18 @@ export const drawFlowChart = (svg: d3.Selection<d3.BaseType, unknown, HTMLElemen
     updateData(svg, data, tDetails);
 };
 
-let isModuleA5 = false;
+let useWideLegend = false;
 let enable = false;
 export const getGraph = (data: ImemoryData): Igraph => {
     const { blockType = '', chipType = '', memoryUnit } = data;
-    isModuleA5 = chipType === '910A5';
+    const isModuleA5 = chipType === '910A5';
+    const isA6 = chipType === A6_SOC;
+    useWideLegend = isModuleA5 || isA6;
     enable = false;
+    if (isA6) {
+        enable = true;
+        return getA6Graph(blockType, memoryUnit.some(unit => String(unit.compare.memoryPath) === String(Path.Dcache_TO_L2)));
+    }
     // 910训练芯片 A2/A3/A5
     if (chipType.includes('910')) {
         // cube核有2种线路

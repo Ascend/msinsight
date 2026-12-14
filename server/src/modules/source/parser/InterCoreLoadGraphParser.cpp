@@ -168,6 +168,11 @@ void InterCoreLoadGraphParser::TransformAnalysisDetail(InterCoreLoadAnalysisDeta
     std::sort(analysisDetail.opDetails.begin(), analysisDetail.opDetails.end(),
         [](const InterCoreOpDetail &a, const InterCoreOpDetail &b) { return a.coreId < b.coreId; });
 
+    // Ascend960 has one Vector per core; keep its original core IDs and subcore data.
+    if (StringUtil::StartWith(analysisDetail.soc, "Ascend960")) {
+        return;
+    }
+
     std::vector<InterCoreOpDetail> newOpDetails;
     uint8_t index = 0;
     while (index < std::numeric_limits<uint8_t>::max() - 2 && index < analysisDetail.opDetails.size()) {

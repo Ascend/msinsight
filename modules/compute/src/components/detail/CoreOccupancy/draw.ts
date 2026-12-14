@@ -110,6 +110,13 @@ export const COLOR: Record<string, string> = {
 
 const MAX_TEXT_LENGTH = 50;
 
+const isA6Soc = (soc: string): boolean => soc.startsWith('Ascend960');
+
+export function getCoreHeight(soc: string): number {
+    const removedRowHeight = (sizeConfig.subCore.height * 2) + sizeConfig.subCore.heightSpace;
+    return isA6Soc(soc) ? sizeConfig.core.height - removedRowHeight : sizeConfig.core.height;
+}
+
 // 图例
 export function getLegendData(theme: Theme): Array<{ level: number; color: string}> {
     const legendData = [];
@@ -126,7 +133,7 @@ export function getLegendData(theme: Theme): Array<{ level: number; color: strin
 // 画图
 export function getDrawData({ data, maxSize, showAs, isCompared }: DataConfig): CoreDrawData[] {
     const opDetails = (data?.opDetails ?? []).slice(0, maxSize);
-    const subCoreNameList: string[] = ['Cube0', 'Vector0', 'Vector1'];
+    const subCoreNameList: string[] = isA6Soc(data.soc) ? ['Cube0', 'Vector0'] : ['Cube0', 'Vector0', 'Vector1'];
     const maxCoreNum = getCoreNum(data.soc);
     const drawData = opDetails.map(item => ({
         name: `Core${item.coreId}`.slice(0, MAX_TEXT_LENGTH),

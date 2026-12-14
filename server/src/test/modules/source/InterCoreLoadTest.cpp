@@ -81,6 +81,59 @@ TEST_F(InterCoreLoadTest, test_GetInterCoreLoadAnalysisInfo_with_normal_json_of_
     EXPECT_EQ(subCoreDetail.cacheHitRate.level, hitRateLevel);
 }
 
+TEST_F(InterCoreLoadTest, test_Ascend960_vector_keeps_single_subcore_and_original_core_ids) {
+    for (const std::string soc : {"Ascend960DT_966B8", "Ascend960PR", "Ascend960"}) {
+        SCOPED_TRACE(soc);
+        document_t json;
+        json.Parse(INTER_CORE_LOAD_ANALYSIS_OF_VECTOR_JSON.c_str());
+        ASSERT_FALSE(json.HasParseError());
+        json["soc"].SetString(soc.c_str(), json.GetAllocator());
+        auto &details = json["op_detail"];
+        details[0]["core_id"].SetUint(8);
+        details[1]["core_id"].SetUint(2);
+        details[2]["core_id"].SetUint(5);
+
+        InterCoreLoadGraphParser parser;
+        DetailsInterCoreLoadGraphBody body;
+        ASSERT_TRUE(parser.GetInterCoreLoadAnalysisInfo(JsonUtil::JsonDump(json), body));
+        EXPECT_EQ(body.soc, soc);
+        ASSERT_EQ(body.opDetails.size(), 3u);
+        const std::vector<uint8_t> expectedIds = {2, 5, 8};
+        const std::vector<uint64_t> expectedCycles = {7453, 7940, 7114};
+        for (size_t i = 0; i < body.opDetails.size(); ++i) {
+            const auto &core = body.opDetails[i];
+            EXPECT_EQ(core.coreId, expectedIds[i]);
+            ASSERT_EQ(core.subCoreDetails.size(), 1u);
+            EXPECT_EQ(core.subCoreDetails[0].subCoreName, "vector0");
+            EXPECT_EQ(core.subCoreDetails[0].cycles.value.compare, expectedCycles[i]);
+        }
+    }
+}
+
+TEST_F(InterCoreLoadTest, test_non_Ascend960_vector_still_groups_two_subcores) {
+    for (const std::string soc : {"Ascend910B4", "Ascend910_9391", "Ascend950PR_9579", "PrefixAscend960DT_966B8"}) {
+        SCOPED_TRACE(soc);
+        document_t json;
+        json.Parse(INTER_CORE_LOAD_ANALYSIS_OF_VECTOR_JSON.c_str());
+        ASSERT_FALSE(json.HasParseError());
+        json["soc"].SetString(soc.c_str(), json.GetAllocator());
+
+        InterCoreLoadGraphParser parser;
+        DetailsInterCoreLoadGraphBody body;
+        ASSERT_TRUE(parser.GetInterCoreLoadAnalysisInfo(JsonUtil::JsonDump(json), body));
+        ASSERT_EQ(body.opDetails.size(), 2u);
+        EXPECT_EQ(body.opDetails[0].coreId, 0);
+        ASSERT_EQ(body.opDetails[0].subCoreDetails.size(), 2u);
+        EXPECT_EQ(body.opDetails[0].subCoreDetails[0].subCoreName, "vector0");
+        EXPECT_EQ(body.opDetails[0].subCoreDetails[0].cycles.value.compare, 7114u);
+        EXPECT_EQ(body.opDetails[0].subCoreDetails[1].subCoreName, "vector1");
+        EXPECT_EQ(body.opDetails[0].subCoreDetails[1].cycles.value.compare, 7453u);
+        EXPECT_EQ(body.opDetails[1].coreId, 1);
+        ASSERT_EQ(body.opDetails[1].subCoreDetails.size(), 1u);
+        EXPECT_EQ(body.opDetails[1].subCoreDetails[0].cycles.value.compare, 7940u);
+    }
+}
+
 TEST_F(InterCoreLoadTest, test_GetInterCoreLoadAnalysisInfo_with_normal_json) {
     InterCoreLoadGraphParser parser;
     DetailsInterCoreLoadGraphBody body;
