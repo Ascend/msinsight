@@ -30,6 +30,9 @@ test("RAG capability projects retrieved chunks into a stable redacted result", a
                     score: 0.98,
                     chunkId: "internal-chunk",
                     docId: "internal-document",
+                    docName: "guide.md", repositoryUrl: "https://github.com/example/docs",
+                    sourcePath: "docs/guide.md", sourceCommit: "a".repeat(40),
+                    sourceUrl: "https://github.com/example/docs/blob/" + "a".repeat(40) + "/docs/guide.md", sourceUrlOrigin: "package",
                     sourceLabel: "用户指南/数据导入",
                     projectId: "msinsight",
                     documentCategory: "user-guide",
@@ -50,12 +53,17 @@ test("RAG capability projects retrieved chunks into a stable redacted result", a
     assert.equal(calls[0].query, "如何导入数据");
     assert.equal(calls[0].options.signal, signal);
     assert.equal(calls[0].options.propagateBusy, true);
+    assert.match(result.sources[0].citationId, /^r_[0-9a-f-]{36}_1$/);
     assert.deepEqual(result, {
-        schemaVersion: "1.0",
+        schemaVersion: "1.1",
         status: "ok",
         query: "如何导入数据",
         knowledgeBase: { id: "mindstudio-insight", version: "26.1.3" },
         sources: [{
+            citationId: result.sources[0].citationId,
+            docName: "guide.md", repositoryUrl: "https://github.com/example/docs",
+            sourcePath: "docs/guide.md", sourceCommit: "a".repeat(40),
+            sourceUrl: "https://github.com/example/docs/blob/" + "a".repeat(40) + "/docs/guide.md", sourceUrlOrigin: "package",
             sourceLabel: "用户指南/数据导入",
             projectId: "msinsight",
             documentCategory: "user-guide",
@@ -99,19 +107,30 @@ test("RAG capability returns stable unavailable and no-match results", async () 
     });
 
     assert.deepEqual(await unavailable.execute({ query: "query" }, {}), {
-        schemaVersion: "1.0",
+        schemaVersion: "1.1",
         status: "unavailable",
         query: "query",
         sources: [],
         reason: "unsupported_rag_platform",
     });
     assert.deepEqual(await noMatch.execute({ query: "query" }, {}), {
-        schemaVersion: "1.0",
+        schemaVersion: "1.1",
         status: "no_match",
         query: "query",
         knowledgeBase: { id: "mindstudio-insight", version: "26.1.3" },
         sources: [],
     });
+});
+
+test("synchronous receipt registration failure does not return unregistered sources", async () => {
+    const capability = createRagCapability({
+        ragService: enabledService(async () => ({ status: "ok", retrievedChunks: [{ knowledgeText: "evidence" }] })),
+        citationService: { capture: () => async () => { throw Object.assign(new Error("disk full"), { code: "ENOSPC" }); } },
+    });
+    await assert.rejects(
+        capability.execute({ query: "query" }, { trustedSession: true, sessionId: "active" }),
+        { code: "RAG_RETRIEVAL_FAILED", retryable: false },
+    );
 });
 
 test("RAG capability maps queue saturation to a retryable capability error", async () => {

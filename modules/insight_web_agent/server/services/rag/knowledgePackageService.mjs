@@ -24,7 +24,7 @@ import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import lockfile from "proper-lockfile";
 import yauzl from "yauzl";
 import { canonicalJsonBytes } from "./wire/canonicalJson.mjs";
-import { KB_ID, SUPPORTED_PACKAGE_SCHEMA_VERSIONS, validateSharedMembers } from "./wire/packageContracts.mjs";
+import { KB_ID, SUPPORTED_PACKAGE_SCHEMA_VERSIONS, isKnowledgeVersion, validateSharedMembers } from "./wire/packageContracts.mjs";
 import {
     PACKAGE_V5_FIXED_MEMBERS,
     PACKAGE_V5_METADATA_MEMBERS,
@@ -83,7 +83,13 @@ export const createKnowledgePackageService = ({
             loadModelContract({ modelDir: modelDirectory }),
             loadRuntime(runtimeDirectory),
         ]);
-        return { modelContract, runtimeContract: loadedRuntime.contract ?? loadedRuntime };
+        const runtimeContract = loadedRuntime.contract ?? loadedRuntime;
+        const runtimeContractForSchema = async (schema) => {
+            if (schema === runtimeContract.packageSchemaVersion) return runtimeContract;
+            const loaded = await loadRuntime(runtimeDirectory, { packageSchemaVersion: schema });
+            return loaded.contract ?? loaded;
+        };
+        return { modelContract, runtimeContract, runtimeContractForSchema };
     };
 
     const getStatus = async () => {
@@ -112,10 +118,10 @@ export const createKnowledgePackageService = ({
                 "RAG import mode is invalid",
             );
         }
-        const sourceArchive = await requireSourceFile(packPath, ARCHIVE_NAME, "pack_missing", "pack_unreadable");
-        const sourceSidecar = await requireSourceFile(sidecarPath, SIDECAR_NAME, "sidecar_missing", "sidecar_invalid");
-        const names = archiveNamesForHandoff(packPath, sidecarPath);
-        const { modelContract, runtimeContract } = await dependencies();
+        const sourceArchive = await requireSourceFile(packPath, "Knowledge package ZIP", "pack_missing", "pack_unreadable");
+        const sourceSidecar = await requireSourceFile(sidecarPath, "Knowledge package SHA-256 sidecar", "sidecar_missing", "sidecar_invalid");
+        const names = archiveNamesForHandoff(sourceArchive, sourceSidecar);
+        const { modelContract, runtimeContract, runtimeContractForSchema } = await dependencies();
         const transaction = safeChildDirectory(join(root, ".staging"), sanitizeId(tempId()));
         const packageStage = join(transaction, "package");
         const stagedArchive = join(transaction, names.archive);
@@ -132,6 +138,7 @@ export const createKnowledgePackageService = ({
                 sidecarPath: stagedSidecar,
                 modelContract,
                 runtimeContract,
+                runtimeContractForSchema,
             });
             const version = validated.pack.manifest.kbVersion;
             const target = safeChildDirectory(root, version);
@@ -140,7 +147,7 @@ export const createKnowledgePackageService = ({
                 if (existing.package.sha256 !== validated.sha256) {
                     throw new KnowledgePackageError("version_conflict", `Knowledge package version ${version} is already installed with a different SHA-256`);
                 }
-                await loadInstalledAndVerify(target, existing, { modelContract, runtimeContract, validateArchive, loadInstalledPack });
+                await loadInstalledAndVerify(target, existing, { modelContract, runtimeContract, runtimeContractForSchema, validateArchive, loadInstalledPack });
                 return importResult("already_imported", validated, existing.installMode);
             }
             await mkdir(packageStage, { recursive: false, mode: 0o700 });
@@ -148,9 +155,11 @@ export const createKnowledgePackageService = ({
             for (const name of installedNames) {
                 await writeDurableFile(join(packageStage, name), validated.members.get(name));
             }
-            await rename(stagedArchive, join(packageStage, names.archive));
-            await rename(stagedSidecar, join(packageStage, names.sidecar));
-            const fileNames = [names.archive, names.sidecar, ...installedNames];
+            // The installed layout is independent of the delivery name.
+            await rename(stagedArchive, join(packageStage, ARCHIVE_NAME));
+            const installedSidecar = Buffer.from(`${validated.sha256}  ${ARCHIVE_NAME}\n`, "ascii");
+            await writeDurableFile(join(packageStage, SIDECAR_NAME), installedSidecar);
+            const fileNames = [ARCHIVE_NAME, SIDECAR_NAME, ...installedNames];
             const files = await Promise.all(
                 fileNames.map((name) => fingerprintInstalledFile(packageStage, name)),
             );
@@ -173,7 +182,7 @@ export const createKnowledgePackageService = ({
             } catch (error) {
                 const concurrent = await inspectExistingInstall(target);
                 if (!concurrent || concurrent.package.sha256 !== validated.sha256) throw error;
-                await loadInstalledAndVerify(target, concurrent, { modelContract, runtimeContract, validateArchive, loadInstalledPack });
+                await loadInstalledAndVerify(target, concurrent, { modelContract, runtimeContract, runtimeContractForSchema, validateArchive, loadInstalledPack });
                 return importResult("already_imported", validated, concurrent.installMode);
             }
             return importResult("imported", validated, installMode);
@@ -194,8 +203,8 @@ export const createKnowledgePackageService = ({
         if (expectedSha256 !== undefined && expectedSha256 !== install.package.sha256) {
             throw new KnowledgePackageError("package_sha256_mismatch", "Activation SHA-256 does not match the installed package");
         }
-        const { modelContract, runtimeContract } = await dependencies();
-        const pack = await loadInstalledAndVerify(target, install, { modelContract, runtimeContract, validateArchive, loadInstalledPack });
+        const { modelContract, runtimeContract, runtimeContractForSchema } = await dependencies();
+        const pack = await loadInstalledAndVerify(target, install, { modelContract, runtimeContract, runtimeContractForSchema, validateArchive, loadInstalledPack });
         const bundle = await installPackageBundle({
             install,
             pack,
@@ -226,8 +235,8 @@ export const createKnowledgePackageService = ({
         const { pointer, kbDir } = await readActiveKnowledgePointer(root);
         const install = await readInstallRecord(kbDir);
         assertPointerMatchesInstall(pointer.active, install);
-        const { modelContract, runtimeContract } = await dependencies();
-        const pack = await loadInstalledAndVerify(kbDir, install, { modelContract, runtimeContract, validateArchive, loadInstalledPack });
+        const { modelContract, runtimeContract, runtimeContractForSchema } = await dependencies();
+        const pack = await loadInstalledAndVerify(kbDir, install, { modelContract, runtimeContract, runtimeContractForSchema, validateArchive, loadInstalledPack });
         return {
             status: "verified",
             kbId: install.kbId,
@@ -244,8 +253,8 @@ export const createKnowledgePackageService = ({
         const target = safeChildDirectory(root, current.previous.directory);
         const install = await readInstallRecord(target);
         assertPointerMatchesInstall(current.previous, install);
-        const { modelContract, runtimeContract } = await dependencies();
-        const pack = await loadInstalledAndVerify(target, install, { modelContract, runtimeContract, validateArchive, loadInstalledPack });
+        const { modelContract, runtimeContract, runtimeContractForSchema } = await dependencies();
+        const pack = await loadInstalledAndVerify(target, install, { modelContract, runtimeContract, runtimeContractForSchema, validateArchive, loadInstalledPack });
         const next = {
             schemaVersion: "4.0",
             active: current.previous,
@@ -264,28 +273,26 @@ export const createKnowledgePackageService = ({
     return { activate, getStatus, importPackage, rollback, verify };
 };
 
-export const validatePackageArchive = async ({ archivePath, sidecarPath, modelContract, runtimeContract }) => {
+export const validatePackageArchive = async ({ archivePath, sidecarPath, modelContract, runtimeContract, runtimeContractForSchema }) => {
     const archive = await requireRegularFile(archivePath, "pack_unreadable", "Knowledge package ZIP");
     const sidecar = await requireRegularFile(sidecarPath, "sidecar_invalid", "Knowledge package SHA-256 sidecar");
-    const archiveBase = basename(archive);
-    const sidecarBase = basename(sidecar);
-    if (archiveBase !== ARCHIVE_NAME || sidecarBase !== SIDECAR_NAME) {
-        throw new KnowledgePackageError("sidecar_invalid", `Knowledge package handoff files must be named ${ARCHIVE_NAME} and ${SIDECAR_NAME}`);
-    }
+    const names = archiveNamesForHandoff(archive, sidecar);
     const sizeBytes = (await lstat(archive)).size;
     if (sizeBytes <= 0 || sizeBytes > MAX_ARCHIVE_BYTES) throw new KnowledgePackageError("archive_too_large", "Knowledge package ZIP is outside the permitted size range");
-    const expectedSha256 = parseSidecar(await readFile(sidecar), ARCHIVE_NAME);
+    const expectedSha256 = parseSidecar(await readFile(sidecar), names.archive);
     const actualSha256 = await sha256File(archive);
     if (actualSha256 !== expectedSha256) throw new KnowledgePackageError("package_sha256_mismatch", "Knowledge package ZIP does not match its SHA-256 sidecar");
-    return validatePackageArchiveV5({ archive, sidecar, sizeBytes, modelContract, runtimeContract });
+    return validatePackageArchiveV5({ archive, sidecar, sizeBytes, modelContract, runtimeContract, runtimeContractForSchema });
 };
 
-const validatePackageArchiveV5 = async ({ archive, sidecar, sizeBytes, modelContract, runtimeContract }) => {
+const validatePackageArchiveV5 = async ({ archive, sidecar, sizeBytes, modelContract, runtimeContract, runtimeContractForSchema }) => {
     const { entries, members } = await readArchiveV5(archive, sizeBytes);
     await validateLocalHeadersV5(archive, sizeBytes, entries);
     let pack;
     try {
-        pack = validatePackageV5MemberBytes({ members, runtimeContract, modelContract });
+        const schema = parseCanonicalMember(members, "manifest.json", "manifest").schemaVersion;
+        const selectedRuntime = runtimeContractForSchema ? await runtimeContractForSchema(schema) : runtimeContract;
+        pack = validatePackageV5MemberBytes({ members, runtimeContract: selectedRuntime, modelContract });
     } catch (error) {
         throw normalizeError(error);
     }
@@ -469,8 +476,8 @@ const validateLocalHeadersV5 = async (archive, sizeBytes, entries) => {
 
 export const validatePackageV5MemberBytes = ({ members, runtimeContract, modelContract }) => {
     const manifest = parseCanonicalMember(members, "manifest.json", "manifest");
-    if (manifest.schemaVersion !== "5.0") {
-        throw new KnowledgePackageError("unsupported_package_schema", "Knowledge package manifest schemaVersion must be 5.0");
+    if (!SUPPORTED_PACKAGE_SCHEMA_VERSIONS.includes(manifest.schemaVersion)) {
+        throw new KnowledgePackageError("unsupported_package_schema", "Knowledge package manifest schemaVersion must be 5.0 or 5.1");
     }
     if (manifest.kbVersion === undefined) throw new KnowledgePackageError("package_semantics_invalid", "Knowledge package manifest kbVersion is invalid");
     const bundle = validateBundleRecords({
@@ -500,8 +507,8 @@ export const validatePackageV5MemberBytes = ({ members, runtimeContract, modelCo
         bm25,
         runtimeContract,
         modelContract,
-        expectedSchemaVersion: "5.0",
-        runtimeSchemaVersions: [...SUPPORTED_PACKAGE_SCHEMA_VERSIONS],
+        expectedSchemaVersion: manifest.schemaVersion,
+        runtimeSchemaVersions: [manifest.schemaVersion],
     });
     validateManifestBundle(manifest.bundle, { ...bundle, payload });
     return {
@@ -584,7 +591,7 @@ const readExactly = async (handle, buffer, position) => {
 const parseSidecar = (bytes, expectedName) => {
     const expectedLength = 64 + 2 + expectedName.length + 1;
     if (bytes.length !== expectedLength) throw new KnowledgePackageError("sidecar_invalid", "Knowledge package SHA-256 sidecar has an invalid length");
-    const text = bytes.toString("ascii");
+    const text = bytes.toString("latin1");
     const escapedName = expectedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const match = new RegExp(`^([0-9a-f]{64})  ${escapedName}\\n$`).exec(text);
     if (!match || !SHA256_RE.test(match[1])) throw new KnowledgePackageError("sidecar_invalid", "Knowledge package SHA-256 sidecar is noncanonical");
@@ -619,16 +626,17 @@ export const fingerprintInstalledFile = async (directory, name) => {
 const loadInstalledAndVerify = async (target, install, {
     modelContract,
     runtimeContract,
+    runtimeContractForSchema,
     validateArchive = validatePackageArchive,
     loadInstalledPack = loadKnowledgePack,
 }) => {
     const archive = join(target, ARCHIVE_NAME);
     const sidecar = join(target, SIDECAR_NAME);
-    const validated = await validateArchive({ archivePath: archive, sidecarPath: sidecar, modelContract, runtimeContract });
+    const validated = await validateArchive({ archivePath: archive, sidecarPath: sidecar, modelContract, runtimeContract, runtimeContractForSchema });
     if (validated.sha256 !== install.package.sha256 || validated.sizeBytes !== install.package.sizeBytes) {
         throw new KnowledgePackageError("package_sha256_mismatch", "Installed package no longer matches install.json");
     }
-    const extracted = await loadInstalledPack(target, { install, modelContract, runtimeContract });
+    const extracted = await loadInstalledPack(target, { install, modelContract, runtimeContract, runtimeContractForSchema });
     if (extracted.manifest.kbVersion !== install.kbVersion
         || extracted.contract.contractSha256 !== install.runtimeContractSha256) {
         throw new KnowledgePackageError("pack_unreadable", "Installed package contents do not match install.json identity");
@@ -771,17 +779,21 @@ const requireRegularFile = async (input, code, label) => {
 
 const validateVersion = (value) => {
     const version = String(value ?? "").trim();
-    if (!/^\d{2}\.[012]\.[1-9]\d*$/.test(version) || !isSafeDirectoryName(version)) throw new KnowledgePackageError("pack_unreadable", "Knowledge package version is invalid");
+    if (!isKnowledgeVersion(version) || !isSafeDirectoryName(version)) throw new KnowledgePackageError("pack_unreadable", "Knowledge package version is invalid");
     return version;
 };
 
 const pointerEntry = (kbVersion, digest) => ({ kbVersion, sha256: digest, directory: kbVersion });
 
 const archiveNamesForHandoff = (packPath, sidecarPath) => {
-    if (basename(String(packPath)) === ARCHIVE_NAME && basename(String(sidecarPath)) === SIDECAR_NAME) {
-        return { archive: ARCHIVE_NAME, sidecar: SIDECAR_NAME, schemaVersion: "5.0" };
+    const archive = basename(packPath);
+    const sidecar = basename(sidecarPath);
+    const match = /^knowledge-pack-([A-Za-z0-9][A-Za-z0-9._-]{0,79})\.zip$/.exec(archive);
+    if (!match || match[0] !== archive || /(?:\.|\.zip)$/i.test(match[1])
+        || /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(match[1]) || sidecar !== `${archive}.sha256`) {
+        throw new KnowledgePackageError("sidecar_invalid", "Expected knowledge-pack-<name>.zip and its matching .sha256 file");
     }
-    throw new KnowledgePackageError("sidecar_invalid", `Knowledge package handoff files must be named ${ARCHIVE_NAME} and ${SIDECAR_NAME}`);
+    return { archive, sidecar };
 };
 
 const importResult = (status, validated, installMode) => ({
@@ -795,7 +807,7 @@ const importResult = (status, validated, installMode) => ({
 });
 
 const installPackageBundle = async ({ install, pack, agentWorkspacePath }) => {
-    if (pack.manifest?.schemaVersion !== "5.0" || !install.bundle) {
+    if (!SUPPORTED_PACKAGE_SCHEMA_VERSIONS.includes(pack.manifest?.schemaVersion) || !install.bundle) {
         return { status: "absent", skills: [], mcps: [], tools: [], skipped: [], overridden: [], workspace: "no_bundle" };
     }
     if (agentWorkspacePath === undefined) {

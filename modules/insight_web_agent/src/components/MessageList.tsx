@@ -29,6 +29,7 @@ import { ActionBlock } from './ActionBlock';
 import { ConfirmationActions, ConfirmationCard } from './messageActions';
 import { parseActionMarkup } from './actionMarkup';
 import { MarkdownRenderer } from './markdown/MarkdownRenderer';
+import { CitationContext, citationView } from './markdown/Citations';
 import './messageImagePreview.css';
 
 const Container = styled.div`
@@ -1028,8 +1029,12 @@ const AssistantContent = ({
     // Text followed by more reasoning or tools is progress narration, not the final answer.
     const timelineEntries = message.content.slice(0, lastProcessIndex + 1);
     const answerBlocks = message.content.slice(lastProcessIndex + 1);
+    // Match citationService's replay binding: include progress text, but not thinking.
+    const citations = useMemo(() => citationView(message.content
+        .flatMap((block) => block.type === 'text' ? [block.text] : [])
+        .join(''), message.citations), [message.content, message.citations]);
 
-    return <>
+    return <CitationContext.Provider value={citations}>
         {timelineEntries.length ? <ThinkingTimeline
             analyzing={message.activity === 'analyzing_tool_results'}
             entries={timelineEntries}
@@ -1048,7 +1053,7 @@ const AssistantContent = ({
             key={block.id}
             streaming={streaming}
         />)}
-    </>;
+    </CitationContext.Provider>;
 };
 
 type TimelineEntry = MessageContentBlock;
@@ -1135,7 +1140,9 @@ const TimelineNode = ({
                     {duration ? <span className="timeline-duration">{duration}</span> : null}
                 </div>
                 <div className="timeline-body rich-text thinking-content">
-                    <MarkdownRenderer streaming={active} text={entry.text} />
+                    <CitationContext.Provider value={null}>
+                        <MarkdownRenderer streaming={active} text={entry.text} />
+                    </CitationContext.Provider>
                 </div>
             </div>
         );

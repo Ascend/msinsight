@@ -669,21 +669,29 @@ test("service constructor requires all three fixed runtime paths", () => {
     ]) assert.throws(() => createKnowledgePackageService(options), errorCode("configuration_error"));
 });
 
-test("v5 import rejects legacy v4 handoff names before reading any bytes", async (t) => {
+test("named handoff binds the external filename and preserves the installed identity", async (t) => {
     const fixture = await createFixture();
     t.after(() => rm(fixture.root, { recursive: true, force: true }));
     const handoff = await writePackageV5Handoff(fixture.handoffs, { directory: "first" });
     const directory = join(fixture.handoffs, "legacy");
     await mkdir(directory, { recursive: true });
-    const archivePath = join(directory, "knowledge-pack-v4.zip");
-    const sidecarPath = join(directory, "knowledge-pack-v4.zip.sha256");
+    const archivePath = join(directory, "knowledge-pack-26.3.0.zip");
+    const sidecarPath = `${archivePath}.sha256`;
     await copyFile(handoff.archivePath, archivePath);
-    await writeFile(sidecarPath, Buffer.from(`${handoff.digest}  knowledge-pack-v4.zip\n`, "ascii"));
+    await copyFile(handoff.sidecarPath, sidecarPath);
 
     await assert.rejects(
         createService(fixture).importPackage(archivePath, { mode: "development", sidecarPath }),
         errorCode("sidecar_invalid"),
     );
+    await writeFile(sidecarPath, `${handoff.digest}  knowledge-pack-26.3.0.zip\n`);
+    const service = createService(fixture);
+    const imported = await service.importPackage(archivePath, { mode: "development" });
+    assert.equal(imported.sha256, handoff.digest);
+    const installed = join(fixture.ragDataDir, imported.version, "knowledge-pack-v5.zip");
+    assert.equal(sha256(await readFile(installed)), handoff.digest);
+    assert.equal(await readFile(`${installed}.sha256`, "utf8"), `${handoff.digest}  knowledge-pack-v5.zip\n`);
+    assert.equal((await service.importPackage(handoff.archivePath, { mode: "development" })).status, "already_imported");
 });
 
 test("v5 import rejects truncated suffix, corrupt members, and zip comments", async (t) => {

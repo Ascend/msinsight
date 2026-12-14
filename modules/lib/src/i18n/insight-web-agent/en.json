@@ -9,6 +9,7 @@
     "capabilityCli": "CLI tools",
     "capabilityBuiltinMcp": "Built-in MCP servers",
     "capabilityMsprof": "Analyze Ascend profiling data for operator timings, communication and timelines.",
+    "citationUnverified": "Unverified citation",
     "compactingContext": "Compacting conversation context...",
     "contextBudgetLabel": "Context budget",
     "contextBudgetInvalid": "Context budget must be either 200K or 1M.",

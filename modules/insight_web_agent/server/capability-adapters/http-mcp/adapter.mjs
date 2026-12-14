@@ -23,6 +23,7 @@ import { CAPABILITY_MCP_SERVER_INFO } from "../../capability-center/definitions.
 import { json, readJson } from "../../http/response.mjs";
 import { tokensEqual } from "../../http/security.mjs";
 import { workspaceReceiptBlock } from "../../services/workspaceTurnCorrelation.mjs";
+import { citationReceiptBlock, embedCitationReceipt } from "../../services/rag/citationCorrelation.mjs";
 import { isToolDiagnosticId, normalizeToolError } from "../../utils/toolError.mjs";
 
 const MAX_MCP_SESSIONS = 64;
@@ -31,19 +32,22 @@ const MAX_MCP_SESSIONS = 64;
  * 将协议无关 Capability Center 投影为 MCP Streamable HTTP Server。
  * sessions 只保存 MCP 协议状态，用于跨 HTTP 请求关联响应与取消，不保存 Tool 业务状态。
  */
-export const createHttpMcpAdapter = ({ capabilityCenter, accessToken, workspaceCorrelation } = {}) => {
+export const createHttpMcpAdapter = ({ capabilityCenter, accessToken, getAccessToken = () => accessToken, resolveCitationSession, resolveConnectionOwner, workspaceCorrelation, citationCorrelation } = {}) => {
     const sessions = new Map();
     let connectionVersion = 0;
 
     const handle = async (req, res) => {
-        if (!tokensEqual(accessToken, bearerToken(req.headers.authorization))) {
+        const token = getAccessToken();
+        if (!tokensEqual(token, bearerToken(req.headers.authorization))) {
             return json(res, { error: "Unauthorized" }, 401);
         }
 
         const body = req.method === "POST" ? await readJson(req) : undefined;
         // initialize 请求没有 session header；后续请求必须携带 SDK 生成的 MCP Session ID。
         const sessionId = String(req.headers["mcp-session-id"] ?? "");
+        const connectionKey = req.headers["x-insight-citation-connection"];
         let entry = sessionId ? sessions.get(sessionId) : undefined;
+        if (entry && entry.connectionKey !== connectionKey) return json(res, { error: "MCP connection mismatch" }, 403);
         if (!entry) {
             if (req.method !== "POST" || sessionId) {
                 return json(res, {
@@ -62,6 +66,12 @@ export const createHttpMcpAdapter = ({ capabilityCenter, accessToken, workspaceC
             entry = await createMcpSession({
                 capabilityCenter,
                 workspaceCorrelation,
+                citationCorrelation,
+                connectionKey,
+                resolveCitationSession: (id) => {
+                    if (token !== getAccessToken()) return undefined;
+                    return connectionKey ? resolveConnectionOwner?.(connectionKey) : resolveCitationSession?.(id);
+                },
                 sessions,
                 onInitialize: () => { connectionVersion += 1; },
             });
@@ -118,7 +128,7 @@ export const createHttpMcpAdapter = ({ capabilityCenter, accessToken, workspaceC
     };
 };
 
-const createMcpSession = async ({ capabilityCenter, sessions, onInitialize, workspaceCorrelation }) => {
+const createMcpSession = async ({ capabilityCenter, sessions, onInitialize, workspaceCorrelation, citationCorrelation, resolveCitationSession, connectionKey }) => {
     const requests = new Map();
     const server = new Server(
         CAPABILITY_MCP_SERVER_INFO,
@@ -128,7 +138,7 @@ const createMcpSession = async ({ capabilityCenter, sessions, onInitialize, work
         sessionIdGenerator: randomUUID,
         enableJsonResponse: true,
         onsessioninitialized(sessionId) {
-            sessions.set(sessionId, { server, transport, requests });
+            sessions.set(sessionId, { server, transport, requests, connectionKey });
         },
         onsessionclosed(sessionId) {
             sessions.delete(sessionId);
@@ -143,17 +153,26 @@ const createMcpSession = async ({ capabilityCenter, sessions, onInitialize, work
         const signal = httpController ? AbortSignal.any([extra.signal, httpController.signal]) : extra.signal;
         let response;
         try {
+            const sessionId = request.params.name === "rag_retrieve"
+                ? resolveCitationSession?.(request.params._meta?.["ai.opencode/sessionID"]) : undefined;
             const result = await capabilityCenter.invoke({
                 invocationId,
                 name: request.params.name,
                 input: request.params.arguments ?? {},
                 signal,
+                ...(sessionId ? { sessionId, trustedSession: true } : {}),
             });
             response = capabilityResult(result);
         } catch (error) {
             response = capabilityFailure(error, request.params.name);
         }
         if (workspaceCorrelation?.has(invocationId)) response.content.push(workspaceReceiptBlock(invocationId));
+        if (citationCorrelation?.has(invocationId)) {
+            response.content.push(citationReceiptBlock(invocationId));
+            // Some ACP clients flatten a result into one payload and drop later content blocks;
+            // carry the receipt inside the result JSON too (stripped before display).
+            embedCitationReceipt(response, invocationId);
+        }
         return response;
     });
     await server.connect(transport);

@@ -1,0 +1,29 @@
+{
+  "valid": [
+    {"remote":"https://gitcode.com/Ascend/msinsight.git","path":"docs/zh/guide.md","base":"https://gitcode.com/Ascend/msinsight","encoded":"docs/zh/guide.md"},
+    {"remote":"HTTPS://GITHUB.COM:443/Owner/Repo.git/","path":"docs/A B.md","base":"https://github.com/Owner/Repo","encoded":"docs/A%20B.md"},
+    {"remote":"https://github.com/Owner/Repo","path":"docs/\u4e2d\u6587 #%.md","base":"https://github.com/Owner/Repo","encoded":"docs/%E4%B8%AD%E6%96%87%20%23%25.md"},
+    {"remote":"https://gitcode.com/Owner/Repo","path":"docs/literal%20.md","base":"https://gitcode.com/Owner/Repo","encoded":"docs/literal%2520.md"},
+    {"remote":"https://github.com/Owner/Repo","path":"docs/\ud83d\ude80.md","base":"https://github.com/Owner/Repo","encoded":"docs/%F0%9F%9A%80.md"},
+    {"remote":"https://github.com/Owner/Repo","path":"docs/e\u0301.md","base":"https://github.com/Owner/Repo","encoded":"docs/e%CC%81.md"},
+    {"remote":"https://github.com/Owner/Repo","path":"docs/!'()*.md","base":"https://github.com/Owner/Repo","encoded":"docs/%21%27%28%29%2A.md"}
+  ],
+  "invalid": [
+    {"remote":"https://example.com/Owner/Repo","path":"guide.md"},
+    {"remote":"http://github.com/Owner/Repo","path":"guide.md"},
+    {"remote":"https://u:p@github.com/Owner/Repo","path":"guide.md"},
+    {"remote":"https://github.com:444/Owner/Repo","path":"guide.md"},
+    {"remote":"https://github.com/Owner/Repo?x=1","path":"guide.md"},
+    {"remote":"https://github.com/Owner/Repo#x","path":"guide.md"},
+    {"remote":"https://github.com/Owner/Repo/extra","path":"guide.md"},
+    {"remote":"https://github.com/Owner%2Fother/Repo","path":"guide.md"},
+    {"remote":"https://github.com/Owner/Repo","path":"../guide.md"},
+    {"remote":"https://github.com/Owner/Repo","path":"/guide.md"},
+    {"remote":"https://github.com/Owner/Repo","path":"docs\\guide.md"},
+    {"remote":"https://github.com/Owner/Repo","path":"docs//guide.md"},
+    {"remote":"https://github.com/Owner/Repo","path":"docs/./guide.md"},
+    {"remote":"https://github.com/Owner/Repo","path":"docs/guide\n.md"},
+    {"remote":"https://github.com/Owner/Repo","path":"docs/guide\u007f.md"},
+    {"remote":"https://github.com/Owner/Repo","path":""}
+  ]
+}

@@ -11,11 +11,14 @@ import { lstat, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { PACKAGE_V5_FIXED_MEMBERS } from "./wire/packageBundleContracts.mjs";
 
-export const loadRuntimeContract = async (runtimeDir) => {
+export const loadRuntimeContract = async (runtimeDir, { packageSchemaVersion = "5.0" } = {}) => {
     const root = resolveRequiredDirectory(runtimeDir);
-    const bytes = await readRegularFile(join(root, "runtime-contract.json"), "runtime contract");
+    const names = { "5.0": "runtime-contract.json", "5.1": "runtime-contract-v5.1.json" };
+    if (!Object.hasOwn(names, packageSchemaVersion)) throw new Error("Unsupported Package runtime contract");
+    const bytes = await readRegularFile(join(root, names[packageSchemaVersion]), "runtime contract");
     const contract = parseTrustedJson(bytes, "runtime contract");
     validateRuntimeContract(contract);
+    if (contract.packageSchemaVersion !== packageSchemaVersion) throw new Error("Runtime contract version mismatch");
     return {
         runtimeDir: root,
         contract: {
@@ -36,7 +39,7 @@ export const validateRuntimeContract = (contract) => {
             "schemaVersion",
         ])
         || contract.schemaVersion !== "1.0"
-        || contract.packageSchemaVersion !== "5.0"
+        || !["5.0", "5.1"].includes(contract.packageSchemaVersion)
         || !exactArray(contract.packageMembers, PACKAGE_V5_FIXED_MEMBERS)) {
         throw new Error("RAG runtime contract identity is invalid");
     }

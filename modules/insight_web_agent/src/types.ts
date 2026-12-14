@@ -70,10 +70,23 @@ export type MessageContentBlock =
     | { id: string; type: 'thinking'; text: string; startedAt?: number; durationMs?: number }
     | { id: string; type: 'tool'; toolCall: ToolCallItem };
 
+export interface CitationSource {
+    citationId: string;
+    docName: string;
+    title: string;
+    section: string;
+    repositoryUrl: string;
+    sourcePath: string;
+    sourceCommit: string;
+    sourceUrl: string | null;
+    sourceUrlOrigin: 'package' | 'derived' | 'unavailable';
+}
+
 export interface ChatMessage {
     id: string;
     role: MessageRole;
     content: MessageContentBlock[];
+    citations?: Record<string, CitationSource>;
     activity?: AgentActivity;
     pending?: boolean;
     startedAt?: number;
@@ -412,6 +425,7 @@ export type ServerEvent =
     | { type: 'message_content_added'; sessionId?: string; id: string; block: MessageContentBlock }
     | { type: 'message_tool_call'; sessionId?: string; id: string; toolCall: ToolCallItem }
     | { type: 'message_activity'; sessionId?: string; id: string; activity?: AgentActivity }
+    | { type: 'message_citations'; sessionId?: string; id: string; citations: Record<string, CitationSource> }
     | { type: 'context_usage'; sessionId?: string; contextUsage: ContextUsage }
     | { type: 'message_removed'; sessionId?: string; id: string }
     | { type: 'config_options'; sessionId?: string; configOptions: ConfigOption[] }

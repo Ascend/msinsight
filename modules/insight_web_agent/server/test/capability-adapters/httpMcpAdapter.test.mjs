@@ -17,8 +17,14 @@ import { createHttpMcpAdapter } from "../../capability-adapters/http-mcp/adapter
 import { createCliCapability } from "../../capability-center/cliCapability.mjs";
 import { createCapabilityCenter } from "../../capability-center/service.mjs";
 import { createRuntimeState } from "../../state/runtimeState.mjs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createCitationService } from "../../services/rag/citationService.mjs";
+import { createCitationCorrelation } from "../../services/rag/citationCorrelation.mjs";
+import { createChatService } from "../../services/chatService.mjs";
 
-const startFixture = async () => {
+const startFixture = async ({ citationService, citationCorrelation, resolveCitationSession, resolveConnectionOwner, knowledgeText = "检索结果", beforeResult } = {}) => {
     const requests = [];
     const frontendCommandService = {
         async request(request) {
@@ -28,17 +34,19 @@ const startFixture = async () => {
     };
     const ragRequests = [];
     const capabilityCenter = createCapabilityCenter({
+        citationService, citationCorrelation,
         frontendCommandService,
         ragService: {
             isEnabled: () => true,
             getStatus: () => ({ enabled: true }),
             async retrieve(query) {
                 ragRequests.push(query);
+                await beforeResult?.(query);
                 return {
                     status: "ok",
                     kbId: "mindstudio-insight",
                     kbVersion: "26.1.3",
-                    retrievedChunks: [{ sourceLabel: "用户指南", knowledgeText: "检索结果" }],
+                    retrievedChunks: [{ sourceLabel: "用户指南", knowledgeText: query === "short" ? "short" : knowledgeText }],
                 };
             },
         },
@@ -49,7 +57,7 @@ const startFixture = async () => {
         spawnProcess: () => { throw new Error("not used in this test"); },
     }));
     const accessToken = "global-capability-token";
-    const httpMcpAdapter = createHttpMcpAdapter({ capabilityCenter, accessToken });
+    const httpMcpAdapter = createHttpMcpAdapter({ capabilityCenter, accessToken, citationCorrelation, resolveCitationSession, resolveConnectionOwner });
     const server = createApp({
         capabilityCenter,
         httpMcpAdapter,
@@ -101,4 +109,105 @@ test("HTTP MCP adapter rejects missing bearer credentials", async (t) => {
     const response = await fetch(`${fixture.url}/mcp/capabilities`, { method: "POST" });
 
     assert.equal(response.status, 401);
+});
+
+test("MCP retrieval and ACP tool completion deliver message citations to the correct chat", async (t) => {
+    const storeDir = await mkdtemp(join(tmpdir(), "mcp-citation-"));
+    t.after(() => rm(storeDir, { recursive: true, force: true }));
+    const state = createRuntimeState();
+    const events = [];
+    const eventBus = { broadcast: (event) => events.push(event) };
+    const messages = ["first", "second"].map((id) => ({ id, role: "assistant", content: [] }));
+    for (const message of messages) state.sessionContexts.set(message.id, { pendingPrompt: true, messages: [message] });
+    const citationService = createCitationService({ state, eventBus, storeDir });
+    const citationCorrelation = createCitationCorrelation({ state, citationService });
+    const chat = createChatService({ state, eventBus, citationService, citationCorrelation, sessionService: {} });
+    const fixture = await startFixture({ citationService, citationCorrelation });
+    t.after(async () => { await fixture.httpMcpAdapter.close(); fixture.server.close(); await once(fixture.server, "close"); });
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    t.after(() => client.close());
+    await client.connect(new StreamableHTTPClientTransport(new URL("/mcp/capabilities", fixture.url), {
+        requestInit: { headers: { Authorization: `Bearer ${fixture.accessToken}` } },
+    }));
+    const result = await client.callTool({ name: "rag_retrieve", arguments: { query: "guide" } });
+    assert.equal(result.content.length, 2);
+    assert.equal(messages[0].citations, undefined);
+    assert.equal(messages[1].citations, undefined);
+    chat.handleAcpNotification({ method: "session/update", params: { sessionId: "second", update: {
+        sessionUpdate: "tool_call", toolCallId: "rag-call", name: "msinsight-capabilities_rag_retrieve",
+        status: "pending",
+    } } });
+    chat.handleAcpNotification({ method: "session/update", params: { sessionId: "second", update: {
+        sessionUpdate: "tool_call_update", toolCallId: "rag-call", status: "completed", content: result.content,
+    } } });
+    await citationCorrelation.flush(messages[1]);
+    assert.equal(messages[0].citations, undefined);
+    assert.ok(messages[1].citations[result.structuredContent.sources[0].citationId]);
+    assert.ok(events.some((event) => event.type === "message_citations" && event.sessionId === "second"));
+    assert.equal(JSON.stringify(messages[1].content).includes("Insight citation receipt:"), false);
+});
+
+test("a scoped MCP connection registers each turn before previewing and discards late results", async (t) => {
+    const storeDir = await mkdtemp(join(tmpdir(), "mcp-scoped-"));
+    t.after(() => rm(storeDir, { recursive: true, force: true }));
+    const state = createRuntimeState();
+    const message = (id) => ({ id, role: "assistant", content: [] });
+    const first = message("first"), second = message("second"), next = message("next"), other = message("other");
+    const context = { pendingPrompt: true, messages: [first] };
+    state.sessionContexts.set("owner", context);
+    state.sessionContexts.set("other", { pendingPrompt: true, messages: [other] });
+    const started = Promise.withResolvers(), release = Promise.withResolvers();
+    const fixture = await startFixture({
+        citationService: createCitationService({ state, storeDir, eventBus: { broadcast() {} } }),
+        resolveConnectionOwner: (key) => key === "fixture-connection" ? "owner" : undefined,
+        knowledgeText: "x".repeat(64 * 1024),
+        beforeResult: (query) => { if (query === "late") { started.resolve(); return release.promise; } },
+    });
+    t.after(async () => { await fixture.httpMcpAdapter.close(); fixture.server.close(); });
+    const client = new Client({ name: "client", version: "1" });
+    t.after(() => client.close());
+    await client.connect(new StreamableHTTPClientTransport(new URL("/mcp/capabilities", fixture.url), {
+        requestInit: { headers: { Authorization: `Bearer ${fixture.accessToken}`, "x-insight-citation-connection": "fixture-connection" } },
+    }));
+    const retrieve = (query) => client.callTool({ name: "rag_retrieve", arguments: { query } });
+    const short = await retrieve("short");
+    assert.ok(first.citations[short.structuredContent.sources[0].citationId]);
+    context.messages.push(second);
+    const long = await retrieve("long");
+    assert.ok(long.content[0].text.length > 64 * 1024);
+    assert.ok(second.citations[long.structuredContent.sources[0].citationId]);
+    const delayed = retrieve("late");
+    await started.promise;
+    second.completionStatus = "cancelled";
+    context.messages.push(next);
+    release.resolve();
+    const late = await delayed;
+    assert.equal(second.citations[late.structuredContent.sources[0].citationId], undefined);
+    assert.equal(next.citations, undefined);
+    assert.equal(other.citations, undefined);
+});
+
+test("authenticated request metadata registers citations without an ACP result receipt", async (t) => {
+    const storeDir = await mkdtemp(join(tmpdir(), "mcp-request-citation-"));
+    t.after(() => rm(storeDir, { recursive: true, force: true }));
+    const state = createRuntimeState();
+    const message = { id: "answer", role: "assistant", content: [] };
+    const events = [];
+    state.sessionContexts.set("ses_owner", { pendingPrompt: true, messages: [message] });
+    const citationService = createCitationService({ state, storeDir, eventBus: { broadcast: (event) => events.push(event) } });
+    const fixture = await startFixture({ citationService, resolveCitationSession: (id) => id === "ses_owner" ? id : undefined });
+    t.after(async () => { await fixture.httpMcpAdapter.close(); fixture.server.close(); await once(fixture.server, "close"); });
+    const client = new Client({ name: "test-client", version: "1.0.0" });
+    t.after(() => client.close());
+    await client.connect(new StreamableHTTPClientTransport(new URL("/mcp/capabilities", fixture.url), {
+        requestInit: { headers: { Authorization: `Bearer ${fixture.accessToken}` } },
+    }));
+    const retrieve = (sessionId) => client.callTool({ name: "rag_retrieve", arguments: { query: "guide" },
+        _meta: { "ai.opencode/sessionID": sessionId } });
+    await retrieve("ses_unknown");
+    assert.equal(events.length, 0);
+    const result = await retrieve("ses_owner");
+    assert.equal(result.content.length, 1);
+    assert.ok(message.citations[result.structuredContent.sources[0].citationId]);
+    assert.ok(events.some((event) => event.type === "message_citations" && event.sessionId === "ses_owner"));
 });

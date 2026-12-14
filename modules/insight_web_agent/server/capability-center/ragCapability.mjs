@@ -16,6 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import { RAG_RETRIEVE_CAPABILITY } from "./definitions.mjs";
+import { projectCitationResult } from "../services/rag/citationProjection.mjs";
 import { capabilityError } from "./registry.mjs";
 import { randomUUID } from "node:crypto";
 import { createToolError, isToolDiagnosticId, normalizeToolError } from "../utils/toolError.mjs";
@@ -23,7 +24,7 @@ import { ragDiagnosticReason, ragStatusReason } from "../services/rag/ragDiagnos
 
 const MAX_QUERY_CHARS = 8000;
 
-export const createRagCapability = ({ ragService, logger = console } = {}) => ({
+export const createRagCapability = ({ ragService, citationService, citationCorrelation, logger = console } = {}) => ({
     ...RAG_RETRIEVE_CAPABILITY,
     validate(input) {
         if (!input || typeof input !== "object" || Array.isArray(input)) {
@@ -41,6 +42,8 @@ export const createRagCapability = ({ ragService, logger = console } = {}) => ({
     },
     async execute(input, context) {
         const query = input.query.trim();
+        const register = context.trustedSession ? citationService?.capture(context.sessionId)
+            : citationCorrelation?.capture(context.invocationId);
         throwIfAborted(context.signal);
         const status = ragService?.getStatus?.() ?? { enabled: false, reason: "unavailable" };
         if (!ragService?.isEnabled?.()) return unavailableResult(query, status.reason);
@@ -55,9 +58,12 @@ export const createRagCapability = ({ ragService, logger = console } = {}) => ({
             });
             throwIfAborted(context.signal);
             if (!result) return unavailableResult(query, diagnostic ?? "retrieval_failed");
-            return projectResult(query, result);
+            const projected = projectCitationResult(query, result);
+            await register?.(projected, result);
+            return projected;
         } catch (error) {
             if (context.signal?.aborted || error?.name === "AbortError") throw error;
+            if (error?.code === "RAG_CONTEXT_BUDGET") throw capabilityError("RAG_CONTEXT_BUDGET", error.message);
             if (error?.code === "rag_busy" || error?.code === "RAG_BUSY") {
                 throw capabilityError("RAG_BUSY", "RAG retrieval is busy.", true);
             }
@@ -69,43 +75,8 @@ export const createRagCapability = ({ ragService, logger = console } = {}) => ({
     },
 });
 
-const projectResult = (query, result) => {
-    const sources = Array.isArray(result.retrievedChunks)
-        ? result.retrievedChunks.map(projectSource).filter(Boolean)
-        : [];
-    const knowledgeBase = knowledgeBaseFrom(result);
-    return {
-        schemaVersion: "1.0",
-        status: result.status === "ok" && sources.length ? "ok" : "no_match",
-        query,
-        ...(knowledgeBase ? { knowledgeBase } : {}),
-        sources: result.status === "ok" ? sources : [],
-    };
-};
-
-const projectSource = (source) => {
-    if (!source || typeof source !== "object" || Array.isArray(source)) return undefined;
-    return {
-        sourceLabel: String(source.sourceLabel ?? ""),
-        projectId: String(source.projectId ?? ""),
-        documentCategory: String(source.documentCategory ?? ""),
-        title: String(source.title ?? ""),
-        section: String(source.section ?? ""),
-        contentFormat: String(source.contentFormat ?? "text"),
-        textSummary: String(source.textSummary ?? ""),
-        ...(source.answerStatus ? { answerStatus: String(source.answerStatus) } : {}),
-        knowledgeText: String(source.knowledgeText ?? ""),
-    };
-};
-
-const knowledgeBaseFrom = (result) => {
-    const id = String(result.kbId ?? "");
-    const version = String(result.kbVersion ?? "");
-    return id || version ? { id, version } : undefined;
-};
-
 const unavailableResult = (query, reason) => ({
-    schemaVersion: "1.0",
+    schemaVersion: "1.1",
     status: "unavailable",
     query,
     sources: [],

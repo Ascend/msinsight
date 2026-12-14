@@ -16,6 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import { createContext, useContext, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { ComponentPropsWithoutRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { Components, ExtraProps } from 'react-markdown';
@@ -24,6 +25,7 @@ import type { Element, ElementContent } from 'hast';
 import 'katex/dist/katex.min.css';
 import './markdown.css';
 import { CodeBlock } from './CodeBlock';
+import { CitationBadge, CitationContext, renderCitationMarkers } from './Citations';
 import { markdownRemarkPlugins, normalizeMath } from './math';
 
 const KATEX_OPTIONS = {
@@ -70,11 +72,21 @@ const MarkdownPre = ({ node, children }: ComponentPropsWithoutRef<'pre'> & Extra
     );
 };
 
+const MarkdownLink: NonNullable<Components['a']> = ({ node: _node, href, ...props }) => {
+    const citations = useContext(CitationContext);
+    if (citations && href?.startsWith('#rag-cite-')) {
+        const id = href.slice('#rag-cite-'.length);
+        if (Object.prototype.hasOwnProperty.call(citations.numbers, id)) {
+            return <CitationBadge number={citations.numbers[id]} source={citations.sources[id]} />;
+        }
+        return <span>{props.children}</span>;
+    }
+    if (href?.startsWith('#')) return <a {...props} href={href} />;
+    return <a {...props} href={href} rel="noopener noreferrer" target="_blank" />;
+};
+
 const MARKDOWN_COMPONENTS: Components = {
-    a: ({ node: _node, href, ...props }) => {
-        if (href?.startsWith('#')) return <a {...props} href={href} />;
-        return <a {...props} href={href} rel="noopener noreferrer" target="_blank" />;
-    },
+    a: MarkdownLink,
     pre: MarkdownPre,
 };
 
@@ -85,7 +97,12 @@ export const MarkdownRenderer = ({
     text: string;
     streaming?: boolean;
 }): JSX.Element => {
-    const content = useMemo(() => normalizeMath(text, streaming), [text, streaming]);
+    const citations = useContext(CitationContext);
+    const { t } = useTranslation('insightWebAgent');
+    const content = useMemo(() => {
+        const markdown = citations ? renderCitationMarkers(text, citations, streaming, t('citationUnverified')) : text;
+        return normalizeMath(markdown, streaming);
+    }, [text, streaming, citations, t]);
 
     return (
         <StreamingContext.Provider value={streaming}>

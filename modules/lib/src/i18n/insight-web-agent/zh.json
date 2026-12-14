@@ -9,6 +9,7 @@
     "capabilityCli": "CLI 工具",
     "capabilityBuiltinMcp": "内置 MCP 服务",
     "capabilityMsprof": "分析 Ascend 性能数据，查询算子耗时、通信和时间线。",
+    "citationUnverified": "引用未验证",
     "compactingContext": "正在压缩会话上下文…",
     "contextBudgetLabel": "上下文预算",
     "contextBudgetInvalid": "上下文预算只能为 200K 或 1M。",

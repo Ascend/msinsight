@@ -24,6 +24,8 @@ import { createArtifactService } from "./services/artifactService.mjs";
 import { createHttpMcpAdapter } from "./capability-adapters/http-mcp/adapter.mjs";
 import { registerConfiguredCapabilities } from "./capability-center/configuredCapabilities.mjs";
 import { createCapabilityCenter } from "./capability-center/service.mjs";
+import { createCitationService } from "./services/rag/citationService.mjs";
+import { createCitationCorrelation } from "./services/rag/citationCorrelation.mjs";
 import { createCapabilitySessionIntegration } from "./capability-center/sessionIntegration.mjs";
 import { config, reloadConfig, saveActiveAgent, secretCrypto } from "./config/index.mjs";
 import { resolveMcpServers } from "./config/mcpConfig.mjs";
@@ -213,27 +215,43 @@ const frontendCommandService = createFrontendCommandService({
     recordWorkspaceOutcome: (...args) => chatService?.recordWorkspaceOutcome(...args),
 });
 // 两个 Token 都固定于当前 Host 进程且不写盘，分别隔离 MCP 与 Native 内部执行边界。
-const capabilityAccessToken = randomUUID();
+let capabilityAccessToken = randomUUID();
 const nativeCapabilityAccessToken = randomUUID();
 // 先创建协议无关核心，再分别挂接 HTTP MCP 与 Native 两条 Adapter。
 const artifactService = createArtifactService({ storeDir: join(config.rootDir, ".msinsight_artifacts") });
-const capabilityCenter = createCapabilityCenter({ frontendCommandService, ragService, artifactService });
+const citationService = createCitationService({ state, eventBus, storeDir: join(config.rootDir, ".msinsight_citations") });
+const citationCorrelation = createCitationCorrelation({ state, citationService });
+const capabilityCenter = createCapabilityCenter({ frontendCommandService, ragService, artifactService, citationService, citationCorrelation });
 registerConfiguredCapabilities({
     capabilityCenter,
     definitions: config.configuredCapabilities,
     cwd: config.rootDir,
 });
-const httpMcpAdapter = createHttpMcpAdapter({ capabilityCenter, accessToken: capabilityAccessToken, workspaceCorrelation });
 const resolvedMcp = resolveMcpServers({
     servers: config.configuredMcpServers, resourceDir: config.resourceDir, workspacePath: config.cwd,
 });
 for (const { name, status } of resolvedMcp.diagnostics) {
     if (status === "unavailable") console.warn(`Configured MCP server "${name}" could not be resolved`);
 }
+const getCapabilityAccessToken = () => capabilityAccessToken;
+const httpMcpAdapter = createHttpMcpAdapter({
+    capabilityCenter, getAccessToken: getCapabilityAccessToken, workspaceCorrelation, citationCorrelation,
+    resolveConnectionOwner: (key) => capabilitySessionIntegration.resolveConnectionOwner(key),
+    resolveCitationSession(id) {
+        if (state.runtimeReloading || typeof id !== "string"
+            || String(state.agentInfo?.name ?? "").toLowerCase() !== "opencode") return undefined;
+        const context = state.sessionContexts.get(id);
+        const message = context?.messages.at(-1);
+        if (context?.pendingPrompt && !context.collectingHistory && !context.replayingHistory && !context.refreshingConfigOnly
+            && message?.role === "assistant" && !message.completionStatus) return id;
+        return undefined;
+    },
+});
 const capabilitySessionIntegration = createCapabilitySessionIntegration({
     baseUrl: insightWebAgentBaseUrl(),
-    accessToken: capabilityAccessToken,
+    getAccessToken: getCapabilityAccessToken,
     state,
+    getConnectionScope: () => activeAgentServer.mcpConnectionScope,
     connectionVersion: httpMcpAdapter.connectionVersion,
     hasConnections: httpMcpAdapter.hasConnections,
     getMcpServers: () => resolvedMcp.servers,
@@ -291,6 +309,7 @@ const sessionManager = createSessionManager({
 });
 const sessionTitleStore = await createSessionTitleStore({ filePath: join(config.rootDir, "session-titles.json") });
 const sessionService = createSessionService({
+    citationService,
     titleStore: sessionTitleStore,
     acpClient: acpAdapter,
     config,
@@ -301,6 +320,8 @@ const sessionService = createSessionService({
     permissionService,
 });
 chatService = createChatService({
+    citationCorrelation,
+    citationService,
     acpAdapter,
     eventBus,
     workspaceCorrelation,
@@ -380,8 +401,10 @@ const reloadRuntime = async ({ activeAgentName, persistActiveAgent = false, relo
             console.warn(`Failed to disconnect previous ACP adapter: ${disconnectError.message}`);
         }
         // 新 Agent 接管后再释放旧 MCP 协议状态；切换失败时 catch 分支仍保留旧连接。
-        await httpMcpAdapter.close();
+        capabilityAccessToken = randomUUID();
         capabilitySessionIntegration.reset();
+        citationCorrelation.reset();
+        await httpMcpAdapter.close();
         if (broadcast) eventBus.broadcast({ type: "state", state: publicState(state) });
         return { ok: true };
     } catch (error) {

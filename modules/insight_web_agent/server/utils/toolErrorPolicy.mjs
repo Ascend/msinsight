@@ -113,6 +113,7 @@ register([
 register(["CLI_BUSY", "CLI_TIMEOUT", "BASH_CONCURRENT", "BASH_TIMEOUT"], processFields, { retry: true });
 register(["SKILL_UNAVAILABLE", "SKILL_PATH_ESCAPE", "SKILL_LOAD_FAILED"], ["name", "availableSkills", "total", "reason", "causeCode"]);
 register(["RAG_BUSY"], ["reason"], { retry: true, reasonValues: ["rag_busy"], message: "RAG retrieval is busy." });
+register(["RAG_CONTEXT_BUDGET"], [], { message: "RAG response envelope exceeds context budget." });
 register(["RAG_RETRIEVAL_FAILED"], ["reason"], {
     reasonValues: ragReasons,
     reasonFallback: "retrieval_failed",

@@ -28,7 +28,7 @@ import { readDiagnosticProperty } from "../utils/toolErrorBudget.mjs";
 const SOURCE_BY_NAME = Object.freeze({ msinsight: "command", rag_retrieve: "rag" });
 
 // 能力中心是所有 Adapter 的统一执行入口；HTTP MCP 与 Native Tool 不得各自维护业务实现。
-export const createCapabilityCenter = ({ frontendCommandService, ragService, artifactService, logger = console } = {}) => {
+export const createCapabilityCenter = ({ frontendCommandService, ragService, artifactService, citationService, citationCorrelation, logger = console } = {}) => {
     const registry = createCapabilityRegistry();
     registry.register({
         ...MSINSIGHT_CAPABILITY,
@@ -56,12 +56,13 @@ export const createCapabilityCenter = ({ frontendCommandService, ragService, art
             });
         },
     });
-    registry.register(createRagCapability({ ragService, logger }));
+    registry.register(createRagCapability({ ragService, citationService, citationCorrelation, logger }));
     if (artifactService) registry.register(createArtifactCapability({ artifactService }));
 
     // MCP 调用当前没有可信 ACP Session ID，因此 sessionId/agentInstanceId 只是可选上下文，不能作为安全边界。
-    const invoke = async ({ invocationId = randomUUID(), name, input, sessionId, agentInstanceId, signal } = {}) => {
+    const invoke = async ({ invocationId = randomUUID(), name, input, sessionId, agentInstanceId, signal, trustedSession = false } = {}) => {
         const context = {
+            trustedSession,
             invocationId: String(invocationId),
             diagnosticId: isToolDiagnosticId(invocationId) ? invocationId : randomUUID(),
             toolName: name,

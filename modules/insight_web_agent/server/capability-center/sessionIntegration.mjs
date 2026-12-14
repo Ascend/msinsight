@@ -15,6 +15,8 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import { randomUUID } from "node:crypto";
+import { getSessionContext } from "../state/runtimeState.mjs";
 import { CAPABILITY_MCP_NAME, CAPABILITY_MCP_PATH } from "./definitions.mjs";
 
 /**
@@ -24,8 +26,12 @@ import { CAPABILITY_MCP_NAME, CAPABILITY_MCP_PATH } from "./definitions.mjs";
  * OpenCode 当前把 ACP 注入的 MCP Client 保存为目录级全局连接，同名重复注册会关闭旧连接，
  * 因此同一 OpenCode 进程只在首次成功建立 MCP 连接时注入，后续 Session 复用该连接。
  */
-export const createCapabilitySessionIntegration = ({ baseUrl, accessToken, state, connectionVersion = () => 0, hasConnections = () => false, enabledForAgent, getMcpServers = () => [] } = {}) => {
-    // 这三个状态只服务 OpenCode 重复注册兼容，不代表 Capability Center 是 Session-scoped。
+export const createCapabilitySessionIntegration = ({
+    baseUrl, accessToken, getAccessToken = () => accessToken, state,
+    connectionVersion = () => 0, hasConnections = () => false,
+    getConnectionScope = () => undefined, enabledForAgent, getMcpServers = () => [],
+} = {}) => {
+    // OpenCode 复用进程级连接，独占连接的会话绑定则随 generation 失效。
     let openCodeInjected = false;
     let injectionQueue = Promise.resolve();
     let generation = 0;
@@ -39,25 +45,50 @@ export const createCapabilitySessionIntegration = ({ baseUrl, accessToken, state
         type: "http",
         name: CAPABILITY_MCP_NAME,
         url: new URL(CAPABILITY_MCP_PATH, baseUrl).toString(),
-        headers: [{ name: "Authorization", value: `Bearer ${accessToken}` }],
+        headers: [{ name: "Authorization", value: `Bearer ${getAccessToken()}` }],
     }];
 
-    const withMcpServers = async (operation) => {
+    // Runtime rollback copies session contexts, so the binding must travel with the context.
+    const sessionConnection = Symbol("sessionConnection");
+    // A host-declared transport contract, never inferred from HTTP support or agent-supplied metadata.
+    const hasExclusiveConnection = () => !isOpenCode() && getConnectionScope() === "session";
+    const resolveConnectionOwner = (key) => {
+        if (!key || !hasExclusiveConnection() || state.runtimeReloading) return undefined;
+        for (const [id, context] of state.sessionContexts) {
+            const binding = context[sessionConnection];
+            if (binding?.key === key && binding.generation === generation && !context.collectingHistory) return id;
+        }
+        return undefined;
+    };
+    const withMcpServers = async (operation, restoredId) => {
         const currentGeneration = generation;
         const supported = state.agentCapabilities?.mcp ?? {};
         const users = getMcpServers().filter(server => !server.type || server.type === "stdio" || supported[server.type] === true);
         const own = isEnabled() ? mcpServers() : [];
         const servers = [...own, ...users];
-        const dispatch = async list => {
-            const result = await operation(list);
+        const dispatch = async () => {
+            const result = await operation(servers);
             if (generation === currentGeneration) {
-                for (const server of list) {
-                    deliveries.set(server.name, { name: server.name, type: server.type ?? "stdio", sessionId: result?.sessionId });
+                for (const server of servers) {
+                    deliveries.set(server.name, { name: server.name, type: server.type ?? "stdio", sessionId: result?.sessionId ?? restoredId });
                 }
             }
             return result;
         };
-        if (!isOpenCode() || !servers.length) return dispatch(servers);
+        if (own.length && hasExclusiveConnection()) {
+            const previous = state.sessionContexts.get(restoredId)?.[sessionConnection];
+            // Keep the configuration stable across load/resume of the same live session.
+            const key = previous?.generation === currentGeneration ? previous.key : randomUUID();
+            own[0].headers.push({ name: "x-insight-citation-connection", value: key });
+            const result = await dispatch();
+            const id = restoredId ?? result?.sessionId;
+            if (typeof id === "string" && id && currentGeneration === generation
+                && (!restoredId || !result?.sessionId || result.sessionId === restoredId)) {
+                getSessionContext(state, id)[sessionConnection] = { key, generation: currentGeneration };
+            }
+            return result;
+        }
+        if (!isOpenCode() || !servers.length) return dispatch();
         const canReuse = () => openCodeInjected && (!own.length || hasConnections());
         if (canReuse()) return operation([]);
 
@@ -71,7 +102,7 @@ export const createCapabilitySessionIntegration = ({ baseUrl, accessToken, state
             if (canReuse()) return operation([]);
             openCodeInjected = false;
             const before = connectionVersion();
-            const result = await dispatch(servers);
+            const result = await dispatch();
             if (generation === currentGeneration && (!own.length || connectionVersion() > before)) openCodeInjected = true;
             return result;
         } finally {
@@ -87,7 +118,7 @@ export const createCapabilitySessionIntegration = ({ baseUrl, accessToken, state
     };
 
     return {
-        reset, withMcpServers,
+        reset, withMcpServers, resolveConnectionOwner,
         statuses: () => [...deliveries.values()].map(server => ({
             ...server, status: server.name === CAPABILITY_MCP_NAME && hasConnections() ? "connected" : "sent",
         })),

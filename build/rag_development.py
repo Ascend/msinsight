@@ -16,15 +16,11 @@ from typing import Iterable
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-rag-dev\.|-beta-v)([1-9]\d*)$")
 PRODUCT_VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 KB_VERSION_RE = re.compile(r"^\d{2}\.[012]\.[1-9]\d*$")
+KB_VERSION_V51_RE = re.compile(r"^[0-9]{2}\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
-# Canonical Package wire identity. This single constant is the only place in
-# this repo that names the deliverable: producer emits exactly this basename
-# (package_filename_for_schema_version), the consumer requires it
-# (ARCHIVE_NAME), and the sidecar binds sha256 to it. An upstream rename is a
-# wire-protocol change — it must update all three repos plus the literal pins
-# in build/test_rag_development.py, never silently pass here.
-PACKAGE_FILENAME = "knowledge-pack-v5.zip"
+ARCHIVE_RE = re.compile(r"knowledge-pack-([A-Za-z0-9][A-Za-z0-9._-]{0,79})\.zip")
+DEVICE_RE = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", re.I)
 PACKAGE_SIDECAR_SUFFIX = ".sha256"
 
 
@@ -141,16 +137,17 @@ def validate_rag_arguments(
 
 def preflight_rag_inputs(pack: Path, sidecar: Path, model_dir: Path) -> RagInputFacts:
     archive = _regular_file(pack, "Package")
+    match = ARCHIVE_RE.fullmatch(archive.name)
+    if not match or match[1].lower().endswith((".", ".zip")) or DEVICE_RE.match(match[1]):
+        raise ValueError("Invalid knowledge pack basename")
     digest = _sha256_file(archive)
-    expected_sidecar = f"{digest}  {PACKAGE_FILENAME}\n".encode("ascii")
+    expected_sidecar = f"{digest}  {archive.name}\n".encode("ascii")
     sidecar_path = _regular_file(sidecar, "sidecar")
     if (
-        sidecar_path.name != f"{PACKAGE_FILENAME}{PACKAGE_SIDECAR_SUFFIX}"
+        sidecar_path.name != f"{archive.name}{PACKAGE_SIDECAR_SUFFIX}"
         or sidecar_path.read_bytes() != expected_sidecar
     ):
         raise ValueError("Package sidecar is noncanonical or divergent")
-    if archive.name != PACKAGE_FILENAME:
-        raise ValueError(f"Package basename must be {PACKAGE_FILENAME}")
     model = Path(model_dir)
     if model.is_symlink() or not model.is_dir():
         raise ValueError("model directory must be a regular directory")
@@ -162,7 +159,8 @@ def preflight_rag_inputs(pack: Path, sidecar: Path, model_dir: Path) -> RagInput
         raise ValueError("unable to read Package manifest during external preflight") from error
     version = manifest.get("kbVersion")
     source_set = manifest.get("sourceSet")
-    if not isinstance(version, str) or KB_VERSION_RE.fullmatch(version) is None:
+    version_pattern = KB_VERSION_V51_RE if manifest.get("schemaVersion") == "5.1" else KB_VERSION_RE
+    if not isinstance(version, str) or version_pattern.fullmatch(version) is None:
         raise ValueError("Package kbVersion is invalid")
     if not isinstance(source_set, dict):
         raise ValueError("Package sourceSet identity is absent")

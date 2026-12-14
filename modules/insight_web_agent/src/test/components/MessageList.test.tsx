@@ -242,6 +242,37 @@ test('renders assistant content blocks in text-tool-text order', () => {
     expect(message.querySelector('.timeline-item.progress')).toBeInTheDocument();
 });
 
+test('only assistant text uses citation numbers, both live and after replay', () => {
+    const source = (index: number) => ({
+        citationId: `r_12345678-1234-1234-1234-123456789abc_${index}`,
+        docName: `guide-${index}.md`, title: 'Guide', section: '', sourcePath: `guide-${index}.md`,
+        repositoryUrl: '', sourceCommit: '', sourceUrl: null, sourceUrlOrigin: 'unavailable' as const,
+    });
+    const thought = source(1);
+    const answer = source(2);
+    const marker = `[[cite:${thought.citationId}]]`;
+    const messages: ChatMessage[] = [{
+        id: 'user', role: 'user', content: [{ id: 'question', type: 'text', text: `Explain ${marker}` }],
+    }, {
+        id: 'assistant', role: 'assistant', content: [
+            { id: 'thought', type: 'thinking', text: `Checking ${marker}` },
+            { id: 'answer', type: 'text', text: `Answer [[cite:${answer.citationId}]]` },
+        ],
+        citations: { [thought.citationId]: thought, [answer.citationId]: answer },
+    }];
+    const view = (items: ChatMessage[]): JSX.Element => (
+        <MessageList messages={items} onPermissionDecision={noopPermissionDecision} pendingPrompt={false} />
+    );
+    const { rerender } = render(view(messages));
+    expect(screen.getByText(`Explain ${marker}`)).toBeInTheDocument();
+    expect(screen.getByText(`Checking ${marker}`)).toBeInTheDocument();
+    expect(screen.getByText('Answer [1]')).toBeInTheDocument();
+
+    rerender(view([messages[0], { ...messages[1], citations: { [answer.citationId]: answer } }]));
+    expect(screen.getByText(`Checking ${marker}`)).toBeInTheDocument();
+    expect(screen.getByText('Answer [1]')).toBeInTheDocument();
+});
+
 test('keeps thinking and tool calls in their original execution order', () => {
     render(<MessageList
         messages={[{

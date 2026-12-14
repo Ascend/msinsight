@@ -13,7 +13,7 @@ import { fixedRagPaths } from "./services/rag/runtimePaths.mjs";
 
 const USAGE = [
     "Usage:",
-    "  mindstudio-insight-rag import --mode development --pack <knowledge-pack-v5.zip> [--sidecar <pack>.sha256>]",
+    "  mindstudio-insight-rag import --mode development --pack knowledge-pack-<name>.zip [--sidecar <pack>.sha256]",
     "  mindstudio-insight-rag activate --version <YY.release.revision> --sha256 <digest> [--agent-workspace <path>]",
     "  mindstudio-insight-rag verify",
     "  mindstudio-insight-rag rollback",

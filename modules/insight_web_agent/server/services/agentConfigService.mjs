@@ -86,10 +86,16 @@ export const createAgentConfigService = ({
         try {
             const persisted = await readPersisted();
             const byName = new Map(persisted.agentServers.map((server) => [server.name, server]));
-            validation.config.agentServers = validation.config.agentServers.map((server) => ({
-                ...server,
-                env: secretCrypto.resolveIncomingEnv(server.env, byName.get(server.name)?.env ?? {}, server.name),
-            }));
+            validation.config.agentServers = validation.config.agentServers.map((server) => {
+                const previous = byName.get(server.name);
+                const env = secretCrypto.resolveIncomingEnv(server.env, previous?.env ?? {}, server.name);
+                // The contract belongs to this host-configured launch, not to its editable display name.
+                const keepScope = previous?.mcpConnectionScope === "session" && previous.command === server.command
+                    && JSON.stringify(previous.args) === JSON.stringify(server.args)
+                    && Object.keys(env).length === Object.keys(previous.env).length
+                    && Object.entries(env).every(([key, value]) => previous.env[key] === value);
+                return { ...server, env, ...(keepScope ? { mcpConnectionScope: "session" } : {}) };
+            });
         } catch (error) {
             return secretError(error);
         }
@@ -221,6 +227,7 @@ const normalizeAgentServers = (servers) => Array.isArray(servers)
         command: String(server?.command ?? "").trim(),
         args: Array.isArray(server?.args) ? server.args.map(String) : [],
         env: normalizeEnv(server?.env),
+        ...(server?.mcpConnectionScope === "session" ? { mcpConnectionScope: "session" } : {}),
     })).filter((server) => server.name && server.command)
     : [];
 

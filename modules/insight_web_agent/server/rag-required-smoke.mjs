@@ -41,10 +41,12 @@ try {
     });
     assert.equal(capabilityCenter.list().some(({ name }) => name === "rag_retrieve"), true);
     const result = await capabilityCenter.invoke({ name: "rag_retrieve", input: { query: QUERY } });
-    assert.equal(result.schemaVersion, "1.0");
+    assert.equal(result.schemaVersion, "1.1");
     assert.equal(result.status, "ok");
     assert.ok(result.sources.length > 0);
     assert.ok(result.sources.every(({ sourceLabel, knowledgeText }) => sourceLabel && knowledgeText));
+    assert.ok(result.sources.every(({ citationId, docName, sourcePath, sourceCommit }) =>
+        /^r_[0-9a-f-]{36}_[1-9][0-9]*$/.test(citationId) && docName && sourcePath && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sourceCommit)));
 
     const forbidden = [
         QUERY,

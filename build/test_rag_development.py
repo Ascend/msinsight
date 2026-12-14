@@ -99,10 +99,11 @@ def test_rag_arguments_are_all_or_none_and_reject_forbidden_values(tmp_path: Pat
         )
 
 
-def test_preflight_binds_exact_package_sidecar_before_output(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["v5", "26.3.0"])
+def test_preflight_binds_exact_package_sidecar_before_output(tmp_path: Path, name: str) -> None:
     import zipfile
 
-    pack = tmp_path / "knowledge-pack-v5.zip"
+    pack = tmp_path / f"knowledge-pack-{name}.zip"
     with zipfile.ZipFile(pack, "w") as archive:
         archive.writestr(
             "manifest.json",
@@ -115,8 +116,8 @@ def test_preflight_binds_exact_package_sidecar_before_output(tmp_path: Path) -> 
             ),
         )
     digest = hashlib.sha256(pack.read_bytes()).hexdigest()
-    sidecar = tmp_path / "knowledge-pack-v5.zip.sha256"
-    sidecar.write_bytes(f"{digest}  knowledge-pack-v5.zip\n".encode())
+    sidecar = pack.with_suffix(".zip.sha256")
+    sidecar.write_bytes(f"{digest}  {pack.name}\n".encode())
     model = tmp_path / "model"
     model.mkdir()
     (model / "model-manifest.json").write_text("{}", encoding="utf-8")
@@ -126,7 +127,7 @@ def test_preflight_binds_exact_package_sidecar_before_output(tmp_path: Path) -> 
     assert facts.package_sha256 == digest
     assert facts.kb_version == "26.1.2"
     assert facts.source_set_id == "ss_" + "1" * 64
-    sidecar.write_bytes(f"{'0' * 64}  knowledge-pack-v5.zip\n".encode())
+    sidecar.write_bytes(f"{'0' * 64}  {pack.name}\n".encode())
     with pytest.raises(ValueError):
         preflight_rag_inputs(pack, sidecar, model)
 

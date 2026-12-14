@@ -39,7 +39,7 @@ test("index and initialization diagnostics reflect the failing origin", async ()
     assert.equal(knowledge.getStatus().reason, "knowledge_pack_unavailable");
 });
 
-test("primary Top-5 remains separate from FAQ expansion and whole-chunk context budgeting", async () => {
+test("FAQ expansion stops at the first oversized part without changing primary hits", async () => {
     const chunks = [
         chunk({ chunkId: "hit", docId: "faq-doc", faqId: "q1", faqPartIndex: 0, answerStatus: "answered", knowledgeText: "命中" }),
         chunk({ chunkId: "large", docId: "faq-doc", chunkIndex: 1, faqId: "q1", faqPartIndex: 1, answerStatus: "answered", knowledgeText: "x".repeat(100) }),
@@ -56,7 +56,6 @@ test("primary Top-5 remains separate from FAQ expansion and whole-chunk context 
     assert.deepEqual(result.primaryTop5.map(({ chunkId }) => chunkId), ["hit"]);
     assert.deepEqual(result.retrievedChunks.map(({ chunkId, expansion }) => [chunkId, expansion]), [
         ["hit", "hit"],
-        ["small", "faq_part"],
     ]);
 });
 
@@ -173,7 +172,9 @@ const pack = (chunks, { postings = [] } = {}) => {
     const vectors = new Float32Array(chunks.length * 2);
     for (let index = 0; index < chunks.length; index += 1) vectors[index * 2] = 1 - index * 0.1;
     return {
-        manifest: { kbId: "mindstudio-insight-ascend", kbVersion: "26.1.1", embedding: { dimension: 2 } },
+        manifest: { schemaVersion: "5.0", kbId: "mindstudio-insight-ascend", kbVersion: "26.1.1", embedding: { dimension: 2 } },
+        sourceById: new Map([["example/docs", { remote: "https://github.com/example/docs", commit: "a".repeat(40) }]]),
+        documentById: new Map(chunks.map((item) => [item.docId, { sourceId: "example/docs", sourcePath: `docs/${item.docId}.md` }])),
         install: { package: { sha256: "a".repeat(64) } },
         chunks,
         vectors,
@@ -248,3 +249,19 @@ const deferredEmbedding = () => {
         },
     };
 };
+
+test("a malformed remote in a valid 5.0 package degrades to no link instead of failing retrieval", async () => {
+    const broken = pack([chunk()]);
+    // Legal under 5.0 validation (only sourceId/projectId required) but un-derivable as a URL.
+    broken.sourceById.set("example/docs", { remote: "http://example.com/owner/repo", commit: "a".repeat(40) });
+    const service = createEnabledRagService({
+        knowledgePack: broken, logger: { warn() {} },
+        embeddingService: { embedQueries: async () => [new Float32Array([1, 0])] },
+    });
+    const result = await service.retrieve("project alpha");
+    assert.ok(result, "retrieval must still return hits");
+    assert.equal(result.status, "ok");
+    assert.equal(result.retrievedChunks[0].sourceUrl, null);
+    assert.equal(result.retrievedChunks[0].sourceUrlOrigin, "unavailable");
+    assert.equal(result.retrievedChunks[0].repositoryUrl, "");
+});

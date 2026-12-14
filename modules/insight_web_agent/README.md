@@ -1,5 +1,53 @@
 # Insight Bot 欢迎页与入口
 
+## RAG 文档引用（Package 5.1）
+
+v5 消费端支持 Package 5.0/5.1。新包的 `documents.jsonl.sourceUrl` 必须与包内
+remote、commit、sourcePath 一致；旧包仅在内存中派生受支持平台的链接。
+`runtime-contract.json` 保留原 5.0 身份，`runtime-contract-v5.1.json` 独立绑定新包，
+导入、加载和回退按版本选择，不重写旧安装记录。
+
+`rag_retrieve` 输出协议为 1.1，sources 包含文档名、仓库路径、完整 commit、原文 URL
+和调用级 citationId。Native 回答使用 `[[cite:citationId]]`，宿主校验后展示正文引用与
+“文档来源”。只有实际使用的证据进入来源列表；未知 ID 不生成可信跳转。未绑定宿主会话的
+外部 MCP 调用可复制 Tool 返回的 URL 生成普通 Markdown 链接，不自动获得宿主引用校验。
+
+引用收据保存在 Host rootDir 下的 `.msinsight_citations/`，按会话摘要隔离，并把历史引用
+绑定到确切回答文本。历史恢复读取已保存来源，不根据当前 active 知识包重新拼接链接。
+离线、远端 404 或无权限不会改变已经成功完成的本地召回结果。
+
+Host-managed ACP agents using shared HTTP MCP connections register citations via
+one-use invocation receipts returned in MCP content. A terminal ACP tool update
+provides the owning chat session; the connection or selected UI tab is never used
+as an owner. Receipts expire after 60 seconds and are bounded to 128 pending calls.
+Cancellation, message replacement, history replay and agent reset invalidate
+attachment. Citation writes finish before successful answer finalization.
+
+对于已经确认每个 ACP 会话独占 HTTP MCP 客户端的适配器，可在宿主的 `agent-servers.json`
+中给对应 `agentServers[]` 启动项添加 `"mcpConnectionScope": "session"`。这不是自动探测：
+仅支持 HTTP 或能透传请求头并不能证明连接独占。不要为跨会话复用连接的适配器启用此项。
+确认归属后，Host 在检索开始时固定当前回答，直接登记来源，不依赖长结果预览里的回执。
+未配置、共享或未知连接继续使用原有逐调用关联或回执路径；不能确认归属时保留未验证状态。
+
+On the receipt-based path, adapters must preserve the receipt content block in their ACP tool results.
+Serialized MCP envelopes and `execute` wrappers that preserve the envelope are
+supported. The receipt is also mirrored into the result JSON (`_insightCitationReceipt`,
+present in the tool's `outputSchema`) so clients that flatten a result into a single
+payload—for example schema-validating ACP clients that keep only `structuredContent`—
+can still be associated. The mirrored field is stripped from displayed output.
+Projections that discard both the receipt block and the result payload remain
+unverified; this change does not claim support for them. Do not replace this check
+with a guessed active session or IDs copied from assistant text. Unbound external
+MCP calls remain retrieval-only.
+
+A later turn in the same session may cite evidence retrieved earlier in that session.
+Answer finalization resolves such an ID from the session's own stored snapshot, so
+the reused citation binds instead of showing as unverified. The check stays
+session-scoped: only validated snapshots under the current session's directory
+resolve, so fabricated IDs and IDs from another session still fail. Deleting a
+session also removes its snapshot directory, so the store does not grow
+indefinitely.
+
 ## 随包 Node.js 运行时
 
 正式软件包携带固定版本的最小 Node.js 运行时，无需用户安装 Node.js。桌面端、JupyterLab 使用服务资源目录下的 `runtime/node.exe`（Windows）或 `runtime/node`（Linux/macOS），不修改系统 PATH。内置 Agent 通过 `process.execPath` 复用该运行时。运行时缺失或无法运行时报告启动失败，不回退到系统 Node；桌面 debug 构建在未携带运行时时仍可使用系统 Node。Windows 随包 RAG `.cmd` 同样只使用内置运行时；Linux/macOS 手动运行 RAG CLI 时应执行 `./runtime/node ./rag-cli.mjs <参数>`，不提供 shell 包装脚本。

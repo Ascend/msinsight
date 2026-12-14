@@ -9,11 +9,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createCapabilitySessionIntegration } from "../../capability-center/sessionIntegration.mjs";
+import { createRuntimeState, resetRuntimeForAgent, restoreRuntimeState, snapshotRuntimeState } from "../../state/runtimeState.mjs";
 
-const fixture = ({ activeAgentName = "OpenCode", agentInfoName = "OpenCode", configuredServers = [] } = {}) => {
+const fixture = ({ activeAgentName = "OpenCode", agentInfoName = "OpenCode", connectionScope, configuredServers = [] } = {}) => {
     let connectionVersion = 0;
     let connected = false;
     const state = {
+        ...createRuntimeState(),
         activeAgentName,
         agentInfo: { name: agentInfoName },
         agentCapabilities: { mcp: { http: true } },
@@ -23,6 +25,7 @@ const fixture = ({ activeAgentName = "OpenCode", agentInfoName = "OpenCode", con
         accessToken: "capability-token",
         state,
         getMcpServers: () => configuredServers,
+        getConnectionScope: () => connectionScope,
         connectionVersion: () => connectionVersion,
         hasConnections: () => connected,
     });
@@ -91,6 +94,73 @@ test("other HTTP MCP agents receive the stable configuration for every session",
     await integration.withMcpServers(async (servers) => { calls.push(servers); });
 
     assert.deepEqual(calls, [[expectedMcpServer], [expectedMcpServer]]);
+});
+
+test("shared and unknown transports do not acquire a session key", async () => {
+    for (const [agentInfoName, connectionScope] of [["example", undefined], ["example", "shared"], ["OpenCode", "session"]]) {
+        const { integration } = fixture({ agentInfoName, connectionScope });
+        await integration.withMcpServers(async (servers) => {
+            assert.deepEqual(servers, [expectedMcpServer]);
+            return { sessionId: "a" };
+        });
+        assert.equal(integration.resolveConnectionOwner("a"), undefined);
+    }
+});
+
+test("exclusive connections follow their confirmed session across resume but not deletion or reset", async () => {
+    const { integration, state } = fixture({ agentInfoName: "example", connectionScope: "session" });
+    const open = async (id, restoredId) => {
+        let key;
+        await integration.withMcpServers(async ([server]) => {
+            key = server.headers.find(({ name }) => name === "x-insight-citation-connection").value;
+            return { sessionId: id };
+        }, restoredId);
+        return key;
+    };
+    const [a, b] = await Promise.all([open("a"), open("b")]);
+    assert.notEqual(a, b);
+    assert.equal(integration.resolveConnectionOwner(a), "a");
+    assert.equal(integration.resolveConnectionOwner(b), "b");
+    assert.equal(await open("a", "a"), a);
+    state.sessionContexts.delete("a");
+    assert.notEqual(await open("a"), a);
+    assert.equal(integration.resolveConnectionOwner(a), undefined);
+    integration.reset();
+    assert.equal(integration.resolveConnectionOwner(b), undefined);
+});
+
+test("exclusive sessions send configured servers but bind citations only to the host", async () => {
+    const remote = { name: "remote", type: "http", url: "https://example.com/mcp", headers: [] };
+    const { integration } = fixture({ agentInfoName: "example", connectionScope: "session", configuredServers: [remote] });
+    let key;
+    await integration.withMcpServers(async ([host, configured]) => {
+        key = host.headers.find(header => header.name === "x-insight-citation-connection").value;
+        assert.equal(configured.name, "remote");
+        assert.deepEqual(configured.headers, []);
+        return { sessionId: "a" };
+    });
+    assert.equal(integration.resolveConnectionOwner(key), "a");
+    assert.deepEqual(integration.statuses().map(server => server.name), [expectedMcpServer.name, "remote"]);
+});
+
+test("an exclusive connection retains its session when an agent switch rolls back", async () => {
+    const { integration, state } = fixture({ agentInfoName: "example", connectionScope: "session" });
+    let key;
+    await integration.withMcpServers(async ([server]) => {
+        key = server.headers.find(({ name }) => name === "x-insight-citation-connection").value;
+        return { sessionId: "existing" };
+    });
+    assert.equal(integration.resolveConnectionOwner(key), "existing");
+
+    const snapshot = snapshotRuntimeState(state);
+    resetRuntimeForAgent(state, { agentServers: [], activeAgentName: "replacement" });
+    assert.equal(integration.resolveConnectionOwner(key), undefined);
+    restoreRuntimeState(state, snapshot);
+
+    assert.equal(integration.resolveConnectionOwner(key), "existing");
+    await integration.withMcpServers(async ([server]) => {
+        assert.ok(server.headers.some(({ name, value }) => name === "x-insight-citation-connection" && value === key));
+    }, "existing");
 });
 
 test("session integration skips agents without HTTP MCP and the native agent", async () => {

@@ -17,6 +17,7 @@
  */
 
 import { loadActiveKnowledgePack } from "./knowledgePackLoader.mjs";
+import { sourceProvenance } from "./sourceUrls.mjs";
 import { createBm25Retriever } from "./bm25Retriever.mjs";
 import {
     BM25_TOP_K,
@@ -129,7 +130,9 @@ export const createEnabledRagService = ({ config = {}, knowledgePack, embeddingS
                     const primaryTop5 = primaryRanked.map((item, index) => toRetrievedChunk(item, index, knowledgePack, "hit"));
                     const retrievedChunks = assembleContext(primaryRanked, knowledgePack, ragConfig.maxContextChars);
                     const result = {
-                        schemaVersion: "1.0",
+                        schemaVersion: "1.1",
+                        maxContextChars: ragConfig.maxContextChars,
+                        packageSha256: knowledgePack.install?.package?.sha256,
                         status: primaryTop5.length ? "ok" : "no_match",
                         retrievalMode: "hybrid_rrf",
                         kbId: knowledgePack.manifest.kbId,
@@ -197,11 +200,32 @@ const normalizePositiveInteger = (value, fallback) => {
     return Number.isInteger(number) && number > 0 ? number : fallback;
 };
 
+// Provenance is display metadata. A malformed remote in an otherwise valid package must not
+// abort retrieval (failOpen would then make RAG silently unavailable); degrade to no link.
+const safeProvenance = (knowledgePack, chunk) => {
+    try {
+        return sourceProvenance(knowledgePack, chunk);
+    } catch {
+        const document = knowledgePack.documentById?.get(chunk.docId);
+        const source = document && knowledgePack.sourceById?.get(document.sourceId);
+        const sourcePath = typeof document?.sourcePath === "string" ? document.sourcePath : "";
+        return {
+            docName: sourcePath.split("/").at(-1) ?? "",
+            repositoryUrl: "",
+            sourcePath,
+            sourceCommit: typeof source?.commit === "string" ? source.commit : "",
+            sourceUrl: null,
+            sourceUrlOrigin: "unavailable",
+        };
+    }
+};
+
 const toRetrievedChunk = ({ index, score }, rankIndex, knowledgePack, expansion) => {
     const chunk = knowledgePack.chunks[index];
     const sectionPath = Array.isArray(chunk.sectionPath) ? chunk.sectionPath : [];
     return {
         rank: rankIndex + 1,
+        ...safeProvenance(knowledgePack, chunk),
         chunkId: chunk.chunkId,
         docId: chunk.docId,
         projectId: chunk.projectId,
@@ -238,8 +262,10 @@ const assembleContext = (ranked, knowledgePack, maxContextChars) => {
     const constrained = [];
     let remaining = maxContextChars;
     for (const chunk of expanded) {
+        if (!chunk.knowledgeText) continue;
         const cost = serializedChunkChars(chunk);
-        if (cost > remaining) continue;
+        // Keep the same ranked prefix as the final JSON budget check.
+        if (cost > remaining) break;
         constrained.push(chunk);
         remaining -= cost;
     }

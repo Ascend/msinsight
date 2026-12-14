@@ -273,6 +273,7 @@ const normalizeAgentServers = (servers) => {
         command: String(server?.command ?? "").trim(),
         args: Array.isArray(server?.args) ? server.args.map(String) : [],
         env: normalizeEnv(server?.env),
+        ...(server?.mcpConnectionScope === "session" ? { mcpConnectionScope: "session" } : {}),
     })).filter((server) => server.name && server.command);
 };
 

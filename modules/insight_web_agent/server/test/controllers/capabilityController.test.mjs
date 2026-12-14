@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 import messages from "../../../src/i18n/apiErrors.json" with { type: "json" };
+import { createCapabilityCenter } from "../../capability-center/service.mjs";
 import { createCapabilityController } from "../../controllers/capabilityController.mjs";
 
 const createRequest = (token, { query = false } = {}) => Object.assign(new EventEmitter(), {
@@ -72,6 +73,24 @@ test("Native capability controller maps capability errors to specific HTTP statu
     }
 });
 
+test("Native RAG preserves the budget error through capability normalization and HTTP", async () => {
+    const capabilityCenter = createCapabilityCenter({
+        ragService: {
+            isEnabled: () => true,
+            retrieve: async () => ({ status: "no_match", retrievedChunks: [], maxContextChars: 5 }),
+        },
+        logger: { warn() {} },
+    });
+    const controller = createCapabilityController({ capabilityCenter, accessToken: "native-only" });
+    const res = createResponse();
+    await controller.invoke(createRequest("native-only"), res, { name: "rag_retrieve", input: { query: "query" } });
+
+    assert.equal(res.status, 422);
+    assert.equal(res.body.code, "RAG_CONTEXT_BUDGET");
+    assert.equal(res.body.retryable, false);
+    assert.equal(res.body.message, messages.rag_context_budget.en);
+});
+
 test("Native capability controller accepts its process token", async () => {
     const requests = [];
     const controller = createCapabilityController({
@@ -102,4 +121,23 @@ test("Native capability controller rejects process tokens in the query string", 
     await controller.invoke(createRequest("native-only", { query: true }), res, { name: "pt_snap" });
 
     assert.equal(res.status, 401);
+});
+
+test("trustedSession is only set for an in-flight session; otherwise receipt correlation is used", async () => {
+    const seen = [];
+    const state = { sessionContexts: new Map([
+        ["live", { pendingPrompt: true }],
+        ["idle", { pendingPrompt: false }],
+    ]) };
+    const controller = createCapabilityController({
+        capabilityCenter: { invoke: async (request) => { seen.push(request); return { ok: true }; } },
+        accessToken: "native-only",
+        state,
+    });
+    for (const sessionId of ["live", "idle", "", 42, "missing"]) {
+        const res = createResponse();
+        await controller.invoke(createRequest("native-only"), res, { name: "rag_retrieve", sessionId });
+    }
+    assert.deepEqual(seen.map((request) => request.trustedSession), [true, false, false, false, false]);
+    assert.deepEqual(seen.map((request) => request.sessionId), ["live", "idle", "", 42, "missing"]);
 });

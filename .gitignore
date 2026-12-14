@@ -48,6 +48,7 @@ product
 /modules/insight_web_agent/agent-workspace/
 **/.msinsight_native_agent/
 **/.msinsight_artifacts/
+**/.msinsight_citations/
 
 # Claude Code local state (settings, skills cache, worktrees)
 /.claude/

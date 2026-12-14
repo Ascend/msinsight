@@ -203,6 +203,32 @@ test("refresh HTTP responses and SSE notifications share a unique discovery batc
     }
 });
 
+test("refresh reloads the active agent when only its MCP connection scope changes", { timeout: 15000 }, async (t) => {
+    const fixture = await createServerFixture();
+    const configPath = join(fixture.rootDir, "agent-servers.json");
+    const stable = stableAgent(fixture.fakeAgentPath);
+    const saveConfig = (agent) => writeJson(configPath, {
+        activeAgent: stable.name,
+        agentServers: [agent, ...ACP_AGENT_CATALOG.map(({ config }) => config)],
+    });
+    const refresh = () => requestJson(fixture.port, "/api/agents/refresh", { method: "POST" });
+    await saveConfig(stable);
+    const server = launchServer(fixture, { autoDiscovery: false });
+    t.after(async () => { await stopProcess(server); await rm(fixture.rootDir, { recursive: true, force: true }); });
+    await waitFor(async () => (await requestJson(fixture.port, "/api/state")).body.initialized, { timeoutMs: 5000 });
+
+    await saveConfig({ ...stable, mcpConnectionScope: "session" });
+    const enabled = await refresh();
+    assert.equal(enabled.status, 200);
+    assert.equal(enabled.body.runtimeChanged, true);
+    assert.equal((await refresh()).body.runtimeChanged, false);
+
+    await saveConfig(stable);
+    const disabled = await refresh();
+    assert.equal(disabled.status, 200);
+    assert.equal(disabled.body.runtimeChanged, true);
+});
+
 const bundleHost = (outfile) => build({
     entryPoints: [serverEntry],
     outfile,

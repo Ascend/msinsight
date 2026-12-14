@@ -32,6 +32,7 @@ try {
         "rag-data/active.json",
         "rag-runtime/native-runtime-manifest.json",
         "rag-runtime/runtime-contract.json",
+        "rag-runtime/runtime-contract-v5.1.json",
         "rag-runtime/models/bge-small-zh-v1.5/model-manifest.json",
     ];
     for (const path of required) assert.equal(lstatSync(join(bundle, path)).isFile(), true, `missing preview file: ${path}`);
@@ -43,7 +44,7 @@ try {
         assert.doesNotMatch(path, /(^|\/)knowledge-pack\.zip(?:\.sha256)?$/i);
         assert.doesNotMatch(path, /(^|\/)knowledge-pack-v4\.zip(?:\.sha256)?$/i);
         if (/knowledge-pack-v5\.zip(?:\.sha256)?$/i.test(path)) {
-            assert.match(path, /^rag-data\/\d{2}\.[012]\.[1-9]\d*\/knowledge-pack-v5\.zip(?:\.sha256)?$/);
+            assert.match(path, /^rag-data\/[0-9]{2}\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\/knowledge-pack-v5\.zip(?:\.sha256)?$/);
         }
     }
     const metadata = JSON.parse(readFileSync(join(bundle, "rag-build-mode.json"), "utf8"));

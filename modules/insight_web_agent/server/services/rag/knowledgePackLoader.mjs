@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import { lstat, readFile, readdir } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { loadRuntimeContract } from "./runtimeContract.mjs";
+import { isKnowledgeVersion } from "./wire/packageContracts.mjs";
 import yauzl from "yauzl";
 import { PACKAGE_V5_PAYLOAD_PREFIX, validateBundleRecords } from "./wire/packageBundleContracts.mjs";
 import { PACKAGE_V5_METADATA_MEMBERS, PACKAGE_V5_SUFFIX_MEMBERS } from "./wire/packageBundleContracts.mjs";
@@ -34,7 +35,7 @@ const INSTALLED_FILES = new Set([...PACKAGE_V5_FIXED_FILES, INSTALL_FILE, ARCHIV
 const FINGERPRINT_FILES = [ARCHIVE_FILE, SIDECAR_FILE, ...PACKAGE_V5_FIXED_FILES];
 const SHA256_RE = /^[0-9a-f]{64}$/;
 
-export const loadKnowledgePack = async (kbDir, { runtimeDir, runtimeContract, modelContract, install } = {}) => {
+export const loadKnowledgePack = async (kbDir, { runtimeDir, runtimeContract, runtimeContractForSchema, modelContract, install } = {}) => {
     const directory = resolveRequiredDirectory(kbDir, "knowledge directory");
     await ensureDirectory(directory);
     await ensureRegularFile(join(directory, "manifest.json"), "manifest.json");
@@ -48,7 +49,9 @@ export const loadKnowledgePack = async (kbDir, { runtimeDir, runtimeContract, mo
     }
     const members = new Map(await Promise.all(memberNames.map(async (name) => [name, await readFile(join(directory, name))])));
     if (install) await validateInstalledFingerprints(directory, members, install);
-    const loadedRuntime = runtimeContract ?? (await loadRuntimeContract(runtimeDir)).contract;
+    const loadedRuntime = runtimeContractForSchema
+        ? await runtimeContractForSchema(manifestSchema)
+        : runtimeContract ?? (await loadRuntimeContract(runtimeDir, { packageSchemaVersion: manifestSchema })).contract;
     const { validatePackageV5MemberBytes } = await import("./knowledgePackageService.mjs");
     return {
         kbDir: directory,
@@ -115,7 +118,7 @@ export const validateActivePointer = (pointer) => {
 const validatePointerEntry = (entry, label) => {
     exactKeys(entry, ["directory", "kbVersion", "sha256"], `${label} pointer`);
     const version = String(entry.kbVersion ?? "");
-    if (!/^\d{2}\.[012]\.[1-9]\d*$/.test(version) || entry.directory !== version || !isSafeDirectoryName(entry.directory)) {
+    if (!isKnowledgeVersion(version) || entry.directory !== version || !isSafeDirectoryName(entry.directory)) {
         throw codedError("active_pointer_invalid", `RAG ${label} pointer has an invalid directory or version`);
     }
     if (!SHA256_RE.test(entry.sha256)) throw codedError("active_pointer_invalid", `RAG ${label} pointer has an invalid SHA-256`);
@@ -133,7 +136,7 @@ const validateInstallRecord = (install) => {
         "schemaVersion",
     ];
     exactKeys(install, [...baseKeys, "bundle"], "install record");
-    if (install.schemaVersion !== "1.1" || install.kbId !== "mindstudio-insight-ascend" || !/^\d{2}\.[012]\.[1-9]\d*$/.test(install.kbVersion)) {
+    if (install.schemaVersion !== "1.1" || install.kbId !== "mindstudio-insight-ascend" || !isKnowledgeVersion(install.kbVersion)) {
         throw codedError("pack_unreadable", "Installed RAG package identity is invalid");
     }
     validateInstallBundle(install.bundle);
@@ -288,10 +291,10 @@ const peekManifestSchemaVersion = (bytes) => {
     } catch {
         throw codedError("pack_unreadable", "Installed RAG manifest is not readable");
     }
-    if (manifest.schemaVersion !== "5.0") {
-        throw codedError("pack_unreadable", "Installed RAG manifest schemaVersion must be 5.0");
+    if (!["5.0", "5.1"].includes(manifest.schemaVersion)) {
+        throw codedError("pack_unreadable", "Installed RAG manifest schemaVersion must be 5.0 or 5.1");
     }
-    return "5.0";
+    return manifest.schemaVersion;
 };
 
 const validateInstalledFingerprints = async (directory, members, install) => {

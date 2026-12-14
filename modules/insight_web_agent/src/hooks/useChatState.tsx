@@ -473,6 +473,16 @@ export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.El
             return;
         }
 
+        if (event.type === 'message_citations' && event.sessionId) {
+            updateSessionRecord(event.sessionId, (record) => ({
+                ...record,
+                messages: record.messages.map((message) => message.id === event.id
+                    ? { ...message, citations: event.citations } : message),
+                loaded: true,
+            }));
+            return;
+        }
+
         if (event.type === 'message_activity' && event.sessionId) {
             updateSessionRecord(event.sessionId, (record) => ({
                 ...record,

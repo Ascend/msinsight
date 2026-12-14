@@ -59,7 +59,7 @@ test("capability center exposes an unavailable RAG tool when the runtime is not 
     });
 
     assert.deepEqual(result, {
-        schemaVersion: "1.0",
+        schemaVersion: "1.1",
         status: "unavailable",
         query: "MindStudio Insight 如何导入数据",
         sources: [],

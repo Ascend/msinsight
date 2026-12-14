@@ -25,12 +25,13 @@ import { boundedDiagnosticText } from "../utils/toolErrorBudget.mjs";
 import { processSummary, toolContentText } from "../utils/toolDisplay.mjs";
 import { formatToolError, isToolDiagnosticId, normalizeToolError } from "../utils/toolError.mjs";
 import { visibleWorkspaceResult } from "./workspaceTurnCorrelation.mjs";
+import { visibleCitationResult } from "./rag/citationCorrelation.mjs";
 
 const WORKSPACE_INTERRUPTION_LIMIT = 3;
 
-export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionService, state, sessionManager, contextAssembler, frontendCommandService, workspaceCorrelation, permissionService, getPromptConfigurationError, memoryTuningPrompt = "", slowCardAnalysisPrompt = "" }) => {
+export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionService, state, sessionManager, contextAssembler, frontendCommandService, workspaceCorrelation, permissionService, citationService, citationCorrelation, getPromptConfigurationError, memoryTuningPrompt = "", slowCardAnalysisPrompt = "" }) => {
     const adapter = acpAdapter ?? acpClient;
-    const serviceContext = { eventBus, state, hiddenPromptTexts: [memoryTuningPrompt, slowCardAnalysisPrompt] };
+    const serviceContext = { eventBus, state, citationService, hiddenPromptTexts: [memoryTuningPrompt, slowCardAnalysisPrompt] };
     const workspaceTurns = new WeakMap();
     const currentTurn = (sessionId) => workspaceTurns.get(state.sessionContexts.get(sessionId));
     const captureWorkspaceTurn = (sessionId) => {
@@ -228,10 +229,12 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
                 appendChunk(serviceContext, sessionId, "assistant", "text", `Error: ${error.message}`);
             }
         } finally {
+            if (citationCorrelation) await citationCorrelation.flush(assistant);
             const turn = currentTurn(sessionId);
             if (turn?.assistant === assistant) turn.toolCalls.clear();
             assistant.completionStatus ??= "completed";
             assistant.completedAt ??= Date.now();
+            await citationService?.finalizeMessage(sessionId, assistant).catch((error) => console.warn(`Citation receipt persistence failed: ${error.code ?? "write_failed"}`));
             const sessionContext = getSessionContext(state, sessionId);
             // Cancellation already ended this turn; a late result must not end a newer prompt.
             if (!wasStopped(assistant)) {
@@ -256,6 +259,7 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
             assistant.completionStatus = completionStatus;
             assistant.completedAt = Date.now();
             turn?.toolCalls.clear();
+            await citationService?.finalizeMessage(sessionId, assistant).catch((error) => console.warn(`Citation receipt persistence failed: ${error.code ?? "write_failed"}`));
         }
         try {
             if (adapter.notify) await adapter.notify("session/cancel", { sessionId });
@@ -325,6 +329,7 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
             const toolCall = normalizeToolCall(update, previous, { nativeErrorContract: state.activeAgentName === "msinsight-native" });
             if (toolCall) upsertToolCall(contentContext, sessionId, toolCall);
             if (toolCall) workspaceCorrelation?.consume(sessionId, source, toolCall, previous?.status, currentTurn(sessionId)?.toolCalls);
+            if (toolCall) citationCorrelation?.consume(sessionId, source, toolCall);
             if (toolCall?.status === "failed") {
                 try { console.warn("Tool diagnostic", JSON.stringify({
                     toolCallId: boundedDiagnosticText(toolCall.toolCallId, 128), diagnosticText: toolCall.output,
@@ -516,14 +521,14 @@ export const normalizeToolCall = (update, previous, { nativeErrorContract = fals
     const toolCallId = String(source.toolCallId ?? source.tool_call_id ?? source.id ?? "").trim();
     if (!toolCallId) return undefined;
     const status = source.status === undefined ? previous?.status : normalizeToolStatus(source.status);
-    const progressValue = visibleWorkspaceResult(source.progress ?? source.content ?? source.message);
+    const progressValue = visibleCitationResult(visibleWorkspaceResult(source.progress ?? source.content ?? source.message));
     const progress = progressValue === undefined ? undefined : toolContentText(progressValue);
-    const rawOutput = visibleWorkspaceResult(source.output ?? source.rawOutput ?? source.raw_output);
+    const rawOutput = visibleCitationResult(visibleWorkspaceResult(source.output ?? source.rawOutput ?? source.raw_output));
     const process = rawOutput?.schema === "msinsight.tool-process.v1" ? processSummary(rawOutput.process) : undefined;
     const nativeOutput = nativeErrorContract && status === "failed" ? nativeErrorText(rawOutput) : undefined;
     let output = nativeOutput ?? (process && typeof rawOutput.text === "string" ? boundedDiagnosticText(rawOutput.text, 3600)
         : status === "failed" ? toolContentText(rawOutput?.result?.content ?? rawOutput) ||
-            toolContentText(visibleWorkspaceResult(source.content ?? source.message)) : limitedToolValue(rawOutput));
+            toolContentText(visibleCitationResult(visibleWorkspaceResult(source.content ?? source.message))) : limitedToolValue(rawOutput));
     if (status === "failed" && rawOutput && typeof rawOutput === "object" && !Array.isArray(rawOutput)
         && typeof rawOutput.message === "string") {
         output = formatToolError(normalizeToolError(rawOutput, {
@@ -545,7 +550,7 @@ export const normalizeToolCall = (update, previous, { nativeErrorContract = fals
     }
     return {
         toolCallId,
-        name: optionalToolName(source.name ?? source.title ?? source.toolName ?? source.tool_name),
+        name: optionalToolName(source.name ?? source.toolName ?? source.tool_name) ?? previous?.name ?? optionalToolName(source.title),
         status,
         input: limitedToolValue(source.input ?? source.rawInput ?? source.raw_input),
         progress: progress ? progress.slice(0, 2000) : undefined,

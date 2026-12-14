@@ -7,6 +7,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { documentUrl } from "../sourceUrls.mjs";
 import { parseCanonicalJson, parseCanonicalJsonl, strictObjectKeys } from "./strictJsonParser.mjs";
 
 export const PACKAGE_SCHEMA_VERSION = "4.0";
@@ -14,7 +15,7 @@ export const KB_ID = "mindstudio-insight-ascend";
 // Knowledge member wire version (manifest envelope excluded): BM25 and
 // checksums members keep the frozen 4.0 shape inside Package v5. Only the
 // v5 envelope is accepted; there is no v4 package path anymore.
-export const SUPPORTED_PACKAGE_SCHEMA_VERSIONS = Object.freeze(["5.0"]);
+export const SUPPORTED_PACKAGE_SCHEMA_VERSIONS = Object.freeze(["5.0", "5.1"]);
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const SOURCE_ID_RE = /^[^/\\:\0]+\/[^/\\:\0]+$/;
 const PROJECT_ID_RE = /^[^/\\:\0]+$/;
@@ -22,6 +23,9 @@ const DOC_ID_RE = /^d_[0-9a-f]{64}$/;
 const CHUNK_ID_RE = /^c_[0-9a-f]{64}$/;
 const FAQ_ID_RE = /^q_[0-9a-f]{64}$/;
 const KB_VERSION_RE = /^\d{2}\.[012]\.[1-9]\d*$/;
+const KB_VERSION_V51_RE = /^[0-9]{2}\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/;
+export const isKnowledgeVersion = (value, schema = "5.1") => typeof value === "string"
+    && (schema === "5.1" ? KB_VERSION_V51_RE : KB_VERSION_RE).test(value);
 const MAX_DOMAIN_DICTIONARY_BYTES = 1024 * 1024;
 const MAX_DOMAIN_DICTIONARY_TERMS = 10000;
 
@@ -50,8 +54,12 @@ export const validateSharedMembers = ({
     validateLocalRuntime(runtimeContract, modelContract);
     validateManifest(manifest, runtimeContract, sha256(domainDictionaryBytes), expectedSchemaVersion, runtimeSchemaVersions);
     validateSources(sources);
-    validateDocuments(documents, sources);
+    validateDocuments(documents, sources, manifest.schemaVersion);
     validateChunks(chunks, documents, sources);
+    if (manifest.schemaVersion === "5.1") {
+        const byId = new Map(documents.map((document) => [document.docId, document]));
+        for (const chunk of chunks) equal(chunk.docName, byId.get(chunk.docId).sourcePath.split("/").at(-1), "chunk docName/sourcePath");
+    }
     const validatedVectors = validateVectors(
         vectors,
         runtimeContract.embedding.dimension,
@@ -73,7 +81,7 @@ export const validateSharedMembers = ({
 const validateManifest = (manifest, runtimeContract, domainDictionarySha256, expectedSchemaVersion = "5.0", runtimeSchemaVersions = [expectedSchemaVersion]) => {
     object(manifest, "manifest");
     equal(manifest.schemaVersion, expectedSchemaVersion, "manifest schemaVersion", "unsupported_package_schema");
-    stringMatch(manifest.kbVersion, KB_VERSION_RE, "manifest kbVersion");
+    if (!isKnowledgeVersion(manifest.kbVersion, manifest.schemaVersion)) fail("package_semantics_invalid", "manifest kbVersion is invalid");
     if (!runtimeSchemaVersions.includes(runtimeContract.packageSchemaVersion)) {
         fail("package_contract_unsupported", "runtime Package schema is not supported");
     }
@@ -140,12 +148,22 @@ const validateSources = (sources) => {
     assertSorted(sources, (source) => [source.sourceId.toLowerCase(), source.sourceId], "sources.jsonl");
 };
 
-const validateDocuments = (documents, sources) => {
+const validateDocuments = (documents, sources, schemaVersion) => {
     const sourceIds = new Set(sources.map(({ sourceId }) => sourceId));
+    const sourceById = new Map(sources.map((source) => [source.sourceId, source]));
     for (const document of documents) {
         object(document, "document record");
+        if (schemaVersion === "5.1") {
+            exactObject(document, ["docId", "sourceId", "sourcePath", "contentSha256", "mediaType", "version", "documentCategory", "duplicateOfDocId", "sourceUrl"], "document record");
+        } else if (Object.hasOwn(document, "sourceUrl")) {
+            fail("package_semantics_invalid", "sourceUrl requires Package 5.1");
+        }
         stringMatch(document.docId, DOC_ID_RE, "docId");
         if (!sourceIds.has(document.sourceId)) fail("package_semantics_invalid", "document references an unknown source");
+        if (schemaVersion === "5.1") {
+            const source = sourceById.get(document.sourceId);
+            equal(document.sourceUrl, documentUrl(source.remote, source.commit, document.sourcePath), "document sourceUrl");
+        }
         validateSourcePath(document.sourcePath);
         equal(document.docId, documentId(document.sourceId, document.sourcePath), "document identity");
         sha256String(document.contentSha256, "document contentSha256");

@@ -45,7 +45,7 @@ export const createApp = ({ agentService, eventBus, chatService, sessionService,
         permissionController: createPermissionController({ permissionService }),
         pageController: createPageController({ pageContextService }),
         frontendCommandController: createFrontendCommandController({ frontendCommandService }),
-        capabilityController: capabilityCenter ? createCapabilityController({ capabilityCenter, accessToken: nativeCapabilityToken }) : undefined,
+        capabilityController: capabilityCenter ? createCapabilityController({ capabilityCenter, accessToken: nativeCapabilityToken, state }) : undefined,
         httpMcpAdapter,
         artifactService,
     });

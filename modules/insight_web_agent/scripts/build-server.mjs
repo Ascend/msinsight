@@ -63,7 +63,10 @@ async function preflightBundledRag({ ragPack, ragSidecar, ragModelDir }) {
         sidecarPath: ragSidecar,
         modelContract: model.manifest,
         runtimeContract: runtime.contract,
+        runtimeContractForSchema: async (schema) => (await loadRuntimeContract(join(rootDir, "rag-runtime"), { packageSchemaVersion: schema })).contract,
     });
+    // Native-runtime identity stays bound to the unchanged 5.0 engine contract;
+    // each installed package independently binds its selected envelope contract.
     return { model, runtime, validated };
 }
 

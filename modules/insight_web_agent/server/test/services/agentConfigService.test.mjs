@@ -214,6 +214,22 @@ test("normalizes an omitted docs allowlist flag to false", async () => {
     assert.equal(snapshot.sessionConfig.defaultAllowlist.includeDocsRoot, false);
 });
 
+test("only a host-declared connection contract survives an unchanged launch", async (t) => {
+    const { service, rootDir } = await createFixture();
+    t.after(() => rm(rootDir, { recursive: true, force: true }));
+    const path = join(rootDir, "agent-servers.json");
+    const launch = { name: "Example", command: "example", args: [], env: {} };
+    await writeJson(path, { activeAgent: launch.name, agentServers: [{ ...launch, mcpConnectionScope: "session" }] });
+    const save = (entry) => service.saveAgentServers({ activeAgentName: launch.name, agentServers: [entry] });
+    assert.equal((await save(launch)).ok, true);
+    assert.equal((await readJson(path)).agentServers[0].mcpConnectionScope, "session");
+    const changed = { ...launch, args: ["shared"], mcpConnectionScope: "session" };
+    assert.equal((await save(changed)).ok, true);
+    assert.equal((await readJson(path)).agentServers[0].mcpConnectionScope, undefined);
+    assert.equal((await save(changed)).ok, true);
+    assert.equal((await readJson(path)).agentServers[0].mcpConnectionScope, undefined);
+});
+
 test("saves each configuration section independently", async () => {
     const fixture = await createFixture();
     const snapshot = validSnapshot();

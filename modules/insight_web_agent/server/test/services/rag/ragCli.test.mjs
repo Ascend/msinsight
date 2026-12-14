@@ -24,7 +24,7 @@ test("RAG CLI help exposes development lifecycle without seed or data-root contr
 
     assert.match(captured.lines[0], /--mode development/);
     assert.doesNotMatch(captured.lines[0], /knowledge-pack-v4\.zip/);
-    assert.match(captured.lines[0], /knowledge-pack-v5\.zip/);
+    assert.match(captured.lines[0], /--pack knowledge-pack-<name>\.zip/);
     assert.match(captured.lines[0], /--agent-workspace/);
     assert.doesNotMatch(captured.lines[0], /provision-seed|--data-dir|--mode release/);
 });

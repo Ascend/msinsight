@@ -201,6 +201,28 @@ test("Native live mode switch releases approvals only after ACP confirms success
     assert.deepEqual(applied, [["session-1", "full-access"]]);
 });
 
+test("history loading awaits citation receipts before returning messages", async () => {
+    const state = createRuntimeState();
+    state.agentCapabilities = { loadSession: true };
+    const calls = [];
+    const service = createSessionService({
+        acpClient: { async request() {
+            state.sessionContexts.get("citation-session").messages.push({ id: "m", role: "assistant", content: [{ id: "t", type: "text", text: "A cited answer" }] });
+            return { configOptions: [] };
+        } },
+        config: { cwd: "/tmp" }, state, eventBus: { broadcast() {} },
+        citationService: { async restoreMessage(sessionId, message, options) {
+            await Promise.resolve();
+            await Promise.resolve();
+            calls.push({ sessionId, options });
+            message.citations = { receipt: { sourceCommit: "a".repeat(40) } };
+        } },
+    });
+    const result = await service.loadSessionById("citation-session");
+    assert.equal(result.messages[0].citations.receipt.sourceCommit, "a".repeat(40));
+    assert.deepEqual(calls, [{ sessionId: "citation-session", options: { broadcast: false } }]);
+});
+
 test("loadSessionById injects the global capability MCP server", async () => {
     const calls = [];
     const state = createRuntimeState();

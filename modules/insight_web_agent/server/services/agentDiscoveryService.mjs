@@ -164,6 +164,7 @@ export const resolveAgentServer = (requestedName, servers = []) => {
 };
 
 export const sameAgentLaunch = (left, right) => left?.command === right?.command
+    && left?.mcpConnectionScope === right?.mcpConnectionScope
     && JSON.stringify(left?.args ?? []) === JSON.stringify(right?.args ?? [])
     && JSON.stringify(left?.env ?? {}) === JSON.stringify(right?.env ?? {});
 

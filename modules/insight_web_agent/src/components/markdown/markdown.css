@@ -30,3 +30,92 @@
 .rich-text .katex-error {
     color: #cc0000;
 }
+
+.rag-citation-anchor {
+    display: inline-block;
+    position: relative;
+    width: 12px;
+    height: 0;
+    vertical-align: baseline;
+    margin-inline: 2px;
+}
+
+.rich-text a.rag-citation-badge {
+    box-sizing: border-box;
+    position: absolute;
+    left: 0;
+    bottom: calc(var(--citation-ascent, 12px) - 12px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 12px;
+    height: 12px;
+    padding: 0 2px;
+    border: 0;
+    border-radius: 3px;
+    background: #e7edff;
+    color: #526dd1;
+    font: 600 9px/1 'Segoe UI', sans-serif;
+    text-decoration: none;
+    outline: none;
+    box-shadow: none;
+}
+
+.rich-text a.rag-citation-badge:hover,
+.rich-text a.rag-citation-badge:focus-visible,
+.rich-text a.rag-citation-badge.is-open {
+    background: #7892f2;
+    color: #fff;
+    outline: none;
+    box-shadow: none;
+}
+
+.rich-text a.rag-citation-badge:focus-visible {
+    background: #4a64ca;
+}
+
+.rag-citation-popup {
+    position: fixed;
+    z-index: 1070;
+    box-sizing: border-box;
+    width: min(328px, calc(100vw - 24px));
+    padding: 14px 16px;
+    border: 0;
+    border-radius: 16px;
+    background: #fff;
+    box-shadow: 0 8px 32px #263c5420;
+}
+
+.rag-citation-popup .rag-citation-title {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    color: #252525;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.6;
+    text-decoration: none;
+}
+
+.rag-citation-popup .rag-citation-url {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 7px;
+    color: #838383;
+    font-size: 11px;
+    line-height: 1.6;
+    text-decoration: none;
+}
+
+.rag-citation-url svg { flex-shrink: 0; }
+.rag-citation-url span {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.rag-citation-popup a:hover { color: #526dd1; }

@@ -11,8 +11,17 @@ import { readCapabilityToken, tokensEqual } from "../http/security.mjs";
 import { randomUUID } from "node:crypto";
 import { isToolDiagnosticId, normalizeToolError } from "../utils/toolError.mjs";
 
+// Only a non-empty sessionId belonging to an in-flight answer may take the trusted-session path.
+// Anything else falls back to receipt correlation instead of silently binding to no session.
+const trustedSessionFor = (state, sessionId) => {
+    const id = typeof sessionId === "string" ? sessionId.trim() : "";
+    if (!id) return false;
+    const context = state?.sessionContexts?.get(id);
+    return Boolean(context?.pendingPrompt);
+};
+
 // Native Agent 使用独立进程级 Token 进入同一能力中心，不额外启动 MCP Client。
-export const createCapabilityController = ({ capabilityCenter, accessToken }) => ({
+export const createCapabilityController = ({ capabilityCenter, accessToken, state }) => ({
     async invoke(req, res, body) {
         if (!tokensEqual(accessToken, readCapabilityToken(req))) {
             const shape = normalizeToolError({
@@ -30,7 +39,8 @@ export const createCapabilityController = ({ capabilityCenter, accessToken }) =>
         req.once("aborted", abort);
         res.once("close", abort);
         try {
-            const result = await capabilityCenter.invoke({ ...body, signal: controller.signal });
+            const trustedSession = trustedSessionFor(state, body?.sessionId);
+            const result = await capabilityCenter.invoke({ ...body, signal: controller.signal, trustedSession });
             return json(res, { ok: true, result });
         } catch (error) {
             if (!res.destroyed) return capabilityErrorResponse(res, error, body);
@@ -59,7 +69,7 @@ const capabilityErrorStatus = (code) => {
     if (code === "COMMAND_PERMISSION_DENIED") return 403;
     if (code === "COMMAND_TIMEOUT" || code === "CLI_TIMEOUT") return 408;
     if (code === "COMMAND_BUSY" || code === "CLI_BUSY") return 409;
-    if (code === "COMMAND_UNAVAILABLE" || code === "CLI_START_FAILED" || code === "CLI_EXIT_NONZERO" || code === "CLI_OUTPUT_LIMIT") return 422;
+    if (code === "RAG_CONTEXT_BUDGET" || code === "COMMAND_UNAVAILABLE" || code === "CLI_START_FAILED" || code === "CLI_EXIT_NONZERO" || code === "CLI_OUTPUT_LIMIT") return 422;
     if (code === "COMMAND_CONNECTION_LOST") return 503;
     return 500;
 };
