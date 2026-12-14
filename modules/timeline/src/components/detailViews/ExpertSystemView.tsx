@@ -105,18 +105,21 @@ const OperatorDispatch = observer((props: SelectContentViewProps) => {
 
 export const handleAdvisorSelected = async (rowData: BaseSummaryRowItemType, props: BaseSummaryProps): Promise<void> => {
     const queryName = rowData.name ?? rowData.originOptimizer ?? '';
+    const isFullDb = isFullDbCard(props.session, { cardId: rowData.rankId, dbPath: rowData.dbPath });
     const res = await queryOneKernel({
         rankId: rowData.rankId,
         dbPath: rowData.dbPath,
         name: queryName,
         timestamp: rowData.startTime,
         duration: rowData.duration,
+        // 仅 DB 亲和优化器跳转优先使用框架侧名称字典 ID。
+        ...(isFullDb && props.request === queryAffinityOptimizer ? { preferFrameworkName: true } : {}),
     });
     const depth = rowData.depth > res.depth ? rowData.depth : res.depth;
 
     jumpToUnitOperator({
         ...rowData,
-        id: isFullDbCard(props.session, { cardId: rowData.rankId, dbPath: rowData.dbPath }) ? rowData.id : res.id,
+        id: isFullDb ? rowData.id : res.id,
         cardId: rowData.rankId,
         dbPath: rowData.dbPath,
         timestamp: rowData.startTime,

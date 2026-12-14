@@ -610,6 +610,7 @@ struct KernelParams {
     std::string threadId;
     std::string processId;
     std::string metaType;
+    bool preferFrameworkName = false;
     bool CheckParams(uint64_t minTime, std::string &warnMsg) const {
         if (timestamp > UINT64_MAX - minTime) {
             warnMsg = "kernel time is invalid";

@@ -328,6 +328,113 @@ TEST_F(DbTraceDatabaseTest, QueryKernelDepthAndThreadUsesStrictPythonStackIdenti
     database.CloseDb();
 }
 
+TEST_F(DbTraceDatabaseTest, QueryKernelPrefersFrameworkNamesOnlyForOptedInRequests) {
+    sqlite3 *db = nullptr;
+    ASSERT_EQ(sqlite3_open(":memory:", &db), SQLITE_OK);
+    const std::string sql =
+        "CREATE TABLE STRING_IDS(id INTEGER PRIMARY KEY, value TEXT);"
+        "CREATE TABLE PYTORCH_API(name INTEGER, type INTEGER, globalTid INTEGER, depth INTEGER, "
+        "startNs INTEGER, endNs INTEGER);"
+        "CREATE TABLE MSTX_EVENTS(message INTEGER, globalTid INTEGER, domainId INTEGER, depth INTEGER, startNs INTEGER);"
+        "CREATE TABLE COMMUNICATION_OP(groupName INTEGER, opName INTEGER, startNs INTEGER);"
+        "CREATE TABLE COMMUNICATION_TASK_INFO(globalTaskId INTEGER, taskType INTEGER, groupName INTEGER, planeId INTEGER);"
+        "CREATE TABLE TASK(globalTaskId INTEGER, streamId INTEGER, depth INTEGER, startNs INTEGER, taskType INTEGER);"
+        "CREATE TABLE COMPUTE_TASK_INFO(globalTaskId INTEGER, name INTEGER);"
+        "CREATE TABLE COMMUNICATION_SCHEDULE_TASK_INFO(globalTaskId INTEGER, name INTEGER);"
+        "CREATE TABLE MEMCPY_INFO(globalTaskId INTEGER, name INTEGER);"
+        "CREATE TABLE CANN_API(name INTEGER, type INTEGER, globalTid INTEGER, depth INTEGER, startNs INTEGER);"
+        "CREATE TABLE OSRT_API(name INTEGER, globalTid INTEGER, startNs INTEGER);"
+        "CREATE TABLE CCU(name INTEGER, deviceId INTEGER, startNs INTEGER);"
+        "INSERT INTO STRING_IDS VALUES (27, 'Optimizer.step#AdamW.step'), "
+        "(268435748, 'Optimizer.step#AdamW.step'), (268435456, 'boundary_optimizer'), "
+        "(28, 'legacy_optimizer'), (29, 'missing_optimizer'), (268435749, 'missing_optimizer'), "
+        "(268435750, 'stack_optimizer');"
+        "INSERT INTO MSTX_EVENTS(ROWID, message, globalTid, domainId, depth, startNs) "
+        "VALUES (102, 27, 7, 8, 9, 3878700100), (106, 29, 7, 8, 9, 3878700100);"
+        "INSERT INTO PYTORCH_API(ROWID, name, type, globalTid, depth, startNs, endNs) VALUES "
+        "(101, 268435748, 1, 11, 1, 3877700100, 3884413100), "
+        "(102, 268435748, 1, 42, 2, 3878700100, 3884413100), "
+        "(103, 268435750, 50003, 42, 3, 3878700100, 3884413100), "
+        "(104, 28, 1, 43, 4, 3878700100, 3884413100), "
+        "(105, 268435456, 1, 44, 5, 3878700100, 3884413100);";
+    ASSERT_EQ(sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr), SQLITE_OK);
+    std::recursive_mutex testMutex;
+    MockDatabase2 database(testMutex);
+    database.SetDbPtr(db);
+    Dic::Protocol::KernelParams params;
+    params.rankId = "0";
+    params.dbPath = "rank0.db";
+    params.name = "Optimizer.step#AdamW.step";
+    params.timestamp = 3878700000;
+    params.preferFrameworkName = true;
+    Dic::Protocol::OneKernelBody body;
+
+    ASSERT_TRUE(database.QueryKernelDepthAndThread(params, body, 100));
+    EXPECT_EQ(body.id, "102");
+    EXPECT_EQ(body.rankId, "0");
+    EXPECT_EQ(body.pid, "42");
+    EXPECT_EQ(body.threadId, "pytorch");
+    EXPECT_EQ(body.depth, 2);
+    EXPECT_EQ(body.metaType, "PYTORCH_API");
+
+    params.name = "stack_optimizer";
+    body = {};
+    ASSERT_TRUE(database.QueryKernelDepthAndThread(params, body, 100));
+    EXPECT_EQ(body.id, "103");
+    EXPECT_EQ(body.threadId, "python_stack:42");
+    EXPECT_EQ(body.metaType, "PYTORCH_API_PYTHON_STACK");
+    EXPECT_EQ(body.depth, 3);
+
+    // 包含框架 ID 起点；仅有低范围 ID 的旧数据仍走原查询。
+    params.name = "boundary_optimizer";
+    body = {};
+    ASSERT_TRUE(database.QueryKernelDepthAndThread(params, body, 100));
+    EXPECT_EQ(body.id, "105");
+    EXPECT_EQ(body.pid, "44");
+    params.name = "legacy_optimizer";
+    body = {};
+    ASSERT_TRUE(database.QueryKernelDepthAndThread(params, body, 100));
+    EXPECT_EQ(body.id, "104");
+    EXPECT_EQ(body.pid, "43");
+    EXPECT_EQ(body.metaType, "PYTORCH_API");
+
+    // 框架范围内存在对应名称但未找到事件时，不得回退匹配 MSTX。
+    params.name = "missing_optimizer";
+    body = {};
+    EXPECT_FALSE(database.QueryKernelDepthAndThread(params, body, 100));
+    EXPECT_TRUE(body.id.empty());
+    params.name = "Optimizer.step#AdamW.step";
+    params.timestamp += 500;
+    body = {};
+    ASSERT_TRUE(database.QueryKernelDepthAndThread(params, body, 100));
+    EXPECT_EQ(body.id, "102");
+    ++params.timestamp;
+    body = {};
+    EXPECT_FALSE(database.QueryKernelDepthAndThread(params, body, 100));
+    EXPECT_TRUE(body.id.empty());
+
+    // 其他调用方继续使用原公共 SQL，身份筛选条件也保持不变。
+    params.timestamp = 3878700000;
+    params.preferFrameworkName = false;
+    body = {};
+    ASSERT_TRUE(database.QueryKernelDepthAndThread(params, body, 100));
+    EXPECT_EQ(body.metaType, "MSTX_EVENTS");
+    EXPECT_EQ(body.pid, "7");
+    params.processId = "42";
+    params.threadId = "pytorch";
+    params.metaType = "PYTORCH_API";
+    body = {};
+    ASSERT_TRUE(database.QueryKernelDepthAndThread(params, body, 100));
+    EXPECT_TRUE(body.id.empty());
+
+    params.preferFrameworkName = true;
+    params.name = "Optimizer.step#AdamW.step' OR 1=1 --";
+    body = {};
+    ASSERT_TRUE(database.QueryKernelDepthAndThread(params, body, 100));
+    EXPECT_TRUE(body.id.empty());
+    database.CloseDb();
+}
+
 TEST_F(DbTraceDatabaseTest, QueryEventsViewDataReturnsCcuEvents)
 {
     sqlite3 *db = nullptr;

@@ -1102,10 +1102,34 @@ bool DbTraceDataBase::QueryCommunicationKernelInfo(
 
 bool DbTraceDataBase::QueryKernelDepthAndThread(
     const Protocol::KernelParams &params, Protocol::OneKernelBody &responseBody, uint64_t minTimestamp) {
+    std::string frameworkNameId;
+    if (params.preferFrameworkName) {
+        auto nameStmt = CreatPreparedStatement(
+            "SELECT id FROM STRING_IDS WHERE value = ? AND id >= (1 << 28)");
+        if (nameStmt == nullptr) {
+            return false;
+        }
+        auto names = nameStmt->ExecuteQuery(params.name);
+        if (names == nullptr) {
+            return false;
+        }
+        if (names->Next()) {
+            frameworkNameId = names->GetString("id");
+        } else if (names->GetErrorCode() != SQLITE_DONE) {
+            return false;
+        }
+    }
     // 精度缺失，设置500的浮动区间
     bool hasIdentityFilter = !params.processId.empty() || !params.threadId.empty() || !params.metaType.empty();
     std::string sql = QUERY_KERNEL_SQL;
-    if (hasIdentityFilter) {
+    if (!frameworkNameId.empty()) {
+        // 仅 DB 亲和优化器请求优先使用框架侧名称字典 ID。
+        // 框架范围内没有对应名称时才回退公共查询，事件未命中时不回退。
+        sql = "SELECT ROWID AS id, globalTid AS pid, depth, "
+              "CASE WHEN type = 50003 THEN 'python_stack:' || globalTid ELSE 'pytorch' END AS tid, "
+              "CASE WHEN type = 50003 THEN 'PYTORCH_API_PYTHON_STACK' ELSE 'PYTORCH_API' END AS metaType "
+              "FROM PYTORCH_API WHERE name = ? AND abs(startNs - ?) <= 500";
+    } else if (hasIdentityFilter) {
         sql = "SELECT * FROM (" + QUERY_KERNEL_SQL + ") kernel "
               "WHERE (? = '' OR CAST(pid AS TEXT) = ?) AND (? = '' OR CAST(tid AS TEXT) = ?) "
               "AND (? = '' OR metaType = ?)";
@@ -1118,12 +1142,16 @@ bool DbTraceDataBase::QueryKernelDepthAndThread(
     std::unique_ptr<SqliteResultSet> resultSet;
     uint64_t timestamp = params.timestamp + minTimestamp;
     constexpr uint8_t QUERY_KERNEL_SQL_UNION_TABLE_NUM = 10; // 这个值需要等于 QUERY_KERNEL_SQL 联合的表数
-    for (uint8_t i = 0; i < QUERY_KERNEL_SQL_UNION_TABLE_NUM; ++i) {
-        stmt->BindParams(params.name, timestamp);
-    }
-    if (hasIdentityFilter) {
-        stmt->BindParams(params.processId, params.processId, params.threadId, params.threadId,
-            params.metaType, params.metaType);
+    if (!frameworkNameId.empty()) {
+        stmt->BindParams(frameworkNameId, timestamp);
+    } else {
+        for (uint8_t i = 0; i < QUERY_KERNEL_SQL_UNION_TABLE_NUM; ++i) {
+            stmt->BindParams(params.name, timestamp);
+        }
+        if (hasIdentityFilter) {
+            stmt->BindParams(params.processId, params.processId, params.threadId, params.threadId,
+                params.metaType, params.metaType);
+        }
     }
     resultSet = stmt->ExecuteQuery();
     if (resultSet == nullptr) {
@@ -1137,6 +1165,8 @@ bool DbTraceDataBase::QueryKernelDepthAndThread(
         responseBody.rankId = params.rankId;
         responseBody.metaType = resultSet->GetString("metaType");
         responseBody.depth = resultSet->GetUint32("depth");
+    } else if (!frameworkNameId.empty()) {
+        return false;
     }
     return true;
 }

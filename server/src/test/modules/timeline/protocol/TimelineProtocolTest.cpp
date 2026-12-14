@@ -532,7 +532,32 @@ TEST_F(ProtocolTest, ToOneKernelRequestUsesEmptyIdentityByDefault) {
     EXPECT_TRUE(kernelRequest->params.threadId.empty());
     EXPECT_TRUE(kernelRequest->params.processId.empty());
     EXPECT_TRUE(kernelRequest->params.metaType.empty());
+    EXPECT_FALSE(kernelRequest->params.preferFrameworkName);
 }
+
+TEST_F(ProtocolTest, ToOneKernelRequestParsesFrameworkNamePreference) {
+    Dic::Protocol::TimelineProtocol protocol;
+    protocol.Register();
+    Dic::document_t json;
+    json.Parse(R"({"type":"request","command":"unit/one/kernelDetail","id":89,"moduleName":"timeline",
+        "params":{"rankId":"0","dbPath":"rank0.db","preferFrameworkName":true}})");
+    std::string error;
+    auto request = protocol.FromJson(json, error);
+    auto *kernel = dynamic_cast<Dic::Protocol::KernelRequest *>(request.get());
+    ASSERT_NE(kernel, nullptr);
+    EXPECT_TRUE(kernel->params.preferFrameworkName);
+    EXPECT_EQ(kernel->params.dbPath, "rank0.db");
+    EXPECT_TRUE(kernel->params.CheckParams(0, error));
+    kernel->params.timestamp = UINT64_MAX;
+    EXPECT_TRUE(kernel->params.CheckParams(0, error));
+    EXPECT_FALSE(kernel->params.CheckParams(1, error));
+    json["params"]["preferFrameworkName"].SetBool(false);
+    request = protocol.FromJson(json, error);
+    kernel = dynamic_cast<Dic::Protocol::KernelRequest *>(request.get());
+    ASSERT_NE(kernel, nullptr);
+    EXPECT_FALSE(kernel->params.preferFrameworkName);
+}
+
 TEST_F(ProtocolTest, ToUnitThreadsOperatorsRequest) {
     const uint64_t tempId = 89;
     Dic::Protocol::TimelineProtocol timelineProtocol;

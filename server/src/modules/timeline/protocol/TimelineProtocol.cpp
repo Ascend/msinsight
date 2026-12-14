@@ -717,6 +717,7 @@ std::unique_ptr<Request> TimelineProtocol::ToOneKernelRequest(const Dic::json_t 
     JsonUtil::SetByJsonKeyValue(reqPtr->params.threadId, json["params"], "threadId");
     JsonUtil::SetByJsonKeyValue(reqPtr->params.processId, json["params"], "processId");
     JsonUtil::SetByJsonKeyValue(reqPtr->params.metaType, json["params"], "metaType");
+    JsonUtil::SetByJsonKeyValue(reqPtr->params.preferFrameworkName, json["params"], "preferFrameworkName");
     return reqPtr;
 }
 
