@@ -62,6 +62,81 @@ RenderHookResult<StatusData[], unknown> & {
 };
 
 describe('useData', () => {
+    it('skips hidden previews and rejects a late summary after re-expansion', async () => {
+        const session = createSession();
+        const unit = createUnit();
+        const pending: Array<(rows: StatusData[]) => void> = [];
+        const mapFunc = jest.fn(() => new Promise<StatusData[]>(resolve => pending.push(resolve)));
+        const hook = renderHook(({ enabled }) => useData<'status'>({
+            session, unit, metadata: unit.metadata, width: 100, mapFunc, enabled, refetchOnDomainChange: false,
+        }), { initialProps: { enabled: false } });
+        expect(mapFunc).not.toHaveBeenCalled();
+        hook.rerender({ enabled: true });
+        hook.rerender({ enabled: false });
+        await act(async () => { pending[0]([{ name: 'old' } as StatusData]); });
+        expect(hook.result.current).toEqual([]);
+        hook.rerender({ enabled: true });
+        await act(async () => { pending[1]([{ name: 'visible' } as StatusData]); });
+        expect(hook.result.current[0].name).toBe('visible');
+    });
+
+    it.each(['TEXT', 'Ascend Hardware'])('settles a zero-width %s lane without accepting its old response', async (metaType) => {
+        const session = Object.assign(createSession(), { isFullDb: true });
+        const unit = Object.assign(createUnit(), { metadata: { ...createUnit().metadata, metaType }, phase: 'loading', isTraceLoading: true });
+        const pending: Array<(data: StatusData[]) => void> = [];
+        const mapFunc = jest.fn(() => new Promise<StatusData[]>(resolve => pending.push(resolve)));
+        const hook = renderHook(({ width }) => useData<'status'>({ session, unit, metadata: unit.metadata, mapFunc, width }), { initialProps: { width: 100 } });
+        hook.rerender({ width: 0 });
+        expect(unit.phase).toBe('download');
+        expect(unit.isTraceLoading).toBe(false);
+        await act(async () => { pending[0]([{ name: 'obsolete' } as StatusData]); });
+        expect(hook.result.current).toEqual([]);
+        hook.rerender({ width: 100 });
+        await act(async () => { pending[1]([{ name: 'fresh' } as StatusData]); });
+        expect(hook.result.current[0].name).toBe('fresh');
+    });
+
+    it('rejects late parsing results and reloads only on relevant invalidation', async () => {
+        const cache = new SimpleCache();
+        const metadata = { ...createUnit().metadata, metaType: 'PYTORCH_API', dbPath: 'a.db' };
+        const hook = renderPendingThread({ isFullDb: true, isParserLoading: true, simpleCache: cache }, { metadata });
+        hook.session.isParserLoading = false;
+        hook.rerender();
+        cache.clearThreadTraces('b.db');
+        await act(async () => { hook.pending[1]([{ name: 'kept' } as StatusData]); });
+        await act(async () => { hook.pending[0]([{ name: 'obsolete' } as StatusData]); });
+        hook.rerender();
+        expect(hook.mapFunc).toHaveBeenCalledTimes(2);
+        expect(hook.result.current[0].name).toBe('kept');
+        cache.clearThreadTraces();
+        hook.rerender();
+        expect(hook.mapFunc).toHaveBeenCalledTimes(3);
+    });
+    it('merges native DB drag frames, ignores late responses and cancels a pending scroll unmount', async () => {
+        jest.useFakeTimers();
+        try {
+            const hook = renderPendingThread({ isFullDb: true }, {
+                metadata: { ...createUnit().metadata, metaType: 'Ascend Hardware' },
+            });
+            const move = (start: number): void => {
+                hook.session.domainRange = { domainStart: start, domainEnd: start + 100 };
+                hook.rerender();
+            };
+            expect(hook.pending).toHaveLength(1);
+            for (let i = 1; i <= 10; i++) { move(i); }
+            act(() => { jest.advanceTimersByTime(60); });
+            expect(hook.pending).toHaveLength(2);
+            await act(async () => { hook.pending[1]([{ name: 'latest' } as StatusData]); });
+            await act(async () => { hook.pending[0]([{ name: 'obsolete' } as StatusData]); });
+            expect(hook.result.current[0].name).toBe('latest');
+            move(20);
+            hook.unmount();
+            act(() => { jest.advanceTimersByTime(200); });
+            expect(hook.pending).toHaveLength(2);
+        } finally {
+            jest.useRealTimers();
+        }
+    });
     it('preserves master mapper arguments, width-only acceptance and phase policy for native DB', async () => {
         const { session, unit, pending, mapFunc, result, rerender } = renderPendingThread({}, {
             metadata: { ...createUnit().metadata, metaType: 'PYTORCH_API' },

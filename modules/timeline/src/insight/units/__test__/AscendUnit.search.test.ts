@@ -714,6 +714,22 @@ describe('ThreadUnit trace layout', () => {
         expect(request).toHaveBeenCalledTimes(reuse ? 2 : 4);
     });
 
+    it('reuses a stable native viewport on scroll back and refreshes after invalidation', async () => {
+        const metadata = { ...MERGED_METADATA, threadId: '7', threadIdList: undefined, dataSource, metaType: 'Ascend Hardware' } as ThreadMetaData;
+        const { unit, session, chart } = createOfflineTrace(metadata);
+        session.isFullDb = true;
+        session.setDomainWithoutHistory({ domainStart: 0, domainEnd: 1000 });
+        const response = (id: string): object => ({ data: [[createStackStatusData({ id, startTime: 1, duration: 2 })]], maxDepth: 1, currentMaxDepth: 1 });
+        const request = jest.fn().mockResolvedValueOnce(response('old')).mockResolvedValue(response('fresh'));
+        window.request = request;
+        const first = await chart.mapFunc(session, metadata, unit);
+        expect(first[0][0].id).toBe('old');
+        expect(await chart.mapFunc(session, metadata, unit)).toEqual(first);
+        expect(request).toHaveBeenCalledTimes(1);
+        session.simpleCache.clearThreadTraces();
+        expect((await chart.mapFunc(session, metadata, unit))[0][0].id).toBe('fresh');
+    });
+
     it.each(['recording', 'parsing', 'pending', 'unit-loading'])('does not cache mutable %s data', async (state) => {
         const metadata = { ...MERGED_METADATA, metaType: 'TEXT', threadId: '2', threadIdList: undefined, dataSource } as ThreadMetaData;
         const { unit, session, chart } = createOfflineTrace(metadata);

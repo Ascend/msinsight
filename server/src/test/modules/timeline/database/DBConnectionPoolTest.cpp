@@ -102,6 +102,43 @@ TEST(DBConnectionPoolTest, CapacityCanGrowAndConcurrentBorrowersGetDistinctConne
     pool.Stop();
     EXPECT_EQ(counts.destroyed, 31);
 }
+TEST(DBConnectionPoolTest, LeaseKeepsRemovedPoolAliveUntilReturn) {
+    PoolCounters counts;
+    auto pool = std::make_shared<DBConnectionPool<PoolConnection>>("db", [&] { return new PoolConnection(counts); });
+    auto lease = pool->GetConnection();
+    ASSERT_NE(lease, nullptr);
+    std::weak_ptr<PoolConnection> weak = lease;
+    pool.reset();
+    EXPECT_EQ(lease->id, 1);
+    EXPECT_EQ(counts.destroyed, 0);
+    lease.reset();
+    EXPECT_TRUE(weak.expired());
+    EXPECT_EQ(counts.destroyed, 1);
+}
+
+TEST(DBConnectionPoolTest, ReusesReturnedConnectionWhileAnotherOpenIsBlocked) {
+    PoolCounters counts;
+    std::promise<void> entered, resume;
+    DBConnectionPool<PoolConnection> pool("db", [&] {
+        if (counts.created == 1) {
+            entered.set_value();
+            resume.get_future().wait();
+        }
+        return new PoolConnection(counts);
+    });
+    auto first = pool.GetConnection();
+    auto opening = std::async(std::launch::async, [&] { return pool.GetConnection(); });
+    entered.get_future().wait();
+    auto reuse = std::async(std::launch::async, [&] {
+        first.reset();
+        return pool.GetConnection();
+    });
+    EXPECT_EQ(reuse.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+    resume.set_value();
+    EXPECT_EQ(reuse.get()->id, 1);
+    EXPECT_EQ(opening.get()->id, 2);
+}
+
 TEST(DBConnectionPoolTest, StopWaitsForOutstandingBorrowerBeforeDestroyingIt) {
     PoolCounters counts;
     DBConnectionPool<PoolConnection> pool("db", [&] { return new PoolConnection(counts); });

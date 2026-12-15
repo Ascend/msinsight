@@ -1601,21 +1601,46 @@ void DbTraceDataBase::QueryTaskTimeInfo(
     }
 }
 
-void DbTraceDataBase::UpdateWaitTime() {
-    auto stmt = CreatPreparedStatement(FULL_DB_UPDATE_TIME); // 查询数据
+bool DbTraceDataBase::UpdateWaitTime() {
+    // 排序游标使用独立读连接，避免批次间其他事务提交后，旧读快照无法升级为写事务。
+    std::unique_lock<std::recursive_mutex> exclusive(mutex, std::defer_lock);
+    std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)> reader(nullptr, sqlite3_close_v2);
+    std::unique_ptr<SqlitePreparedStatement> stmt;
+    const char *filename = sqlite3_db_filename(db, "main");
+    if (filename != nullptr && *filename != '\0' && sqlite3_get_autocommit(db)) {
+        auto journal = CreatPreparedStatement("PRAGMA main.journal_mode");
+        auto mode = journal ? journal->ExecuteQuery() : nullptr;
+        if (mode && mode->Next() && mode->GetString(static_cast<int>(0)) == "wal") {
+            sqlite3 *handle = nullptr;
+            int rc = sqlite3_open_v2(filename, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nullptr);
+            reader.reset(handle);
+            if (rc == SQLITE_OK) {
+                auto query = std::make_unique<SqlitePreparedStatement>(reader.get());
+                if (query->Prepare(FULL_DB_UPDATE_TIME)) {
+                    stmt = std::move(query);
+                }
+            }
+        }
+    }
+    if (!stmt) {
+        // 内存库和连接私有临时表仍需使用原连接。
+        exclusive.lock();
+        stmt = CreatPreparedStatement(FULL_DB_UPDATE_TIME);
+    }
     auto updateComputeStmt = CreatPreparedStatement("UPDATE COMPUTE_TASK_INFO SET waitNs = ? WHERE ROWID = ?;");
     auto updateCommunicationStmt = CreatPreparedStatement("UPDATE COMMUNICATION_OP SET waitNs = ? WHERE ROWID = ?;");
     if (stmt == nullptr || updateComputeStmt == nullptr || updateCommunicationStmt == nullptr) {
         ServerLog::Error("Update wait time, fail to prepare sql.");
-        return;
+        return false;
     }
     auto resultSet = stmt->ExecuteQuery();
     if (resultSet == nullptr) {
         ServerLog::Error("Update wait time. failed to get result set.", stmt->GetErrorMessage());
-        return;
+        return false;
     }
     std::map<int64_t, int64_t> prevTime;
-    std::lock_guard<std::recursive_mutex> lockGuard(mutex);
+    std::vector<WAIT_TIME> batch;
+    batch.reserve(cacheSize);
     while (resultSet->Next()) {
         std::string type = resultSet->GetString("type");
         int64_t startNs = resultSet->GetInt64("startNs");
@@ -1630,44 +1655,42 @@ void DbTraceDataBase::UpdateWaitTime() {
         task.id = resultSet->GetInt64("id");
         task.waitTime = waitNs;
         task.type = type;
-        taskWaitTimeCache.push_back(task);
-        if (taskWaitTimeCache.size() == cacheSize &&
-            !UpdateTaskInfoWaitTime(updateComputeStmt, updateCommunicationStmt)) {
-            ServerLog::Error("Update wait time. Failed to update data.");
-            return;
+        batch.push_back(std::move(task));
+        if (batch.size() == cacheSize) {
+            if (!UpdateTaskInfoWaitTime(updateComputeStmt, updateCommunicationStmt, batch)) {
+                return false;
+            }
+            batch.clear();
         }
     }
-    if (!UpdateTaskInfoWaitTime(updateComputeStmt, updateCommunicationStmt)) {
-        ServerLog::Error("Update wait time. Failed to update last data.");
-        return;
-    }
+    return resultSet->GetErrorCode() == SQLITE_DONE &&
+        (batch.empty() || UpdateTaskInfoWaitTime(updateComputeStmt, updateCommunicationStmt, batch));
 }
 
 bool DbTraceDataBase::UpdateTaskInfoWaitTime(std::unique_ptr<SqlitePreparedStatement> &updateComputeStmt,
-    std::unique_ptr<SqlitePreparedStatement> &updateCommunicationStmt) {
+    std::unique_ptr<SqlitePreparedStatement> &updateCommunicationStmt, const std::vector<WAIT_TIME> &batch) {
     std::lock_guard<std::recursive_mutex> lockGuard(mutex);
     if (!StartTransaction()) {
         ServerLog::Error("Failed to start Transaction.");
         return false;
     }
-    auto result = true;
-    for (const auto &item : taskWaitTimeCache) {
+    for (const auto &item : batch) {
         std::unique_ptr<SqlitePreparedStatement> &refStmt =
             item.type == "compute" ? updateComputeStmt : updateCommunicationStmt;
         refStmt->Reset();
         refStmt->BindParams(item.waitTime, item.id);
         if (!refStmt->Execute()) {
             ServerLog::Error("Failed to update task info wait time");
-            result = false;
-            break;
+            RollbackTransaction();
+            return false;
         }
     }
-    taskWaitTimeCache.clear();
     if (!EndTransaction()) {
         ServerLog::Error("Failed to end update task info wait time.");
+        RollbackTransaction();
         return false;
     }
-    return result;
+    return true;
 }
 
 std::unordered_map<std::string, std::string> DbTraceDataBase::QueryRankIdAndDeviceMap() {

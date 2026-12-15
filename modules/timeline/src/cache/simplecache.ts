@@ -19,7 +19,7 @@ import type { ThreadTrace, CounterData, CounterMetaData, CounterRequest, Process
 import { binarySearchFirstBig, binarySearchLastSmall } from './strategies/utils';
 import { customConsole as console } from '@insight/lib/utils';
 import { observable, runInAction } from 'mobx';
-import { isTextTrace, ThreadTraceCache, threadTraceRequestKey, type ThreadTraceResponse } from './threadTraceCache';
+import { isNativeLane, isTextTrace, ThreadTraceCache, threadTraceRequestKey, type ThreadTraceResponse } from './threadTraceCache';
 
 type Method = 'unit/threadTraces' | 'unit/counter' | 'unit/threadTracesSummary'; // store methodKey
 type Handler = (params: Record<string, unknown>, metaData?: unknown) => Promise<ThreadTrace[][] | number[][] | ProcessData[] | undefined>;
@@ -40,6 +40,19 @@ export class SimpleCache {
     private readonly threadTraceVersion = observable.box(0);
 
     get threadTraceRevision(): number { return this.threadTraceVersion.get(); }
+    private readonly traceSourceVersions = observable.map<string, number>();
+
+    getThreadTraceRevision(metadata: unknown): string {
+        type Source = { dbPath?: string; cardId?: string; metaType?: string; threadId?: string };
+        const thread = (metadata ?? {}) as Source & { threadSourceList?: Source[] };
+        const sources = Array.isArray(thread.threadSourceList) ? thread.threadSourceList : [thread];
+        return JSON.stringify([this.threadTraceRevision, sources.map(source => {
+            const ids = [source.dbPath ?? thread.dbPath, source.cardId ?? thread.cardId];
+            return isTextTrace({ ...source, metaType: source.metaType ?? thread.metaType })
+                ? [...new Set(ids)].reduce((version, id) => version + (this.traceSourceVersions.get(id ?? '') ?? 0), 0)
+                : 0;
+        })]);
+    }
 
     private readonly methodSemaphores = new Map<Method, MethodSemaphore>();
 
@@ -124,16 +137,26 @@ export class SimpleCache {
         return request;
     };
 
-    fetchThreadTraces(source: DataSource, params: Record<string, unknown>): Promise<ThreadTraceResponse | undefined> {
-        if (!isTextTrace(params)) { return window.request(source, { command: 'unit/threadTraces', params }, { silent: true }); }
+    fetchThreadTraces(source: DataSource, params: Record<string, unknown>, stableDb = false): Promise<ThreadTraceResponse | undefined> {
+        if (!isTextTrace(params) && !(stableDb && isNativeLane(params))) {
+            return window.request(source, { command: 'unit/threadTraces', params }, { silent: true });
+        }
         return this.threadTraces.fetch(threadTraceRequestKey(source, params), () => window.request(source, {
             command: 'unit/threadTraces', params,
         }, { silent: true }));
     }
 
-    clearThreadTraces(): void {
+    clearThreadTraces(dbId?: string): void {
+        if (dbId) {
+            this.threadTraces.clear(key => {
+                const [source, params] = JSON.parse(key);
+                return isTextTrace(params) && (source === dbId || params.dbPath === dbId || params.cardId === dbId);
+            });
+            runInAction(() => { this.traceSourceVersions.set(dbId, (this.traceSourceVersions.get(dbId) ?? 0) + 1); });
+            return;
+        }
         this.threadTraces.clear();
-        runInAction(() => { this.threadTraceVersion.set(this.threadTraceVersion.get() + 1); });
+        runInAction(() => { this.traceSourceVersions.clear(); this.threadTraceVersion.set(this.threadTraceVersion.get() + 1); });
     }
 
     clear(): void {

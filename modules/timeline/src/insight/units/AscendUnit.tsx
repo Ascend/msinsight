@@ -55,7 +55,7 @@ import { runInAction } from 'mobx';
 import { cardOffsetConfig } from './config/offsetConfig';
 import { isPinned, isSonPinned } from '../../components/ChartContainer/unitPin';
 import type { Theme } from '@emotion/react';
-import { hasTextTraceSource, isTextTrace } from '../../cache/threadTraceCache';
+import { hasTextTraceSource, isNativeLane, isTextTrace } from '../../cache/threadTraceCache';
 import type {
     ChartHandle,
     ChartRequestContext,
@@ -628,19 +628,20 @@ export const ThreadUnit = unit<ThreadMetaData>({
         mapFunc: async (session: Session, metaData: unknown, thisUnit?: InsightUnit, _theme?: Theme, request?: ChartRequestContext) => {
             if (thisUnit === undefined) { return []; }
             const threadMetaData = metaData as ThreadMetaData;
-            const textTrace = hasTextTraceSource(threadMetaData);
-            const isCurrent = (): boolean => !textTrace || request?.isCurrent() !== false;
+            const guarded = hasTextTraceSource(threadMetaData) || request !== undefined;
+            const isCurrent = (): boolean => !guarded || request?.isCurrent() !== false;
             if (!isCurrent()) { return []; }
             // 查询泳道chart参数加上时间偏移
             const timestampOffset = getTimeOffset(session, threadMetaData);
             const requestParams = getThreadTracesRequestParams(session, threadMetaData, timestampOffset);
             const token = {};
-            if (textTrace) { latestTraceRequests.set(thisUnit, token); }
+            if (guarded) { latestTraceRequests.set(thisUnit, token); }
             const fetchTraces = (source: DataSource, params: Record<string, unknown>): Promise<any> => {
                 // Parsing/recording results must never become stable cache entries.
-                if (isTextTrace(params) && session.phase === 'download' && !session.isParserLoading && !session.isPending &&
+                if ((isTextTrace(params) || (session.isFullDb && isNativeLane(params))) &&
+                    session.phase === 'download' && !session.isParserLoading && !session.isPending &&
                     thisUnit.phase === 'download' && session.simpleCache?.fetchThreadTraces !== undefined) {
-                    return session.simpleCache.fetchThreadTraces(source, params);
+                    return session.simpleCache.fetchThreadTraces(source, params, session.isFullDb);
                 }
                 return window.request(source, { command: 'unit/threadTraces', params }, { silent: true });
             };
@@ -675,7 +676,7 @@ export const ThreadUnit = unit<ThreadMetaData>({
                         logger('ThreadUnit', `Failed to load merged stream ${source.threadId} from ${source.dbPath}: ${String(error)}`, 'warn');
                         return undefined;
                     }
-                })).finally(() => { if (!textTrace) { thisUnit.isTraceLoading = false; } });
+                })).finally(() => { if (!guarded) { thisUnit.isTraceLoading = false; } });
                 if (!isCurrent()) { return []; }
                 const validRequests = requests.map((request, index) => ({ request, index }))
                     .filter((item): item is { request: any; index: number } => item.request !== undefined);
@@ -692,22 +693,24 @@ export const ThreadUnit = unit<ThreadMetaData>({
                         dbPath: sources[item.index].dbPath,
                         threadId: data.threadId ?? sources[item.index].threadId,
                     }))));
-                    const sortedData = sourceData.slice().sort((first: any, second: any) => {
+                    const sortedData = sourceData.sort((first: any, second: any) => {
                         if (first.startTime !== second.startTime) { return first.startTime - second.startTime; }
                         return (first.duration ?? 0) - (second.duration ?? 0);
                     });
                     const depthEndTimes: number[] = [];
+                    const rows: Array<typeof sourceData> = [];
                     sortedData.forEach(data => {
                         const endTime = data.startTime + data.duration;
                         let depth = depthEndTimes.findIndex(end => end <= data.startTime);
                         if (depth === -1) { depth = depthEndTimes.length; }
                         depthEndTimes[depth] = endTime;
                         data.depth = depth;
+                        (rows[depth] ??= []).push(data);
                     });
                     currentMaxDepth = depthEndTimes.length;
                     maxDepth = Math.min(MAX_UNIT_DEPTH, Math.max(currentMaxDepth, validRequests.reduce((total, item) => total + (item.request.maxDepth ?? 0), 0)));
                     havePythonFunction = validRequests.some(item => item.request.havePythonFunction);
-                    threadTraceList = depthEndTimes.map((_, depth) => sortedData.filter(data => data.depth === depth));
+                    threadTraceList = rows;
                 }
 
                 // 画布高度渲染上限 50_000 像素左右，超过 MAX_UNIT_DEPTH 层时只绘制前 MAX_UNIT_DEPTH 层，并提示未显示的层数
@@ -745,7 +748,7 @@ export const ThreadUnit = unit<ThreadMetaData>({
                 }
                 return [];
             } finally {
-                if (textTrace && latestTraceRequests.get(thisUnit) === token) {
+                if (guarded && latestTraceRequests.get(thisUnit) === token) {
                     latestTraceRequests.delete(thisUnit);
                     thisUnit.isTraceLoading = false;
                 }

@@ -76,7 +76,7 @@ class SliceCacheManager {
         }
         std::string key = rankId + "@" + trackId;
         auto it = cache.find(key);
-        if (it == cache.end()) {
+        if (it == cache.end() || it->second.minTimestamp != sliceQuery.minTimestamp) {
             return nullptr;
         }
         // 全量DB场景下, 若前端传入区间未命中缓存区间范围，同样需要返回空值，更新缓存
@@ -84,8 +84,8 @@ class SliceCacheManager {
         if (durIt == cacheDuration.end()) {
             return nullptr;
         }
-        // Text场景下，默认startTime与endTime都为0，不进入该if分支，直接返回全量缓存
-        if (sliceQuery.startTime != sliceQuery.endTime) {
+        // 仅 TEXT 的双零时间表示全量查询，原生 DB 点查询仍需检查页面范围。
+        if (sliceQuery.metaType != PROCESS_TYPE::TEXT || sliceQuery.startTime != 0 || sliceQuery.endTime != 0) {
             auto [start, end] = durIt->second;
             if (start > sliceQuery.startTime || end < sliceQuery.endTime) {
                 return nullptr;
@@ -171,7 +171,7 @@ class SliceCacheManager {
         SpinLockGuard lock(mutex);
         auto it = pythonFunctionIDCache.find(key);
         std::vector<uint64_t> emptyValue;
-        if (it == pythonFunctionIDCache.end()) {
+        if (it == pythonFunctionIDCache.end() || it->second.minTimestamp != sliceQuery.minTimestamp) {
             return emptyValue;
         }
         // 若前端传入区间未命中缓存区间范围，同样需要返回空值，更新缓存
@@ -200,7 +200,7 @@ class SliceCacheManager {
             }
             pythonFunctionIdUsed.push_front(key);
         }
-        pythonFunctionIDCache[key] = {value, pythonFunctionIdUsed.begin()};
+        pythonFunctionIDCache[key] = {value, pythonFunctionIdUsed.begin(), slicePagedQuery.minTimestamp};
         // 仅当slicePagedQuery中有内容时，更新pythonCacheDuration[key]
         if (slicePagedQuery.endTime != 0) {
             pythonCacheDuration[key] = {slicePagedQuery.startTime, slicePagedQuery.endTime};
@@ -242,8 +242,13 @@ class SliceCacheManager {
     explicit SliceCacheManager(uint64_t capacity = 100000000) : allCapacity(capacity) {}
     ~SliceCacheManager() = default;
     using VisitOrderList = std::list<std::string>;
-    using CacheValue = std::pair<Snapshot, VisitOrderList::iterator>;
-    using PythonFunctionIDCache = std::pair<std::vector<uint64_t>, VisitOrderList::iterator>;
+    template <typename T> struct TimedEntry {
+        T first;
+        VisitOrderList::iterator second;
+        uint64_t minTimestamp = 0;
+    };
+    using CacheValue = TimedEntry<Snapshot>;
+    using PythonFunctionIDCache = TimedEntry<std::vector<uint64_t>>;
     using CacheMap = std::unordered_map<std::string, CacheValue>;
     using PythonFunctionMap = std::unordered_map<std::string, PythonFunctionIDCache>;
     using CacheDurationMap = std::unordered_map<std::string, std::pair<uint64_t, uint64_t>>;
@@ -290,7 +295,7 @@ class SliceCacheManager {
                 }
                 used.push_front(key);
                 try {
-                    cache.emplace(key, CacheValue{snapshot, used.begin()});
+                    cache.emplace(key, CacheValue{snapshot, used.begin(), slicePagedQuery.minTimestamp});
                     cacheDuration[key] = {slicePagedQuery.startTime, slicePagedQuery.endTime};
                 } catch (...) {
                     cache.erase(key);
@@ -306,6 +311,7 @@ class SliceCacheManager {
                 const auto previousSize = it->second.first->size();
                 retired.emplace_back(std::move(it->second.first));
                 it->second.first = std::move(snapshot);
+                it->second.minTimestamp = slicePagedQuery.minTimestamp;
                 curCapacity = curCapacity - previousSize + size;
             }
         }

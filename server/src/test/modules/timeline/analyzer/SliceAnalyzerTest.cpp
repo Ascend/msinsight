@@ -69,6 +69,33 @@ TEST_P(ColdClearTest, ClearDuringColdReadDoesNotRepublishObsoleteRows) {
 
 INSTANTIATE_TEST_SUITE_P(ScreenAndDetail, ColdClearTest, ::testing::Bool());
 
+TEST_F(SliceAnalyzerTest, CacheChecksNativePointsAndOrigin) {
+    auto &cache = SliceCacheManager::Instance();
+    SliceQuery page;
+    page.rankId = "source";
+    page.metaType = PROCESS_TYPE::ASCEND_HARDWARE;
+    page.startTime = 20;
+    page.endTime = 30;
+    page.minTimestamp = 1000;
+    uint64_t generation = 0;
+    cache.GetSliceSnapshot("lane", page.rankId, page, &generation);
+    auto pinned = cache.PublishSliceCache("lane", {{1, 1020, 1030, 2, ""}}, page, generation);
+    auto point = page;
+    point.startTime = point.endTime = 30;
+    EXPECT_EQ(cache.GetSliceSnapshot("lane", page.rankId, point), pinned);
+    point.startTime = point.endTime = 31;
+    EXPECT_EQ(cache.GetSliceSnapshot("lane", page.rankId, point), nullptr);
+    point = page;
+    point.minTimestamp = 1010;
+    EXPECT_EQ(cache.GetSliceSnapshot("lane", page.rankId, point), nullptr);
+    cache.PutPythonFunctionIdVec("python", {1}, page);
+    EXPECT_TRUE(cache.GetPythonFunctionIdVec("python", point).empty());
+    auto replacement = cache.PublishSliceCache("lane", {{2, 1030, 1040, 3, ""}}, point, generation);
+    EXPECT_EQ(cache.GetSliceSnapshot("lane", page.rankId, point), replacement);
+    EXPECT_EQ(cache.GetSliceSnapshot("lane", page.rankId, page), nullptr);
+    EXPECT_EQ(pinned->front().id, 1U);
+}
+
 TEST_F(SliceAnalyzerTest, SnapshotSamplingKeepsTextAndDbRowsImmutableAcrossViewportsAndFilters) {
     class RepositoryMock : public TextRepository {
       public:

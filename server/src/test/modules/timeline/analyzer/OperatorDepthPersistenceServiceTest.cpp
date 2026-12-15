@@ -24,6 +24,8 @@
 #include "ConstantDefs.h"
 #include "DbTraceDataBase.h"
 #include "OperatorDepthPersistenceService.h"
+#include "LaneBlocks.h"
+#include "TraceDatabaseHelper.h"
 #include "TextTraceDatabase.h"
 
 using namespace Dic;
@@ -133,6 +135,135 @@ uint32_t QueryDbDepth(sqlite3 *db, const std::string &tableName, uint64_t rowId)
     sqlite3_finalize(stmt);
     return depth;
 }
+}
+
+TEST(WaitTimePersistenceTest, KeepsDeviceHistoryAcrossBatchesAndRollsBackFailedBatch) {
+    std::recursive_mutex mutex;
+    TestDbTraceDatabase database(mutex);
+    auto *db = OpenInMemoryDatabase();
+    database.SetDbPtr(db);
+    ASSERT_TRUE(database.ExecSql(
+        "CREATE TABLE TASK(deviceId INTEGER, startNs INTEGER, endNs INTEGER, globalTaskId INTEGER, connectionId "
+        "INTEGER);"
+        "CREATE TABLE COMPUTE_TASK_INFO(globalTaskId INTEGER, waitNs INTEGER);"
+        "CREATE TABLE COMMUNICATION_OP(connectionId INTEGER, startNs INTEGER, endNs INTEGER, waitNs INTEGER);"
+        "WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<5001) "
+        "INSERT INTO TASK SELECT 0,i*10,i*10+3,i,i FROM seq;"
+        "INSERT INTO COMPUTE_TASK_INFO SELECT globalTaskId,-1 FROM TASK;"
+        "INSERT INTO TASK VALUES (1,0,0,6000,6000);"
+        "INSERT INTO COMMUNICATION_OP VALUES(6000,50012,50014,-1),(5001,50016,50018,-1);"
+        "CREATE TRIGGER abort_write BEFORE UPDATE ON COMPUTE_TASK_INFO WHEN NEW.globalTaskId=3 "
+        "BEGIN SELECT RAISE(ABORT,'failed batch'); END;"));
+    EXPECT_FALSE(database.UpdateWaitTime());
+    EXPECT_EQ(QueryRowCount(db, "COMPUTE_TASK_INFO WHERE waitNs=-1"), 5001U);
+    ASSERT_TRUE(database.ExecSql("DROP TRIGGER abort_write"));
+    ASSERT_TRUE(database.UpdateWaitTime());
+    EXPECT_EQ(QueryRowCount(db, "COMPUTE_TASK_INFO WHERE globalTaskId=1 AND waitNs=0"), 1U);
+    EXPECT_EQ(QueryRowCount(db, "COMPUTE_TASK_INFO WHERE globalTaskId>1 AND waitNs=7"), 5000U);
+    EXPECT_EQ(QueryRowCount(db, "COMMUNICATION_OP WHERE connectionId=6000 AND waitNs=0"), 1U);
+    EXPECT_EQ(QueryRowCount(db, "COMMUNICATION_OP WHERE connectionId=5001 AND waitNs=3"), 1U);
+}
+
+TEST(OperatorDepthPersistenceServiceTest, LaneBlocksPreserveClosedBoundariesAndRejectIncompletePages) {
+    std::recursive_mutex mutex;
+    TestDbTraceDatabase database(mutex);
+    auto *db = OpenInMemoryDatabase();
+    database.SetDbPtr(db);
+    CreateDbDepthTables(database);
+    ASSERT_TRUE(database.ExecSql("WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<10000) "
+                                 "INSERT INTO TASK SELECT i,i+2,0,7,i,99 FROM seq;"
+                                 "INSERT INTO TASK VALUES (1,2,0,7,10001,99);"
+                                 "INSERT INTO MSTX_EVENTS VALUES (1,2,1,3,10001,99);"));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "db"));
+    std::vector<SliceDomain> page;
+    for (auto point : {3U, 8193U}) {
+        page.clear();
+        ASSERT_TRUE(LaneBlocks::Read(database, "T:0:7", 0, 0, point, page));
+        ASSERT_EQ(page.size(), 3U);
+        for (size_t i = 0; i < page.size(); ++i) {
+            EXPECT_EQ(page[i].id, point + i - 2);
+            EXPECT_EQ(page[i].timestamp, point + i - 2);
+            EXPECT_EQ(page[i].endTime, point + i);
+            EXPECT_EQ(page[i].depth, QueryDbDepth(db, "TASK", point + i - 2));
+        }
+    }
+    EXPECT_EQ(QueryRowCount(db,
+                  "MSI_LANE_BLOCK WHERE seq=0 AND baseTimeNs=1 AND maxEndNs=8194 "
+                  "AND instr(events,'deltaNs,durationNs,id,depth\n0,2,1,0\n1,2,2,1\n')=1"),
+        1U);
+    ASSERT_TRUE(database.ExecSql("UPDATE MSI_LANE_BLOCK SET events=events || '0' WHERE seq=1"));
+    EXPECT_FALSE(LaneBlocks::Read(database, "T:0:7", 0, 10000, 0, page));
+    ASSERT_EQ(page.size(), 3U);
+    EXPECT_EQ(page.front().id, 8191U);
+    ASSERT_TRUE(database.ExecSql("DELETE FROM MSI_LANE_BLOCK WHERE seq=1"));
+    EXPECT_FALSE(LaneBlocks::Read(database, "T:0:7", 0, 10000, 0, page));
+    EXPECT_EQ(page.size(), 3U);
+}
+
+TEST(OperatorDepthPersistenceServiceTest, DecimalPythonBlocksPreserveOrderAndRejectMixedWidthBounds) {
+    std::recursive_mutex mutex;
+    TestDbTraceDatabase database(mutex);
+    database.SetDbPtr(OpenInMemoryDatabase());
+    ASSERT_TRUE(database.ExecSql(
+        "CREATE TABLE PYTORCH_API(startNs TEXT,endNs TEXT,globalTid INTEGER,type INTEGER,depth INTEGER);"
+        "INSERT INTO PYTORCH_API VALUES('1000000000000000002','1000000000000000007',7,42,0),"
+        "('1000000000000000001','1000000000000000003',7,NULL,0),"
+        "('1000000000000000002','1000000000000000003',7,50003,0),"
+        "('1000000000000000002','1000000000000000009',7,42,0),('1','2',8,42,0);"));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "db"));
+    std::vector<SliceDomain> rows;
+    EXPECT_FALSE(LaneBlocks::Read(database, "P:8", 0, 9, 0, rows));
+    EXPECT_FALSE(LaneBlocks::Read(database, "P:7", 0, 9, 0, rows));
+    ASSERT_TRUE(LaneBlocks::Read(database, "P:7", 3, 3, LaneBlocks::minDecimal, rows));
+    ASSERT_EQ(rows.size(), 3U);
+    EXPECT_EQ(rows[0].id, 2U);
+    EXPECT_EQ(rows[1].id, 1U);
+    EXPECT_EQ(rows[2].id, 4U);
+    EXPECT_EQ(rows[2].endTime, 1000000000000000009ULL);
+    rows.clear();
+    EXPECT_FALSE(LaneBlocks::Read(database, "K:7", 3, 3, LaneBlocks::minDecimal, rows));
+    ASSERT_TRUE(database.ExecSql("CREATE TABLE ENUM_API_TYPE(id INTEGER,name TEXT);"
+                                 "INSERT INTO ENUM_API_TYPE VALUES(50003,'trace');"));
+    ASSERT_TRUE(LaneBlocks::Read(database, "K:7", 3, 3, LaneBlocks::minDecimal, rows));
+    ASSERT_EQ(rows.size(), 1U);
+    EXPECT_EQ(rows.front().id, 3U);
+    ASSERT_TRUE(database.ExecSql("INSERT INTO ENUM_API_TYPE VALUES(42,'trace')"));
+    EXPECT_FALSE(LaneBlocks::Read(database, "K:7", 3, 3, LaneBlocks::minDecimal, rows));
+}
+
+TEST(OperatorDepthPersistenceServiceTest, LaneBlocksSeparateSourcesAndKeepCannConnectionIds) {
+    std::recursive_mutex mutex;
+    TestDbTraceDatabase database(mutex);
+    database.SetDbPtr(OpenInMemoryDatabase());
+    CreateDbDepthTables(database);
+    ASSERT_TRUE(database.ExecSql("ALTER TABLE CANN_API ADD COLUMN connectionId INTEGER;"
+                                 "INSERT INTO CANN_API VALUES(1,8,7,2,0,9876543210),(2,3,7,2,0,45);"
+                                 "INSERT INTO MSTX_EVENTS VALUES(2,5,7,2,91,0);"
+                                 "INSERT INTO DPU_TASK VALUES(3,9,7,0,2,0),(8,9,8,0,2,0),(1,3,8,0,2,0);"));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "db"));
+    std::vector<SliceDomain> rows;
+    ASSERT_TRUE(LaneBlocks::Read(database, "C:7:2", 0, 10, 0, rows));
+    ASSERT_TRUE(LaneBlocks::Read(database, "M:7:2", 0, 10, 0, rows));
+    ASSERT_TRUE(LaneBlocks::Read(database, "D:7:0:2", 0, 10, 0, rows));
+    ASSERT_EQ(rows.size(), 4U);
+    EXPECT_EQ(rows[0].id, 9876543210ULL);
+    EXPECT_EQ(rows[1].id, 45U);
+    EXPECT_EQ(rows[1].depth, 1U);
+    EXPECT_EQ(rows[2].endTime, 5U);
+    EXPECT_EQ(rows[3].endTime, 9U);
+    EXPECT_FALSE(LaneBlocks::Read(database, "D:8:0:2", 0, 10, 0, rows));
+    ASSERT_TRUE(database.ExecSql("CREATE INDEX cann_tid ON CANN_API(globalTid)"));
+    EXPECT_FALSE(LaneBlocks::Read(database, "C:7:2", 0, 10, 0, rows));
+    for (const std::string op : {"DELETE", "INSERT"}) {
+        ASSERT_TRUE(database.ExecSql("CREATE TRIGGER deny BEFORE " + op +
+            " ON MSI_LANE_BLOCK "
+            "BEGIN SELECT RAISE(ABORT,'blocked'); END; UPDATE MSTX_EVENTS SET depth=99;"));
+        ASSERT_TRUE(database.UpdateValueIntoStatusInfoTable(OPERATOR_DEPTH, NOT_FINISH_STATUS));
+        ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "db"));
+        EXPECT_TRUE(database.CheckValueFromStatusInfoTable(LaneBlocks::status, NOT_FINISH_STATUS));
+        EXPECT_FALSE(LaneBlocks::Read(database, "M:7:2", 0, 10, 0, rows));
+        ASSERT_TRUE(database.ExecSql("DROP TRIGGER deny"));
+    }
 }
 
 TEST(OperatorDepthPersistenceServiceTest, FinishStatusSkipsRecalculation) {

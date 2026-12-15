@@ -12,6 +12,7 @@
 
 #include "pch.h"
 #include "DpuRepo.h"
+#include "LaneBlocks.h"
 #include "DataBaseManager.h"
 #include "JsonUtil.h"
 #include "TableDefs.h"
@@ -30,6 +31,13 @@ void DpuRepo::QuerySimpleSliceWithOutNameByTrackId(const SliceQuery &sliceQuery,
     if (!database) {
         ServerLog::Error("DPU open database failed.");
         return;
+    }
+    if (trackInfo.processId.rfind("DPU_", 0) == 0) {
+        auto key = trackInfo.processId.substr(4);
+        std::replace(key.begin(), key.end(), '_', ':');
+        if (LaneBlocks::Read(*database, "D:" + key + ":" + trackInfo.threadId, sliceQuery, sliceVec)) {
+            return;
+        }
     }
     const std::string sql = "SELECT ROWID AS id, startNs, endNs, depth FROM " + TABLE_DPU_TASK +
         " WHERE ('DPU_' || CAST(globalTid AS TEXT) || '_' || CAST(dpuDeviceId AS TEXT)) = ? "

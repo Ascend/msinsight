@@ -33,6 +33,11 @@ export function hasTextTraceSource(metadata: unknown): boolean {
         : thread.threadSourceList.some(source => isTextTrace({ ...source, metaType: source.metaType ?? thread.metaType }));
 }
 
+export function isNativeLane(params: { metaType?: unknown; threadId?: unknown }): boolean {
+    return !String(params.threadId).startsWith('python_stack:') &&
+        ['Ascend Hardware', 'PYTORCH_API', 'CANN_API', 'HCCL'].includes(String(params.metaType));
+}
+
 export interface ThreadTraceResponse {
     data: ThreadTrace[][];
     maxDepth: number;
@@ -92,7 +97,7 @@ export class ThreadTraceCache {
         if (this.pending.size >= this.limits.entries) { return load(); }
         const generation = this.generation;
         const request = Promise.resolve().then(load).then(response => {
-            if (generation === this.generation) { this.store(key, response); }
+            if (generation === this.generation && this.pending.get(key) === request) { this.store(key, response); }
             return response;
         }).finally(() => {
             if (this.pending.get(key) === request) { this.pending.delete(key); }
@@ -101,7 +106,19 @@ export class ThreadTraceCache {
         return request;
     }
 
-    clear(): void {
+    clear(matches?: (key: string) => boolean): void {
+        if (matches !== undefined) {
+            for (const [key, entry] of this.entries) {
+                if (!matches(key)) { continue; }
+                this.sliceCount -= entry.slices;
+                this.bytes -= entry.bytes;
+                this.entries.delete(key);
+            }
+            for (const key of this.pending.keys()) {
+                if (matches(key)) { this.pending.delete(key); }
+            }
+            return;
+        }
         this.generation++;
         this.entries.clear();
         this.pending.clear();

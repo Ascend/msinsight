@@ -769,6 +769,15 @@ TEST_P(PlaneBatchQueryTest, QueryPlaneTasksInBatches) {
         EXPECT_EQ(slices[i].endTime, i + 102);
     }
     EXPECT_EQ(slices.back().id, count + 4);
+    HcclRepo native;
+    std::vector<SliceDomain> direct;
+    native.QuerySimpleSliceWithOutNameByTrackId(query, direct);
+    ASSERT_EQ(direct.size(), slices.size());
+    for (size_t i = 0; i < slices.size(); ++i) {
+        ASSERT_EQ(direct[i].id, slices[i].id);
+        ASSERT_EQ(direct[i].timestamp, slices[i].timestamp);
+        ASSERT_EQ(direct[i].endTime, slices[i].endTime);
+    }
 }
 
 INSTANTIATE_TEST_SUITE_P(PlaneIdBoundaries, PlaneBatchQueryTest, ::testing::Values(0, 2, 30000, 30001, 80001));

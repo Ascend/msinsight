@@ -26,7 +26,7 @@ import { useTheme } from '@emotion/react';
 import { getTimeOffset } from '../../insight/units/utils';
 import type { ThreadTraceRequest } from '../../entity/data';
 import { getUnitUniqueId } from '../../utils';
-import { hasTextTraceSource } from '../../cache/threadTraceCache';
+import { hasTextTraceSource, isNativeLane } from '../../cache/threadTraceCache';
 
 export interface Pos {
     x: number;
@@ -49,6 +49,7 @@ interface UseDataParams<T extends ArrayChartType> {
     processor?: DataProcessor<T>;
     // Full-trace datasets can be redrawn for a new domain without being fetched again.
     refetchOnDomainChange?: boolean;
+    enabled?: boolean;
 }
 
 let timer: NodeJS.Timeout | null = null;
@@ -95,7 +96,7 @@ function onAutoFetchLines(session: Session, unit: InsightUnit): void {
  * @returns the data that this chart is currently rendering
  */
 export const useData = <T extends ArrayChartType>({
-    session, mapFunc, unit, metadata, width, processor, refetchOnDomainChange = true,
+    session, mapFunc, unit, metadata, width, processor, refetchOnDomainChange = true, enabled = true,
 }: UseDataParams<T>): ChartData<T> => {
     const { domainStart, domainEnd } = session.domainRange;
     const { endTimeAll } = session;
@@ -106,44 +107,75 @@ export const useData = <T extends ArrayChartType>({
     const theme = useTheme();
     const timestampOffset = getTimeOffset(session, metadata as ThreadTraceRequest);
     const textTrace = unit.name === 'Thread' && hasTextTraceSource(metadata);
-    const traceRevision = textTrace ? session.simpleCache?.threadTraceRevision : undefined;
+    const dbThread = unit.name === 'Thread' && session.isFullDb && !textTrace && isNativeLane((metadata ?? {}) as ThreadTraceRequest);
+    const native = dbThread && session.phase === 'download' && !session.isParserLoading && !session.isPending;
+    const guarded = textTrace || dbThread;
+    const revision = (): string | number | undefined => textTrace
+        ? session.simpleCache?.getThreadTraceRevision?.(metadata) ?? session.simpleCache?.threadTraceRevision
+        : session.simpleCache?.threadTraceRevision;
+    const traceRevision = guarded ? revision() : undefined;
+    const burst = useRef<number>();
+    const previous = useRef<{ unit: InsightUnit; start: number; end: number }>();
     useEffect(() => {
         let active = true;
+        if (!enabled) {
+            setDatasState(current => current.length === 0 ? current : []);
+            runInAction(() => { unit.phase = 'download'; });
+            return;
+        }
         const offlineViewport = session.phase === 'download' && !session.isParserLoading && !session.isPending && unit.phase === 'download';
         const isCurrent = (): boolean => {
-            if (!textTrace) { return requestedWidth.current === width; }
+            if (!guarded) { return requestedWidth.current === width; }
             if (!active) { return false; }
-            if (session.simpleCache?.threadTraceRevision !== traceRevision) { return false; }
+            if (revision() !== traceRevision) { return false; }
             if (!refetchOnDomainChange || !offlineViewport) { return true; }
             const range = session.domainRange;
             return range.domainStart === domainStart && range.domainEnd === domainEnd;
         };
         if (width === 0) {
             setDatasState([]);
+            if (guarded) {
+                runInAction(() => { unit.phase = 'download'; unit.isTraceLoading = false; });
+            }
             return;
         }
         requestedWidth.current = width;
-        const result = textTrace ? mapFunc(session, metadata, unit, theme, { isCurrent }) : mapFunc(session, metadata, unit, theme);
-        result.then(data => {
-            // Unmount, source changes and same-width viewport changes also supersede a result.
-            if (textTrace && !isCurrent()) { return; }
-            // 展开泳道时须泳道的所有子项的算子查询结束才触发session.shouldRefetchLines变更。（场景：先按类型连线，再展开从未展开过的泳道）
-            onAutoFetchLines(session, unit);
-            if (!isCurrent()) { return; }
-            // the data should be sorted by startTime(min -> max).
-            setDatasState(processor?.(data, width, dataDomainStart, dataDomainEnd) ?? data);
-        }).catch(() => {
-            logger('hooks useData', 'mapFunc occurred an exception.');
-        }).finally(() => {
-            if (!textTrace || isCurrent()) { runInAction(() => { unit.phase = 'download'; }); }
-        });
+        const load = async (): Promise<void> => {
+            if (guarded && !isCurrent()) { return; }
+            burst.current = undefined;
+            try {
+                const data = await (guarded ? mapFunc(session, metadata, unit, theme, { isCurrent }) : mapFunc(session, metadata, unit, theme));
+                // 卸载、切换数据源或同宽视窗变化后，旧响应不能覆盖当前结果。
+                if ((!refetchOnDomainChange && !active) || (guarded && !isCurrent())) { return; }
+                // 展开泳道时须泳道的所有子项的算子查询结束才触发session.shouldRefetchLines变更。（场景：先按类型连线，再展开从未展开过的泳道）
+                onAutoFetchLines(session, unit);
+                if (!isCurrent()) { return; }
+                // 绘制数据按开始时间升序排列。
+                setDatasState(processor?.(data, width, dataDomainStart, dataDomainEnd) ?? data);
+            } catch {
+                logger('hooks useData', 'mapFunc occurred an exception.');
+            } finally {
+                if ((refetchOnDomainChange || active) && (!guarded || isCurrent())) { runInAction(() => { unit.phase = 'download'; }); }
+            }
+        };
+        const last = previous.current;
+        previous.current = { unit, start: dataDomainStart, end: dataDomainEnd };
+        // 首次挂载立即加载，连续拖动时合并请求并限制最长推迟时间。
+        if (native && offlineViewport && refetchOnDomainChange && last?.unit === unit &&
+            (last.start !== dataDomainStart || last.end !== dataDomainEnd)) {
+            burst.current ??= Date.now();
+            const delay = Math.min(60, Math.max(0, 180 - (Date.now() - burst.current)));
+            const pending = setTimeout(() => { void load(); }, delay);
+            return () => { active = false; clearTimeout(pending); };
+        }
+        void load();
         return () => { active = false; };
-    }, [session.phase, dataDomainStart, dataDomainEnd, endTimeAll, width,
+    }, [enabled, session.phase, dataDomainStart, dataDomainEnd, endTimeAll, width,
         timestampOffset,
         session.unitsConfig.filterConfig.pythonFunction,
         session.autoAdjustUnitHeight,
         session.areFlagEventsHidden,
-        session.alignRender, textTrace, textTrace ? session : undefined, textTrace ? unit : undefined, textTrace ? metadata : undefined, traceRevision]);
+        session.alignRender, native, textTrace, guarded ? session : undefined, guarded ? unit : undefined, guarded ? metadata : undefined, traceRevision]);
     return dataState;
 };
 

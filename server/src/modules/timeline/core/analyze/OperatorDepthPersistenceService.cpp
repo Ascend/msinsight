@@ -26,6 +26,7 @@
 #include "Database.h"
 #include "DbTraceDataBase.h"
 #include "OperatorDepthCalculator.h"
+#include "LaneBlocks.h"
 #include "ServerLog.h"
 #include "TextTraceDatabase.h"
 
@@ -35,8 +36,8 @@ using Dic::Server::ServerLog;
 namespace {
 const std::string TEXT_SLICE_TABLE = "slice";
 
-bool PersistPartitionedDepths(
-    Database &database, const std::string &tableName, const std::string &querySql, size_t laneColumnCount) {
+bool PersistPartitionedDepths(Database &database, const std::string &tableName, const std::string &querySql,
+    size_t laneColumnCount, std::string prefix = {}) {
     auto queryStmt = database.CreatPreparedStatement(querySql);
     auto updateStmt = database.CreatPreparedStatement("UPDATE " + tableName + " SET depth = ? WHERE ROWID = ?");
     if (queryStmt == nullptr || updateStmt == nullptr) {
@@ -52,6 +53,9 @@ bool PersistPartitionedDepths(
 
     std::vector<std::string> currentLane;
     bool hasCurrentLane = false;
+    bool exact = true;
+    bool decimalTimes = true;
+    std::vector<uint64_t> connectionIds;
     std::vector<SliceDomain> slices;
     auto persistLane = [&]() {
         OperatorDepthCalculator::AssignDepths(slices);
@@ -63,11 +67,42 @@ bool PersistPartitionedDepths(
                 return false;
             }
         }
+        if (!prefix.empty() && (exact || decimalTimes)) {
+            // CANN 按 ROWID 更新深度，展示时使用 connectionId 标识事件。
+            if (prefix == "C") {
+                for (size_t i = 0; i < slices.size(); ++i) {
+                    slices[i].id = connectionIds[i];
+                }
+            }
+            std::string key = decimalTimes ? "s" + prefix : prefix;
+            for (const auto &part : currentLane) {
+                key += ":" + part;
+            }
+            if (!LaneBlocks::Write(database, key, slices)) {
+                if (sqlite3_get_autocommit(sqlite3_db_handle(queryStmt->stmt)) ||
+                    !database.UpdateValueIntoStatusInfoTable(LaneBlocks::status, NOT_FINISH_STATUS)) {
+                    return false;
+                }
+                prefix.clear();
+            }
+        }
+        exact = true;
+        decimalTimes = true;
         slices.clear();
+        connectionIds.clear();
         return true;
     };
 
     while (result->Next()) {
+        bool integers = !prefix.empty();
+        const int timeCol = static_cast<int>(laneColumnCount + 1);
+        for (int i = 0; integers && i < timeCol; ++i) {
+            integers = sqlite3_column_type(queryStmt->stmt, i) == SQLITE_INTEGER;
+        }
+        const bool decimalCandidate = integers && sqlite3_column_type(queryStmt->stmt, timeCol) == SQLITE_TEXT &&
+            sqlite3_column_type(queryStmt->stmt, timeCol + 1) == SQLITE_TEXT;
+        integers = integers && sqlite3_column_type(queryStmt->stmt, timeCol) == SQLITE_INTEGER &&
+            sqlite3_column_type(queryStmt->stmt, timeCol + 1) == SQLITE_INTEGER;
         std::vector<std::string> lane;
         lane.reserve(laneColumnCount);
         for (size_t i = 0; i < laneColumnCount; ++i) {
@@ -79,9 +114,25 @@ bool PersistPartitionedDepths(
         currentLane = std::move(lane);
         hasCurrentLane = true;
         SliceDomain slice;
-        slice.id = result->GetUint64(static_cast<int>(laneColumnCount));
-        slice.timestamp = result->GetUint64(static_cast<int>(laneColumnCount + 1));
-        slice.endTime = result->GetUint64(static_cast<int>(laneColumnCount + 2));
+        const auto id = result->GetInt64(static_cast<int>(laneColumnCount));
+        const auto start = result->GetInt64(static_cast<int>(laneColumnCount + 1));
+        const auto end = result->GetInt64(static_cast<int>(laneColumnCount + 2));
+        if (decimalTimes) {
+            // 等宽十进制时间戳的字典序与数值顺序一致。
+            decimalTimes = decimalCandidate && id >= 0 && LaneBlocks::IsDecimalTime(queryStmt->stmt, timeCol, start) &&
+                LaneBlocks::IsDecimalTime(queryStmt->stmt, timeCol + 1, end);
+        }
+        exact = exact && integers && id >= 0 && start >= 0;
+        if (prefix == "C") {
+            connectionIds.push_back(result->GetUint64(timeCol + 2));
+        }
+        if (end < start ||
+            ((prefix == "C" || prefix == "D") && !slices.empty() && slices.back().id >= static_cast<uint64_t>(id))) {
+            exact = decimalTimes = false;
+        }
+        slice.id = id < 0 ? 0 : id;
+        slice.timestamp = start < 0 ? 0 : start;
+        slice.endTime = end < 0 ? 0 : end;
         slices.emplace_back(std::move(slice));
     }
     if (result->GetErrorCode() != SQLITE_DONE) {
@@ -117,7 +168,7 @@ bool ValidateTaskMstxDomainOwnership(FullDb::DbTraceDataBase &database) {
     return result->GetErrorCode() == SQLITE_DONE;
 }
 
-bool PersistTaskDepths(FullDb::DbTraceDataBase &database) {
+bool PersistTaskDepths(FullDb::DbTraceDataBase &database, bool blocks) {
     if (!database.CheckTableExist(TABLE_TASK)) {
         return true;
     }
@@ -126,7 +177,7 @@ bool PersistTaskDepths(FullDb::DbTraceDataBase &database) {
         ordinaryQuery += " WHERE connectionId NOT IN (SELECT connectionId FROM " + TABLE_MSTX_EVENTS + ")";
     }
     ordinaryQuery += " ORDER BY deviceId, streamId, startNs, ROWID";
-    if (!PersistPartitionedDepths(database, TABLE_TASK, ordinaryQuery, 2)) {
+    if (!PersistPartitionedDepths(database, TABLE_TASK, ordinaryQuery, 2, blocks ? "T" : "")) {
         return false;
     }
     if (!database.CheckTableExist(TABLE_MSTX_EVENTS)) {
@@ -143,11 +194,12 @@ bool PersistTaskDepths(FullDb::DbTraceDataBase &database) {
     return PersistPartitionedDepths(database, TABLE_TASK, mstxQuery, 3);
 }
 
-bool PersistDbDepths(FullDb::DbTraceDataBase &database) {
+bool PersistDbDepths(FullDb::DbTraceDataBase &database, bool blocks) {
     if (database.CheckTableExist(TABLE_CANN_API)) {
-        const std::string querySql = "SELECT globalTid, type, ROWID, startNs, endNs FROM " + TABLE_CANN_API +
-            " ORDER BY globalTid, type, startNs, ROWID";
-        if (!PersistPartitionedDepths(database, TABLE_CANN_API, querySql, 2)) {
+        const bool cann = blocks && database.CheckColumnExist(TABLE_CANN_API, "connectionId");
+        const std::string querySql = std::string("SELECT globalTid, type, ROWID, startNs, endNs") +
+            (cann ? ", connectionId" : "") + " FROM " + TABLE_CANN_API + " ORDER BY globalTid, type, startNs, ROWID";
+        if (!PersistPartitionedDepths(database, TABLE_CANN_API, querySql, 2, cann ? "C" : "")) {
             return false;
         }
     }
@@ -156,15 +208,15 @@ bool PersistDbDepths(FullDb::DbTraceDataBase &database) {
             " WHERE type IS NULL OR type != 50003 ORDER BY globalTid, startNs, ROWID";
         const std::string pythonStackQuery = "SELECT globalTid, ROWID, startNs, endNs FROM " + TABLE_API +
             " WHERE type = 50003 ORDER BY globalTid, startNs, ROWID";
-        if (!PersistPartitionedDepths(database, TABLE_API, ordinaryQuery, 1) ||
-            !PersistPartitionedDepths(database, TABLE_API, pythonStackQuery, 1)) {
+        if (!PersistPartitionedDepths(database, TABLE_API, ordinaryQuery, 1, blocks ? "P" : "") ||
+            !PersistPartitionedDepths(database, TABLE_API, pythonStackQuery, 1, blocks ? "K" : "")) {
             return false;
         }
     }
     if (database.CheckTableExist(TABLE_MSTX_EVENTS)) {
         const std::string querySql = "SELECT globalTid, domainId, ROWID, startNs, endNs FROM " + TABLE_MSTX_EVENTS +
             " ORDER BY globalTid, domainId, startNs, ROWID";
-        if (!PersistPartitionedDepths(database, TABLE_MSTX_EVENTS, querySql, 2)) {
+        if (!PersistPartitionedDepths(database, TABLE_MSTX_EVENTS, querySql, 2, blocks ? "M" : "")) {
             return false;
         }
     }
@@ -173,11 +225,11 @@ bool PersistDbDepths(FullDb::DbTraceDataBase &database) {
             TABLE_DPU_TASK +
             " WHERE globalTid IS NOT NULL AND dpuDeviceId IS NOT NULL AND streamId IS NOT NULL"
             " ORDER BY globalTid, dpuDeviceId, streamId, startNs, ROWID";
-        if (!PersistPartitionedDepths(database, TABLE_DPU_TASK, querySql, 3)) {
+        if (!PersistPartitionedDepths(database, TABLE_DPU_TASK, querySql, 3, blocks ? "D" : "")) {
             return false;
         }
     }
-    return PersistTaskDepths(database);
+    return PersistTaskDepths(database, blocks);
 }
 
 bool PersistTextLaneDepths(TextTraceDatabase &database, bool isPythonStack) {
@@ -306,7 +358,14 @@ bool OperatorDepthPersistenceService::CalculateAndPersistTextDepth(
 bool OperatorDepthPersistenceService::CalculateAndPersistDbDepth(
     FullDb::DbTraceDataBase &database, const std::string &dbId) {
     return RunWithStatusAndTransaction(database, [&database, &dbId]() {
-        if (!PersistDbDepths(database)) {
+        // 建表失败可能回滚外层事务，释放保存点失败时不能继续写入深度。
+        if (!database.ExecSql("SAVEPOINT lane_init")) {
+            return false;
+        }
+        const bool blocks = LaneBlocks::Prepare(database);
+        if (!database.ExecSql("RELEASE lane_init") ||
+            !database.UpdateValueIntoStatusInfoTable(LaneBlocks::status, blocks ? FINISH_STATUS : NOT_FINISH_STATUS) ||
+            !PersistDbDepths(database, blocks)) {
             ServerLog::Error("Failed to persist Full DB operator depth. dbId: ", dbId);
             return false;
         }

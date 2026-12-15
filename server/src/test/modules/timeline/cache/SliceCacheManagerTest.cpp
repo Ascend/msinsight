@@ -200,6 +200,9 @@ TEST_F(SliceCacheManagerTest, SnapshotCoverageAndEmptyPublicationKeepExistingMis
     EXPECT_EQ((*cache.GetSliceSnapshot("1", page.rankId, page))[0].id, 1);
     auto allTime = page;
     allTime.startTime = allTime.endTime = 0;
+    allTime.metaType = PROCESS_TYPE::ASCEND_HARDWARE;
+    EXPECT_EQ(cache.GetSliceSnapshot("1", page.rankId, allTime), nullptr);
+    allTime.metaType = PROCESS_TYPE::TEXT;
     EXPECT_NE(cache.GetSliceSnapshot("1", page.rankId, allTime), nullptr);
 }
 

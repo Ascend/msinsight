@@ -211,7 +211,7 @@ class DbTraceDataBase : public VirtualTraceDatabase {
     bool InitConnectionCats();
     // 旧缓存按版本补建；解析状态失效时 refresh 重建 Graph，零匹配也保存完成状态。
     bool InitHostToDeviceGraphConnectionCats(bool refresh = false);
-    void UpdateWaitTime();
+    bool UpdateWaitTime();
     bool GenerateOverlapAnalysis();
     bool QueryRankOverlapInput(const std::string &deviceId, RANK_OVERLAP_INPUT &input);
     bool ReplaceOverlapAnalysisForDevice(const std::string &deviceId, const std::vector<OVERLAP_INFO> &rows);
@@ -286,7 +286,6 @@ class DbTraceDataBase : public VirtualTraceDatabase {
     std::unique_ptr<SqlitePreparedStatement> updateMstxDepthStmt = nullptr;
     std::unique_ptr<SqlitePreparedStatement> insertOverlapStmt = nullptr;
 
-    std::vector<WAIT_TIME> taskWaitTimeCache;
     std::vector<OVERLAP_INFO> timeInfoCache;
     std::vector<std::string> rankIds;
 
@@ -363,7 +362,7 @@ class DbTraceDataBase : public VirtualTraceDatabase {
     void DealHostMetadata(const std::string &fileId, std::vector<std::unique_ptr<Protocol::UnitTrack>> &metaData,
         std::map<std::string, std::vector<MetaDataDto>> &threadMap);
     bool UpdateTaskInfoWaitTime(std::unique_ptr<SqlitePreparedStatement> &updateComputeStmt,
-        std::unique_ptr<SqlitePreparedStatement> &updateCommunicationStmt);
+        std::unique_ptr<SqlitePreparedStatement> &updateCommunicationStmt, const std::vector<WAIT_TIME> &batch);
     void QueryTaskTimeInfo(bool isComputing, std::vector<OVERLAP_INFO> &timeInfoList, const std::string &deviceId);
     bool InsertOverlapAnalysisInfo(const std::vector<OVERLAP_INFO> &overlapInfoList, const std::string &rankId);
     std::vector<Protocol::SimpleSlice> QueryThreadByPid(const Protocol::Metadata &metaData, uint64_t startTime,

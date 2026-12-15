@@ -19,6 +19,8 @@
 #include "TableDefs.h"
 #include "TrackInfoManager.h"
 #include "CANNApiRepo.h"
+#include "LaneBlocks.h"
+#include "DataBaseManager.h"
 namespace Dic::Module::Timeline {
 void CANNApiRepo::QuerySimpleSliceWithOutNameByTrackId(
     const SliceQuery &sliceQuery, std::vector<SliceDomain> &sliceVec) {
@@ -27,6 +29,12 @@ void CANNApiRepo::QuerySimpleSliceWithOutNameByTrackId(
         TrackInfoManager::Instance().GetTrackInfo(sliceQuery.trackId, trackInfo, sliceQuery.GetDataSourceId());
     if (!isSuccess) {
         return;
+    }
+    if (typeid(*cannApiTable) == typeid(CANNApiTable)) {
+        auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(trackInfo.cardId);
+        if (db && LaneBlocks::Read(*db, "C:" + trackInfo.processId + ":" + trackInfo.threadId, sliceQuery, sliceVec)) {
+            return;
+        }
     }
     std::vector<CANNApiPO> cannApiPOVec;
     cannApiTable->Select(CANNApiColumn::ID, CANNApiColumn::TIMESTAMP, CANNApiColumn::ENDTIME, CANNApiColumn::DEPTH)

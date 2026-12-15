@@ -63,6 +63,7 @@ const makeSession = (): Session => ({
     units: [{ metadata: { cardId: 'cached-rank', dbPath: 'cached-rank.db' }, phase: 'download', children: [] }],
     rankCardInfoMap: new Map([['previous-rank', cardInfo('previous-rank')]]),
     threadsToFetch: new Set(),
+    sliceMarks: [],
     mergedThreadData: { clear: jest.fn() },
     resetKernelMfuState: jest.fn(),
     pmuCounterCache: { clear: jest.fn() },
@@ -190,4 +191,38 @@ it('invalidates previously cached overlap data without changing completion notif
     expect((await session.simpleCache.fetchThreadTraces(dataSource, params))?.maxDepth).toBe(2);
     expect(request).toHaveBeenCalledTimes(2);
     expect(connector.send).toHaveBeenCalledWith(expect.objectContaining({ event: 'updateAnalysisData' }));
+});
+
+it('invalidates only matching TEXT source entries and rejects late cache writes', async () => {
+    const session = makeSession();
+    Object.defineProperty(store.sessionStore, 'activeSession', { value: session, writable: true, configurable: true });
+    const cache = session.simpleCache;
+    const a = { dbPath: 'a.db', metaType: 'TEXT' };
+    const b = { dbPath: 'b.db', metaType: 'TEXT' };
+    const native = { dbPath: 'a.db', metaType: 'PYTORCH_API' };
+    const old = { data: [], maxDepth: 1, currentMaxDepth: 0 };
+    const fresh = { data: [], maxDepth: 2, currentMaxDepth: 0 };
+    let finish!: (value: typeof old) => void;
+    window.request = jest.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValue(old);
+    const pending = cache.fetchThreadTraces(dataSource, a);
+    await Promise.resolve();
+    await cache.fetchThreadTraces(dataSource, b);
+    await cache.fetchThreadTraces(dataSource, native, true);
+    const bRevision = cache.getThreadTraceRevision(b);
+    const nativeRevision = cache.getThreadTraceRevision(native);
+    const aRevision = cache.getThreadTraceRevision(a);
+    const merged = { metaType: 'TEXT', threadSourceList: [b, { ...a, metaType: undefined }] };
+    const mergedRevision = cache.getThreadTraceRevision(merged);
+    parseUnitCompletedHandler({ dbId: 'a.db', unitName: 'OVERLAP_ANALYSIS' });
+    expect(cache.getThreadTraceRevision(merged)).not.toBe(mergedRevision);
+    expect(cache.getThreadTraceRevision(a)).not.toBe(aRevision);
+    expect(cache.getThreadTraceRevision(b)).toBe(bRevision);
+    expect(cache.getThreadTraceRevision(native)).toBe(nativeRevision);
+    finish(old);
+    await pending;
+    (window.request as jest.Mock).mockResolvedValue(fresh);
+    expect(await cache.fetchThreadTraces(dataSource, b)).toEqual(old);
+    expect(await cache.fetchThreadTraces(dataSource, native, true)).toEqual(old);
+    expect(await cache.fetchThreadTraces(dataSource, a)).toEqual(fresh);
+    expect(window.request).toHaveBeenCalledTimes(4);
 });

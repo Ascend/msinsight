@@ -500,7 +500,7 @@ export const parseUnitCompletedHandler: NotificationHandler = action((data: Reco
             });
             break;
         case 'OVERLAP_ANALYSIS':
-            session.simpleCache?.clearThreadTraces?.();
+            session.simpleCache?.clearThreadTraces?.(dbId);
             session.asyncDataLoadingList[dbId].OVERLAP_ANALYSIS = true;
             // The same source can complete again while its previous completion flag is still true.
             session.asyncDataLoadingList[dbId].OVERLAP_ANALYSIS_VERSION =

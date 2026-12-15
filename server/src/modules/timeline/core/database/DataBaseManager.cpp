@@ -53,17 +53,17 @@ bool DataBaseManager::CreateTraceConnectionPool(const std::string &rankId, const
     DataType curDataType = GetDataType(dbPath);
     std::string fileId = dbPath;
     if (traceDatabaseMap.count(fileId) == 0) {
-        std::recursive_mutex &dbMutex = GetDbMutex(fileId);
+        auto dbMutex = GetDbMutexHandle(fileId);
         std::shared_ptr<DBConnectionPool<VirtualTraceDatabase>> conn;
         switch (curDataType) {
             case DataType::DB:
                 conn = std::make_shared<DBConnectionPool<VirtualTraceDatabase>>(dbPath,
-                    [&dbMutex]() { return new FullDb::DbTraceDataBase(dbMutex); });
+                    [dbMutex]() { return new FullDb::DbTraceDataBase(*dbMutex); });
                 break;
             case DataType::TEXT:
             default:
                 conn = std::make_shared<DBConnectionPool<VirtualTraceDatabase>>(dbPath,
-                    [&dbMutex]() { return new TextTraceDatabase(dbMutex); }
+                    [dbMutex]() { return new TextTraceDatabase(*dbMutex); }
                 );
                 break;
         }
@@ -90,9 +90,9 @@ bool DataBaseManager::CreateDerivedTraceConnectionPool(
     if (traceDatabaseMap.count(fileId) != 0) {
         return false;
     }
-    std::recursive_mutex &dbMutex = GetDbMutex(fileId);
+    auto dbMutex = GetDbMutexHandle(fileId);
     auto conn = std::make_shared<DBConnectionPool<VirtualTraceDatabase>>(dbPath,
-        [&dbMutex]() { return new FullDb::DbTraceDataBase(dbMutex); }, sharedMemory);
+        [dbMutex]() { return new FullDb::DbTraceDataBase(*dbMutex); }, sharedMemory);
     conn->SetMaxActiveCount(CPU_CORE_COUNT);
     traceDatabaseMap.emplace(fileId, std::move(conn));
     return true;
@@ -196,7 +196,10 @@ std::shared_ptr<VirtualTraceDatabase> DataBaseManager::GetTraceDatabase(
     if (derivedFileId != nullptr && derivedTextFileIds.count(it->first) != 0) {
         *derivedFileId = it->first;
     }
-    return it->second->GetConnection();
+    // 打开连接可能等待同源写锁，先释放管理器锁，避免阻塞其他数据源。
+    auto pool = it->second;
+    lock.unlock();
+    return pool->GetConnection();
 }
 
 std::weak_ptr<void> DataBaseManager::GetTraceDatabasePoolToken(const std::string &fileId)
@@ -633,17 +636,17 @@ void DataBaseManager::CreateClusterConnectionPool(const std::string &projectPath
         EraseClusterDb(dbPath);
     }
     SetClusterProjectDbPathMapping(projectPath, dbPath);
-    std::recursive_mutex &dbMutex = GetDbMutex(dbPath);
+    auto dbMutex = GetDbMutexHandle(dbPath);
     std::shared_ptr<DBConnectionPool<VirtualClusterDatabase>> conn;
     switch (type) {
         case DataType::DB:
             conn = std::make_shared<DBConnectionPool<VirtualClusterDatabase>>(dbPath,
-                [&dbMutex]() { return new FullDb::DbClusterDataBase(dbMutex); });
+                [dbMutex]() { return new FullDb::DbClusterDataBase(*dbMutex); });
             break;
         case DataType::TEXT:
         default:
             conn = std::make_shared<DBConnectionPool<VirtualClusterDatabase>>(dbPath,
-                [&dbMutex]() { return new TextClusterDatabase(dbMutex); }
+                [dbMutex]() { return new TextClusterDatabase(*dbMutex); }
             );
             break;
     }
