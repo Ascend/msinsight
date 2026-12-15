@@ -25,6 +25,7 @@ const funcRestore = (session: MemScopeContext): void => {
     session.threadOps = [];
     session.searchFunc = [];
     session.funcOptions = [];
+    session.loadedFuncContextKey = '';
     session.maxDepth = 0;
     session.allowTrim = true;
 };

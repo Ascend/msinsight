@@ -17,7 +17,10 @@
  */
 import { ClientConnector } from '@insight/lib/connection';
 import { ACP_MESSAGE_CHANNEL } from '@insight/lib/FrontendAgentCommand';
-import { parseAgentReportReference, REPORT_OPEN, REPORT_OPENED, REPORT_READY, REPORT_CLOSE, type AgentReportReference } from '@insight/lib/AgentReport';
+import {
+    parseAgentReportReference, REPORT_OPEN, REPORT_OPENED, REPORT_READY, REPORT_CLOSE, REPORT_ACTION, REPORT_REVISION,
+    type AgentReportReference, type ReportBinding,
+} from '@insight/lib/AgentReport';
 import {
     getWindowMessageRouter,
     isWindowMessageChannel,
@@ -99,6 +102,14 @@ export const requestHostOpenReport = (report: AgentReportReference): Promise<boo
 
 export const notifyReportReady = (): void => {
     window.parent.postMessage(withWindowMessageChannel(ACP_MESSAGE_CHANNEL, { event: REPORT_READY }), parentWindowMessageOrigin());
+};
+
+export const notifyReportRevision = (artifactId: string, version: number, binding?: ReportBinding & { title: string }): void => {
+    if (window.parent === window) return;
+    window.parent.postMessage(withWindowMessageChannel(ACP_MESSAGE_CHANNEL, {
+        event: binding ? REPORT_ACTION : REPORT_REVISION,
+        body: { artifactId, version, ...binding },
+    }), parentWindowMessageOrigin());
 };
 
 export const requestHostCloseReport = (): void => {

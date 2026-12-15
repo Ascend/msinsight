@@ -15,6 +15,8 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import { REPORT_COMMANDS } from "../../../lib/src/AgentReport/actions.js";
+
 export const PUBLISH_REPORT_CAPABILITY = Object.freeze({
     name: "publish_report",
     description: "Create or update an interactive HTML report, chart or visualization in Insight's main-area report tab. Provide a complete self-contained HTML document with inline CSS/JavaScript and embedded data snapshots. Use SVG or Canvas for charts. Network requests, external libraries, frames, forms, popups and access to the parent app are blocked; do not use CDNs or fetch APIs. Use responsive layouts. Clearly label sample data and distinguish evidence from inference. Do not include secrets. Return the whole updated document and the previous artifactId/baseVersion when revising a report; set both to null for a new report. The UI displays a report card automatically, so do not repeat the HTML in chat. Keep the returned artifactId/version for future revisions.",
@@ -23,6 +25,27 @@ export const PUBLISH_REPORT_CAPABILITY = Object.freeze({
         properties: {
             title: { type: "string", minLength: 1, maxLength: 120 },
             description: { type: ["string", "null"], maxLength: 500 },
+            sourceId: { type: ["string", "null"], description: "For actions only, copy the current observe.app.reportSourceId verbatim. Omit both fields for sample or unrelated data." },
+            actions: {
+                type: ["array", "null"], minItems: 1, maxItems: 100,
+                description: "Optional workspace targets for verified data. Bind one or more space-separated IDs using data-insight-action on a button, row or SVG mark. Provide all bindings on every revision. Use help to verify arguments. Communication actions require args.rankId and args.operatorName from current slowRankAdvice plus args.scope copied verbatim from the same observe.module.scope, including all null fields. For memory include context.deviceId except selectDevice. Snapshot blocks also require context.sliceIndex. Events use eventId and automatically resolve the slice. Total 64 KiB.",
+                items: {
+                    type: "object", additionalProperties: false, required: ["id", "label", "command", "args"],
+                    properties: {
+                        id: { type: "string", pattern: "^[a-zA-Z0-9_-]{1,64}$" },
+                        label: { type: "string", minLength: 1, maxLength: 120 },
+                        command: { type: "string", enum: REPORT_COMMANDS },
+                        args: { type: "object", description: "Only the exact command arguments, e.g. {\"blockId\":123}." },
+                        context: {
+                            type: ["object", "null"], additionalProperties: false, required: ["deviceId"],
+                            properties: {
+                                deviceId: { type: "string" }, sliceIndex: { type: "integer", minimum: 0 },
+                                eventType: { type: "string" }, threadId: { type: "integer", minimum: 0 },
+                            },
+                        },
+                    },
+                },
+            },
             html: {
                 type: "string", minLength: 1, maxLength: 524288,
                 description: "The viewer styles semantic headings, tables and captions. Use .report-summary, .report-metric, .report-table (scroll wrapper), .report-number (numeric cells) and .report-status with data-status=success|warning|danger and visible text. Use the viewer's CSS variables for custom styles and SVG: --mi-bg-color, --mi-bg-color-light, --mi-text-color-primary, --mi-text-color-secondary, --mi-border-color, --mi-color-primary, --mi-color-success, --mi-color-warning, --mi-color-danger, --mi-chart-1 through --mi-chart-3. Keep the platform font and avoid fixed colors. For Canvas, read variables from getComputedStyle(document.documentElement) on each draw and redraw with the current state on matchMedia('(prefers-color-scheme: dark)') changes.",

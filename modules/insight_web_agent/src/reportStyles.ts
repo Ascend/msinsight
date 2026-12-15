@@ -68,6 +68,10 @@ export const reportStyles = `
     th { background: var(--mi-bg-color-light); font-weight: 600; }
     .report-number { text-align: end; font-variant-numeric: tabular-nums; }
     button, input, select, textarea { font: inherit; }
+    [data-insight-action] { cursor: pointer; }
+    [data-insight-action]:focus-visible { outline: 2px solid var(--mi-color-primary); outline-offset: 2px; }
+    :where(span, td, strong)[data-insight-action] { text-decoration: underline dotted; text-underline-offset: .2em; }
+    tr[data-insight-action]:hover { background: var(--mi-bg-color-light); }
     img, svg, canvas { max-width: 100%; }
     :where(svg text:not([fill])) { fill: var(--mi-text-color-secondary); }
 `;

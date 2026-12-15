@@ -177,6 +177,32 @@ test('switches normalized analysis without waiting for business results', async 
     await expect(invoke('Communication.switchAnalysis', { type: 'unknown' })).rejects.toThrow('type must be');
 });
 
+test.each(['highlightSlowRank', 'locateInTimeline'])('checks %s scope again after automatic analysis preparation', async command => {
+    const { state } = publish();
+    const scope = observeCommunication().scope as JsonObject;
+    showMatrix(state);
+    jest.mocked(prepareAnalysisType).mockImplementation(async () => {
+        const conditions = { ...state.conditions, iterationId: '2', pgName: '', groupIdHash: '', operatorName: '' };
+        showView({
+            ...state,
+            conditions,
+            slowRanksContext: { ...state.slowRanksContext, conditions },
+            chartContext: { ...state.chartContext, conditions },
+        });
+        return conditions;
+    });
+    await expect(invoke(`Communication.${command}`, { ...target, scope })).rejects.toThrow('scope changed');
+    expect(queryTimelineUnitKernelDetail).not.toHaveBeenCalled();
+    expect(eventBus.emit).not.toHaveBeenCalled();
+    expect(connector.send).not.toHaveBeenCalled();
+});
+
+test('accepts an unchanged scope copied from the current observation', async () => {
+    publish();
+    const scope = observeCommunication().scope as JsonObject;
+    await expect(invoke('Communication.highlightSlowRank', { ...target, scope })).resolves.toEqual(target);
+});
+
 test.each(['highlightSlowRank', 'locateInTimeline'])('does not execute %s when preparation fails', async command => {
     const { state } = publish();
     showMatrix(state);

@@ -53,6 +53,7 @@ import { useSwitchModuleCommand } from './useSwitchModuleCommand';
 import { useWorkspaceInput } from './useWorkspaceInput';
 import { reportTabKey } from '@insight/lib/AgentReport';
 import { AgentReportFrame } from './AgentReportFrame';
+import { ReportActionPanel, type ReportRequest } from './ReportActionPanel';
 import { useReportTabs } from './useReportTabs';
 
 const MODULE_FRAME_MIN_WIDTH = 360;
@@ -247,6 +248,15 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
     const [scene, setScene] = useState<Scene>('Default');
     const [dataCompose, setDataCompose] = useState<Record<string, boolean>>({});
     const [selectedModule, setActiveModule] = useState('Timeline');
+    const [reportRequest, setReportRequest] = useState<ReportRequest>();
+    // Scope report targets to a loaded data source without exposing file paths.
+    const sourceToken = useMemo(() => crypto.randomUUID?.() ?? null, [
+        session.activeDataSource, session.activeDataSource.selectedFilePath, session.activeDataSource.projectName,
+        session.clusterPageInfo?.selectedClusterPath, session.memSnapshotParseAttempt,
+    ]);
+    const reportSourceId = !session.loading && (session.activeDataSource.projectName || session.activeDataSource.selectedFilePath)
+        ? sourceToken
+        : null;
     const [showWindowMessageDebugger, setShowWindowMessageDebugger] = useState(false);
     const [mergedModulesConfig, setMergedModulesConfig] = useState(modulesConfig);
     const iframeLoadHandlersRef = useRef<Map<HTMLIFrameElement, () => void>>(new Map());
@@ -309,6 +319,7 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
     }))], [selectableModules, reports, closeReport, t, reportT]);
     const onClick: MenuProps['onClick'] = e => {
         if (e.domEvent.nativeEvent.isTrusted) frontendAgentCommandController.userSelectedModule(e.key);
+        setReportRequest(undefined);
         setActiveModule(e.key);
     };
 
@@ -483,6 +494,13 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
                     : null}
             </div>
         </div>
+        {reportRequest && reports.includes(reportRequest.report) && <ReportActionPanel
+            key={reportRequest.key} request={reportRequest} activeModule={activeModule} sourceId={reportSourceId}
+            onDismiss={() => setReportRequest(undefined)}
+            onReturn={() => {
+                setReportRequest(undefined);
+                setActiveModule(reportTabKey(reportRequest.report));
+            }} />}
         <div className={hasRightGutter ? 'tab-body has-right-gutter' : 'tab-body'} ref={tabBodyRef}>
             <div className="module-frame-area">{availableModules.map(moduleConfig => (
                 isMemoryApplication(moduleConfig.name)
@@ -512,6 +530,8 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
                         />
             ))}
             {reports.map((report) => <AgentReportFrame key={report.artifactId} report={report}
+                onRevision={() => setReportRequest(current => current?.report === report ? undefined : current)}
+                onAction={(binding, revision) => setReportRequest({ ...binding, revision, report, key: crypto.randomUUID() })}
                 active={activeModule === reportTabKey(report)} onClose={() => closeReport(report.artifactId)} />)}
             </div>
             <WebAgentSessionPanel
@@ -520,6 +540,7 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
                 moduleFrameMinWidth={MODULE_FRAME_MIN_WIDTH}
                 onRequestClose={onCloseSessionPanel}
                 onOpenReport={openReport}
+                reportSourceId={reportSourceId}
                 session={session}
                 show={showSessionPanel}
                 tabBodyRef={tabBodyRef}

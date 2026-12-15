@@ -17,6 +17,7 @@
  */
 import { message } from 'antd';
 import * as scope from '../loaders/data';
+import { isFunctionDataReady } from '../state/MemScopeContext';
 import * as snapshot from '../../../memsnapshot/src/loaders/data';
 import { workerLoadMemoryBlockCache, workerSetMemoryBlockData } from '../../../memsnapshot/src/common/leaksWorker/blockWorker/worker';
 import { createMemoryBlockContextKey } from '../../../memsnapshot/src/common/components/blockLoadState';
@@ -154,6 +155,30 @@ describe('memory project switching', () => {
         await getFuncNewData(session);
         expect(window.request).toHaveBeenCalledTimes(1);
         expect(session.funcData.maxTimestamp).toBe(100);
+    });
+
+    it('only marks functions ready for the device and thread that supplied the latest options', async () => {
+        const session = createSession('leaks', '0');
+        let finish: (value: unknown) => void = () => undefined;
+        window.request = jest.fn().mockResolvedValueOnce({ traces: [{ func: 'first' }] })
+            .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+            .mockRejectedValueOnce(new Error('failed'));
+        await getFuncNewData(session);
+        expect(isFunctionDataReady(session)).toBe(true);
+        session.threadId = '2';
+        expect(isFunctionDataReady(session)).toBe(false);
+        const pending = getFuncNewData(session);
+        expect(session.funcOptions[0].value).toBe('first');
+        expect(isFunctionDataReady(session)).toBe(false);
+        finish({ traces: [{ func: 'second' }] });
+        await pending;
+        expect(isFunctionDataReady(session)).toBe(true);
+        expect(session.funcOptions[0].value).toBe('second');
+        session.deviceId = '1';
+        expect(isFunctionDataReady(session)).toBe(false);
+        await getFuncNewData(session);
+        expect(session.loadingFunc).toBe(false);
+        expect(isFunctionDataReady(session)).toBe(false);
     });
 
     it('does not start the block request if the project changes during cache lookup', async () => {

@@ -18,6 +18,7 @@
 import { reportStyles } from './reportStyles';
 import type { ToolCallItem } from './types';
 import { reportBodyInputScript } from './bridge/reportInput';
+import { isReportBinding, type ReportBinding } from '@insight/lib/AgentReport';
 
 export interface ReportArtifact {
     kind: 'visualization';
@@ -28,10 +29,19 @@ export interface ReportArtifact {
     createdAt: string;
 }
 
-export interface ReportDocument extends ReportArtifact {
+export interface ReportDocument extends ReportArtifact, Partial<ReportBinding> {
     html: string;
     versions: ReportArtifact[];
 }
+
+export const resolveReportActions = (document: ReportDocument, ids: string): ReportBinding | undefined => {
+    if (!isReportBinding(document)) return undefined;
+    const keys = ids.trim().split(/\s+/);
+    if (keys.length > 8 || new Set(keys).size !== keys.length) return undefined;
+    const candidates = new Map(document.actions.map(action => [action.id, action]));
+    const binding = { sourceId: document.sourceId, actions: keys.map(key => candidates.get(key)) };
+    return isReportBinding(binding, 8) ? binding : undefined;
+};
 
 const findArtifact = (value: unknown, depth = 0): ReportArtifact | undefined => {
     if (depth > 8 || !value) return undefined;

@@ -19,6 +19,7 @@ import type { CommandDefinition, CommandHandler, JsonObject } from '@insight/lib
 import type { ModuleAgentCommandClient } from '@insight/lib/ModuleAgentCommandClient';
 import { createSession as createApplicationSession } from '../application/session';
 import type { MemScopeSession as Session } from '../application/session';
+import { createFunctionContextKey } from '../state/MemScopeContext';
 import {
     notifyMemScopeInteractionsChanged,
     observeMemScopeInteractions,
@@ -64,6 +65,7 @@ const createSession = (): Session => {
         { label: 'optimizer.step', value: 'optimizer.step' },
     ];
     session.searchFunc = ['forward'];
+    session.loadedFuncContextKey = createFunctionContextKey(session);
     return session;
 };
 
@@ -222,7 +224,13 @@ test('context commands validate and update the same Session state as page contro
     expect(session.searchFunc).toEqual(['forward']);
     expect(invoke('MemScope.context.selectThread', { threadId: 202 })).toEqual({ threadId: 202, functions: [] });
     expect(session.searchFunc).toEqual([]);
+    expect(() => invoke('MemScope.context.setFunctionFilter', { functions: ['forward'] })).toThrow(/unavailable/);
+    expect(invoke('MemScope.context.getOptions', { control: 'functions' })).toMatchObject({ options: [], current: [] });
+    expect(observeMemScopeInteractions()).toMatchObject({ controls: { functions: { ready: false, available: false } } });
+    session.funcOptions = [{ label: 'backward', value: 'backward' }];
+    session.loadedFuncContextKey = createFunctionContextKey(session);
     expect(invoke('MemScope.context.setFunctionFilter', { functions: ['backward'] })).toEqual({ functions: ['backward'] });
+    expect(observeMemScopeInteractions()).toMatchObject({ controls: { functions: { ready: true, current: ['backward'] } } });
     expect(() => invoke('MemScope.context.setFunctionFilter', { functions: ['missing'] })).toThrow(/unavailable/);
     expect(() => invoke('MemScope.context.setFunctionFilter', {
         functions: Array.from({ length: 51 }, (_, index) => `function-${index}`),
@@ -241,7 +249,7 @@ test('observation reports per-control availability with current and optionCount 
             device: { available: true, current: 'device-0', optionCount: 2 },
             eventType: { available: true, current: 'ACL', optionCount: 2 },
             thread: { available: true, current: 101, optionCount: 2 },
-            functions: { available: true, current: ['forward'], selectedCount: 1, optionCount: 3, truncated: false },
+            functions: { ready: true, available: true, current: ['forward'], selectedCount: 1, optionCount: 3, truncated: false },
         },
     });
 });
@@ -256,7 +264,7 @@ test('observation collapses unavailable sections instead of reporting stale stat
             device: { available: false, current: null, optionCount: 0 },
             eventType: { available: false, current: null, optionCount: 0 },
             thread: { available: false, current: null, optionCount: 0 },
-            functions: { available: false, current: [], selectedCount: 0, optionCount: 0, truncated: false },
+            functions: { ready: false, available: false, current: [], selectedCount: 0, optionCount: 0, truncated: false },
         },
     });
 });

@@ -36,3 +36,7 @@ export const parseAgentReportReference = (value: unknown): AgentReportReference 
 };
 
 export const reportTabKey = (report: AgentReportReference): string => `report:${report.artifactId}`;
+
+export { isReportBinding, matchesCommunicationScope, COMMUNICATION_SCOPE_SCHEMA, type ReportAction, type ReportBinding } from './actions';
+export const REPORT_ACTION = 'insightWebAgent/reportAction';
+export const REPORT_REVISION = 'insightWebAgent/reportRevision';

@@ -123,6 +123,28 @@ export class FrontendAgentCommandController {
         }
     }
 
+    // Only the trusted workspace calls this entry point. Report frames never
+    // receive an Agent transport, a command catalog or an observation result.
+    getWorkspaceCommand(name: string): CommandDefinition | undefined {
+        const entry = this.catalog.getVisible(name, name.split('.')[0]);
+        return entry?.source === 'module' && entry.definition.uiEffect === 'workspace' ? entry.definition : undefined;
+    }
+
+    async executeUserCommand(command: string, args: JsonObject, signal: AbortSignal, deadline: number): Promise<unknown> {
+        if (signal.aborted) throw cancelled();
+        const requestId = crypto.randomUUID();
+        const abort = (): void => { void this.cancel(requestId); };
+        signal.addEventListener('abort', abort, { once: true });
+        try {
+            const response = await this.execute({
+                event: FRONTEND_AGENT_EXECUTE_COMMAND, initiator: 'user', command, args, requestId, deadline,
+            });
+            return response.result;
+        } finally {
+            signal.removeEventListener('abort', abort);
+        }
+    }
+
     /**
      * 重放一条已捕获的前端命令，走与 Agent 请求完全相同的执行路径
      * （目录查找、help/observe 内置命令处理、模块 transport），仅跳过 agent iframe 这一跳。

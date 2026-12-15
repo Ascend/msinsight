@@ -23,6 +23,7 @@ import {
     type ModuleAgentCommandClient,
 } from '@insight/lib/ModuleAgentCommandClient';
 import type { MemScopeSession as Session } from '../application/session';
+import { isFunctionDataReady } from '../state/MemScopeContext';
 
 export type BottomDrawerTab = 'sliceDetail' | 'systemView';
 export type SystemTableView = 'blocks' | 'events';
@@ -99,7 +100,7 @@ const listInteractionCommandIds = (): InteractionCommandId[] => {
         if (session.deviceIdOpts.length > 0) ids.push('context.selectDevice');
         if (session.typeOpts.length > 0) ids.push('context.selectEventType');
         if (session.threadOps.length > 0) ids.push('context.selectThread');
-        if (session.funcOptions.length > 0) ids.push('context.setFunctionFilter');
+        if (isFunctionDataReady(session) && session.funcOptions.length > 0) ids.push('context.setFunctionFilter');
     }
     return ids;
 };
@@ -108,6 +109,7 @@ export const observeMemScopeInteractions = (): JsonObject => {
     const session = activeSession;
     const drawer = bottomDrawerController?.observe();
     const systemTableActive = Boolean(session && drawer && drawer.open && drawer.tab === 'systemView');
+    const functionsReady = session !== undefined && isFunctionDataReady(session);
     return {
         bottomDrawer: {
             available: Boolean(drawer),
@@ -123,11 +125,12 @@ export const observeMemScopeInteractions = (): JsonObject => {
             eventType: controlState(session?.eventType ?? null, session?.typeOpts.length ?? 0),
             thread: controlState(session?.threadId ?? null, session?.threadOps.length ?? 0),
             functions: {
-                available: Boolean(session && session.funcOptions.length > 0),
-                current: session ? session.searchFunc.slice(0, MAX_FUNCTION_FILTERS) : [],
-                selectedCount: session?.searchFunc.length ?? 0,
-                optionCount: session?.funcOptions.length ?? 0,
-                truncated: Boolean(session && session.searchFunc.length > MAX_FUNCTION_FILTERS),
+                ready: functionsReady,
+                available: functionsReady && session.funcOptions.length > 0,
+                current: functionsReady ? session.searchFunc.slice(0, MAX_FUNCTION_FILTERS) : [],
+                selectedCount: functionsReady ? session.searchFunc.length : 0,
+                optionCount: functionsReady ? session.funcOptions.length : 0,
+                truncated: functionsReady && session.searchFunc.length > MAX_FUNCTION_FILTERS,
             },
         },
     };
@@ -366,7 +369,7 @@ const setFunctionFilter = (args: JsonObject): JsonObject => {
     if (functions.length > MAX_FUNCTION_FILTERS) throw invalid(`functions must contain at most ${MAX_FUNCTION_FILTERS} items.`);
     if (new Set(functions).size !== functions.length) throw invalid('functions must not contain duplicates.');
     const session = requireSession();
-    requireControlAvailable(session.funcOptions.length > 0, 'function filter');
+    requireControlAvailable(isFunctionDataReady(session) && session.funcOptions.length > 0, 'function filter');
     setMemScopeFunctionFilter(session, functions);
     return { functions: [...session.searchFunc] };
 };
@@ -407,13 +410,13 @@ const controlOptions = (session: Session, control: ContextControl): JsonObject[]
     if (control === 'device') return session.deviceIdOpts.map(optionValue);
     if (control === 'eventType') return session.typeOpts.map(optionValue);
     if (control === 'thread') return session.threadOps.map(optionValue);
-    return session.funcOptions.map(optionValue);
+    return isFunctionDataReady(session) ? session.funcOptions.map(optionValue) : [];
 };
 const currentControlValue = (session: Session, control: ContextControl): string | number | string[] => {
     if (control === 'device') return session.deviceId;
     if (control === 'eventType') return session.eventType;
     if (control === 'thread') return session.threadId;
-    return session.searchFunc.slice(0, MAX_FUNCTION_FILTERS);
+    return isFunctionDataReady(session) ? session.searchFunc.slice(0, MAX_FUNCTION_FILTERS) : [];
 };
 const contextControlArg = (value: unknown): ContextControl => {
     if (value === 'device' || value === 'eventType' || value === 'thread' || value === 'functions') return value;

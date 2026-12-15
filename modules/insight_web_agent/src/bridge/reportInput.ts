@@ -11,7 +11,7 @@ import { connectWorkspaceInputChild, isWorkspaceInputKind } from '@insight/lib/W
 const BODY_INPUT_READY = 'insightReport/inputReady';
 
 // The body has an opaque origin. Register before report HTML runs and retain the
-// sending port inside this closure. Only an input category, epoch and time leave it.
+// sending port inside this closure. Activations carry IDs only, never commands.
 export const reportBodyInputScript = `<script>
 (() => {
     const channel = new MessageChannel();
@@ -52,6 +52,23 @@ export const reportBodyInputScript = `<script>
     const observe = (type, handle) => addEventListener(type, event => {
         if (event.isTrusted) handle(event);
     }, { capture: true, passive: true });
+    const closest = Function.call.bind(Element.prototype.closest);
+    const attribute = Function.call.bind(Element.prototype.getAttribute);
+    function activate(event) {
+        if (!event.isTrusted || !(event.target instanceof Element)) return;
+        const target = closest(event.target, '[data-insight-action]');
+        if (!target || target.disabled || attribute(target, 'aria-disabled') === 'true') return;
+        const control = closest(event.target, 'button,input,select,textarea,a[href],[contenteditable]');
+        if (control && control !== target && target.contains(control)) return;
+        if (event.type === 'keydown') {
+            if (event.repeat || !['Enter', ' '].includes(event.key) || control) return;
+        }
+        const ids = attribute(target, 'data-insight-action');
+        event.preventDefault();
+        if (ids && ids.length <= 520) send({ actionIds: ids });
+    }
+    addEventListener('click', activate, true);
+    addEventListener('keydown', activate, true);
     observe('pointerdown', event => { pointers.add(event.pointerId); record('pointer'); });
     observe('pointermove', event => {
         if (!event.buttons) pointers.delete(event.pointerId);
@@ -71,7 +88,7 @@ export const reportBodyInputScript = `<script>
 </script>`;
 
 /** The report viewer alone may forward activity to its registered Framework frame. */
-export const connectReportInput = (frame: HTMLIFrameElement | null): (() => void) => {
+export const connectReportInput = (frame: HTMLIFrameElement | null, activate?: (ids: string) => void): (() => void) => {
     let port: MessagePort | undefined;
     let epoch: number | null = null;
     const host = connectWorkspaceInputChild((nextEpoch) => {
@@ -83,6 +100,10 @@ export const connectReportInput = (frame: HTMLIFrameElement | null): (() => void
             event.data !== BODY_INPUT_READY || event.ports.length !== 1 || port) return;
         port = event.ports[0];
         port.onmessage = ({ data }: MessageEvent): void => {
+            if (typeof data?.actionIds === 'string' && data.actionIds.length <= 520) {
+                activate?.(data.actionIds);
+                return;
+            }
             if (epoch === null || data?.epoch !== epoch || !isWorkspaceInputKind(data.kind) || !Number.isFinite(data.occurredAt)) return;
             host.report(data.kind, epoch, data.occurredAt);
         };

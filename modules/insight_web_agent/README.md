@@ -114,7 +114,7 @@ Markdown/KaTeX 相关用例依赖 `craco.config.js` 中配置的 Jest resolver �
 
 同一报告重复打开会复用已有标签，不同报告各自拥有标签。主区域支持版本切换；关闭当前报告标签返回之前的分析模块，关闭后台标签不影响当前页面，也不会删除报告。打开失败时在对话区域显示重试提示。独立运行聊天页面时，直接显示全宽报告，关闭报告后回到对话。标签页只保存当前界面状态，刷新应用后可从历史会话卡片重新打开。
 
-主应用只接收经过校验的报告 ID、版本和标题，并自行构造可信报告查看器地址，不接收 Agent 指定的 URL 或 HTML。查看器使用独立的 `view=report` 页面，不启动聊天会话或订阅 Agent 执行事件。报告 iframe 不注册为业务模块，不接收工程数据广播；报告内容仍运行在隔离的内层 iframe 中。
+打开标签时，主应用只接收经过校验的报告 ID、版本和标题，并自行构造可信查看器地址。查看器使用独立的 `view=report` 页面，不启动聊天会话或订阅 Agent 执行事件。报告 iframe 不注册为业务模块，也不接收工程数据广播。报告内容运行在隔离的内层 iframe 中。
 
 新建报告时将 `artifactId`、`baseVersion` 设为 `null`。修改同一报告时，提交完整新 HTML，并传入先前的 `artifactId`、`baseVersion`。版本冲突会返回错误，不覆盖其他修改。报告保存在运行目录的 `.msinsight_artifacts/<artifactId>/` 中，每个版本为独立快照，历史消息保留引用。删除聊天不会删除报告文件；当前版本不提供自动清理和导出。
 
@@ -122,7 +122,53 @@ Markdown/KaTeX 相关用例依赖 `craco.config.js` 中配置的 Jest resolver �
 
 报告正文随应用切换明暗主题。切换时已打开的报告会保留筛选条件和滚动位置。标准表格和图注直接使用预览页样式；自定义图表可使用 `publish_report` 工具说明中的主题变量。历史报告中写死的颜色会保留。
 
-可用示例提示词：
+### 从报告定位到工作区
+
+在已加载集群通信数据的工作区中，可以这样提问。
+
+> 请基于当前通信耗时分析中的慢卡建议生成报告。给每个异常算子提供“在通信图中高亮”和“在 Timeline 中定位”两个选项。
+
+在已打开的内存快照中，可以试试以下问题。
+
+> 请分析当前设备和快照窗口内存活时间最长的 5 个内存块，生成报告。点击块编号可查看生命周期，点击已核实的分配事件可查看内存池状态。
+
+点击标记的内容后，在主应用中选择目标并核对命令、设备和参数。确认后应用按需切换页面和筛选条件。点击“返回报告”可回到原版本、滚动位置和筛选状态。内存图表异步加载，未确认选中时会提示核对。Timeline 入口会提示已发送定位请求。独立查看器仅支持阅读和报告内交互。
+
+#### 发布带操作的版本
+
+先调用 `msinsight` 的 `observe`，用返回的 `app.reportSourceId` 填写 `sourceId`。通过 `help` 和实际数据核实所有目标。以下为一份发布参数示意，使用时需替换来源和算子信息。
+
+```json
+{
+  "artifactId": null,
+  "baseVersion": null,
+  "title": "慢卡分析",
+  "sourceId": "<当前 app.reportSourceId>",
+  "html": "<button data-insight-action=\"show locate\">Rank 7 · AllReduce_12</button>",
+  "actions": [
+    { "id": "show", "label": "在通信图中高亮", "command": "Communication.highlightSlowRank", "args": { "rankId": "7", "operatorName": "AllReduce_12", "scope": { "iterationId": "1", "baselineIterationId": null, "stage": "0", "pgName": "group-a", "groupIdHash": "123", "baselineGroupIdHash": null, "operatorName": "Total Op Info" } } },
+    { "id": "locate", "label": "在 Timeline 中定位", "command": "Communication.locateInTimeline", "args": { "rankId": "7", "operatorName": "AllReduce_12", "scope": { "iterationId": "1", "baselineIterationId": null, "stage": "0", "pgName": "group-a", "groupIdHash": "123", "baselineGroupIdHash": null, "operatorName": "Total Op Info" } } }
+  ]
+}
+```
+
+- 每个版本重新声明完整的 `actions` 和 `sourceId`。每版最多 100 项，合计不超过 64 KiB。ID 由 1–64 个字母、数字、短横线或下划线组成。每个元素最多列出 8 个 ID，以空格分隔，用户每次选择执行一项。
+- HTML 和 SVG 元素均可使用 `data-insight-action`。推荐原生按钮，其他元素补充 `role="button" tabindex="0"`。Canvas 图表可提供对应的明细按钮。正文通过独立端口传递 ID，查看器按当前版本解析，主应用校验来源、命令和参数并请求确认。
+- 慢卡要求当前有效的慢卡建议，保留原始字符串形式的 rankId 和完整算子名。将同次 `observe` 返回的 `module.scope` 原样复制到每个通信操作的 `args.scope`，包括值为 `null` 的字段。范围内的 `operatorName` 表示页面筛选条件。若迭代、Stage、通信域或算子筛选条件已变化，请先恢复原范围再定位。缺少范围的旧报告仍可阅读，需重新发布才能定位。
+- 内存操作参数示意见下表。切换设备或线程后，应用会等待相应函数列表就绪，并核对筛选结果。
+
+| 目标命令 | args | context |
+| --- | --- | --- |
+| `MemScope.lifecycleGraph.selectBlock` | `{"blockId":123}` | `{"deviceId":"0"}` |
+| `MemScope.context.selectThread` | `{"threadId":8}` | `{"deviceId":"0"}` |
+| `MemScope.context.setFunctionFilter` | `{"functions":["forward"]}` | `{"deviceId":"0","threadId":8}` |
+| `MemSnapshot.lifecycleGraph.selectBlock` | `{"blockId":123}` | `{"deviceId":"0","sliceIndex":2}` |
+| `MemSnapshot.memoryPool.selectEvent` | `{"eventId":1024}` | `{"deviceId":"0"}` |
+| `MemSnapshot.context.selectSlice` | `{"sliceIndex":2}` | `{"deviceId":"0"}` |
+| 两个内存模块的 `context.selectDevice` | `{"deviceId":"0"}` | 省略 |
+| 两个内存模块的 `bottomDrawer.selectTab` | `{"tab":"systemView"}` | `{"deviceId":"0"}` |
+
+数据源标识仅在当前工作区加载期间有效。切换工程、重新加载数据或刷新应用后，历史报告仍可阅读，定位需要重新核实数据并发布新版本。示例数据和无法确认来源的数据应省略 `sourceId` 与 `actions`。例如：
 
 > 使用示例数据生成一份流水线运行周报，包含执行次数、成功率、每日趋势图和失败明细；提供工作日/周末筛选，并明确标注示例数据。请调用 publish_report 展示页面。
 
@@ -130,5 +176,6 @@ Markdown/KaTeX 相关用例依赖 `craco.config.js` 中配置的 Jest resolver �
 
 ```sh
 node --test server/test/services/artifactService.test.mjs server/test/native-agent/capabilityTools.test.mjs
-pnpm run test --runTestsByPath src/test/components/ReportWorkspace.test.tsx
+pnpm run test --watchAll=false --runInBand --testPathPattern='[Rr]eport'
+pnpm --dir ../framework run test --watchAll=false --runInBand --testPathPattern='[Rr]eport|useSwitchModuleCommand'
 ```

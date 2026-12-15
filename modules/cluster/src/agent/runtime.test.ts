@@ -211,9 +211,18 @@ describe('Communication agent runtime with the actual module client', () => {
             event: MODULE_AGENT_COMMANDS_CHANGED,
             commands: expect.arrayContaining([expect.objectContaining({
                 name: 'Communication.locateInTimeline',
-                inputSchema: expect.objectContaining({ required: ['rankId', 'operatorName'],
-                    properties: { rankId: { type: 'string', minLength: 1 },
-                        operatorName: { type: 'string', minLength: 1 } } }),
+                inputSchema: expect.objectContaining({
+                    required: ['rankId', 'operatorName'],
+                    properties: {
+                        rankId: { type: 'string', minLength: 1 },
+                        operatorName: { type: 'string', minLength: 1 },
+                        scope: expect.objectContaining({
+                            type: 'object',
+                            additionalProperties: false,
+                            required: ['iterationId', 'baselineIterationId', 'stage', 'pgName', 'groupIdHash', 'baselineGroupIdHash', 'operatorName'],
+                        }),
+                    },
+                }),
             })]),
         }), window.location.origin);
         post.mockClear();

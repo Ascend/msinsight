@@ -19,7 +19,8 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import styled from '@emotion/styled';
 import { useTranslation } from 'react-i18next';
 import { fetchReport } from '../api';
-import { reportSrcDoc, type ReportArtifact, type ReportDocument } from '../artifacts';
+import { reportSrcDoc, resolveReportActions, type ReportArtifact, type ReportDocument } from '../artifacts';
+import { notifyReportRevision } from '../connection';
 import { connectReportInput } from '../bridge/reportInput';
 
 const Preview = styled.section`
@@ -54,6 +55,7 @@ export const ReportPreview = ({ report, onClose, workspaceInput = false }: {
     const [version, setVersion] = useState(report.version);
     const [document, setDocument] = useState<ReportDocument>();
     const [error, setError] = useState(false);
+    const [invalidAction, setInvalidAction] = useState(false);
     const [attempt, setAttempt] = useState(0);
     const closeRef = useRef<HTMLButtonElement>(null);
     const bodyFrame = useRef<HTMLIFrameElement>(null);
@@ -66,16 +68,30 @@ export const ReportPreview = ({ report, onClose, workspaceInput = false }: {
         const controller = new AbortController();
         setError(false);
         void fetchReport(report.artifactId, version, controller.signal).then((value) => {
-            if (!controller.signal.aborted) setDocument(value);
+            if (controller.signal.aborted) return;
+            if (value.artifactId !== report.artifactId || value.version !== version) {
+                setError(true);
+                return;
+            }
+            // A quick V1 → V2 → V1 can reuse the original immutable document.
+            // Keep its port alive when the same srcDoc is already mounted.
+            setDocument(previous => previous?.artifactId === value.artifactId && previous.version === version ? previous : value);
         }).catch(() => { if (!controller.signal.aborted) setError(true); });
         return () => controller.abort();
     }, [report.artifactId, version, attempt]);
-    const ready = document?.version === version && !error;
+    const ready = document?.artifactId === report.artifactId && document.version === version && !error;
     const srcDoc = useMemo(() => ready && document ? reportSrcDoc(document.html, workspaceInput) : undefined, [ready, document, workspaceInput]);
     useLayoutEffect(() => {
-        if (workspaceInput) return connectReportInput(bodyFrame.current);
-        return undefined;
-    }, [workspaceInput, srcDoc]);
+        setInvalidAction(false);
+        if (!workspaceInput || window.parent === window) return undefined;
+        notifyReportRevision(report.artifactId, version);
+        if (!ready || !document) return undefined;
+        return connectReportInput(bodyFrame.current, ids => {
+            const binding = resolveReportActions(document, ids);
+            setInvalidAction(!binding);
+            if (binding) notifyReportRevision(document.artifactId, document.version, { ...binding, title: document.title });
+        });
+    }, [workspaceInput, report.artifactId, version, ready, document]);
     return <Preview aria-label={t('reportPreview')} onKeyDown={(event) => { if (event.key === 'Escape') onClose(); }}>
         <div className="report-toolbar">
             <div className="report-heading"><small>{t('reportPreview')}</small><h2>{ready ? document?.title : report.title}</h2></div>
@@ -94,6 +110,12 @@ export const ReportPreview = ({ report, onClose, workspaceInput = false }: {
                     ? <iframe key={version} ref={bodyFrame} title={document?.title ?? report.title} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={srcDoc} />
                     : <div className="report-state" role="status">{t('reportLoading')}</div>}
         </div>
-        <div className="report-footer">{t('reportSnapshot')}</div>
+        <div className="report-footer" role="status">
+            {invalidAction
+                ? t('reportActionInvalid')
+                : ready && document?.actions?.length
+                    ? t(workspaceInput && window.parent !== window ? 'reportActionHint' : 'reportActionStandalone')
+                    : t('reportSnapshot')}
+        </div>
     </Preview>;
 };

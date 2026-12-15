@@ -400,6 +400,54 @@
     "reportLoadFailed": "无法加载报告。报告可能已被移除，或服务暂不可用。",
     "reportRetry": "重试",
     "reportLoading": "正在加载报告…",
+    "reportActionHint": "点击标记的内容，确认后前往相关页面查看。",
+    "reportActionStandalone": "在 MindStudio Insight 工作区打开报告即可使用定位功能。",
+    "reportActionInvalid": "当前报告版本没有可用的对应操作。",
+    "reportActionDestination": "即将打开「{{destination}}」。",
+    "reportActionDescriptions": {
+      "Communication": {
+        "highlightSlowRank": "在通信耗时分析图中高亮慢卡建议里的指定算子。",
+        "locateInTimeline": "根据当前慢卡建议，在时间线上选中指定算子并显示可用的关联连线。"
+      },
+      "MemScope": {
+        "lifecycleGraph": {
+          "selectBlock": "在内存块生命周期图中定位并选中指定内存块。"
+        },
+        "context": {
+          "selectThread": "切换到指定线程。切换时会清除当前的函数筛选条件。",
+          "setFunctionFilter": "按指定函数筛选火焰图。",
+          "selectDevice": "切换到指定设备，并选择该设备的第一个事件类型。"
+        },
+        "bottomDrawer": {
+          "selectTab": "展开底部面板并切换到指定页签。"
+        }
+      },
+      "MemSnapshot": {
+        "lifecycleGraph": {
+          "selectBlock": "切换到指定快照窗口，在生命周期图中定位并选中内存块。"
+        },
+        "memoryPool": {
+          "selectEvent": "选中指定事件，并显示该事件发生时的内存池状态。"
+        },
+        "context": {
+          "selectDevice": "切换到指定设备，并选择该设备的第一个事件类型。",
+          "selectSlice": "切换到指定的内存快照窗口。"
+        },
+        "bottomDrawer": {
+          "selectTab": "展开底部面板并切换到指定页签。"
+        }
+      }
+    },
+    "reportActionReturn": "返回报告",
+    "reportActionDismiss": "关闭操作提示",
+    "reportActionStale": "数据源已变更或尚未就绪。请核对数据，必要时重新生成报告。",
+    "reportActionUnavailable": "目标页面的操作已变更或不可用，请重新核对。",
+    "reportActionInterrupted": "操作超时或页面上下文已变更。请重新定位。",
+    "reportActionNotReady": "内存生命周期图尚未就绪，请加载后重试。",
+    "reportActionFunctionsNotReady": "当前设备和线程的函数列表尚未就绪，请加载后重试。",
+    "reportActionScopeChanged": "当前通信分析范围与报告不一致。请恢复报告中的迭代、Stage、通信域和算子筛选条件后重试。",
+    "reportActionRequested": "已向时间线发送定位请求。",
+    "reportActionUnconfirmed": "未能确认目标已选中，请核对当前数据。",
     "reportSnapshot": "数据快照 · 支持页面内交互"
   }
 }

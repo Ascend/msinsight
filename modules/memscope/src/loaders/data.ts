@@ -16,7 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import type { BlocksTableData, EventsTableData, AllocationData, BlockParam, EventParam, ThreShold } from '../common/shared/api/types';
-import type { MemScopeContext } from '../state/MemScopeContext';
+import { createFunctionContextKey, type MemScopeContext } from '../state/MemScopeContext';
 import { getBlockRenderer } from '../common/leaksWorker/blockWorker/worker';
 import { getMemoryDetailData, getFuncData, getBlockDetails, getEventDetails, getBlocksGraphData, getLeaksAllocationsData } from '../api/requests';
 import { FuncParam } from '../api/types';
@@ -45,10 +45,11 @@ export const getFuncNewData = async (session: MemScopeContext, startTimestamp?: 
     funcDataRequestSeqMap.set(session, requestSeq);
     if (session.deviceId === '') { return; }
     const isCurrentContext = captureRequestContext(session);
-    const { threadId } = session;
+    const functionContext = createFunctionContextKey(session);
     const isLatestRequest = (): boolean => funcDataRequestSeqMap.get(session) === requestSeq &&
-        isCurrentContext() && session.threadId === threadId && shouldApply();
+        isCurrentContext() && createFunctionContextKey(session) === functionContext && shouldApply();
     runInAction(() => {
+        session.loadedFuncContextKey = '';
         session.loadingFunc = true;
     });
     try {
@@ -74,6 +75,7 @@ export const getFuncNewData = async (session: MemScopeContext, startTimestamp?: 
                 session.minTime = funcData.minTimestamp;
             }
             session.maxDepth = funcData.maxDepth;
+            session.loadedFuncContextKey = functionContext;
             session.loadingFunc = false;
         });
     } catch (error: any) {

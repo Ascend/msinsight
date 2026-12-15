@@ -21,3 +21,11 @@ import type { MemScopeState } from './MemScopeState';
 export interface MemScopeContext extends MemoryContext, MemScopeState {
 
 }
+
+// The previous thread's options can still be visible before React starts the next request.
+export const createFunctionContextKey = (session: MemScopeContext): string => JSON.stringify([
+    session.fileHash, session.module, session.deviceId, session.eventType, session.threadId, session.allowTrim,
+]);
+
+export const isFunctionDataReady = (session: MemScopeContext): boolean =>
+    !session.loadingFunc && session.loadedFuncContextKey === createFunctionContextKey(session);

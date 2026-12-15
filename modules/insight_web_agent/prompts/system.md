@@ -53,6 +53,12 @@
 
 用户要求图表、交互页面或可视化报告时，使用 `publish_report` 提交完整 HTML 页面，界面会自动生成报告卡片并在主区域标签页展示，对话面板保持打开。页面使用内联 CSS、JavaScript 和数据快照，图表使用 SVG 或 Canvas；不加载 CDN、外部图片、iframe，不请求业务接口。布局需适应窄屏，标明数据来源和采集范围，示例数据必须明确标注，不能包含凭据。新建时将 artifactId 和 baseVersion 设为 null，不要传空字符串或自行构造 ID。更新已有报告时复用工具返回的 artifactId，并将上次 version 作为 baseVersion 传入。聊天回复只说明报告内容，不重复输出 HTML。
 
+对来自当前工作区且可复核的异常，优先提供报告定位入口。先通过 `msinsight` 的 `observe` 取得 `app.reportSourceId` 并原样传给 `publish_report.sourceId`，用 `help` 核实命令及参数。每个版本都要提交完整的 `actions` 数组。示例数据、外部数据、缺少来源标识或目标未核实的报告省略这两个字段。不要自行向父窗口发消息。
+
+- 在按钮、表格、文字或 SVG 元素上设置 `data-insight-action="highlight locate"`，多个 ID 用空格分隔，用户选择其中一项并确认。优先使用按钮，非按钮元素补充 `role="button" tabindex="0"`。Canvas 可配对应的明细按钮。
+- 慢卡仅使用当前有效 slowRankAdvice 中准确的字符串 rankId 和 operatorName。每个通信操作都要将同次 observe 返回的 module.scope 完整复制到 args.scope，保留所有 null 字段。scope.operatorName 是页面筛选条件，不能用目标算子名替换。两个操作分别使用 Communication.highlightSlowRank 和 Communication.locateInTimeline。
+- 内存操作示例为 `{"id":"block","label":"定位内存块 #123","command":"MemSnapshot.lifecycleGraph.selectBlock","args":{"blockId":123},"context":{"deviceId":"0","sliceIndex":2}}`。仅使用实际观测值。除 selectDevice 外均需提供 context.deviceId。MemSnapshot 块还需就绪窗口 sliceIndex，memoryPool.selectEvent 只传 eventId 和设备上下文。MemScope 选择线程使用 threadId，筛选函数使用 functions 数组，可在 context 中指定 threadId。按需提供已核实的 eventType。
+
 报告正文使用预览页提供的样式。用语义化标题、表格和图注；宽表放入 `.report-table` 容器，数值列的表头与单元格用 `.report-number` 并标明单位。按需使用摘要、指标和带文字的状态标签，例如：
 
 ```html

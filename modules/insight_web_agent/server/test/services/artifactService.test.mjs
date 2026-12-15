@@ -84,3 +84,59 @@ test("native tool publishes through the capability center and authenticated API 
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.equal((await response.json()).html, input.html);
 });
+
+const sourceId = "11111111-2222-4333-8888-555555555555";
+const block = {
+    id: "block-0", label: "定位内存块", command: "MemSnapshot.lifecycleGraph.selectBlock",
+    args: { blockId: 0 }, context: { deviceId: "0", sliceIndex: 0 },
+};
+
+test("keeps workspace bindings local to one revision and out of references", async (t) => {
+    const { service } = await setup(t);
+    const actions = [
+        block,
+        { id: "event", label: "峰值", command: "MemSnapshot.memoryPool.selectEvent", args: { eventId: 0 }, context: { deviceId: "0" } },
+    ];
+    const first = await service.publish({ ...input, html: '<button data-insight-action="block-0 event">峰值</button>', sourceId, actions });
+    assert.equal(first.actions, undefined);
+    assert.equal(first.sourceId, undefined);
+    await service.publish({ ...input, artifactId: first.artifactId, baseVersion: first.version });
+    const doc = await service.get(first.artifactId, 1);
+    assert.deepEqual(doc.actions, actions);
+    assert.equal(doc.sourceId, sourceId);
+    assert.equal(doc.versions.some(item => item.actions || item.sourceId), false);
+    assert.equal((await service.get(first.artifactId)).actions, undefined);
+});
+
+test("communication targets require the full observed scope and retain it with the revision", async (t) => {
+    const { service } = await setup(t);
+    const scope = { iterationId: "01", baselineIterationId: null, stage: "0", pgName: "a",
+        groupIdHash: "123", baselineGroupIdHash: null, operatorName: "Total Op Info" };
+    const target = { rankId: "07", operatorName: "Reduce_1" };
+    const action = { id: "locate", label: "定位", command: "Communication.locateInTimeline", args: { ...target, scope } };
+    const report = await service.publish({ ...input, sourceId, actions: [action] });
+    assert.deepEqual((await service.get(report.artifactId)).actions, [action]);
+    for (const args of [target, { ...target, scope: null }, { ...target, scope: { iterationId: "01" } },
+        { ...target, scope: { ...scope, stage: 0 } }, { ...target, scope: { ...scope, unknown: null } }]) {
+        await assert.rejects(service.publish({ ...input, sourceId, actions: [{ ...action, args }] }), { status: 400 });
+    }
+});
+
+test("rejects unknown commands, malformed targets, missing data source and oversized bindings", async (t) => {
+    const { service } = await setup(t);
+    for (const actions of [
+        [block, block], [], [null], {}, [{ ...block, command: "framework.switchModule" }],
+        [{ ...block, command: "constructor" }], [{ ...block, id: "two ids" }],
+        [{ ...block, args: { blockId: 0, url: "/unrelated" } }],
+        [{ ...block, args: { blockId: -1 } }], [{ ...block, context: { deviceId: "0" } }],
+        [{ ...block, command: "MemScope.context.selectDevice", args: { deviceId: "0" }, context: {} }],
+        [{ ...block, command: "Communication.locateInTimeline", args: { rankId: 2, operatorName: "op" }, context: null }],
+        Array.from({ length: 101 }, (_, index) => ({ ...block, id: String(index) })),
+        Array.from({ length: 10 }, (_, index) => ({
+            ...block, id: String(index), command: "MemScope.context.setFunctionFilter", context: { deviceId: "0" },
+            args: { functions: Array.from({ length: 50 }, (_, i) => "f".repeat(200) + i) },
+        })),
+    ]) await assert.rejects(service.publish({ ...input, sourceId, actions }), { status: 400 });
+    await assert.rejects(service.publish({ ...input, actions: [block] }), { status: 400 });
+    await assert.rejects(service.publish({ ...input, sourceId }), { status: 400 });
+});

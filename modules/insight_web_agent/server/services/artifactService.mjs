@@ -18,6 +18,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isReportBinding } from "../../../lib/src/AgentReport/actions.js";
 
 const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_HTML_BYTES = 512 * 1024;
@@ -55,7 +56,11 @@ export const createArtifactService = ({ storeDir }) => {
     };
     const publish = async (input, { signal } = {}) => {
         if (!input || typeof input !== "object" || Array.isArray(input)
-            || Object.keys(input).some((key) => !["artifactId", "baseVersion", "title", "description", "html"].includes(key))) throw fail("Invalid report input.");
+            || Object.keys(input).some((key) => !["artifactId", "baseVersion", "title", "description", "html", "sourceId", "actions"].includes(key))) throw fail("Invalid report input.");
+        const binding = input.actions == null && input.sourceId == null ? null : { sourceId: input.sourceId, actions: input.actions };
+        if (binding && (!isReportBinding(binding) || Buffer.byteLength(JSON.stringify(binding)) > 65536)) {
+            throw fail("Provide observe.app.reportSourceId as sourceId and 1–100 valid report actions (64 KiB total). Check IDs, command arguments, communication args.scope (copy observe.module.scope including null fields) and memory context.");
+        }
         if (typeof input.title !== "string" || !input.title.trim() || input.title.length > 120) throw fail("title must contain 1–120 characters.");
         if (input.description != null && (typeof input.description !== "string" || input.description.length > 500)) throw fail("description must not exceed 500 characters.");
         if (typeof input.html !== "string" || !input.html.trim() || Buffer.byteLength(input.html, "utf8") > MAX_HTML_BYTES) throw fail("html must contain 1–524288 UTF-8 bytes.");
@@ -73,7 +78,7 @@ export const createArtifactService = ({ storeDir }) => {
                 title: input.title.trim(), description: input.description?.trim() ?? "", createdAt: new Date().toISOString(),
             };
             await mkdir(directory, { recursive: true, mode: 0o700 });
-            await atomicWrite(join(directory, `${artifact.version}.json`), { ...artifact, html: input.html });
+            await atomicWrite(join(directory, `${artifact.version}.json`), { ...artifact, html: input.html, ...binding });
             await atomicWrite(join(directory, "manifest.json"), { version: artifact.version, versions: [...manifest.versions, artifact] });
             return artifact;
         });

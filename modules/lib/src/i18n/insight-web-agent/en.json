@@ -400,6 +400,54 @@
     "reportLoadFailed": "Unable to load this report. It may have been removed, or the service is unavailable.",
     "reportRetry": "Retry",
     "reportLoading": "Loading report…",
+    "reportActionHint": "Select a marked item to review and confirm a workspace action.",
+    "reportActionStandalone": "Open this report in the MindStudio Insight workspace to locate items.",
+    "reportActionInvalid": "This action is unavailable in the current report version.",
+    "reportActionDestination": "Open {{destination}}.",
+    "reportActionDescriptions": {
+      "Communication": {
+        "highlightSlowRank": "Highlight the specified operator from the slow-rank recommendations in the Communication Duration Analysis chart.",
+        "locateInTimeline": "Use the current slow-rank recommendations to select the operator in Timeline and show any available connections."
+      },
+      "MemScope": {
+        "lifecycleGraph": {
+          "selectBlock": "Locate and select the specified block in the memory lifecycle graph."
+        },
+        "context": {
+          "selectThread": "Switch to the specified thread. Switching threads clears the current function filter.",
+          "setFunctionFilter": "Filter the flame graph by the specified functions.",
+          "selectDevice": "Switch to the specified device and select its first event type."
+        },
+        "bottomDrawer": {
+          "selectTab": "Open the bottom panel and switch to the specified tab."
+        }
+      },
+      "MemSnapshot": {
+        "lifecycleGraph": {
+          "selectBlock": "Switch to the specified snapshot window and select the block in the lifecycle graph."
+        },
+        "memoryPool": {
+          "selectEvent": "Select the specified event and show the memory pool state at that event."
+        },
+        "context": {
+          "selectDevice": "Switch to the specified device and select its first event type.",
+          "selectSlice": "Switch to the specified memory snapshot window."
+        },
+        "bottomDrawer": {
+          "selectTab": "Open the bottom panel and switch to the specified tab."
+        }
+      }
+    },
+    "reportActionReturn": "Back to report",
+    "reportActionDismiss": "Dismiss action",
+    "reportActionStale": "The data source changed or is not ready. Check the data and regenerate the report if needed.",
+    "reportActionUnavailable": "The target action changed or is unavailable. Check the target page.",
+    "reportActionInterrupted": "The action timed out or the page context changed. Try locating the item again.",
+    "reportActionNotReady": "The memory lifecycle graph is not ready. Retry after it loads.",
+    "reportActionFunctionsNotReady": "The function list for the current device and thread is not ready. Retry after it loads.",
+    "reportActionScopeChanged": "The communication analysis scope differs from the report. Restore the iteration, stage, communication group and operator filters, then try again.",
+    "reportActionRequested": "Location request sent to Timeline.",
+    "reportActionUnconfirmed": "Could not confirm the selection. Check the current data.",
     "reportSnapshot": "Data snapshot · Interactive preview"
   }
 }

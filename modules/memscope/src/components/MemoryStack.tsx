@@ -39,7 +39,8 @@ const MemoryStack = observer(({ session }: {
     session: MemScopeContext;
 }): React.ReactElement => {
     const { t } = useTranslation('leaks');
-    useEffect(() => { notifyMemScopeInteractionsChanged(); }, [session.deviceIdOpts, session.typeOpts, session.threadOps, session.funcOptions]);
+    useEffect(() => { notifyMemScopeInteractionsChanged(); },
+        [session.deviceIdOpts, session.typeOpts, session.threadOps, session.funcOptions, session.loadedFuncContextKey]);
     const [zoomData, setZoomData] = useState<Array<[number, number]>>([]);
     const [zoomMinTime, setZoomMinTime] = useState<number>(Number.MAX_SAFE_INTEGER);
     const [zoomMaxTime, setZoomMaxTime] = useState<number>(Number.MIN_SAFE_INTEGER);

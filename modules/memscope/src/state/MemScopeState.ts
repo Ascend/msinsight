@@ -37,6 +37,7 @@ export class MemScopeState {
     threadOps: TypeOption[] = [];
     searchFunc: string[] = [];
     funcOptions: any = [];
+    loadedFuncContextKey = '';
     threadFlag: boolean = false; // 判断是否由双击事件触发的thread的变化
     maxDepth: number = 0; // 火焰图最大深度
     loadingFunc: boolean = false;

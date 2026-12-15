@@ -44,12 +44,13 @@ interface WebAgentSessionPanelProps {
     moduleFrameMinWidth: number;
     onRequestClose: () => void;
     onOpenReport: (report: AgentReportReference) => void;
+    reportSourceId: string | null;
     session: Session;
     show: boolean;
     tabBodyRef: RefObject<HTMLDivElement>;
 }
 
-export const WebAgentSessionPanel = ({ activeModule, availableModules, moduleFrameMinWidth, onRequestClose, onOpenReport, session, show, tabBodyRef }: WebAgentSessionPanelProps): JSX.Element => {
+export const WebAgentSessionPanel = ({ activeModule, availableModules, moduleFrameMinWidth, onRequestClose, onOpenReport, reportSourceId, session, show, tabBodyRef }: WebAgentSessionPanelProps): JSX.Element => {
     const theme = useTheme();
     const [sessionPanelWidth, setSessionPanelWidth] = useState(ACP_SESSION_DEFAULT_WIDTH);
     const acpSessionFrameRef = useRef<HTMLIFrameElement>(null);
@@ -94,6 +95,7 @@ export const WebAgentSessionPanel = ({ activeModule, availableModules, moduleFra
 
     useEffect(() => frontendAgentCommandController.setFrameworkObservationProvider(() => ({
         activeModule,
+        reportSourceId,
         availableModules: availableModules.map(module => module.name),
         scene: session.scene,
         loading: session.loading,
@@ -107,7 +109,7 @@ export const WebAgentSessionPanel = ({ activeModule, availableModules, moduleFra
         timelinePageInfo: {
             unitCount: session.timelinePageInfo.unitCount,
         },
-    })), [activeModule, availableModules, session]);
+    })), [activeModule, availableModules, reportSourceId, session]);
 
     useEffect(() => {
         const handleAgentEvent = (event: MessageEvent): void => {

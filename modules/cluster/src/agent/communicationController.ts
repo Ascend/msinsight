@@ -8,6 +8,7 @@
  */
 import type { CommandContext, CommandHandler, JsonObject, ObservationData } from '@insight/lib/FrontendAgentCommand';
 import { CommandError, COMMAND_ERROR_CODES, withAbortSignal } from '@insight/lib/FrontendAgentCommand';
+import { COMMUNICATION_SCOPE_SCHEMA, matchesCommunicationScope } from '@insight/lib/AgentReport';
 import { reaction } from 'mobx';
 import type { ModuleAgentCommandClient } from '@insight/lib/ModuleAgentCommandClient';
 import type { Session } from '../entity/session';
@@ -222,6 +223,7 @@ const waitForState = <T>(read: () => T | undefined, context: CommandContext): Pr
 const withAnalysis = async <T>(
     type: AnalysisType, context: CommandContext, slowRank: boolean,
     execute: (state: CommunicationState, context: CommandContext) => Promise<T> | T,
+    expectedScope?: unknown,
 ): Promise<T> => {
     checkCommand(context);
     const session = activeSession;
@@ -296,6 +298,15 @@ const withAnalysis = async <T>(
         executionState = state;
         validate();
         checkCommand(preparedContext);
+        // Automatic analysis preparation can change filters after the host's preflight.
+        if (expectedScope !== undefined && !matchesCommunicationScope(expectedScope, pageState && scopeOf(pageState.scope, compare))) {
+            throw new CommandError({
+                code: COMMAND_ERROR_CODES.UNAVAILABLE,
+                message: 'The Communication analysis scope changed before locating the operator.',
+                retryable: false,
+                details: { reason: 'communication_scope_changed' },
+            });
+        }
         return await execute(state, preparedContext);
     } finally {
         abort.abort(new Error('Communication action ended.'));
@@ -318,7 +329,7 @@ const highlightSlowRank: CommandHandler = (args, context) => {
         throw new Error('rankId must be a non-empty string and operatorName must be a non-empty string.');
     }
     return withAnalysis(AnalysisType.COMMUNICATION_DURATION_ANALYSIS, context, true,
-        (state, preparedContext) => highlightPreparedTarget(args, state, preparedContext));
+        (state, preparedContext) => highlightPreparedTarget(args, state, preparedContext), args.scope);
 };
 
 const highlightPreparedTarget = async (args: JsonObject, state: CommunicationState, context: CommandContext): Promise<JsonObject> => {
@@ -351,7 +362,7 @@ const locateInTimeline: CommandHandler = async (args, context) => {
     const rankId = args.rankId;
     const name = args.operatorName;
     return withAnalysis(AnalysisType.COMMUNICATION_DURATION_ANALYSIS, context, true,
-        (state, preparedContext) => locatePreparedTarget(rankId, name, state, preparedContext));
+        (state, preparedContext) => locatePreparedTarget(rankId, name, state, preparedContext), args.scope);
 };
 
 const locatePreparedTarget = async (rankId: string, name: string, state: CommunicationState, context: CommandContext): Promise<JsonObject> => {
@@ -440,7 +451,7 @@ export const registerCommunicationCommands = (client: ModuleAgentCommandClient):
             description: 'Automatically open Communication Duration Analysis and highlight an operator from current valid slow-rank advice after its data and chart are ready. Defaults to the first advised operator on that rank.',
             inputSchema: {
                 type: 'object',
-                properties: { rankId: { type: 'string', minLength: 1 }, operatorName: { type: 'string', minLength: 1 } },
+                properties: { rankId: { type: 'string', minLength: 1 }, operatorName: { type: 'string', minLength: 1 }, scope: COMMUNICATION_SCOPE_SCHEMA },
                 required: ['rankId'],
                 additionalProperties: false,
             },
@@ -452,7 +463,7 @@ export const registerCommunicationCommands = (client: ModuleAgentCommandClient):
             description: 'Automatically prepare Communication Duration Analysis, then open Timeline at the explicitly specified operator from current valid slow-rank advice (parsed cluster and duration, non-compare, Timeline data available). No prior highlight is required. Navigation selects the exact operator and loads its available connections using the chart-click behavior.',
             inputSchema: {
                 type: 'object',
-                properties: { rankId: { type: 'string', minLength: 1 }, operatorName: { type: 'string', minLength: 1 } },
+                properties: { rankId: { type: 'string', minLength: 1 }, operatorName: { type: 'string', minLength: 1 }, scope: COMMUNICATION_SCOPE_SCHEMA },
                 required: ['rankId', 'operatorName'],
                 additionalProperties: false,
             },

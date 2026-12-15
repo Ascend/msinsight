@@ -21,19 +21,21 @@ import { light } from '@insight/lib/theme/light';
 import { dark } from '@insight/lib/theme/dark';
 // React Testing Library re-exports screen/waitFor; the repository's import resolver misses these exports.
 // eslint-disable-next-line import/named
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { fetchReport } from '../../api';
 import { reportFromTool, reportSrcDoc, type ReportArtifact } from '../../artifacts';
 import { ReportCard, ReportWorkspace } from '../../components/ReportWorkspace';
 import { ReportPreview } from '../../components/ReportPreview';
 import { useChatState } from '../../hooks/useChatState';
-import { requestHostOpenReport } from '../../connection';
+import { notifyReportRevision, requestHostOpenReport } from '../../connection';
+import { connectReportInput } from '../../bridge/reportInput';
 import type { ToolCallItem } from '../../types';
 
 jest.mock('../../api', () => ({ fetchReport: jest.fn() }));
 jest.mock('../../hooks/useChatState', () => ({ useChatState: jest.fn() }));
-jest.mock('../../connection', () => ({ requestHostOpenReport: jest.fn() }));
+jest.mock('../../connection', () => ({ requestHostOpenReport: jest.fn(), notifyReportRevision: jest.fn() }));
+jest.mock('../../bridge/reportInput', () => ({ ...jest.requireActual('../../bridge/reportInput'), connectReportInput: jest.fn() }));
 const originalParent = Object.getOwnPropertyDescriptor(window, 'parent');
 afterEach(() => {
     if (originalParent) Object.defineProperty(window, 'parent', originalParent);
@@ -149,6 +151,22 @@ test('loads authenticated HTML into an opaque sandbox, supports version selectio
     expect(fetchReport).toHaveBeenLastCalledWith(report.artifactId, 2, expect.any(AbortSignal));
     fireEvent.click(screen.getByLabelText('Close report'));
     expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test('forwards the displayed title with the action after switching to a renamed revision', async () => {
+    Object.defineProperty(window, 'parent', { configurable: true, value: {} });
+    const action = { id: 'device', label: 'Device 1', command: 'MemScope.context.selectDevice', args: { deviceId: '1' } };
+    const updated = { ...document, version: 2, title: 'Updated analysis', sourceId: report.artifactId, actions: [action] };
+    (fetchReport as jest.Mock).mockResolvedValueOnce(document).mockResolvedValueOnce(updated);
+    render(<ReportPreview report={report} onClose={jest.fn()} workspaceInput />);
+    await screen.findByTitle(report.title);
+    fireEvent.change(screen.getByLabelText('Report version'), { target: { value: '2' } });
+    await screen.findByTitle(updated.title);
+    const activate = jest.mocked(connectReportInput).mock.calls.slice(-1)[0][1];
+    act(() => { activate?.(action.id); });
+    expect(notifyReportRevision).toHaveBeenLastCalledWith(report.artifactId, 2, {
+        title: updated.title, sourceId: updated.sourceId, actions: [action],
+    });
 });
 
 test('switches the embedding color scheme without replacing or fetching the report document', async () => {
