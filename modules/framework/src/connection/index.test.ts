@@ -20,6 +20,7 @@ import { clusterView } from '../cluster/viewVersion';
 import { store } from '../store';
 import type { Session } from '../entity/session';
 import { requestModule } from '../centralServer/server';
+import { rememberSnapshotComparisonSource, setTemporarySnapshotCandidate } from '../memSnapshotComparisonSources';
 import { GLOBAL_HOST } from '../centralServer/websocket/defs';
 import i18n from '@insight/lib/i18n';
 import { message } from 'antd';
@@ -62,4 +63,49 @@ it.each([
         expect(result).toEqual({ dataSource: session?.activeDataSource ?? GLOBAL_HOST, body: { ok: true } });
     }
     if (!hasSession) { expect(clusterView.versionFor).not.toHaveBeenCalled(); }
+});
+
+it('keeps transport rejections for ordinary requests, including single-snapshot queries', async () => {
+    const failure = new Error('no connection');
+    (requestModule as jest.Mock).mockRejectedValue(failure);
+    registerEventListeners();
+    const handler = (connector.registerAwaitFetch as jest.Mock).mock.calls[0][0];
+    for (const [module, command] of [['communication', 'communication/test'], ['leaks', 'Memory/snapshot/state']]) {
+        await expect(handler({ data: { module, args: { command } } })).rejects.toBe(failure);
+    }
+});
+
+it('returns a transport error for a confirmed comparison and rejects a second parse before dispatch', async () => {
+    const session = { activeDataSource: { remote: 'localhost', port: 9000, selectedFilePath: '/baseline.pkl' } } as Session;
+    store.sessionStore.activeSession = session;
+    const path = '/candidate.pkl';
+    setTemporarySnapshotCandidate(session, path);
+    (requestModule as jest.Mock).mockRejectedValue(new Error('no connection'));
+    registerEventListeners();
+    const handler = (connector.registerAwaitFetch as jest.Mock).mock.calls[0][0];
+    const data = { module: 'leaks', args: { command: 'Memory/snapshot/parseComparison', params: { path } } };
+    await expect(handler({ data })).resolves.toHaveProperty('body.error.message', 'no connection');
+    await expect(handler({ data })).resolves.toHaveProperty('body.error.message', 'Snapshot comparison source is unavailable.');
+    expect(requestModule).toHaveBeenCalledTimes(1);
+});
+
+it('validates the preview source and revision before translating a transport failure', async () => {
+    const session = { activeDataSource: { remote: 'localhost', port: 9000, selectedFilePath: '/baseline.pkl' },
+        dataSources: [] } as unknown as Session;
+    store.sessionStore.activeSession = session;
+    const path = '/candidate.pkl';
+    setTemporarySnapshotCandidate(session, path);
+    rememberSnapshotComparisonSource(session, path, 'current', {
+        0: { eventCount: 1, sliceCount: 1, readySlices: [0], slices: [{ index: 0, startEventId: 0, endEventId: 0, ready: true }] },
+    }, true);
+    registerEventListeners();
+    const handler = (connector.registerAwaitFetch as jest.Mock).mock.calls[0][0];
+    const preview = (module: string, revision: string) => handler({ data: { module, args: {
+        command: 'Memory/snapshot/state', params: { snapshotComparisonFile: path, snapshotComparisonRevision: revision },
+    } } });
+    (requestModule as jest.Mock).mockRejectedValue(new Error('connection closed'));
+    await expect(preview('leaks', 'old')).resolves.toHaveProperty('body.error.message', 'Snapshot comparison source is unavailable.');
+    await expect(preview('communication', 'current')).resolves.toHaveProperty('body.error.message', 'Snapshot comparison source is unavailable.');
+    expect(requestModule).not.toHaveBeenCalled();
+    await expect(preview('leaks', 'current')).resolves.toHaveProperty('body.error.message', 'connection closed');
 });

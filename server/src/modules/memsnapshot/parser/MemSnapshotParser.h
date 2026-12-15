@@ -77,7 +77,7 @@ class MemSnapshotParser {
     static MemSnapshotParser &Instance();
     void Reset();
     // 异步解析Pickle文件API
-    void AsyncParseMemSnapshotPickle(const std::string &pickleFilePath);
+    bool AsyncParseMemSnapshotPickle(const std::string &pickleFilePath, bool comparison = false);
     MemSnapshotParserContext &GetParseContext();
 
   private:
@@ -93,6 +93,10 @@ class MemSnapshotParser {
         const std::unordered_set<std::string> *preparedSlices = nullptr) const;
     static void SendReadySliceEvents(std::unordered_set<std::string> &notifiedSlices);
     std::unique_ptr<ParseFailEvent> BuildParseFailEventFromContext(const std::string &errMsg) const;
+    std::mutex taskMutex;
+    std::future<void> parseTask;
+    std::future<void> daemonTask;
+    bool comparisonImport{false};
     std::unique_ptr<ThreadPool> _threadPool;
     MemSnapshotParserContext parseContext = MemSnapshotParserContext();
 };

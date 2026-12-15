@@ -36,6 +36,8 @@ jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) =>
 jest.mock('@insight/lib/icon', () => ({ DeleteIcon: () => null, ImportDataIcon: () => null }), { virtual: true });
 jest.mock('@ant-design/icons', () => ({ ArrowLeftOutlined: () => null }));
 jest.mock('@/utils/Project', () => ({ removeProject: jest.fn(), removeDataPath: jest.fn(), removeProjects: jest.fn() }));
+jest.mock('@/centralServer/server', () => ({ request: jest.fn() }));
+jest.mock('@/connection/sendNotification', () => ({ sendMap: { memSnapshotComparisonSources: jest.fn() } }));
 jest.mock('@/utils/useLoading', () => ({ openLoading: jest.fn() }));
 jest.mock('../components/RemoteManager/ImportData/FileExplorer', () => () => null);
 jest.mock('../components/RemoteManager/ImportData/SetBtn', () => () => null);

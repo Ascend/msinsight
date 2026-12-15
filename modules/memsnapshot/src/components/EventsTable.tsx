@@ -83,7 +83,7 @@ const getTooltipTitle = (col: any, text: string): React.ReactNode => {
     }
     return <div style={{ maxHeight: 280, overflow: 'auto', maxWidth: 560 }}>{title}</div>;
 };
-const getTableColumns = (t: TFunction, session: Session): any => {
+const getTableColumns = (t: TFunction, session: Session, onLocateEvent?: (eventId: number) => void): any => {
     const columns = session.eventsTableHeader.map((col: any) => {
         const item = {
             dataIndex: col.key,
@@ -101,6 +101,10 @@ const getTableColumns = (t: TFunction, session: Session): any => {
                     const eventId = toNumber(getRecordValue(record, ['id', 'ID', 'eventId', 'Event ID']));
                     return <LocateLink disabled={!isValidLocateId(eventId)} onClick={(): void => {
                         if (!isValidLocateId(eventId)) { return; }
+                        if (onLocateEvent) {
+                            onLocateEvent(eventId as number);
+                            return;
+                        }
                         runInAction(() => {
                             applyMemSnapshotEventLocate(session, eventId as number, session.deviceId);
                         });
@@ -147,18 +151,21 @@ const handleFilters = (filters: any, session: Session): void => {
         session.eventsRangeFilters = newRangeFilters;
     });
 };
-const EventsTable = observer(({ session, height }: {
+const EventsTable = observer(({ session, height, compact = false, onLocateEvent }: {
     session: Session;
     height?: number;
+    compact?: boolean;
+    onLocateEvent?: (eventId: number) => void;
 }): React.ReactElement => {
     const { t } = useTranslation('leaks');
     const { deviceId, eventsTableData, eventsTableHeader, eventsCurrentPage, tableKey, eventsPageSize, eventsTotal, eventsOrder, eventsOrderBy, eventsFilters, eventsRangeFilters, maxTime, minTime } = session;
     const blockLoadReady = isMemoryBlockLoadReady(session);
     const [loading, setLoading] = useState(false);
-    const defaultDataSource = (process.env.NODE_ENV === 'development' ? [{}] : []);
-    const columns = useMemo(() => getTableColumns(t, session), [JSON.stringify(eventsTableHeader), session.module, t]);
-    const tableHeight = Math.max(height ?? DEFAULT_TABLE_HEIGHT, MIN_TABLE_SCROLL_Y + TABLE_CHROME_HEIGHT);
-    const scrollY = Math.max(MIN_TABLE_SCROLL_Y, tableHeight - TABLE_CHROME_HEIGHT);
+    const columns = useMemo(() => getTableColumns(t, session, onLocateEvent), [JSON.stringify(eventsTableHeader), session.module, t, onLocateEvent]);
+    const minBodyHeight = session.comparisonScope ? 32 : MIN_TABLE_SCROLL_Y;
+    const chromeHeight = compact ? 68 : TABLE_CHROME_HEIGHT;
+    const tableHeight = Math.max(height ?? DEFAULT_TABLE_HEIGHT, compact ? chromeHeight + 1 : minBodyHeight + chromeHeight);
+    const scrollY = Math.max(1, tableHeight - chromeHeight);
     const onTableChange = (pagination: any, filters: any, sorter: any, extra: any): void => {
         if (extra.action === 'sort') {
             runInAction(() => {
@@ -181,7 +188,10 @@ const EventsTable = observer(({ session, height }: {
         });
     };
     useEffect(() => {
-        if (deviceId === '' || maxTime === 0 || maxTime === undefined) { return; }
+        if (deviceId === '' || maxTime === undefined || (maxTime === 0 && !session.comparisonScope)) {
+            setLoading(false);
+            return;
+        }
         if (!blockLoadReady) {
             runInAction(() => {
                 session.eventsTableData = [];
@@ -191,19 +201,23 @@ const EventsTable = observer(({ session, height }: {
             return;
         }
         setLoading(true);
-        getEventTableData(session);
-        setLoading(false);
-    }, [deviceId, maxTime, minTime, eventsCurrentPage, eventsPageSize, eventsOrder, eventsOrderBy,
+        let current = true;
+        void getEventTableData(session).finally(() => {
+            if (current) setLoading(false);
+        });
+        return () => { current = false; };
+    }, [session, deviceId, maxTime, minTime, session.selectedSliceIndex, eventsCurrentPage, eventsPageSize, eventsOrder, eventsOrderBy,
         JSON.stringify(eventsFilters), JSON.stringify(eventsRangeFilters), blockLoadReady]);
     return (<>
-        <ResizeTable data-testid={'eventsTable'} columns={columns} dataSource={eventsTableData.length === 0 ? defaultDataSource : eventsTableData.map((item: any, index: number) => ({ ...item, key: `${item.id}_${index}` }))} rowKey={(record: any, index?: number): string => `${record.id ?? record.ID ?? 'event'}_${index ?? 0}`} onChange={onTableChange} pagination={{
+        <ResizeTable data-testid={'eventsTable'} columns={columns} dataSource={eventsTableData.map((item: any, index: number) => ({ ...item, key: `${item.id}_${index}` }))} rowKey={(record: any, index?: number): string => `${record.id ?? record.ID ?? 'event'}_${index ?? 0}`} onChange={onTableChange} pagination={{
             current: eventsCurrentPage,
             pageSize: eventsPageSize,
             pageSizeOptions: [10, 20, 30, 50, 100],
             onChange,
             total: eventsTotal,
             showTotal: (totalNum: number): string => i18n.t('PaginationTotal', { total: totalNum }),
-            showQuickJumper: true,
+            simple: compact,
+            showQuickJumper: !compact,
         }} scroll={{ x: 150 * columns.length, y: scrollY }} style={{ height: tableHeight }} loading={loading} key={`${tableKey}_Events`}/>
     </>);
 });

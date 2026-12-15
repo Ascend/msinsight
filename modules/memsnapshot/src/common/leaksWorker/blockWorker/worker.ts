@@ -15,6 +15,7 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import type { BlockHitPoint, FindBlockPayload, SetEventMarkerBlockPayload } from '../../types/blockPicking';
 import { isWebGL2Supported } from '../tools/detection';
 import { checkLeaksOpfsAvailability } from '../tools/opfsConfig';
 import { getPackedRenderDataTransferList, packRenderData } from '../tools/packedBlockData';
@@ -32,6 +33,9 @@ declare const module: {
 };
 
 export interface BlockRenderer {
+    setSelectionVisible: (visible: boolean) => void;
+    setEventMarkerBlock: (blockId?: number) => void | Promise<void>;
+    findBlock: (point: BlockHitPoint) => Promise<number | null>;
     dispose: () => void;
     subscribe: (listener: (event: MessageEvent<any>) => void) => () => void;
     isCurrentGeneration: (generation: number | undefined) => boolean;
@@ -76,6 +80,8 @@ export const createBlockRenderer = (session: MemoryContext, useWorker: boolean =
     };
 
     let workerGeneration = 0;
+    let hitRequestId = 0;
+    const pendingHits = new Map<number, { resolve: (id: number | null) => void; reject: (error: Error) => void }>();
     const pendingWorkerLoads = new Map<number, { resolve: () => void; reject: (error: Error) => void }>();
     const pendingCacheLoads = new Map<number, {
         resolve: (status: BlockPathCacheLoadStatus) => void;
@@ -92,9 +98,17 @@ export const createBlockRenderer = (session: MemoryContext, useWorker: boolean =
         error?: string;
         status?: BlockPathCacheLoadStatus;
         requestId?: number;
+        blockId?: number | null;
         availabilityStatus?: OpfsAvailabilityStatus;
     }>): void => {
         if (disposed) return;
+        if (event.data.type === 'blockHitResult' && event.data.requestId !== undefined) {
+            const hit = pendingHits.get(event.data.requestId);
+            pendingHits.delete(event.data.requestId);
+            if (event.data.error !== undefined) hit?.reject(new Error(event.data.error));
+            else hit?.resolve(event.data.blockId ?? null);
+            return;
+        }
         if (event.data.type === 'blockPathCacheRemovalCompleted' && event.data.requestId !== undefined) {
             pendingCacheRemovals.get(event.data.requestId)?.resolve();
             pendingCacheRemovals.delete(event.data.requestId);
@@ -312,6 +326,10 @@ export const createBlockRenderer = (session: MemoryContext, useWorker: boolean =
         },
         async clickItem({ clientX, clientY, selectionVersion }: Omit<ClickItemPayload, 'type'>): Promise<void> {
             await getMainThreadRender().clickItemHandler({ clientX, clientY, selectionVersion });
+            if (isOwnerCurrent() && selectionVersion === session.selectionVersion) {
+                const event = new MessageEvent('message', { data: { type: 'clickItemResult', result: getMainThreadRender().clickItem, selectionVersion } });
+                listeners.forEach(listener => listener(event));
+            }
         },
         async selectItem({ item, selectionVersion }: Omit<SelectBlockItemPayload, 'type'>): Promise<void> {
             await getMainThreadRender().selectItemHandler({ item, selectionVersion });
@@ -332,6 +350,8 @@ export const createBlockRenderer = (session: MemoryContext, useWorker: boolean =
     const backend = useWorker ? WorkerBackend : MainThreadBackend;
 
     const settlePending = (): void => {
+        for (const pending of pendingHits.values()) pending.reject(new Error('Renderer disposed'));
+        pendingHits.clear();
         for (const pending of pendingWorkerLoads.values()) pending.resolve();
         pendingWorkerLoads.clear();
         for (const pending of pendingCacheLoads.values()) pending.resolve('miss');
@@ -379,9 +399,33 @@ export const createBlockRenderer = (session: MemoryContext, useWorker: boolean =
 
     return {
         dispose,
+        setEventMarkerBlock(blockId?: number): void | Promise<void> {
+            if (!isOwnerCurrent()) return;
+            if (!useWorker) return getMainThreadRender().setEventMarkerBlock(blockId);
+            getWorker().postMessage({ type: 'setEventMarkerBlock', blockId } satisfies SetEventMarkerBlockPayload);
+        },
+        async findBlock(point: BlockHitPoint): Promise<number | null> {
+            if (!isOwnerCurrent()) throw new Error('Renderer disposed');
+            if (!useWorker) return (await getMainThreadRender().resolveHitBlock(point))?.id ?? null;
+            const worker = getWorker();
+            const requestId = ++hitRequestId;
+            return new Promise((resolve, reject) => {
+                pendingHits.set(requestId, { resolve, reject });
+                worker.postMessage({ type: 'findBlock', requestId, ...point } satisfies FindBlockPayload);
+            });
+        },
         isCurrentGeneration: (generation: number | undefined): boolean => isOwnerCurrent() && (generation === undefined || generation === workerGeneration),
+        setSelectionVisible: (visible: boolean): void => {
+            if (!isOwnerCurrent()) return;
+            if (useWorker) getWorker().postMessage({ type: 'setSelectionVisible', visible });
+            else getMainThreadRender().setSelectionVisible(visible);
+        },
         subscribe: (listener: (event: MessageEvent<any>) => void): (() => void) => {
-            if (!isOwnerCurrent() || !useWorker) return () => undefined;
+            if (!isOwnerCurrent()) return () => undefined;
+            if (!useWorker) {
+                listeners.add(listener);
+                return () => { listeners.delete(listener); };
+            }
             const currentWorker = getWorker();
             const ownedListener = (event: MessageEvent<any>): void => {
                 if (isOwnerCurrent()) listener(event);

@@ -1,3 +1,5 @@
+import { InlineRetry } from './InlineRetry';
+import { isMemSnapshotSliceReadyForQuery } from '../utils/memSnapshotSlices';
 /*
  * -------------------------------------------------------------------------
  * This file is part of the MindStudio project.
@@ -44,7 +46,10 @@ import {
     Loading,
 } from '../common/components/leaks/tools';
 import { message } from 'antd';
-import { calculateLifecyclePanTransform, calculateLifecycleZoomTransform, isEditableKeyboardTarget, isLifecycleHostZoomShortcut, resolveLifecycleKeyboardAction } from '../common/components/leaks/lifecycleNavigation';
+import {
+    calculateLifecyclePanTransform, calculateLifecycleZoomTransform, isEditableKeyboardTarget, isLifecycleHostZoomShortcut,
+    resolveLifecycleKeyboardAction, scaleViewportTranslation,
+} from '../common/components/leaks/lifecycleNavigation';
 import { LifecycleZoomModeIcon, LifecycleZoomModeTooltip } from '../common/components/leaks/LifecycleGraphToolbar';
 
 export const MemoryStateDiagram = ({ session }: { session: Session }): JSX.Element => {
@@ -58,12 +63,24 @@ export const MemoryStateDiagram = ({ session }: { session: Session }): JSX.Eleme
     </div>;
 };
 
+const EventRow = styled.div`
+    display: flex;
+    width: 320px;
+    @container pool-events (max-width: 340px) {
+        width: 100%;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr);
+        column-gap: 4px;
+        > div:empty { display: none; }
+        > div, > div > div { max-width: 100%; }
+    }
+`;
 const EventItemRender = ({ record }: { record: EvenItem }): JSX.Element => {
     const commonStyle = { width: 100, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' };
 
     const computeSize = formatBytes(record.size);
 
-    return <div style={{ display: 'flex', width: 320 }}>
+    return <EventRow>
         <div style={commonStyle} title={record.action}>{record.action}</div>
         <div style={{ width: 10 }}></div>
         <div>
@@ -75,35 +92,56 @@ const EventItemRender = ({ record }: { record: EvenItem }): JSX.Element => {
             <div style={commonStyle} title={computeSize}>{computeSize}</div>
             <div style={commonStyle} title={`${record.size} B`}>({record.size} B)</div>
         </div>
-    </div >;
+    </EventRow>;
 };
 
-let currentRequestId = 0;
 const MIN_PAGE_SIZE = 1000;
 const MAX_PAGE_SIZE = 64000; // 分页逐步增加，配合逻辑，最大值必须是 1000 * 2^n
 // 事件列表每行包含两行文本，叠加 ResizeTable 单元格上下 8px padding 后高度为 48px。
 // 虚拟滚动和跳转定位必须使用同一个行高，否则滚动到底部时最后几行会落在可视区外。
 const EVENT_LIST_ROW_HEIGHT = 48;
-type EventSearchField = 'address' | 'eventType';
-const EventList = observer(({ session }: { session: Session }): JSX.Element => {
+type EventSearchField = 'address' | 'eventType' | 'eventId';
+export const EventList = observer(({ session, height = 760, fillHeight = false, locateVisible = true, selectedEventId, onRowChoose, onSelectEvent }: {
+    session: Session;
+    height?: number;
+    fillHeight?: boolean;
+    locateVisible?: boolean;
+    onRowChoose?: () => void;
+    selectedEventId?: number;
+    onSelectEvent?: (row: EvenItem) => void;
+}): JSX.Element => {
     const { selectItem: workerSelectBlockItem } = getBlockRenderer(session);
     const { selectItem: workerSelectStateItem, setMemoryStateData: workerSetMemoryStateData } = getStateRenderer(session);
 
     const { t } = useTranslation('leaks');
     const [searchField, setSearchField] = useState<EventSearchField | null>(null);
     const [searchFieldOrder, setSearchFieldOrder] = useState<EventSearchField[]>([]);
-    const [searchValues, setSearchValues] = useState<Record<EventSearchField, string>>({ address: '', eventType: '' });
-    const [draftSearchValues, setDraftSearchValues] = useState<Record<EventSearchField, string>>({ address: '', eventType: '' });
+    const [searchValues, setSearchValues] = useState<Record<EventSearchField, string>>({ address: '', eventType: '', eventId: '' });
+    const [draftSearchValues, setDraftSearchValues] = useState<Record<EventSearchField, string>>({ address: '', eventType: '', eventId: '' });
     const [isFilterMenuOpen, setIsFilterMenuOpen] = useState<boolean>(false);
     const [isEventTypeMenuOpen, setIsEventTypeMenuOpen] = useState<boolean>(false);
     const [searchIndexList, setSearchIndexList] = useState<number[]>([]);
     const [dataSource, setDataSource] = useState<EvenItem[]>([]);
     const [dataTotal, setDataTotal] = useState<number>(0);
+    const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
+    const [retry, setRetry] = useState(0);
+    const currentRequestId = useRef(0);
     const [currentShowRow, setCurrentShowRow] = useState<number>(-1);
     const [currentSelectRow, setCurrentSelectRow] = useState<number>(-1);
+    const viewportRef = useRef<HTMLDivElement>(null);
+    const [viewportHeight, setViewportHeight] = useState(height);
+    useEffect(() => {
+        const viewport = viewportRef.current;
+        if (!fillHeight || !viewport) return;
+        const observer = new ResizeObserver(([entry]) => {
+            if (entry.contentRect.height > 0) setViewportHeight(Math.floor(entry.contentRect.height));
+        });
+        observer.observe(viewport);
+        return () => observer.disconnect();
+    }, [fillHeight]);
     const tableRef = useRef<ResizeTableRef>(null);
     const findPanelRef = useRef<HTMLDivElement>(null);
-    const searchInputRefs = useRef<Record<EventSearchField, HTMLInputElement | null>>({ address: null, eventType: null });
+    const searchInputRefs = useRef<Record<EventSearchField, HTMLInputElement | null>>({ address: null, eventType: null, eventId: null });
     const eventTypeButtonRef = useRef<HTMLButtonElement>(null);
     const addFilterAnchorRef = useRef<HTMLInputElement>(null);
     const dataSourceRef = useRef<EvenItem[]>([]);
@@ -133,8 +171,8 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
     const resetSearchState = (): void => {
         setSearchField(null);
         setSearchFieldOrder([]);
-        setSearchValues({ address: '', eventType: '' });
-        setDraftSearchValues({ address: '', eventType: '' });
+        setSearchValues({ address: '', eventType: '', eventId: '' });
+        setDraftSearchValues({ address: '', eventType: '', eventId: '' });
         setIsFilterMenuOpen(false);
         setIsEventTypeMenuOpen(false);
         setSearchIndexList([]);
@@ -204,7 +242,7 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
     };
 
     const handleSearchFieldClick = (): void => {
-        const hasAvailableSearchField = Object.entries(searchValues).some(([field, value]) => field !== searchField && value.trim().length < 1 && draftSearchValues[field as EventSearchField].trim().length < 1);
+        const hasAvailableSearchField = Object.entries(searchValues).some(([field, value]) => (field !== 'eventId' || onSelectEvent !== undefined) && field !== searchField && value.trim().length < 1 && draftSearchValues[field as EventSearchField].trim().length < 1);
         const currentFieldApplied = searchField !== null &&
             searchValues[searchField].trim().length > 0 &&
             searchValues[searchField] === draftSearchValues[searchField];
@@ -227,7 +265,8 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
         const result: number[] = [];
         const addressKeyword = normalizeSearchValue(searchValues.address).toLowerCase();
         const eventTypeKeyword = normalizeSearchValue(searchValues.eventType).toLowerCase();
-        if (addressKeyword.length < 1 && eventTypeKeyword.length < 1) {
+        const idKeyword = searchValues.eventId.replace(/^#/, '');
+        if (!addressKeyword && !eventTypeKeyword && !searchValues.eventId) {
             return result;
         }
         for (let i = 0; i < dataSource.length; i++) {
@@ -236,7 +275,7 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
             const eventTypeText = String(item.action ?? '').toLowerCase();
             const addressMatched = addressKeyword.length < 1 || addressText.includes(addressKeyword);
             const eventTypeMatched = eventTypeKeyword.length < 1 || eventTypeText === eventTypeKeyword;
-            if (addressMatched && eventTypeMatched) {
+            if (addressMatched && eventTypeMatched && (!searchValues.eventId || String(item.id) === idKeyword)) {
                 result.push(i);
             }
         }
@@ -276,12 +315,9 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
     const getAllEventListData = async (session: Session): Promise<void> => {
         if (session.module !== 'memsnapshot' || session.deviceId === '') return;
         const { deviceId, deviceIds, fileHash, selectedSliceIndex } = session;
-        runInAction(() => {
-            session.loadingState = true;
-        });
-        currentRequestId = ++currentRequestId % 1000;
-        const requestId = currentRequestId;
-        const isCurrentRequest = (): boolean => requestId === currentRequestId &&
+        if (!onSelectEvent) runInAction(() => { session.loadingState = true; });
+        const requestId = ++currentRequestId.current;
+        const isCurrentRequest = (): boolean => requestId === currentRequestId.current &&
             session.module === 'memsnapshot' && session.deviceId === deviceId && session.deviceIds === deviceIds &&
             session.fileHash === fileHash && session.selectedSliceIndex === selectedSliceIndex;
 
@@ -297,6 +333,7 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
             }
 
             const res = await getSnapshotEvent({
+                ...session.comparisonScope,
                 deviceId,
                 currentPage,
                 pageSize,
@@ -312,6 +349,10 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
                 index: currentDataCount + index,
             }));
 
+            if (!Number.isSafeInteger(res.total) || res.total < currentDataCount + appendEventList.length ||
+                (currentDataCount + appendEventList.length < res.total && appendEventList.length !== pageSize)) {
+                throw new Error('Incomplete event list page');
+            }
             currentDataCount += appendEventList.length;
             total = res.total;
             setDataSource(prevData => prevData.concat(appendEventList as any));
@@ -342,6 +383,10 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
     };
 
     const selectEventRow = (row: EvenItem & { index?: number }): void => {
+        if (onSelectEvent) {
+            onSelectEvent(row);
+            return;
+        }
         const selectionVersion = session.selectionVersion + 1;
         workerSelectBlockItem({ item: null, selectionVersion });
         workerSelectStateItem({ item: null, selectionVersion });
@@ -354,7 +399,7 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
     };
 
     const setMemoryStateData = (): void => {
-        if (session.module !== 'memsnapshot' || session.deviceId === '') return;
+        if (onSelectEvent !== undefined || session.module !== 'memsnapshot' || session.deviceId === '') return;
         const currentRow = dataSource[currentSelectRow];
         if (currentRow === undefined) {
             workerSetMemoryStateData({ data: [] });
@@ -383,7 +428,7 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
         });
     };
 
-    const blockLoadReady = isMemoryBlockLoadReady(session);
+    const blockLoadReady = onSelectEvent ? isMemSnapshotSliceReadyForQuery(session) : isMemoryBlockLoadReady(session);
 
     useEffect(() => {
         if (session.deviceId === '') return;
@@ -391,16 +436,24 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
         resetSearchState();
         setCurrentSelectRow(0);
         setDataTotal(0);
+        setLoadState('loading');
         // table使用了不自动恢复滚动条模式，需要手动恢复到0
         tableRef.current?.getVirtualBoxDom()?.scrollTo({ top: 0 });
-        workerSetMemoryStateData({ data: [] });
+        if (!onSelectEvent) workerSetMemoryStateData({ data: [] });
         if (!blockLoadReady) return;
-        getAllEventListData(session);
+        const expectedRequestId = currentRequestId.current + 1;
+        void getAllEventListData(session).then(() => {
+            if (currentRequestId.current === expectedRequestId) setLoadState('ready');
+        }).catch(() => {
+            if (currentRequestId.current !== expectedRequestId) return;
+            setLoadState('error');
+            if (!onSelectEvent) runInAction(() => { session.loadingState = false; });
+        });
         return () => {
-            currentRequestId++;
+            currentRequestId.current++;
         };
     }, [session.fileHash, session.module, session.deviceIds, session.deviceId,
-        session.selectedSliceIndex, deviceIdsSignature, blockLoadReady]);
+        session.selectedSliceIndex, deviceIdsSignature, blockLoadReady, retry]);
 
     useEffect(() => {
         const result = getMatchedIndexes();
@@ -413,7 +466,7 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
         const nextShowRow = selectedMatchIndex >= 0 ? selectedMatchIndex : 0;
         setCurrentShowRow(nextShowRow);
         tableRef.current?.getVirtualBoxDom()?.scrollTo({ top: EVENT_LIST_ROW_HEIGHT * result[nextShowRow] });
-    }, [searchValues.address, searchValues.eventType, dataSource.length]);
+    }, [searchValues.address, searchValues.eventType, searchValues.eventId, dataSource.length]);
 
     useEffect(() => {
         const handleDocumentMouseDown = (ev: MouseEvent): void => {
@@ -430,6 +483,14 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
     }, []);
 
     useEffect(() => {
+        if (onSelectEvent) {
+            const index = dataSource.findIndex(item => item.id === selectedEventId);
+            if (index >= 0) {
+                setCurrentSelectRow(index);
+                tableRef.current?.getVirtualBoxDom()?.scrollTo({ top: EVENT_LIST_ROW_HEIGHT * index });
+            }
+            return;
+        }
         if (session.leaksWorkerInfo.clickItem === null) {
             return;
         }
@@ -439,11 +500,11 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
         }
         setCurrentSelectRow(index);
         tableRef.current?.getVirtualBoxDom()?.scrollTo({ top: EVENT_LIST_ROW_HEIGHT * index });
-    }, [session.leaksWorkerInfo.clickItem]);
+    }, [session.leaksWorkerInfo.clickItem, selectedEventId, onSelectEvent ? dataSource.length : undefined]);
 
     useEffect(() => {
         const target = session.pendingEventLocate;
-        if (target === null) {
+        if (target === null || !locateVisible) {
             return;
         }
         if (target.deviceId !== session.deviceId) {
@@ -477,13 +538,15 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
             return;
         }
         setCurrentSelectRow(index);
-        document.querySelector('[data-testid="stateDiagramPanel"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (!onSelectEvent) {
+            document.querySelector('[data-testid="stateDiagramPanel"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            selectEventRow(dataSource[index]);
+        }
         tableRef.current?.getVirtualBoxDom()?.scrollTo({ top: EVENT_LIST_ROW_HEIGHT * index });
-        selectEventRow(dataSource[index]);
         runInAction(() => {
             session.pendingEventLocate = null;
         });
-    }, [session.pendingEventLocate, session.deviceId, session.selectedSliceIndex, dataSource.length, dataTotal]);
+    }, [session.pendingEventLocate, session.deviceId, session.selectedSliceIndex, dataSource.length, dataTotal, locateVisible]);
 
     useEffect(() => {
         if (session.deviceId === '') return;
@@ -497,8 +560,9 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
         }
     }, [dataSource]);
 
-    const hasActiveSearch = searchValues.address.trim().length > 0 || searchValues.eventType.trim().length > 0;
+    const hasActiveSearch = searchValues.address.trim().length > 0 || searchValues.eventType.trim().length > 0 || searchValues.eventId.length > 0;
     const searchFieldOptions: Array<{ value: EventSearchField; label: string }> = [
+        ...(onSelectEvent ? [{ value: 'eventId' as const, label: t('eventSearchIdField') }] : []),
         { value: 'address', label: t('eventSearchAddressField') },
         { value: 'eventType', label: t('eventSearchTypeField') },
     ];
@@ -512,7 +576,7 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
     const selectedSearchFieldOptions = selectedSearchFields.map(field => searchFieldOptions.find(item => item.value === field)).filter((item): item is { value: EventSearchField; label: string } => item !== undefined);
     const availableSearchFieldOptions = searchFieldOptions.filter(item => item.value !== searchField && searchValues[item.value].trim().length < 1 && draftSearchValues[item.value].trim().length < 1);
 
-    return <div>
+    return <div data-testid="snapshotEventList" style={fillHeight ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 } : undefined}>
         <FindPanel ref={findPanelRef}>
             <SearchField active={isFilterMenuOpen} onClick={handleSearchFieldClick}>
                 <SearchIcon>
@@ -624,8 +688,8 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
                 </SearchTokens>
                 {hasActiveSearch && <ClearAllButton onClick={(ev): void => {
                     ev.stopPropagation();
-                    setSearchValues({ address: '', eventType: '' });
-                    setDraftSearchValues({ address: '', eventType: '' });
+                    setSearchValues({ address: '', eventType: '', eventId: '' });
+                    setDraftSearchValues({ address: '', eventType: '', eventId: '' });
                     setSearchFieldOrder([]);
                     setSearchField(null);
                 }}>
@@ -650,46 +714,44 @@ const EventList = observer(({ session }: { session: Session }): JSX.Element => {
                 </>}
             </ToolGroup>
         </FindPanel>
-        <ProgressLine currentCount={dataSource.length} total={dataTotal} />
-        <ResizeTable className="table-slice-list" ref={tableRef} virtual scroll={{ y: 760, rowHeight: EVENT_LIST_ROW_HEIGHT }} dataSource={dataSource} rowKey={(row: EvenItem & { index: number }): string => `${row.id}_${row.index}`} columns={columns} showHeader={false}
-            resetScroll={false} loading={dataSource.length < 1} allowCopy={false} rowClassName={(row: any): string => {
-                if (currentSelectRow === row.index) {
-                    return 'click-select';
-                }
-                return searchIndexList.includes(row.index) ? 'selected-row' : 'click-able';
-            }}
-            onRow={(row): React.HTMLAttributes<any> => ({
-                onClick: (): void => {
-                    setCurrentSelectRow(row.index);
-                    selectEventRow(row);
-                },
-            })}
-        />
+        {!onSelectEvent && dataTotal > 0 && dataSource.length < dataTotal && <SingleProgress>
+            <Progress percent={dataSource.length / dataTotal * 100} format={percent => percent === undefined ? '' : `${percent.toFixed(2)} %`} />
+        </SingleProgress>}
+        {onSelectEvent && loadState === 'loading' && <ProgressContainer>
+            <progress aria-label={t('snapshotComparison.eventList')} value={dataTotal > 0 ? dataSource.length : undefined} max={dataTotal || 1} />
+            {dataTotal > 0 && <span>{Math.floor(dataSource.length * 100 / dataTotal)}%</span>}
+        </ProgressContainer>}
+        {loadState === 'error' && <InlineRetry label={t('snapshotComparison.eventListError')} retry={() => setRetry(value => value + 1)} />}
+        <div ref={viewportRef} style={fillHeight ? { flex: 1, minHeight: 0, overflow: 'hidden' } : undefined}>
+            <ResizeTable className="table-slice-list" ref={tableRef} virtual scroll={{ y: fillHeight ? viewportHeight : height, rowHeight: EVENT_LIST_ROW_HEIGHT }} dataSource={dataSource} rowKey={(row: EvenItem & { index: number }): string => `${row.id}_${row.index}`} columns={columns} showHeader={false}
+                resetScroll={false} loading={!onSelectEvent && loadState === 'loading' && dataSource.length === 0} allowCopy={false} rowClassName={(row: any): string => {
+                    if (currentSelectRow === row.index) {
+                        return 'click-select';
+                    }
+                    return searchIndexList.includes(row.index) ? 'selected-row' : 'click-able';
+                }}
+                onRow={(row): React.HTMLAttributes<any> => ({
+                    onClick: (): void => {
+                        setCurrentSelectRow(row.index);
+                        selectEventRow(row);
+                        onRowChoose?.();
+                    },
+                })}
+            />
+        </div>
     </div>;
 });
 
-const ProgressContainer = styled.div`
+const SingleProgress = styled.div`
     height: 30px;
-    .ant-progress.ant-progress-line {
-        width: 330px !important;
-    }
+    .ant-progress.ant-progress-line { width: 330px !important; }
 `;
-const ProgressLine = ({ currentCount, total }: { currentCount: number; total: number }): JSX.Element => {
-    const formatPercent = (percent?: number): string => {
-        if (percent === undefined) {
-            return '';
-        } else {
-            return `${percent.toFixed(2)} %`;
-        }
-    };
-    return <>
-        {
-            (total !== 0 && currentCount !== total)
-                ? <ProgressContainer><Progress percent={currentCount / total * 100} format={formatPercent} /></ProgressContainer>
-                : <></>
-        }
-    </>;
-};
+const ProgressContainer = styled.div`
+    display: flex; align-items: center; gap: 6px;
+    flex: 0 0 auto; min-height: 16px; min-width: 0;
+    progress { flex: 1; min-width: 0; height: 4px; accent-color: ${p => p.theme.primaryColor}; }
+    span { font-size: 11px; font-variant-numeric: tabular-nums; }
+`;
 
 const MatchCount = styled.div`
     color: ${(props): string => props.theme.mode === 'dark' ? '#cccccc' : props.theme.textColorSecondary};
@@ -858,7 +920,7 @@ const STATE_MOVE_STEP = 5;
 const getTransformScaleX = (transform: RenderOptions['transform']): number => transform.scaleX;
 const getTransformScaleY = (transform: RenderOptions['transform']): number => transform.scaleY;
 
-const StateDiagramCanvas = observer(({ session }: { session: Session }): JSX.Element => {
+export const StateDiagramCanvas = observer(({ session, observeSize = false }: { session: Session; observeSize?: boolean }): JSX.Element => {
     const { selectItem: workerSelectBlockItem } = getBlockRenderer(session);
     const { transform: workerTransform, hoverItem: workerHoverItem, resizeCanvas: workerResizeCanvas, clickItem: workerClickItem, initCanvas: workerInitCanvas } = getStateRenderer(session);
 
@@ -897,10 +959,16 @@ const StateDiagramCanvas = observer(({ session }: { session: Session }): JSX.Ele
         const containerRect = containerRef.current.getBoundingClientRect();
         const width = containerRect.width;
         const height = containerRect.height;
+        if (observeSize && (width === 0 || height === 0)) return;
+        const viewport = { width, height };
+        const options = session.stateWorkerInfo.renderOptions;
+        const transform = observeSize ? scaleViewportTranslation(options.transform, options.viewport, viewport) : undefined;
         runInAction(() => {
-            session.stateWorkerInfo.renderOptions.viewport = { width, height };
+            options.viewport = viewport;
+            if (transform) options.transform = transform;
         });
-        workerResizeCanvas({ width, height });
+        workerResizeCanvas(viewport);
+        if (transform) workerTransform({ transform });
     };
 
     const handleWheel = (ev: WheelEvent): void => {
@@ -1197,6 +1265,8 @@ const StateDiagramCanvas = observer(({ session }: { session: Session }): JSX.Ele
         }
         const canvas = ref.current;
 
+        const resizeObserver = observeSize && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleResize) : undefined;
+        resizeObserver?.observe(containerRef.current);
         window.addEventListener('resize', handleResize);
         window.addEventListener('blur', handleMouseLeave);
         window.addEventListener('keydown', handleHostZoomShortcut, true);
@@ -1214,6 +1284,7 @@ const StateDiagramCanvas = observer(({ session }: { session: Session }): JSX.Ele
         canvas.addEventListener('keydown', handleKeyDown);
 
         return () => {
+            resizeObserver?.disconnect();
             window.removeEventListener('resize', handleResize);
             window.removeEventListener('blur', handleMouseLeave);
             window.removeEventListener('keydown', handleHostZoomShortcut, true);
@@ -1232,7 +1303,7 @@ const StateDiagramCanvas = observer(({ session }: { session: Session }): JSX.Ele
         };
     }, []);
 
-    return <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', width: '100%', height: '100%', paddingTop: 36 }}>
+    return <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', width: '100%', height: '100%', boxSizing: observeSize ? 'border-box' : undefined, paddingTop: 36 }}>
         <GraphToolbarTooltipStyle />
         <GraphToolbar>
             <Tooltip title={renderResetTooltip()} placement="topRight" overlayClassName={graphToolbarTooltipClassName} mouseEnterDelay={0} mouseLeaveDelay={0}>

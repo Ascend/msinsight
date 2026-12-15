@@ -113,6 +113,31 @@ describe('MemoryBlockDiagram Block Flag shortcut', () => {
         jest.clearAllMocks();
     });
 
+    it('preserves the compact viewport across hidden and duplicate resize notifications', () => {
+        const session = createFeatureSession();
+        const view = render(<ThemeProvider theme={theme}><MemoryBlockDiagram session={session} compact /></ThemeProvider>);
+        const section = view.getByTestId('blockDiagramSection');
+        const worker = jest.requireMock('../common/leaksWorker/blockWorker/worker');
+        const measure = jest.spyOn(section, 'getBoundingClientRect');
+        const resize = (width: number, height: number): void => {
+            measure.mockReturnValue({ width, height } as DOMRect);
+            fireEvent(window, new Event('resize'));
+        };
+        resize(501.25, 241.25);
+        const options = session.leaksWorkerInfo.renderOptions;
+        runInAction(() => { options.transform = { x: -45, y: 22, scaleX: 2, scaleY: 2 }; });
+        const previous = { ...options.viewport };
+        worker.workerResizeCanvas.mockClear();
+        resize(0, 0);
+        resize(501.75, 241.75);
+        expect(options.viewport).toEqual(previous);
+        expect(worker.workerResizeCanvas).not.toHaveBeenCalled();
+        resize(650, 350);
+        expect(worker.workerResizeCanvas).toHaveBeenCalledTimes(1);
+        expect(options.transform.x / options.viewport.width).toBeCloseTo(-45 / previous.width);
+        expect(options.transform.y / options.viewport.height).toBeCloseTo(22 / previous.height);
+    });
+
     it('selects time only from the marker strip and uses the latest callback after a context change', () => {
         const session = createFeatureSession();
         session.deviceId = '0';

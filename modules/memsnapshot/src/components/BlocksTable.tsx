@@ -74,7 +74,8 @@ const LocateLink = ({ disabled, children, onClick }: {
 }} className="locate-link">
     {children}
 </button>);
-const columnRender = (col: any, text: string, record: any, t: TFunction, session: Session): React.ReactNode => {
+const columnRender = (col: any, text: string, record: any, t: TFunction, session: Session,
+    onLocateEvent?: (eventId: number) => void): React.ReactNode => {
     const tags: {
         [key: string]: boolean;
     } = { 'early-alloc': record.lazyUsed, 'late-free': record.delayedFree, idle: record.longIdle };
@@ -90,6 +91,10 @@ const columnRender = (col: any, text: string, record: any, t: TFunction, session
     };
     const locateEvent = (eventId: number | null): void => {
         if (!isValidEventId(eventId)) { return; }
+        if (onLocateEvent) {
+            onLocateEvent(eventId as number);
+            return;
+        }
         runInAction(() => {
             applyMemSnapshotEventLocate(session, eventId as number, session.deviceId);
         });
@@ -112,7 +117,7 @@ const columnRender = (col: any, text: string, record: any, t: TFunction, session
         {text ?? ''}
     </Tooltip>;
 };
-const getTableColumns = (t: TFunction, session: Session): any => {
+const getTableColumns = (t: TFunction, session: Session, onLocateEvent?: (eventId: number) => void): any => {
     return session.blocksTableHeader.map((col: any) => {
         const item = {
             dataIndex: col.key,
@@ -125,7 +130,7 @@ const getTableColumns = (t: TFunction, session: Session): any => {
             showSorterTooltip: t(col.name, { keyPrefix: 'tableHeadTooltip', defaultValue: '' }) === ''
                 ? true
                 : { title: t(col.name, { keyPrefix: 'tableHeadTooltip' }) },
-            render: (text: string, record: any): React.ReactNode => columnRender(col, text, record, t, session),
+            render: (text: string, record: any): React.ReactNode => columnRender(col, text, record, t, session, onLocateEvent),
         };
         if (col.searchable) {
             return { ...item, ...fetchColumnFilterProps(col.key, col.name.replace(' ', '')) };
@@ -160,18 +165,21 @@ const handleFilters = (filters: any, session: Session): void => {
         session.blocksRangeFilters = newRangeFilters;
     });
 };
-const BlocksTable = observer(({ session, height }: {
+const BlocksTable = observer(({ session, height, compact = false, onLocateEvent }: {
     session: Session;
     height?: number;
+    compact?: boolean;
+    onLocateEvent?: (eventId: number) => void;
 }): React.ReactElement => {
     const { t } = useTranslation('leaks');
     const { deviceId, eventType, blocksTableData, blocksTableHeader, tableKey, blocksCurrentPage, blocksPageSize, blocksTotal, blocksOrder, blocksOrderBy, blocksFilters, blocksRangeFilters, maxTime, minTime, autoFilterPotentialLeaks } = session;
     const [loading, setLoading] = useState(false);
-    const defaultDataSource = (process.env.NODE_ENV === 'development' ? [{}] : []);
-    const columns = useMemo(() => getTableColumns(t, session), [JSON.stringify(blocksTableHeader), session.module, t]);
+    const columns = useMemo(() => getTableColumns(t, session, onLocateEvent), [JSON.stringify(blocksTableHeader), session.module, t, onLocateEvent]);
     const scrollX = Math.max(120 * columns.length, 1000);
-    const tableHeight = Math.max(height ?? DEFAULT_TABLE_HEIGHT, MIN_TABLE_SCROLL_Y + TABLE_CHROME_HEIGHT);
-    const scrollY = Math.max(MIN_TABLE_SCROLL_Y, tableHeight - TABLE_CHROME_HEIGHT);
+    const minBodyHeight = session.comparisonScope ? 32 : MIN_TABLE_SCROLL_Y;
+    const chromeHeight = compact ? 68 : TABLE_CHROME_HEIGHT;
+    const tableHeight = Math.max(height ?? DEFAULT_TABLE_HEIGHT, compact ? chromeHeight + 1 : minBodyHeight + chromeHeight);
+    const scrollY = Math.max(1, tableHeight - chromeHeight);
     const onTableChange = (pagination: any, filters: any, sorter: any, extra: any): void => {
         if (extra.action === 'sort') {
             runInAction(() => {
@@ -194,23 +202,30 @@ const BlocksTable = observer(({ session, height }: {
         });
     };
     useEffect(() => {
-        if (deviceId === '' || maxTime === 0 || maxTime === undefined) { return; }
+        if (deviceId === '' || maxTime === undefined || (maxTime === 0 && !session.comparisonScope)) {
+            setLoading(false);
+            return;
+        }
         setLoading(true);
-        getBlockTableData(session);
-        setLoading(false);
-    }, [deviceId, eventType, maxTime, minTime, blocksCurrentPage,
+        let current = true;
+        void getBlockTableData(session).finally(() => {
+            if (current) setLoading(false);
+        });
+        return () => { current = false; };
+    }, [session, deviceId, eventType, maxTime, minTime, session.selectedSliceIndex, blocksCurrentPage,
         blocksPageSize, blocksOrder, blocksOrderBy, JSON.stringify(blocksFilters), JSON.stringify(blocksRangeFilters),
         autoFilterPotentialLeaks,
     ]);
     return (<>
-        <ResizeTable data-testid={'blocksTable'} columns={columns} dataSource={blocksTableData.length === 0 ? defaultDataSource : blocksTableData.map((item: any, index: number) => ({ ...item, key: `${item.id}_${index}` }))} rowKey={(record: any, index?: number): string => `${record.id ?? record.ID ?? 'block'}_${index ?? 0}`} onChange={onTableChange} pagination={{
+        <ResizeTable data-testid={'blocksTable'} columns={columns} dataSource={blocksTableData.map((item: any, index: number) => ({ ...item, key: `${item.id}_${index}` }))} rowKey={(record: any, index?: number): string => `${record.id ?? record.ID ?? 'block'}_${index ?? 0}`} onChange={onTableChange} pagination={{
             current: blocksCurrentPage,
             pageSize: blocksPageSize,
             pageSizeOptions: [10, 20, 30, 50, 100],
             onChange,
             total: blocksTotal,
             showTotal: (totalNum: number): string => i18n.t('PaginationTotal', { total: totalNum }),
-            showQuickJumper: true,
+            simple: compact,
+            showQuickJumper: !compact,
         }} scroll={{ x: scrollX, y: scrollY }} style={{ height: tableHeight }} loading={loading} key={`${tableKey}_BLocks`}/>
     </>);
 });

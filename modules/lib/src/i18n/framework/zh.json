@@ -1,5 +1,7 @@
 {
   "framework": {
+    "SnapshotComparisonInvalidFile": "请选择 .pkl 或 .pickle 快照文件。",
+    "SnapshotComparisonSameFile": "这份快照已是基线，请选择另一份。",
     "buildVersion": "版本号为 {{version}}，构建于 {{modifyTime}}",
     "copyRight": "版权所有 © {{copyrightYear}} 华为技术有限公司。 保留所有权利",
     "Data Manager": "数据管理",

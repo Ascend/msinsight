@@ -12,6 +12,7 @@
 
 import { store } from '@/store';
 import { updateSession } from '@/connection/notificationHandler';
+import { clearTemporarySnapshotCandidate, getSnapshotComparisonSources, authorizeSnapshotRequest, setTemporarySnapshotCandidate } from '../memSnapshotComparisonSources';
 import {
     parseLeaksSuccessHandler,
     parseMemSnapshotProgressHandler,
@@ -29,6 +30,7 @@ jest.mock('@/store', () => {
             selectedFilePath: 'C:\\data\\snapshot.pickle',
             projectPath: ['C:\\data\\snapshot.pickle'],
         },
+        dataSources: [],
         toBeActivedProject: undefined as { selectedFilePath?: string; projectPath?: string[] } | undefined,
         memSnapshotParseFileId: '',
         memSnapshotParseLoading: false,
@@ -74,11 +76,75 @@ describe('framework memsnapshot interceptors', () => {
         session.snapshotSlices = {};
         session.snapshotParsingComplete = true;
         session.deviceIds = {};
+        session.dataSources = [];
         mockedUpdateSession.mockClear();
         mockedUpdateSession.mockImplementation((data: Record<string, unknown>) => {
             Object.assign(session, data);
             return data;
         });
+    });
+
+    it('only starts a comparison parse for the current confirmed path and consumes that confirmation', () => {
+        const session = store.sessionStore.activeSession;
+        const path = 'C:/data/candidate.pkl';
+        const parse = (file: string) => authorizeSnapshotRequest(session, 'leaks',
+            { command: 'Memory/snapshot/parseComparison', params: { path: file } });
+        expect(parse(path)).toBe(false);
+        setTemporarySnapshotCandidate(session, path);
+        expect(parse('C:/data/other.pkl')).toBe(false);
+        expect(parse(path)).toBe(true);
+        expect(parse(path)).toBe(false);
+        setTemporarySnapshotCandidate(session, path);
+        clearTemporarySnapshotCandidate(session);
+        expect(parse(path)).toBe(false);
+    });
+
+    it('makes the temporary comparison candidate queryable without adding it to the data manager', () => {
+        const session = store.sessionStore.activeSession;
+        const path = 'C:/data/temporary-comparison.pickle';
+        setTemporarySnapshotCandidate(session, path);
+        parseLeaksSuccessHandler({
+            module: 'memsnapshot',
+            dbPath: path,
+            fileHash: 'temporary-revision',
+            deviceIds: { 0: ['BLOCK'] },
+            threadIds: [],
+            snapshotParsingComplete: true,
+            snapshotSlices: completeSlices,
+        });
+        expect(getSnapshotComparisonSources(session)).toEqual([expect.objectContaining({ path })]);
+        expect(session.dataSources).toEqual([]);
+        expect(session.activeDataSource.selectedFilePath).toBe('C:\\data\\snapshot.pickle');
+        expect(mockedUpdateSession).not.toHaveBeenCalled();
+        setTemporarySnapshotCandidate(session, 'C:/data/replacement.pickle');
+        expect(getSnapshotComparisonSources(session)).toEqual([expect.objectContaining({ path })]);
+        clearTemporarySnapshotCandidate(session);
+        expect(getSnapshotComparisonSources(session)).toEqual([]);
+    });
+
+    it('makes an imported snapshot comparable when its final slice arrives while another snapshot is selected', () => {
+        const session = store.sessionStore.activeSession;
+        const path = 'C:/data/other.pickle';
+        session.dataSources = [{ ...session.activeDataSource, children: [], projectPath: [path] }];
+        const slice = { index: 0, startEventId: 0, endEventId: 99, ready: false };
+        parseLeaksSuccessHandler({
+            module: 'memsnapshot',
+            dbPath: path,
+            fileHash: 'other-revision',
+            deviceIds: { 0: ['BLOCK'] },
+            threadIds: [],
+            snapshotParsingComplete: true,
+            snapshotSlices: { 0: { eventCount: 100, sliceCount: 1, readySlices: [], slices: [slice] } },
+        });
+        expect(getSnapshotComparisonSources(session)).toHaveLength(0);
+        parseMemSnapshotSliceReadyHandler({
+            fileId: path,
+            fileHash: 'other-revision',
+            deviceId: '0',
+            slice: { ...slice, ready: true },
+        });
+        expect(getSnapshotComparisonSources(session).map(source => source.path)).toEqual([path]);
+        expect(mockedUpdateSession).not.toHaveBeenCalled();
     });
 
     it('ignores completion events from another data source', () => {

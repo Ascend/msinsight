@@ -31,6 +31,7 @@ export class MainThreadRender {
     renderer: NativeRenderer | null = null;
 
     hoverItem: StateDataHoverResult | null = null;
+    private selectionVisible = true;
     clickItem: StateDataHoverResult | null = null;
     session: Session | undefined;
     isSessionCurrent: () => boolean = () => true;
@@ -84,6 +85,11 @@ export class MainThreadRender {
         }
     }, 10);
 
+    setSelectionVisible(visible: boolean): void {
+        this.selectionVisible = visible;
+        void this.renderHighlightData();
+    }
+
     clickItemHandler(payload: Omit<ClickItemPayload, 'type'>): void {
         this.clickItem = searchStateDataByPoint(this.memoryStateData, payload, this.transform, this.zoom);
         this.updateSession((session) => {
@@ -107,7 +113,7 @@ export class MainThreadRender {
     // 通过这个方法，优先高亮hover数据
     renderHighlightData(): void {
         const result = this.getHighlightData();
-        this.renderer?.setBaseDimmed(this.clickItem !== null);
+        this.renderer?.setBaseDimmed(this.selectionVisible && this.clickItem !== null);
         this.renderer?.setHighlightData(result);
     };
 
@@ -123,10 +129,10 @@ export class MainThreadRender {
 
     getHighlightData(): StateDataHoverResult[] {
         const result: StateDataHoverResult[] = [];
-        if (this.clickItem !== null) {
+        if (this.selectionVisible && this.clickItem !== null) {
             result.push(this.clickItem);
         }
-        if (this.hoverItem !== null && !this.isSameHighlightItem(this.hoverItem, this.clickItem)) {
+        if (this.hoverItem !== null && (!this.selectionVisible || !this.isSameHighlightItem(this.hoverItem, this.clickItem))) {
             result.push(this.hoverItem);
         }
         return result;

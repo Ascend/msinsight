@@ -22,6 +22,10 @@ export const LeaksPage = styled.div`
     flex-direction: column;
     height: 100vh;
     padding: 16px;
+    @media (max-width: 1000px) {
+        &[data-comparing] { padding: 2px; }
+        &[data-comparing] > [data-comparison] { padding: 0; margin-bottom: 2px; }
+    }
 `;
 
 export const ContentArea = styled.div`

@@ -16,6 +16,7 @@
  * -------------------------------------------------------------------------
  */
 
+import type { BlockHitPoint } from '../../types/blockPicking';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getBlockRenderer } from '../../leaksWorker/blockWorker/worker';
 
@@ -49,6 +50,7 @@ import {
     isEditableKeyboardTarget,
     isLifecycleHostZoomShortcut,
     resolveLifecycleKeyboardAction,
+    scaleViewportTranslation,
 } from './lifecycleNavigation';
 import { LifecycleMemoryMarkerOverlay } from './LifecycleMemoryMarkerOverlay';
 import { LifecycleMemoryMarkerManager } from './LifecycleMemoryMarkerManager';
@@ -81,6 +83,8 @@ import type { SnapshotEventMarker } from '../../../frameTree/timeline';
 
 const BASE_MOVE_STEP = 5;
 const TOOLBAR_HEIGHT = 36;
+export const COMPACT_GRAPH_LAYOUT = { left: 68, right: 6, top: 9, bottom: 26, toolbar: 24 };
+export const COMPACT_AXIS_LEFT = `var(--lifecycle-axis-left, ${COMPACT_GRAPH_LAYOUT.left}px)`;
 const BLOCK_DIAGRAM_OFFSET_LEFT = 100;
 const BLOCK_DIAGRAM_OFFSET_RIGHT = 105;
 const DEFAULT_TRANSFORM: RenderOptions['transform'] = { x: 0, y: 0, scaleX: 1, scaleY: 1 };
@@ -126,22 +130,25 @@ const LifecycleCanvas = styled.canvas`
     outline: none;
 `;
 
-const AllocationLineLegend = styled.div`
-    position: absolute;
+const AllocationLineLegend = styled.div<{ $compact: boolean }>`
+    position: ${props => props.$compact ? 'static' : 'absolute'};
     top: 8px;
     left: 8px;
+    width: fit-content;
+    max-width: calc(100% - 16px);
+    flex-wrap: wrap;
     z-index: 3;
     display: flex;
     align-items: center;
     gap: 14px;
-    padding: 5px 9px;
+    padding: ${props => props.$compact ? '2px 6px' : '5px 9px'};
     color: ${(props): string => props.theme.textColorSecondary};
-    font-size: 11px;
-    line-height: 16px;
+    font-size: ${props => props.$compact ? 'clamp(9px, 1.8cqw, 12px)' : '11px'};
+    line-height: 1.4;
     background: ${(props): string => props.theme.bgColorCommon};
     border: 1px solid ${(props): string => props.theme.borderColorLight};
     border-radius: 4px;
-    box-shadow: ${(props): string => props.theme.boxShadow};
+    box-shadow: ${props => props.$compact ? 'none' : props.theme.boxShadow};
     user-select: none;
 `;
 
@@ -215,9 +222,14 @@ export const MemoryBlockDiagram = observer(({
     session,
     onResetTransform,
     enhancedControls = false,
+    plotAspectRatio,
+    compact = false,
+    compactToolbarAction,
     windowKey = -1,
     onSelectBlock,
     onSelectTimestamp,
+    pickEventOnPlot = false,
+    previewAllocation,
     timeMarkers = [],
     onRemoveTimeMarker = (): void => undefined,
     onUpdateTimeMarker = (): void => undefined,
@@ -227,9 +239,14 @@ export const MemoryBlockDiagram = observer(({
 }: {
     session: Session;
     enhancedControls?: boolean;
+    plotAspectRatio?: number;
+    compact?: boolean;
+    compactToolbarAction?: React.ReactNode;
     windowKey?: number;
-    onSelectBlock?: (selectionVersion: number) => void;
-    onSelectTimestamp?: (timestamp: number) => void;
+    onSelectBlock?: (selectionVersion: number, source: 'click' | 'locate') => void;
+    pickEventOnPlot?: boolean;
+    previewAllocation?: number;
+    onSelectTimestamp?: (timestamp: number, point?: BlockHitPoint) => void;
     timeMarkers?: readonly SnapshotEventMarker[];
     onRemoveTimeMarker?: (id: number) => void;
     onUpdateTimeMarker?: (id: number, updates: Partial<Pick<SnapshotEventMarker, 'label' | 'color' | 'hidden'>>) => void;
@@ -243,7 +260,8 @@ export const MemoryBlockDiagram = observer(({
     const { t } = useTranslation('leaks');
     const containerRef = useRef<HTMLDivElement>(null);
     const ref = useRef<HTMLCanvasElement>(null);
-    const eventAxisOffset = onSelectTimestamp === undefined ? 0 : SNAPSHOT_EVENT_AXIS_OFFSET;
+    const [pickSurface, setPickSurface] = useState<HTMLButtonElement | null>(null);
+    const eventAxisOffset = onSelectTimestamp === undefined || pickEventOnPlot ? 0 : SNAPSHOT_EVENT_AXIS_OFFSET;
     const eventAxisOffsetRef = useRef(eventAxisOffset);
     eventAxisOffsetRef.current = eventAxisOffset;
     const [xZoomMode, setXZoomMode] = useState(DEFAULT_X_ZOOM_MODE);
@@ -426,17 +444,52 @@ export const MemoryBlockDiagram = observer(({
         onTransformChange?.(transform, source);
     };
 
+    const leftInset = compact ? COMPACT_AXIS_LEFT : `${BLOCK_DIAGRAM_OFFSET_LEFT}px`;
+    const rightInset = compact ? COMPACT_GRAPH_LAYOUT.right : BLOCK_DIAGRAM_OFFSET_RIGHT;
+    const axisHeight = compact ? COMPACT_GRAPH_LAYOUT.top + COMPACT_GRAPH_LAYOUT.bottom : 50;
+    const plotWidth = (container: HTMLDivElement, width: number): number => {
+        const padding = compact
+            ? parseFloat(getComputedStyle(container).getPropertyValue('--lifecycle-axis-left')) || COMPACT_GRAPH_LAYOUT.left
+            : BLOCK_DIAGRAM_OFFSET_LEFT;
+        return Math.floor(width - padding - rightInset);
+    };
     const handleResize = (): void => {
         if (ref.current === null || containerRef.current === null) {
             return;
         }
         const containerRect = containerRef.current.getBoundingClientRect();
-        const width = containerRect.width - BLOCK_DIAGRAM_OFFSET_LEFT - BLOCK_DIAGRAM_OFFSET_RIGHT;
-        const height = containerRect.height - 50 - eventAxisOffsetRef.current;
+        const width = plotWidth(containerRef.current, containerRect.width);
+        const height = Math.floor(containerRect.height - axisHeight - eventAxisOffsetRef.current);
+        if (compact && (width <= 0 || height <= 0)) return;
+        const viewport = { width: Math.max(1, width), height: Math.max(1, height) };
+        const options = session.leaksWorkerInfo.renderOptions;
+        if (compact && options.viewport.width === width && options.viewport.height === height) return;
+        const transform = compact ? scaleViewportTranslation(options.transform, options.viewport, viewport) : undefined;
         runInAction(() => {
-            session.leaksWorkerInfo.renderOptions.viewport = { width, height };
+            options.viewport = viewport;
+            if (transform) options.transform = transform;
         });
-        workerResizeCanvas({ width, height });
+        workerResizeCanvas(viewport);
+        if (transform) workerTransform({ transform });
+    };
+
+    const previewPickBlock = (x: number, y: number, rect: DOMRect, positionOnly: boolean): void => {
+        const { viewport } = session.leaksWorkerInfo.renderOptions;
+        if (positionOnly || rect.width <= 0 || rect.height <= 0) {
+            workerHoverItem({ clientX: -1, clientY: -1 });
+            return;
+        }
+        workerHoverItem({
+            clientX: x * viewport.width / rect.width,
+            clientY: (rect.height - y) * viewport.height / rect.height,
+        });
+    };
+
+    const handlePickModifier = (ev: KeyboardEvent): void => {
+        const pointer = lastPointerPosition.current;
+        if (pickSurface && ev.key === 'Shift' && !ev.repeat && pointer && ref.current) {
+            previewPickBlock(pointer.x, pointer.y, ref.current.getBoundingClientRect(), ev.shiftKey);
+        }
     };
 
     const handleWheel = (ev: WheelEvent): void => {
@@ -467,6 +520,7 @@ export const MemoryBlockDiagram = observer(({
         });
         lastPointerPosition.current = { x: mouseX, y: rect.height - mouseY };
         applyTransform(transform, 'wheel');
+        if (ev.currentTarget === pickSurface) previewPickBlock(mouseX, rect.height - mouseY, rect, ev.shiftKey);
     };
 
     const handleMouseDown = (ev: MouseEvent): void => {
@@ -475,14 +529,14 @@ export const MemoryBlockDiagram = observer(({
         }
         if (ev.button === 1) {
             ev.preventDefault();
-            ref.current.focus({ preventScroll: true });
+            (ev.currentTarget as HTMLElement).focus({ preventScroll: true });
             resetTransform();
             return;
         }
         if (ev.button !== 0) {
             return;
         }
-        ref.current.focus({ preventScroll: true });
+        (ev.currentTarget as HTMLElement).focus({ preventScroll: true });
         isClick.current = true;
         const rect = ref.current.getBoundingClientRect();
         dragStartPoint.current = {
@@ -504,8 +558,8 @@ export const MemoryBlockDiagram = observer(({
         setPointerInsidePlot(true);
     };
 
-    const handleMouseLeave = (): void => {
-        ref.current?.blur();
+    const handleMouseLeave = (ev: MouseEvent): void => {
+        (ev.currentTarget as HTMLElement).blur();
         clearBlockHover();
     };
 
@@ -513,7 +567,7 @@ export const MemoryBlockDiagram = observer(({
         if (ref.current === null) {
             return;
         }
-        ref.current.focus({ preventScroll: true });
+        (ev.currentTarget as HTMLElement).focus({ preventScroll: true });
         const rect = ref.current.getBoundingClientRect();
         const currentX = ev.clientX - rect.left;
         const currentY = ev.clientY - rect.top;
@@ -530,6 +584,10 @@ export const MemoryBlockDiagram = observer(({
             }
         }
         if (!isDragging.current) {
+            if (ev.currentTarget === pickSurface) {
+                previewPickBlock(currentX, currentY, rect, ev.shiftKey);
+                return;
+            }
             if (layerVisibilityRef.current.blocks) {
                 workerHoverItem({ clientX: currentX, clientY: rect.height - currentY });
             }
@@ -560,6 +618,12 @@ export const MemoryBlockDiagram = observer(({
         if (ref.current === null) {
             return;
         }
+        if (ev.currentTarget === pickSurface) {
+            // The picker consumes primary clicks. A drag only moves the viewport.
+            if (!isClick.current && ev.detail > 0) ev.preventDefault();
+            isClick.current = false;
+            return;
+        }
         if (isClick.current) {
             isClick.current = false;
             if (!layerVisibilityRef.current.blocks) {
@@ -567,7 +631,7 @@ export const MemoryBlockDiagram = observer(({
             }
             const rect = ref.current.getBoundingClientRect();
             const selectionVersion = session.selectionVersion + 1;
-            onSelectBlock?.(selectionVersion);
+            onSelectBlock?.(selectionVersion, 'click');
             runInAction(() => {
                 session.selectionVersion = selectionVersion;
             });
@@ -604,6 +668,7 @@ export const MemoryBlockDiagram = observer(({
         }
 
         const hasModifier = ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey;
+        if (!hasModifier && ev.currentTarget === pickSurface && ['ArrowLeft', 'ArrowRight'].includes(ev.key)) return;
         if (!hasModifier && ev.key.toLowerCase() === 'r') {
             ev.preventDefault();
             resetTransform();
@@ -734,9 +799,11 @@ export const MemoryBlockDiagram = observer(({
         if (targetBlockId === null) {
             return;
         }
-        document.querySelector('[data-testid="blockDiagramPanel"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (!compact) {
+            document.querySelector('[data-testid="blockDiagramPanel"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
         const selectionVersion = session.selectionVersion + 1;
-        onSelectBlock?.(selectionVersion);
+        onSelectBlock?.(selectionVersion, 'locate');
         runInAction(() => {
             session.selectionVersion = selectionVersion;
             session.pendingBlockLocateId = null;
@@ -751,25 +818,32 @@ export const MemoryBlockDiagram = observer(({
         const canvas = ref.current;
         try {
             const containerRect = containerRef.current.getBoundingClientRect();
-            const width = containerRect.width - BLOCK_DIAGRAM_OFFSET_LEFT - BLOCK_DIAGRAM_OFFSET_RIGHT;
-            const height = containerRect.height - 50 - eventAxisOffsetRef.current;
+            const width = Math.max(1, plotWidth(containerRef.current, containerRect.width));
+            const height = Math.max(1, Math.floor(containerRect.height - axisHeight - eventAxisOffsetRef.current));
 
             runInAction(() => {
                 session.leaksWorkerInfo.renderOptions.viewport = { width, height };
             });
             workerInitCanvas({ canvas, width, height });
+            if (compact) workerResizeCanvas({ width, height });
         } catch (_e) {
             // 进入这里，说明画布已经离屏代理，不需要做额外处理
         }
         handleResize();
+        if (!compact || typeof ResizeObserver === 'undefined') return;
+        const resizeObserver = new ResizeObserver(handleResize);
+        resizeObserver.observe(containerRef.current);
+        return () => resizeObserver.disconnect();
     }, []);
 
     useEffect(() => {
         if (ref.current === null || containerRef.current === null) {
             return;
         }
-        const canvas = ref.current;
-        canvas.tabIndex = 0;
+        // The event picker covers the canvas. Bind the same navigation gestures to the active input surface.
+        const inputSurface: HTMLElement = pickSurface ?? ref.current;
+        inputSurface.tabIndex = 0;
+        pickSurface?.focus({ preventScroll: true });
 
         window.addEventListener('resize', handleResize);
         window.addEventListener('blur', clearBlockHover);
@@ -781,46 +855,81 @@ export const MemoryBlockDiagram = observer(({
         };
         document.addEventListener('visibilitychange', clearWhenDocumentHidden);
 
-        canvas.addEventListener('wheel', handleWheel, { passive: false, capture: true });
-        canvas.addEventListener('mousedown', handleMouseDown);
-        canvas.addEventListener('auxclick', handleMouseDown);
-        canvas.addEventListener('mousemove', handleMouseMove);
-        canvas.addEventListener('mouseenter', handleCanvasMouseEnter);
-        canvas.addEventListener('mouseup', handleMouseUp);
-        canvas.addEventListener('mouseleave', handleMouseLeave);
-        canvas.addEventListener('blur', clearBlockHover);
-        canvas.addEventListener('focus', handleCanvasFocus);
-        canvas.addEventListener('click', handleClick);
-        canvas.addEventListener('keydown', handleKeyDown);
+        inputSurface.addEventListener('wheel', handleWheel, { passive: false, capture: true });
+        inputSurface.addEventListener('mousedown', handleMouseDown);
+        inputSurface.addEventListener('auxclick', handleMouseDown);
+        inputSurface.addEventListener('mousemove', handleMouseMove);
+        inputSurface.addEventListener('mouseenter', handleCanvasMouseEnter);
+        inputSurface.addEventListener('mouseup', handleMouseUp);
+        inputSurface.addEventListener('mouseleave', handleMouseLeave);
+        inputSurface.addEventListener('blur', clearBlockHover);
+        inputSurface.addEventListener('focus', handleCanvasFocus);
+        inputSurface.addEventListener('click', handleClick);
+        inputSurface.addEventListener('keydown', handleKeyDown);
+        pickSurface?.addEventListener('keydown', handlePickModifier);
+        pickSurface?.addEventListener('keyup', handlePickModifier);
 
         return () => {
-            workerSetMarkerHoverHighlight({ active: false });
+            plotInteractionActive.current = false;
+            isClick.current = false;
+            isDragging.current = false;
+            lastPointerPosition.current = null;
+            if (pickSurface) clearBlockHover();
+            else workerSetMarkerHoverHighlight({ active: false });
             window.removeEventListener('resize', handleResize);
             window.removeEventListener('blur', clearBlockHover);
             window.removeEventListener('keydown', handleHostZoomShortcut, true);
             document.removeEventListener('visibilitychange', clearWhenDocumentHidden);
 
-            canvas.removeEventListener('wheel', handleWheel, { capture: true });
-            canvas.removeEventListener('mousedown', handleMouseDown);
-            canvas.removeEventListener('auxclick', handleMouseDown);
-            canvas.removeEventListener('mousemove', handleMouseMove);
-            canvas.removeEventListener('mouseenter', handleCanvasMouseEnter);
-            canvas.removeEventListener('mouseup', handleMouseUp);
-            canvas.removeEventListener('mouseleave', handleMouseLeave);
-            canvas.removeEventListener('blur', clearBlockHover);
-            canvas.removeEventListener('focus', handleCanvasFocus);
-            canvas.removeEventListener('click', handleClick);
-            canvas.removeEventListener('keydown', handleKeyDown);
+            inputSurface.removeEventListener('wheel', handleWheel, { capture: true });
+            inputSurface.removeEventListener('mousedown', handleMouseDown);
+            inputSurface.removeEventListener('auxclick', handleMouseDown);
+            inputSurface.removeEventListener('mousemove', handleMouseMove);
+            inputSurface.removeEventListener('mouseenter', handleCanvasMouseEnter);
+            inputSurface.removeEventListener('mouseup', handleMouseUp);
+            inputSurface.removeEventListener('mouseleave', handleMouseLeave);
+            inputSurface.removeEventListener('blur', clearBlockHover);
+            inputSurface.removeEventListener('focus', handleCanvasFocus);
+            inputSurface.removeEventListener('click', handleClick);
+            inputSurface.removeEventListener('keydown', handleKeyDown);
+            pickSurface?.removeEventListener('keydown', handlePickModifier);
+            pickSurface?.removeEventListener('keyup', handlePickModifier);
         };
-    }, []);
+    }, [pickSurface]);
 
-    const legacyToolbarHeight = enhancedControls ? 0 : TOOLBAR_HEIGHT;
+    const legend = layerVisibility.overview && visibleAllocationLineStyles.length > 0
+        ? <AllocationLineLegend $compact={compact} data-testid="allocationLineLegend">
+            {visibleAllocationLineStyles.map(style => {
+                const visible = allocationLineVisibility[style.key];
+                return <AllocationLineLegendItem
+                    key={style.key}
+                    type="button"
+                    $visible={visible}
+                    aria-pressed={visible}
+                    data-testid={`allocationLineLegend-${style.key}`}
+                    onClick={(event): void => {
+                        event.stopPropagation();
+                        toggleAllocationLineVisibility(style.key);
+                    }}
+                >
+                    <AllocationLineLegendMark $color={style.color} aria-hidden="true" />
+                    <span>{t(style.labelKey)}</span>
+                </AllocationLineLegendItem>;
+            })}
+        </AllocationLineLegend>
+        : <></>;
+    const legacyToolbarHeight = enhancedControls ? 0 : compact ? COMPACT_GRAPH_LAYOUT.toolbar : TOOLBAR_HEIGHT;
 
-    return <div style={{ width: '100%', height: 530 + legacyToolbarHeight + eventAxisOffset, boxSizing: 'border-box' }}>
+    const height = plotAspectRatio === undefined
+        ? `${530 + eventAxisOffset}px`
+        : `calc(${axisHeight + eventAxisOffset}px + max(1px, (100cqw - ${leftInset} - ${rightInset}px) / ${plotAspectRatio}))`;
+    const graphHeight = `calc(${height} + ${legacyToolbarHeight}px)`;
+    return <div style={{ width: '100%', height: graphHeight, boxSizing: 'border-box' }}>
         {!enhancedControls
             ? <>
                 <GraphToolbarTooltipStyle />
-                <div style={{ display: 'flex', justifyContent: 'flex-end', height: legacyToolbarHeight }}>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8, height: legacyToolbarHeight }}>
+                    {compact && <div style={{ flex: 1, minWidth: 0, paddingLeft: 4 }}>{legend}</div>}
                     <GraphToolbar style={{ position: 'static' }}>
                         <Tooltip title={renderResetTooltip()} placement="topRight" overlayClassName={graphToolbarTooltipClassName} mouseEnterDelay={0} mouseLeaveDelay={0}>
                             <button type="button" aria-label={`${t('resetView')}`} onClick={resetTransform}>
@@ -837,6 +946,7 @@ export const MemoryBlockDiagram = observer(({
                             </button>
                         </Tooltip>
                     </GraphToolbar>
+                    {compactToolbarAction}
                 </div>
             </>
             : <></>}
@@ -861,10 +971,10 @@ export const MemoryBlockDiagram = observer(({
             ref={containerRef}
             style={{
                 width: '100%',
-                height: 530 + eventAxisOffset,
-                paddingLeft: BLOCK_DIAGRAM_OFFSET_LEFT,
-                paddingRight: BLOCK_DIAGRAM_OFFSET_RIGHT,
-                paddingTop: 20 + eventAxisOffset,
+                height,
+                paddingLeft: leftInset,
+                paddingRight: rightInset,
+                paddingTop: (compact ? COMPACT_GRAPH_LAYOUT.top : 20) + eventAxisOffset,
                 boxSizing: 'border-box',
             }}
         >
@@ -890,34 +1000,16 @@ export const MemoryBlockDiagram = observer(({
                         onTimeMarkerManagementClose={closeTimeMarkerManagement}
                     />
                     : <></>}
-                <Axis session={session} />
+                <Axis session={session} compact={compact} />
                 <LifecycleCanvas
+                    data-lifecycle-canvas
                     ref={ref}
                 />
-                {layerVisibility.overview && visibleAllocationLineStyles.length > 0
-                    ? <AllocationLineLegend data-testid="allocationLineLegend">
-                        {visibleAllocationLineStyles.map(style => {
-                            const visible = allocationLineVisibility[style.key];
-                            return <AllocationLineLegendItem
-                                key={style.key}
-                                type="button"
-                                $visible={visible}
-                                aria-pressed={visible}
-                                data-testid={`allocationLineLegend-${style.key}`}
-                                onClick={(event): void => {
-                                    event.stopPropagation();
-                                    toggleAllocationLineVisibility(style.key);
-                                }}
-                            >
-                                <AllocationLineLegendMark $color={style.color} aria-hidden="true" />
-                                <span>{t(style.labelKey)}</span>
-                            </AllocationLineLegendItem>;
-                        })}
-                    </AllocationLineLegend>
-                    : <></>}
+                {!compact && legend}
                 <MarkLineBlock session={session} />
                 {layerVisibility.timeMarkers && (onSelectTimestamp !== undefined || timeMarkers.length > 0)
-                    ? <SnapshotEventFlag key={lifecycleGraphDataContextKey} session={session} markers={timeMarkers}
+                    ? <SnapshotEventFlag key={lifecycleGraphDataContextKey} session={session} markers={timeMarkers} pickOnPlot={pickEventOnPlot}
+                        plotSurfaceRef={setPickSurface} previewAllocation={previewAllocation}
                         onSelect={onSelectTimestamp} onActivate={onLocateTimeMarker} onRemove={onRemoveTimeMarker} />
                     : null}
                 {enhancedControls && layerVisibility.markers

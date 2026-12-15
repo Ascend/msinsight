@@ -133,6 +133,25 @@ describe('memory block data request scheduling', () => {
         expect(isMemoryBlockLoadReady(session)).toBe(true);
     });
 
+    it('scopes lifecycle and navigator requests to the imported snapshot', async () => {
+        mockedLoadCache.mockResolvedValue('miss');
+        mockedGetSnapshotBlocks.mockResolvedValue({ blocks: [] } as any);
+        const session = createSession();
+        session.snapshotParsingComplete = true;
+        session.deviceIds = { 0: ['BLOCK'] };
+        const device = session.snapshotSlices[0];
+        device.readySlices.push(1);
+        device.slices.push({ index: 1, startEventId: 100, endEventId: 199, ready: true });
+        const scope = { snapshotComparisonFile: '/snapshots/baseline.pkl', snapshotComparisonRevision: session.fileHash };
+        await getBarNewData(session, { scope, role: 'A', isMounted: () => true, onError: jest.fn() });
+        await preloadSnapshotSliceOverviews(session, false, { scope, role: 'A', isMounted: () => true, onError: jest.fn() });
+
+        expect(mockedGetSnapshotBlocks).toHaveBeenCalledWith(expect.objectContaining({ ...scope, isTable: false, sliceIndex: 0 }));
+        expect(mockedGetSnapshotAllocationLines).toHaveBeenCalledWith(expect.objectContaining({ ...scope, sliceIndex: 0 }));
+        expect(mockedGetSnapshotAllocations).toHaveBeenCalledWith(expect.objectContaining({ ...scope, sliceIndex: 0 }));
+        expect(mockedGetSnapshotAllocations).toHaveBeenCalledWith(expect.objectContaining({ ...scope, sliceIndex: 1 }));
+    });
+
     it('requests allocations after a cache hit without requesting blocks', async () => {
         mockedLoadCache.mockResolvedValue('hit');
         const reservedLine = [{ timestamp: 1, reservedSize: 10 }];

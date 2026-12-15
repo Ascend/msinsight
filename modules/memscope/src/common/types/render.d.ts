@@ -147,6 +147,8 @@ interface Segment {
     address: string;
     stream: number;
     size: number;
+    allocated?: number;
+    blockCount?: number;
     blocks: StateBlock[];
     offsetX: number;
     offsetY: number;

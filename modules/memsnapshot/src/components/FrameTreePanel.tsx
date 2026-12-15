@@ -36,6 +36,35 @@ const Panel = styled.div`
     .frame-tree-summary { padding: 12px; background: ${(p): string => p.theme.bgColorLight}; font-variant-numeric: tabular-nums; }
     .frame-tree-summary strong { font-size: 18px; margin-left: 8px; }
     .frame-tree-warning { color: ${(p): string => p.theme.textColorSecondary}; padding: 8px; border-left: 3px solid #d6a319; }
+    &[data-embedded] {
+        padding: 0; min-width: 0; container: breakdown / inline-size;
+        .frame-tree-context { margin: 8px 0; gap: 6px 14px; font-size: 12px; }
+        .frame-tree-summary {
+            display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 12px;
+            margin: 8px 0; padding: 8px 0; background: transparent;
+            border-block: 1px solid ${p => p.theme.borderColorLighter};
+        }
+        .frame-tree-summary span { min-width: 0; font-size: 12px; color: ${p => p.theme.textColorSecondary}; }
+        .frame-tree-summary strong { display: block; margin: 2px 0 0; overflow-wrap: anywhere;
+            font-size: 15px; color: ${p => p.theme.textColorPrimary}; }
+        @container breakdown (max-width: 720px) {
+            .frame-tree-main { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+            .frame-tree-details { contain: none; height: auto; padding: 8px 0; border: 0;
+                border-block: 1px solid ${p => p.theme.borderColorLighter}; }
+            .frame-tree-inspector { height: auto; min-height: 0; }
+            .frame-tree-ancestors { flex: none; max-height: 200px; }
+            .frame-tree-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
+                align-items: center; margin: 8px 0; }
+            .frame-tree-toolbar > :first-child { grid-column: 1 / -1; width: 100% !important; }
+            .frame-tree-toolbar label { margin-inline-start: 0; }
+            .frame-tree-treemap-navigation { flex-wrap: wrap; }
+            .frame-tree-treemap-navigation .frame-tree-path { flex-basis: 100%; }
+        }
+        @container breakdown (max-width: 500px) {
+            .frame-tree-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+    }
+
 `;
 interface LoadState {
     key: string;
@@ -44,8 +73,9 @@ interface LoadState {
     received: number;
     total: number;
 }
-export function FrameTreePanel({ context, resolving = false, selectionError, request = requestFrameTreePage, embedded = false }: {
+export function FrameTreePanel({ context, contextControl, resolving = false, selectionError, request = requestFrameTreePage, embedded = false }: {
     context: FrameTreeContext | null;
+    contextControl?: React.ReactElement;
     resolving?: boolean;
     selectionError?: string;
     request?: FrameTreePageRequest;
@@ -78,9 +108,9 @@ export function FrameTreePanel({ context, resolving = false, selectionError, req
     const empty = root && tree?.nodes.size === 1 && root.metrics.sizeBytes === 0n && root.metrics.blockCount === 0n;
     const missing = includeUnknown && sourceTree && [...sourceTree.nodes.values()].some(node => node.dto.kind === 'missingFrame');
     const content = (
-        <Panel>
+        <Panel data-embedded={embedded || undefined}>
             <div className="frame-tree-context" data-testid="frame-tree-context">
-                {context ? <span>{t('frameTree.device')} {context.deviceId} · {t('frameTree.event')} {context.eventId}</span> : null}
+                {contextControl ?? (context ? <span>{t('frameTree.device')} {context.deviceId} · {t('frameTree.event')} {context.eventId}</span> : null)}
                 <Checkbox checked={includeUnknown} onChange={(event): void => setIncludeUnknown(event.target.checked)}>{t('frameTree.includeUnknown')}</Checkbox>
             </div>
             {resolving
@@ -95,7 +125,6 @@ export function FrameTreePanel({ context, resolving = false, selectionError, req
                             : !root || !tree
                                 ? <div role="status" aria-busy="true">
                                     <p>{t('frameTree.loading')} {current?.received ?? 0} / {current?.total ? current.total : '\u2014'}</p>
-                                    <p>{t('frameTree.searchAfterLoad')}</p>
                                 </div>
                                 : <>
                                     <div className="frame-tree-summary">

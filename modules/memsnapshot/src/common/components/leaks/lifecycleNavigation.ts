@@ -58,6 +58,16 @@ export interface LifecycleGraphViewport {
     height: number;
 }
 
+export const scaleViewportTranslation = (
+    transform: LifecycleGraphTransform,
+    previous: LifecycleGraphViewport,
+    next: LifecycleGraphViewport,
+): LifecycleGraphTransform => ({
+    ...transform,
+    x: previous.width > 0 ? transform.x * next.width / previous.width : transform.x,
+    y: previous.height > 0 ? transform.y * next.height / previous.height : transform.y,
+});
+
 const clamp = (value: number, min: number, max: number): number => Math.min(Math.max(value, min), max);
 
 export interface LifecycleZoomLimits {

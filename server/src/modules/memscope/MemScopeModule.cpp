@@ -32,10 +32,40 @@
 #include "QueryMemSnapshotLeakStatsHandler.h"
 #include "MemScopeModule.h"
 #include "MemSnapshotFrameTreeService.h"
+#include "MemSnapshotParser.h"
+#include "MemSnapshotRequestHandler.h"
+#include "ProjectParserMemSnapshot.h"
 
 using namespace Dic::Module::MemScope;
 
 namespace Dic::Module {
+namespace {
+class ParseComparisonSnapshotHandler : public MemSnapshot::MemSnapshotRequestHandler {
+  public:
+    ParseComparisonSnapshotHandler() { command = REQ_RES_MEM_SNAPSHOT_PARSE_COMPARISON; }
+
+    bool HandleRequest(std::unique_ptr<Protocol::Request> request) override {
+        const auto &parse = static_cast<const Protocol::MemSnapshotParseComparisonRequest &>(*request);
+        auto response = std::make_unique<Protocol::MemSnapshotParseComparisonResponse>();
+        SetBaseResponse(parse, *response);
+        const auto safety = FileUtil::CheckPathSecurity(parse.path, CHECK_FILE_READ);
+        if (!safety) {
+            SendResponse(std::move(response), false, safety.errMsg);
+            return false;
+        }
+        const auto path = FileUtil::GetRealPath(parse.path);
+        auto &parser = MemSnapshotParser::Instance();
+        if (path.empty() || !FileUtil::IsFilePathExist(path) || FileUtil::IsFolder(path) ||
+            !ProjectParserMemSnapshot::IsSnapshotPickleFile(path) || !parser.AsyncParseMemSnapshotPickle(path, true)) {
+            SendResponse(std::move(response), false, "Comparison snapshot is unavailable or the parser is busy");
+            return false;
+        }
+        SendResponse(std::move(response), true);
+        return true;
+    }
+};
+}
+
 MemScopeModule::MemScopeModule() { moduleName = MODULE_MEM_SCOPE; }
 
 MemScopeModule::~MemScopeModule() { requestHandlerMap.clear(); }
@@ -55,6 +85,8 @@ void MemScopeModule::RegisterRequestHandlers() {
     requestHandlerMap.emplace(REQ_RES_MEM_SNAPSHOT_FRAME_TREE, std::make_unique<QueryMemSnapshotFrameTreeHandler>());
     requestHandlerMap.emplace(REQ_RES_MEM_SNAPSHOT_DETAIL, std::make_unique<QueryMemSnapshotDetailHandler>());
     requestHandlerMap.emplace(REQ_RES_MEM_SNAPSHOT_STATE, std::make_unique<QueryMemSnapshotStateHandler>());
+    requestHandlerMap.emplace(
+        REQ_RES_MEM_SNAPSHOT_PARSE_COMPARISON, std::make_unique<ParseComparisonSnapshotHandler>());
     requestHandlerMap.emplace(REQ_RES_MEM_SNAPSHOT_LEAK_STATS, std::make_unique<QueryMemSnapshotLeakStatsHandler>());
 }
 

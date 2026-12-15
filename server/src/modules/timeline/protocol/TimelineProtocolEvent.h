@@ -125,6 +125,7 @@ struct ParseFailEventBody {
     std::string rankId;
     std::string error;
     std::string dbPath;
+    bool snapshotComparison{false};
 };
 
 struct ParseFailEvent : public Event {

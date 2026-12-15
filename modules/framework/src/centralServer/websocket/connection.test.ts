@@ -12,13 +12,16 @@
 
 import { Connection } from './connection';
 import { store } from '../../store';
+import connector from '@/connection';
+import { CONNECTION_MAP } from '../server';
+import { setTemporarySnapshotCandidate } from '../../memSnapshotComparisonSources';
 
 jest.mock('@/connection', () => ({ send: jest.fn() }), { virtual: true });
 jest.mock('@/utils/enum', () => ({ ProjectType: {} }), { virtual: true });
 jest.mock('antd', () => ({ Modal: { error: jest.fn() } }));
 jest.mock('@insight/lib/utils', () => ({ errorCenter: { handleError: jest.fn() } }), { virtual: true });
 jest.mock('@insight/lib/i18n', () => ({ t: (key: string): string => key }), { virtual: true });
-jest.mock('../server', () => ({ connectRemote: jest.fn() }));
+jest.mock('../server', () => ({ connectRemote: jest.fn(), CONNECTION_MAP: new Map() }));
 jest.mock('../../store', () => ({
     store: { sessionStore: { activeSession: { activeDataSource: { projectName: 'project' } } } },
 }));
@@ -53,6 +56,34 @@ describe('websocket response dispatch', () => {
         connection.fetchDataOnMessage(respond('heartCheck', 7));
         connection.fetchDataOnMessage(respond('heartCheck', 8));
         expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it('reports a disconnected comparison even after its parse request was acknowledged', async () => {
+        const session = store.sessionStore.activeSession;
+        Object.assign(session.activeDataSource, { remote: 'localhost', port: 9000, selectedFilePath: '/baseline.pkl' });
+        setTemporarySnapshotCandidate(session, '/candidate.pkl');
+        CONNECTION_MAP.set('localhost:9000', connection);
+        void connection.connect();
+        const command = 'Memory/snapshot/parseComparison';
+        const pending = connection.fetch('leaks', { command, params: { path: '/candidate.pkl' } });
+        connection.fetchDataOnMessage(respond(command, JSON.parse(send.mock.calls[0][0]).id));
+        await pending;
+        const chart = connection.fetch('leaks', { command: 'Memory/snapshot/allocations', params: { snapshotComparisonFile: '/baseline.pkl' } });
+        const single = connection.fetch('leaks', { command: 'Memory/snapshot/allocations' });
+        const other = connection.fetch('global', { command: 'test/query' });
+        const [singleRequest, otherRequest] = send.mock.calls.slice(-2).map(([json]) => JSON.parse(json));
+        const ws = (window.WebSocket as unknown as jest.Mock).mock.results[0].value;
+        ws.readyState = WebSocket.CLOSED;
+        ws.onclose(new Event('close'));
+        await expect(chart).resolves.toMatchObject({ error: { message: 'framework:error.ConnectionClosed' } });
+        expect(connector.send).toHaveBeenCalledWith({ event: 'snapshotComparisonFailed', to: 'MemSnapshot',
+            body: { rankId: '/candidate.pkl', error: 'framework:error.ConnectionClosed' } });
+        // The close handler must leave ordinary callbacks available to the normal response dispatcher.
+        connection.fetchDataOnMessage(respond(singleRequest.command, singleRequest.id, true, { rows: [] }));
+        connection.fetchDataOnMessage(respond(otherRequest.command, otherRequest.id, true, { value: 42 }));
+        await expect(single).resolves.toEqual({ rows: [] });
+        await expect(other).resolves.toEqual({ value: 42 });
+        CONNECTION_MAP.clear();
     });
 
     it('still reports unexpected responses and unsuccessful heartbeats', () => {

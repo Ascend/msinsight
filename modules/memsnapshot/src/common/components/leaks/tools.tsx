@@ -36,10 +36,8 @@ interface AxisTick {
 const getTransformScaleX = (transform: RenderOptions['transform']): number => transform.scaleX;
 const getTransformScaleY = (transform: RenderOptions['transform']): number => transform.scaleY;
 
-export const Axis = observer(({ session }: { session: Session }): JSX.Element => {
+export const Axis = observer(({ session, compact = false }: { session: Session; compact?: boolean }): JSX.Element => {
     const { sizeInfo, renderOptions: { zoom, transform, viewport } } = session.leaksWorkerInfo;
-    const [axisY, setAxisY] = useState<AxisTick[]>([]);
-    const [axisX, setAxisX] = useState<AxisTick[]>([]);
     const theme: Theme = useTheme();
 
     const computeAxisY = (): AxisTick[] => {
@@ -49,14 +47,16 @@ export const Axis = observer(({ session }: { session: Session }): JSX.Element =>
 
         const scaleY = getTransformScaleY(transform);
         const visibleRange = (maxSize - minSize) / scaleY;
-        const visibleMinSize = minSize - transform.y / scaleY / zoom.y;
+        const visibleMinSize = compact
+            ? minSize - transform.y / Math.max(1, height) * visibleRange
+            : minSize - transform.y / scaleY / zoom.y;
 
         const ticks = [];
 
-        // 生成 6 个 tick（0 到 5/5，即包括顶部）
-        for (let i = 0; i <= 5; i++) {
-            const position = (i / 5) * height;
-            const byteValue = visibleMinSize + (i / 5) * visibleRange;
+        const intervals = compact ? Math.max(1, Math.min(5, Math.floor(height / 24))) : 5;
+        for (let i = 0; i <= intervals; i++) {
+            const position = (i / intervals) * height;
+            const byteValue = visibleMinSize + (i / intervals) * visibleRange;
             ticks.push({
                 position,
                 value: formatBytes(byteValue),
@@ -72,32 +72,36 @@ export const Axis = observer(({ session }: { session: Session }): JSX.Element =>
         if (minTimestamp === maxTimestamp) return [];
         const scaleX = getTransformScaleX(transform);
         const visibleRange = (maxTimestamp - minTimestamp) / scaleX;
-        const visibleMinSize = minTimestamp - transform.x / scaleX / zoom.x;
+        const visibleMinSize = compact
+            ? minTimestamp - transform.x / Math.max(1, width) * visibleRange
+            : minTimestamp - transform.x / scaleX / zoom.x;
         const visibleMaxSize = visibleMinSize + visibleRange;
 
         const ticks = [];
 
-        for (let i = 0; i < 5; i++) {
-            const position = (i / 5) * width;
-            const timeValue = visibleMinSize + (i / 5) * visibleRange;
+        const intervals = compact ? Math.max(1, Math.min(5, Math.floor(width / 95))) : 5;
+        const formatTick = (value: number): string => compact && visibleRange >= intervals
+            ? Math.round(value).toString()
+            : formatTime(value, session.module);
+        for (let i = 0; i < intervals; i++) {
+            const position = (i / intervals) * width;
+            const timeValue = visibleMinSize + (i / intervals) * visibleRange;
 
             ticks.push({
                 position,
-                value: formatTime(timeValue, session.module),
+                value: formatTick(timeValue),
             });
         }
 
         ticks.push({
             position: width,
-            value: formatTime(visibleMaxSize, session.module),
+            value: formatTick(visibleMaxSize),
         });
         return ticks;
     };
 
-    useEffect(() => {
-        setAxisY(computeAxisY());
-        setAxisX(computeAxisX());
-    }, [sizeInfo, zoom, transform, viewport]);
+    const axisY = computeAxisY();
+    const axisX = computeAxisX();
 
     return <div
         style={{
@@ -105,6 +109,8 @@ export const Axis = observer(({ session }: { session: Session }): JSX.Element =>
             pointerEvents: 'none',
             top: 0,
             left: 0,
+            lineHeight: compact ? 1.2 : undefined,
+            fontSize: compact ? 'clamp(9px, 1.8cqw, 14px)' : undefined,
             width: viewport.width ?? 0,
             height: viewport.height ?? 0,
         }}
@@ -143,7 +149,11 @@ export const Axis = observer(({ session }: { session: Session }): JSX.Element =>
                 <div key={`axisX_tick_${index}`}
                     style={{ position: 'absolute', left: item.position, height: '100%' }}>
                     <div style={{ height: 4, width: 1, background: theme.textColorPrimary, marginBottom: 2 }} />
-                    <div style={{ flex: 1, textAlign: 'right', transform: 'translateX(-50%)' }}>{item.value}</div>
+                    <div style={{
+                        whiteSpace: 'nowrap',
+                        textAlign: 'right',
+                        transform: compact && index === axisX.length - 1 ? 'translateX(-100%)' : 'translateX(-50%)',
+                    }}>{item.value}</div>
                 </div>
             ))}
         </div>

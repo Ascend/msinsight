@@ -1,5 +1,7 @@
 {
   "framework": {
+    "SnapshotComparisonInvalidFile": "Select a .pkl or .pickle snapshot.",
+    "SnapshotComparisonSameFile": "This snapshot is already the baseline. Select another snapshot.",
     "buildVersion": "Build {{version}}, built on {{modifyTime}}",
     "copyRight": "Copyright © {{copyrightYear}} Huawei Technologies Co., Ltd. All Rights Reserved.",
     "Data Manager": "Data Manager",

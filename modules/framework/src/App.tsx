@@ -75,9 +75,17 @@ const App = observer(() => {
     const session = useRootStore().sessionStore.activeSession;
     const [locale] = useState<'zhCN' | 'enUS'>('zhCN');
 
+    const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 1000px)').matches);
+    useEffect(() => {
+        const query = window.matchMedia('(max-width: 1000px)');
+        const update = (): void => setNarrow(query.matches);
+        query.addEventListener('change', update);
+        return () => query.removeEventListener('change', update);
+    }, []);
     const [view] = useDraggableContainer({
         draggableWH: LEFT_WIDTH,
         foldWH: 0,
+        autoFold: narrow && session.defaultConnected,
         dragDirection: DragDirection.LEFT,
         open: true,
         sizeMethod: SizeMethod.NUMBER,

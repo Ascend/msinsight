@@ -25,6 +25,7 @@ import { createNativeWorker } from './createWorker';
 declare const module: { hot?: { dispose: (callback: () => void) => void } };
 
 export interface StateRenderer {
+    setSelectionVisible: (visible: boolean) => void;
     dispose: () => void;
     subscribe: (listener: (event: MessageEvent<any>) => void) => () => void;
     isCurrentGeneration: (generation: number | undefined) => boolean;
@@ -117,8 +118,11 @@ export const createStateRenderer = (session: MemSnapshotContext, useWorker: bool
         hoverItem({ clientX, clientY }: Omit<HoverItemPayload, 'type'>): void {
             getMainThreadRender().hoverItemHandler({ clientX, clientY });
         },
-        clickItem({ clientX, clientY }: Omit<ClickItemPayload, 'type'>): void {
-            getMainThreadRender().clickItemHandler({ clientX, clientY });
+        clickItem({ clientX, clientY, selectionVersion }: Omit<ClickItemPayload, 'type'>): void {
+            const render = getMainThreadRender();
+            render.clickItemHandler({ clientX, clientY });
+            const event = new MessageEvent('message', { data: { type: 'clickItemResult', picked: true, generation: stateGeneration, result: render.clickItem, selectionVersion } });
+            listeners.forEach(listener => listener(event));
         },
         selectItem({ item }: Omit<SelectStateItemPayload, 'type'>): void {
             getMainThreadRender().selectItemHandler({ item });
@@ -153,8 +157,17 @@ export const createStateRenderer = (session: MemSnapshotContext, useWorker: bool
     return {
         dispose,
         isCurrentGeneration: (generation: number | undefined): boolean => isOwnerCurrent() && (generation === stateGeneration),
+        setSelectionVisible: (visible: boolean): void => {
+            if (!isOwnerCurrent()) return;
+            if (useWorker) getWorker().postMessage({ type: 'setSelectionVisible', visible });
+            else getMainThreadRender().setSelectionVisible(visible);
+        },
         subscribe: (listener: (event: MessageEvent<any>) => void): (() => void) => {
-            if (!isOwnerCurrent() || !useWorker) return () => undefined;
+            if (!isOwnerCurrent()) return () => undefined;
+            if (!useWorker) {
+                listeners.add(listener);
+                return () => { listeners.delete(listener); };
+            }
             const currentWorker = getWorker();
             const ownedListener = (event: MessageEvent<any>): void => {
                 if (isOwnerCurrent()) listener(event);

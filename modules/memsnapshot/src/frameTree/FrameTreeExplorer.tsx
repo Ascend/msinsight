@@ -32,7 +32,7 @@ import { filterPythonFrames } from './filterPython';
 const Explorer = styled.div`
     color: ${(p): string => p.theme.textColorPrimary};
     font-size: 12px;
-    .frame-tree-toolbar, .frame-tree-path, .frame-tree-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+    .frame-tree-toolbar, .frame-tree-path { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
     .frame-tree-path { height: 36px; flex-wrap: nowrap; overflow: auto; padding: 8px; background: ${(p): string => p.theme.bgColorLight}; }
     .frame-tree-path button { flex: none; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 3px; font: inherit; color: ${(p): string => p.theme.primaryColor}; background: none; border: 0; cursor: pointer; }
     .frame-tree-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 32%); gap: 16px; align-items: start; }
@@ -209,10 +209,6 @@ export function FrameTreeExplorer({ tree: sourceTree }: { tree: FrameTree }): JS
                 <FrameTreeDetails ref={inspector} tree={tree} selected={selected} locked={locked}
                     displayNode={selectedGroup ? viewTree.nodes.get(displaySelected) : undefined} onSelect={select} onEnter={enter} />
             </aside>
-        </div>
-        <div className="frame-tree-legend">
-            <span className="frame-tree-muted">{t('frameTree.chartHelp')}</span>
-            {pythonOnly ? <span className="frame-tree-muted">{t('frameTree.pythonHelp')}</span> : null}
         </div>
         <div className="frame-tree-treemap-navigation" data-testid="frame-tree-treemap-navigation">
             <strong>{t('frameTree.treemapAll')}</strong>

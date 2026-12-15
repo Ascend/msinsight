@@ -125,6 +125,7 @@ interface TableHead {
     searchable: boolean;
 }
 interface TableDetail {
+    address?: string;
     id: number;
     event: string;
     eventType: string;

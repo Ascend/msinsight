@@ -90,6 +90,17 @@ const Viewer = styled.div`
     border: 1px solid ${(props): string => props.theme.borderColorLight};
     border-radius: 4px;
     background: ${(props): string => props.theme.bgColor};
+    @container snapshot-side (min-width: 0px) {
+        flex: none;
+        width: 100%;
+        height: auto;
+        max-height: clamp(200px, 28vh, 320px);
+        border: 0;
+        border-radius: 0;
+        border-top: 1px solid ${props => props.theme.borderColorLight};
+        background: var(--object-surface, transparent);
+    }
+
 `;
 
 const Toolbar = styled.div`
@@ -250,6 +261,7 @@ const MatchCount = styled.span`
 
 const Groups = styled.div`
     flex: 1 1 0;
+    @container snapshot-side (min-width: 0px) { flex-basis: auto; }
     min-height: 0;
     overflow: auto;
 `;
@@ -351,9 +363,9 @@ const getLineKey = (groupKey: string, originalLineNumber: number): string =>
 const getMatchId = (lineKey: string, keyword: string, occurrenceIndex: number): string =>
     JSON.stringify([lineKey, keyword.trim().toLocaleLowerCase(), occurrenceIndex]);
 
-export const CallStackViewer = ({ groups }: { groups: CallStackGroupData[] }): JSX.Element => {
+export const CallStackViewer = ({ groups, initialOrder = 'forward' }: { groups: CallStackGroupData[]; initialOrder?: CallStackOrder }): JSX.Element => {
     const { t } = useTranslation('leaks');
-    const [order, setOrder] = useState<CallStackOrder>('forward');
+    const [order, setOrder] = useState<CallStackOrder>(initialOrder);
     const [keyword, setKeyword] = useState('');
     const [activeMatchId, setActiveMatchId] = useState<string | null>(null);
     const lineRefs = useRef(new Map<string, HTMLDivElement>());

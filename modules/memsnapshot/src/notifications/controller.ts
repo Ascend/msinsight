@@ -157,6 +157,7 @@ const clearMemSnapshotParseProgress = (session: MemSnapshotContext): void => {
 };
 
 const clearMemSnapshotState = (session: MemSnapshotContext): void => {
+    session.comparisonImport = undefined;
     session.snapshotParsingComplete = true;
     session.memSnapshotCacheRefreshPending = false;
     session.snapshotSlices = {};
@@ -219,6 +220,9 @@ const resetMemSnapshotQueryState = (session: MemSnapshotContext): void => {
 };
 
 const beginMemSnapshotParse = (session: MemSnapshotContext, fileId: string, forceReset = false): void => {
+    if (session.comparisonImport && normalizeFilePath(session.comparisonImport.baselinePath) !== normalizeFilePath(fileId)) {
+        session.comparisonImport = undefined;
+    }
     if (isCurrentMemSnapshotParse(session, fileId) && isMemSnapshotParseReady(session)) {
         finishMemSnapshotParseProgress(session);
         return;

@@ -67,6 +67,7 @@ export enum SizeMethod {
  * @param open 可拖动容器是否默认开启,可选
  */
 interface DCProps {
+    autoFold?: boolean;
     dragDirection: DragDirection;
     draggableWH: number;
     open?: boolean;
@@ -564,7 +565,22 @@ export const useDraggableContainer = (props: DCProps): [((props: ViewProps) => J
         setDragTranslate,
         sizeMethod,
     });
-    const handleOpen = (needOpen = false): void => { if ((needOpen && !isOpen.current) || autoPopUp) { showDraggable(); setAutoPopUp(false); } };
+    const foldedForSize = useRef(false);
+    useEffect(() => {
+        if (!draggable.current) return;
+        if (props.autoFold && !foldedForSize.current && isOpen.current) {
+            foldedForSize.current = true;
+            showDraggable();
+        } else if (!props.autoFold && foldedForSize.current) {
+            foldedForSize.current = false;
+            if (!isOpen.current) showDraggable();
+        }
+    }, [props.autoFold]);
+    const toggleDrawer = (): void => {
+        foldedForSize.current = false;
+        showDraggable();
+    };
+    const handleOpen = (needOpen = false): void => { if ((needOpen && !isOpen.current) || autoPopUp) { toggleDrawer(); setAutoPopUp(false); } };
     const Container = containerMap.get(dragDirection) as typeof ContainerBase;
     // 分割线混乱问题解决
     useEffect(() => {
@@ -591,7 +607,7 @@ export const useDraggableContainer = (props: DCProps): [((props: ViewProps) => J
                 <DrawerButton
                     data-testid={'drawer-btn'}
                     className={'buttonShow'}
-                    onClick={(): void => showDraggable()}
+                    onClick={toggleDrawer}
                     theme={themeInstance.getCurrentTheme()}
                 />
                 <div className={'splitLine'} aria-disabled={dragTranslate !== 0} />
@@ -599,5 +615,5 @@ export const useDraggableContainer = (props: DCProps): [((props: ViewProps) => J
             {viewProps.slot}
         </Container>;
     };
-    return [view, handleOpen, showDraggable];
+    return [view, handleOpen, toggleDrawer];
 };

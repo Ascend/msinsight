@@ -17,6 +17,7 @@
  */
 import connector from '@/connection/index';
 import { getMemSnapshotBootstrapState } from '../memSnapshotBootstrap';
+import { getSnapshotComparisonSources } from '../memSnapshotComparisonSources';
 import { themeInstance } from '@insight/lib/theme';
 import { store } from '@/store';
 import { localStorageService, LocalStorageKey } from '@insight/lib';
@@ -155,6 +156,11 @@ export const sendSessionKey = (key: string, to?: string): void => {
 
 export const sendMap: Record<string, (to?: string) => void> = {
     directory: sendDirectory,
+    memSnapshotComparisonSources: (to) => connector.send({
+        event: 'memSnapshotComparisonSources',
+        body: { sources: getSnapshotComparisonSources(store.sessionStore.activeSession) },
+        to,
+    }),
     memSnapshotSession: (to) => connector.send({ event: 'updateSession', body: getMemSnapshotBootstrapState(store.sessionStore.activeSession), to }),
     status: sendStatus,
     summaryParseStatus: (to) => {

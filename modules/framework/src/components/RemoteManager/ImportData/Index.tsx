@@ -29,6 +29,9 @@ import FileExplorer from './FileExplorer';
 import SetBtn from './SetBtn';
 import connector from '@/connection';
 import { removeProjects } from '@/utils/Project';
+import { normalizeFilePath } from '@/utils/filePath';
+import { setTemporarySnapshotCandidate } from '../../../memSnapshotComparisonSources';
+import { sendMap } from '@/connection/sendNotification';
 import { warnIfLeaksParseBlocksDelete } from '@/utils/leaksParseDeleteGuard';
 
 const ImportContainer = styled.div`
@@ -88,6 +91,7 @@ const ImportData = observer(({ session, checkedProjectKeys }: IProps) => {
     const [currentProject, setCurrentProject] = useState('');
     const [customImport, setCustomImport] = useState(false);
     const [importTips, setImportTips] = useState('');
+    const [comparisonBaseline, setComparisonBaseline] = useState('');
 
     const openDialog = (): void => {
         setDialogOpen(true);
@@ -96,6 +100,7 @@ const ImportData = observer(({ session, checkedProjectKeys }: IProps) => {
         setCustomImport(false);
         setDialogOpen(false);
         setImportTips('');
+        setComparisonBaseline('');
     };
     // 新导入数据
     const importData = (): void => {
@@ -104,6 +109,17 @@ const ImportData = observer(({ session, checkedProjectKeys }: IProps) => {
     };
 
     const handleConfirm = (path: string): void => {
+        if (comparisonBaseline) {
+            if (normalizeFilePath(session.activeDataSource.selectedFilePath) !== normalizeFilePath(comparisonBaseline)) return;
+            setTemporarySnapshotCandidate(session, path);
+            sendMap.memSnapshotComparisonSources('MemSnapshot');
+            connector.send({
+                event: 'snapshotComparisonImport',
+                body: { baselinePath: comparisonBaseline, candidatePath: path },
+                to: 'MemSnapshot',
+            });
+            return;
+        }
         connector.send({
             event: 'importExpertLoadDataConfirm',
             body: { path },
@@ -140,6 +156,13 @@ const ImportData = observer(({ session, checkedProjectKeys }: IProps) => {
                 setCustomImport(true);
                 setCurrentProject('');
                 setImportTips(t('ImportExpertHotspotDataTips'));
+                openDialog();
+                break;
+            case SessionAction.IMPORT_SNAPSHOT_COMPARISON:
+                setComparisonBaseline(session.actionListener.value);
+                setCustomImport(true);
+                setCurrentProject('');
+                setImportTips(t('leaks:snapshotComparison.importHint'));
                 openDialog();
                 break;
             default:
@@ -183,6 +206,13 @@ const ImportData = observer(({ session, checkedProjectKeys }: IProps) => {
             currentProject={currentProject}
             dialogOpen={dialogOpen}
             closeDialog={closeDialog}
+            validateSelection={comparisonBaseline
+                ? path => {
+                    if (!/\.(pkl|pickle)$/i.test(path)) return 'SnapshotComparisonInvalidFile';
+                    if (normalizeFilePath(path) === normalizeFilePath(comparisonBaseline)) return 'SnapshotComparisonSameFile';
+                    return undefined;
+                }
+                : undefined}
         />
     </>;
 });

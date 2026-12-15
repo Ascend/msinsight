@@ -478,6 +478,26 @@ describe('BlockDataOPFS persistent cache', () => {
         expect(root.directories.has(`block-data-main-cache-v1-${buildingHash}`)).toBe(false);
     });
 
+    it('skips eviction when another worker owns the directory lease', async () => {
+        const storageKey = `main-cache-v1-${FILE_HASH}`;
+        const building = new BlockDataOPFS(storageKey);
+        await building.init();
+        await building.markCacheBuilding(FILE_HASH);
+        building.dispose();
+
+        const descriptor = Object.getOwnPropertyDescriptor(navigator, 'locks');
+        const request = jest.fn(async (_key, _options, run) => run(null));
+        Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+        try {
+            await BlockDataOPFS.prunePersistentCaches('');
+            expect(request).toHaveBeenCalledWith(`memsnapshot:${storageKey}`, { ifAvailable: true }, expect.any(Function));
+            expect(root.directories.has(`block-data-${storageKey}`)).toBe(true);
+        } finally {
+            if (descriptor) Object.defineProperty(navigator, 'locks', descriptor);
+            else Reflect.deleteProperty(navigator, 'locks');
+        }
+    });
+
     it('serializes operations that target the same persistent cache', async () => {
         const events: string[] = [];
         let releaseFirst: () => void = () => undefined;

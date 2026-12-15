@@ -50,8 +50,11 @@ let viewport: RenderOptions['viewport'];
 let zoom: RenderOptions['zoom'];
 let renderer: WebGLRenderer | null;
 let hoverItem: Block | null = null;
+let selectionVisible = true;
 let clickItem: Block | null = null;
 let markerHoverBlocks: Block[] = [];
+let eventMarkerBlock: Block | null = null;
+let eventMarkerVersion = 0;
 let markerHoverActive = false;
 let markerHoverVersion = 0;
 let latestDataGeneration = 0;
@@ -467,7 +470,11 @@ const setMemoryBlockDataHandler = async (
         try {
             renderedFromOpfs = await setMemoryBlockDataFromOPFS(payload, shouldCancel);
         } catch (error) {
-            if (error instanceof BlockPathBuildCancelledError || isLeaksOpfsEnabled()) {
+            // A legacy worker can acquire the path after the probe but before the first write.
+            // Retry once in this worker's private storage using the already fetched blocks.
+            if (payload.fileHash && error instanceof DOMException && error.name === 'NoModificationAllowedError' && !shouldCancel()) {
+                renderedFromOpfs = await setMemoryBlockDataFromOPFS({ ...payload, fileHash: '' }, shouldCancel);
+            } else if (error instanceof BlockPathBuildCancelledError || isLeaksOpfsEnabled()) {
                 throw error;
             }
         }
@@ -544,7 +551,7 @@ const resizeCanvasHandler = (payload: ResizeCanvasPayload): void => {
         return;
     }
     zoom = getZoom(zoomSource, canvas, blockGraphGlobalMaxSize);
-    self.postMessage({ type: 'dataInfo', sizeInfo: getSizeInfo(), zoom });
+    self.postMessage({ type: 'dataInfo', sizeInfo: getSizeInfo(), zoom, generation: activeDataGeneration });
     renderer?.setZoom(zoom);
 };
 
@@ -616,12 +623,22 @@ const selectItemHandler = async (payload: SelectBlockItemPayload): Promise<void>
     self.postMessage({ type: 'clickItemResult', result: clickItem, selectionVersion: payload.selectionVersion });
 };
 
+const findBlockById = async (blockId: number): Promise<Block | null> => {
+    return useOpfs && blockDataOPFS
+        ? blockDataOPFS.findBlockById(blockId)
+        : memoryBlockData?.blocks.find(block => block.id === blockId) ?? null;
+};
+
+const setEventMarkerBlock = async (blockId?: number): Promise<void> => {
+    const version = ++eventMarkerVersion;
+    const block = blockId === undefined ? null : await findBlockById(blockId);
+    if (version !== eventMarkerVersion) return;
+    eventMarkerBlock = block;
+    await renderHighlightData();
+};
+
 const selectBlockByIdHandler = async (payload: SelectBlockByIdPayload): Promise<void> => {
-    if (useOpfs && blockDataOPFS) {
-        clickItem = await blockDataOPFS.findBlockById(payload.blockId);
-    } else {
-        clickItem = memoryBlockData?.blocks?.find(block => block.id === payload.blockId) ?? null;
-    }
+    clickItem = await findBlockById(payload.blockId);
     const centeredTransform = clickItem === null || viewport === undefined || zoom === undefined
         ? null
         : getCenteredBlockTransform(clickItem, viewport, zoom);
@@ -641,18 +658,21 @@ const hoverItemHandler = (payload: HoverItemPayload): void => {
 
 const renderHighlightData = async (render: boolean = true): Promise<void> => {
     const result: Block[] = [];
-    if (clickItem !== null) {
+    if (selectionVisible && clickItem !== null) {
         result.push(clickItem);
     }
-    if (hoverItem !== null && hoverItem.id !== clickItem?.id) {
+    if (hoverItem !== null && (!selectionVisible || hoverItem.id !== clickItem?.id)) {
         result.push(hoverItem);
+    }
+    if (eventMarkerBlock && !result.some(block => block.id === eventMarkerBlock?.id)) {
+        result.push(eventMarkerBlock);
     }
     for (const markerHoverBlock of markerHoverBlocks) {
         if (!result.some(block => block.id === markerHoverBlock.id)) {
             result.push(markerHoverBlock);
         }
     }
-    renderer?.setBaseDimmed(clickItem !== null || markerHoverActive, false);
+    renderer?.setBaseDimmed((selectionVisible && clickItem !== null) || markerHoverActive, false);
     await renderer?.setHighlightData(result, render);
 };
 
@@ -670,6 +690,8 @@ const destroyHandler = async (): Promise<void> => {
     hoverItem = null;
     clickItem = null;
     markerHoverBlocks = [];
+    eventMarkerBlock = null;
+    eventMarkerVersion++;
     markerHoverActive = false;
     markerHoverVersion++;
     self.postMessage({
@@ -689,6 +711,10 @@ const destroyHandler = async (): Promise<void> => {
 };
 
 const Handlers: PayloadHandlers = {
+    setSelectionVisible: payload => {
+        selectionVisible = payload.visible;
+        void renderHighlightData();
+    },
     initCanvas: initCanvasHandler,
     setAllocationLines: setAllocationLinesHandler,
     setBlockGraphGlobalMaxSize: setBlockGraphGlobalMaxSizeHandler,
@@ -698,6 +724,15 @@ const Handlers: PayloadHandlers = {
     setMarkerHoverHighlight: setMarkerHoverHighlightHandler,
     hoverItem: hoverItemHandler,
     clickItem: clickItemHandler,
+    findBlock: async payload => {
+        try {
+            const block = await resolveHitBlock(payload);
+            self.postMessage({ type: 'blockHitResult', requestId: payload.requestId, blockId: block?.id ?? null });
+        } catch (error) {
+            self.postMessage({ type: 'blockHitResult', requestId: payload.requestId, error: String(error) });
+        }
+    },
+    setEventMarkerBlock: payload => setEventMarkerBlock(payload.blockId),
     selectBlockItem: selectItemHandler,
     selectBlockById: selectBlockByIdHandler,
     destroy: destroyHandler,

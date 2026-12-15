@@ -15,8 +15,9 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
-import React from 'react';
-import { type RadioChangeEvent } from 'antd';
+import React, { useLayoutEffect, useRef, useState } from 'react';
+import styled from '@emotion/styled';
+import { Segmented } from 'antd';
 import type { CheckboxChangeEvent } from 'antd/lib/checkbox';
 import { useTranslation } from 'react-i18next';
 import { runInAction } from 'mobx';
@@ -28,9 +29,54 @@ import BlocksTable from './BlocksTable';
 import EventsTable from './EventsTable';
 
 const SYSTEM_TABLE_TOOLBAR_HEIGHT = 42;
-const MemoryTable = observer(({ session, height }: {
+const Toolbar = styled.div`
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    &[data-compact=true] {
+        flex: none; flex-wrap: nowrap;
+        .ant-segmented { margin-inline-start: auto; background: ${p => p.theme.bgColorLight}; color: ${p => p.theme.textColorSecondary}; }
+        .ant-segmented-item-selected, .ant-segmented-thumb { background: ${p => p.theme.bgColorCommon}; color: ${p => p.theme.primaryColor}; }
+    }
+    &[data-comparison] {
+        align-items: center;
+        justify-content: flex-start;
+        padding-bottom: 6px;
+        border-bottom: 1px solid ${props => props.theme.borderColor};
+        .ant-checkbox-wrapper { margin-inline-start: auto; }
+        .ant-radio-group { display: inline-flex; flex-wrap: wrap; gap: 2px; }
+        .ant-radio-wrapper {
+            position: relative;
+            margin: 0;
+            padding: 3px 0;
+            color: ${props => props.theme.textColorSecondary};
+        }
+        .ant-radio { position: absolute; opacity: 0; }
+        .ant-radio-wrapper-checked {
+            color: ${props => props.theme.primaryColor};
+            box-shadow: inset 0 -2px currentColor;
+        }
+        .ant-radio-wrapper:focus-within { outline: 1px solid ${props => props.theme.primaryColor}; }
+    }
+`;
+const TableArea = styled.div`
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    &[data-compact=true] {
+        .ant-pagination.ant-table-pagination { flex-wrap: nowrap; align-items: center; margin: 3px 0; }
+        .ant-pagination-simple-pager input { color: ${p => p.theme.textColorPrimary}; background: ${p => p.theme.bgColorCommon}; }
+        .ant-pagination-total-text { margin-inline-end: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    }
+`;
+
+const MemoryTable = observer(({ session, height, onLocateEvent, identity }: {
+    identity?: React.ReactNode;
     session: Session;
     height?: number;
+    onLocateEvent?: (eventId: number) => void;
 }): React.ReactElement => {
     const { t } = useTranslation('leaks');
     const { tableType, autoFilterPotentialLeaks } = session;
@@ -48,9 +94,8 @@ const MemoryTable = observer(({ session, height }: {
         }
         closeAutoFilter();
     };
-    const radioChange = (e: RadioChangeEvent): void => {
+    const changeView = (type: typeof tableType): void => {
         runInAction(() => {
-            const type = e.target.value;
             session.tableType = type;
             if (type === 'blocks') {
                 session.blocksTableData = [];
@@ -75,20 +120,48 @@ const MemoryTable = observer(({ session, height }: {
             }
         });
     };
+    const area = useRef<HTMLDivElement>(null);
+    const [available, setAvailable] = useState<number>();
+    const [compact, setCompact] = useState(false);
+    useLayoutEffect(() => {
+        const element = area.current;
+        if (!element) return;
+        const measure = (): void => {
+            // Use the allocated box so toggling a scrollbar cannot switch the layout back.
+            const { offsetWidth, offsetHeight } = element;
+            if (offsetWidth === 0 || offsetHeight === 0) return;
+            setAvailable(offsetHeight);
+            setCompact(offsetWidth <= 560);
+        };
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(element, { box: 'border-box' });
+        return () => observer.disconnect();
+    }, [Boolean(identity)]);
+    const tableHeight = identity ? available : height === undefined ? undefined : height - SYSTEM_TABLE_TOOLBAR_HEIGHT;
+    const table = tableType === 'blocks'
+        ? <BlocksTable session={session} height={tableHeight} compact={Boolean(identity) && compact}
+            onLocateEvent={onLocateEvent} />
+        : <EventsTable session={session} height={tableHeight} compact={Boolean(identity) && compact}
+            onLocateEvent={onLocateEvent} />;
     return (<>
-        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <Radio.Group value={tableType} style={{ marginBottom: 10 }} onChange={radioChange}>
-                <Radio data-testid={'blockViewRadio'} value={'blocks'}>{t('Block View')}</Radio>
-                <Radio data-testid={'eventViewRadio'} value={'events'}>{t('Event View')}</Radio>
-            </Radio.Group>
-            {<></>}
-            {tableType === 'blocks'
+        <Toolbar data-compact={Boolean(identity) && compact} data-comparison={identity ? true : undefined}>
+            {identity}
+            {identity && compact
+                ? <Segmented size="small" value={tableType} onChange={v => changeView(v === 'blocks' ? 'blocks' : 'events')}
+                    options={[
+                        { value: 'blocks', label: <span data-testid="blockViewRadio">{t('snapshotComparison.block')}</span>, title: t('Block View') },
+                        { value: 'events', label: <span data-testid="eventViewRadio">{t('snapshotComparison.event')}</span>, title: t('Event View') },
+                    ]} />
+                : <Radio.Group value={tableType} style={{ marginBottom: identity ? 0 : 10 }} onChange={e => changeView(e.target.value)}>
+                    <Radio data-testid={'blockViewRadio'} value={'blocks'}>{t('Block View')}</Radio>
+                    <Radio data-testid={'eventViewRadio'} value={'events'}>{t('Event View')}</Radio>
+                </Radio.Group>}
+            {!session.comparisonScope && tableType === 'blocks'
                 ? <Checkbox checked={autoFilterPotentialLeaks} onChange={autoFilterChange}>{t('autoFilterPotentialLeaks')}</Checkbox>
                 : <></>}
-        </div>
-        {tableType === 'blocks'
-            ? <><BlocksTable session={session} height={height === undefined ? undefined : height - SYSTEM_TABLE_TOOLBAR_HEIGHT}/></>
-            : <EventsTable session={session} height={height === undefined ? undefined : height - SYSTEM_TABLE_TOOLBAR_HEIGHT}/>}
+        </Toolbar>
+        {identity ? <TableArea ref={area} data-compact={compact}>{table}</TableArea> : table}
     </>);
 });
 export default MemoryTable;

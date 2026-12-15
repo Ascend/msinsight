@@ -186,6 +186,11 @@ export const DetailField = styled.div`
         grid-template-columns: 1fr;
         row-gap: 2px;
     }
+    @container snapshot-side (max-width: 380px) {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: 0;
+    }
+
 `;
 
 export const DetailFieldName = styled.div`

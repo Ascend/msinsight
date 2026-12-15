@@ -187,9 +187,10 @@ interface IProps {
     closeDialog: () => void;
     onConfirm: (path: string) => void;
     onCancel: () => void;
+    validateSelection?: (path: string) => string | undefined;
 }
 // 文件资源管理器
-const FileExplorer = observer(({ dialogOpen, closeDialog, currentProject, customImport, importTips, onConfirm, onCancel }: IProps) => {
+const FileExplorer = observer(({ dialogOpen, closeDialog, currentProject, customImport, importTips, onConfirm, onCancel, validateSelection }: IProps) => {
     const { t, i18n } = useTranslation('framework');
     const [inputPath, setInputPath] = useState(getLastFilePath());
     const [selectedPath, setSelectedPath] = useState('');
@@ -262,6 +263,11 @@ const FileExplorer = observer(({ dialogOpen, closeDialog, currentProject, custom
     };
 
     const confirmSelectedPath = async (path: string): Promise<void> => {
+        const validationError = validateSelection?.(path);
+        if (validationError) {
+            setHit({ alert: true, message: validationError });
+            return;
+        }
         const existed = await fileExist(path);
         if (existed) {
             onConfirm(path);

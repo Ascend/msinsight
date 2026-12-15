@@ -73,6 +73,11 @@ class MemSnapshotDatabase : public Database {
         std::vector<TraceEntryListItemDTO> &entries);
     // 基于id查询单个trace_entry的详细信息
     std::optional<TraceEntry> QueryTraceEntryById(const int64_t eventId, const std::string &deviceId);
+    std::optional<TraceEntry> QueryAllocatedPeak(int64_t startEventId, int64_t endEventId, const std::string &deviceId);
+    bool QueryAllocationStacks(
+        const std::string &deviceId, const std::vector<int64_t> &ids, std::map<int64_t, std::string> &stacks);
+    bool QueryFreeRequestedEventsUntil(
+        const std::string &deviceId, int64_t eventId, std::map<uint64_t, int64_t> &latestByAddress);
     // 查询内存块的freeRequested事件
     std::optional<TraceEntry> QueryFreeRequestedTraceEntryByBlock(const Block &block, const std::string &deviceId);
 

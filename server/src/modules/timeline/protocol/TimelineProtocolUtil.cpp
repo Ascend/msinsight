@@ -1286,6 +1286,9 @@ template <> std::optional<document_t> ToEventJson<ParseFailEvent>(const ParseFai
     ProtocolUtil::SetEventJsonBaseInfo(event, json);
     json_t body(kObjectType);
     JsonUtil::AddMember(body, "rankId", event.body.rankId, allocator);
+    if (event.body.snapshotComparison) {
+        JsonUtil::AddMember(body, "snapshotComparison", true, allocator);
+    }
     JsonUtil::AddMember(body, "error", event.body.error, allocator);
     JsonUtil::AddMember(json, "body", body, allocator);
     return std::optional<document_t>{std::move(json)};

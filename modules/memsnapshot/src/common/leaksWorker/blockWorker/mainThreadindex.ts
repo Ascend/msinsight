@@ -16,6 +16,7 @@
  * -------------------------------------------------------------------------
  */
 
+import type { BlockHitPoint } from '../../types/blockPicking';
 import {
     BlockPathBuildProgress,
     BlockPathBuildCancelledError,
@@ -72,8 +73,11 @@ export class MainThreadRender {
     zoom: RenderOptions['zoom'] = { x: 1, y: 1, offset: 0 };
     renderer: NativeRenderer | null = null;
     hoverItem: Block | null = null;
+    private selectionVisible = true;
     clickItem: Block | null = null;
     markerHoverBlocks: Block[] = [];
+    eventMarkerBlock: Block | null = null;
+    eventMarkerVersion = 0;
     markerHoverActive: boolean = false;
     markerHoverVersion: number = 0;
     hoverSearchVersion: number = 0;
@@ -145,7 +149,7 @@ export class MainThreadRender {
         return { reservedLine, processUsedLine: [], deviceUsedLine: [] };
     }
 
-    private async resolveHitBlock(payload: Omit<HoverItemPayload, 'type'>): Promise<Block | null> {
+    async resolveHitBlock(payload: BlockHitPoint): Promise<Block | null> {
         if (this.useOpfs && this.memoryBlockMetadata?.batchCount && this.blockDataOPFS) {
             return searchBlockDataByPointFromOPFS(this.blockDataOPFS, payload, this.transform, this.zoom);
         }
@@ -522,6 +526,7 @@ export class MainThreadRender {
             return;
         }
         this.zoom = getZoom(zoomSource, this.canvas, this.blockGraphGlobalMaxSize);
+        this.updateSession(session => { session.leaksWorkerInfo.renderOptions.zoom = this.zoom; });
         this.renderer?.setZoom(this.zoom);
     }
 
@@ -586,6 +591,11 @@ export class MainThreadRender {
         });
     }, 10);
 
+    setSelectionVisible(visible: boolean): void {
+        this.selectionVisible = visible;
+        void this.renderHighlightData();
+    }
+
     async clickItemHandler(payload: Omit<ClickItemPayload, 'type'>): Promise<void> {
         this.clickItem = await this.resolveHitBlock(payload);
         this.updateSession((session) => {
@@ -605,12 +615,22 @@ export class MainThreadRender {
         });
     }
 
+    async findBlockById(blockId: number): Promise<Block | null> {
+        return this.useOpfs && this.blockDataOPFS
+            ? this.blockDataOPFS.findBlockById(blockId)
+            : this.memoryBlockData?.blocks.find(block => block.id === blockId) ?? null;
+    }
+
+    async setEventMarkerBlock(blockId?: number): Promise<void> {
+        const version = ++this.eventMarkerVersion;
+        const block = blockId === undefined ? null : await this.findBlockById(blockId);
+        if (version !== this.eventMarkerVersion) return;
+        this.eventMarkerBlock = block;
+        await this.renderHighlightData();
+    }
+
     async selectBlockByIdHandler(payload: Omit<SelectBlockByIdPayload, 'type'>): Promise<void> {
-        if (this.useOpfs && this.blockDataOPFS) {
-            this.clickItem = await this.blockDataOPFS.findBlockById(payload.blockId);
-        } else {
-            this.clickItem = this.memoryBlockData?.blocks?.find(block => block.id === payload.blockId) ?? null;
-        }
+        this.clickItem = await this.findBlockById(payload.blockId);
         const centeredTransform = this.clickItem === null
             ? null
             : getCenteredBlockTransform(this.clickItem, this.viewport, this.zoom);
@@ -632,18 +652,21 @@ export class MainThreadRender {
 
     async renderHighlightData(render: boolean = true): Promise<void> {
         const result: Block[] = [];
-        if (this.clickItem !== null) {
+        if (this.selectionVisible && this.clickItem !== null) {
             result.push(this.clickItem);
         }
-        if (this.hoverItem !== null && this.hoverItem.id !== this.clickItem?.id) {
+        if (this.hoverItem !== null && (!this.selectionVisible || this.hoverItem.id !== this.clickItem?.id)) {
             result.push(this.hoverItem);
+        }
+        if (this.eventMarkerBlock && !result.some(block => block.id === this.eventMarkerBlock?.id)) {
+            result.push(this.eventMarkerBlock);
         }
         for (const markerHoverBlock of this.markerHoverBlocks) {
             if (!result.some(block => block.id === markerHoverBlock.id)) {
                 result.push(markerHoverBlock);
             }
         }
-        this.renderer?.setBaseDimmed(this.clickItem !== null || this.markerHoverActive, false);
+        this.renderer?.setBaseDimmed((this.selectionVisible && this.clickItem !== null) || this.markerHoverActive, false);
         this.renderer?.setHighlightData(result, render);
     }
 
@@ -669,6 +692,8 @@ export class MainThreadRender {
         this.hoverItem = null;
         this.clickItem = null;
         this.markerHoverBlocks = [];
+        this.eventMarkerBlock = null;
+        this.eventMarkerVersion++;
         this.markerHoverActive = false;
         this.markerHoverVersion++;
         this.updateSession((session) => {

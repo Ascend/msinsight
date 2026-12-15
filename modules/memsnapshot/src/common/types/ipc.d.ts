@@ -162,6 +162,7 @@ interface SetMemoryStateDataPayload {
 };
 
 type Payload =
+    | { type: 'setSelectionVisible'; visible: boolean }
     | InitCanvasPayload
     | CheckOpfsAvailabilityPayload
     | LoadMemoryBlockCachePayload
@@ -172,9 +173,11 @@ type Payload =
     | ResizeCanvasPayload
     | TransformPayload
     | SetBlockGraphLayerVisibilityPayload
+    | import('./blockPicking').SetEventMarkerBlockPayload
     | SetMarkerHoverHighlightPayload
     | HoverItemPayload
     | ClickItemPayload
+    | import('./blockPicking').FindBlockPayload
     | SelectBlockItemPayload
     | SelectBlockByIdPayload
     | SelectStateItemPayload

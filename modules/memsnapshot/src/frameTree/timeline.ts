@@ -15,6 +15,8 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import type { ReactElement } from 'react';
+import type { ComparisonQueryScope } from '../comparison/queries';
 import { getSnapshotEvent } from '../api/requests';
 
 export interface SnapshotEventMarker {
@@ -22,6 +24,8 @@ export interface SnapshotEventMarker {
     coordinate: number;
     label: string;
     color?: string;
+    icon?: ReactElement;
+    blockId?: number;
     hidden?: boolean;
     eventId?: number;
     resolving?: boolean;
@@ -53,10 +57,11 @@ export function eventCoordinateToX(eventId: number, projection: EventProjection)
     return x >= -epsilon && x <= projection.width + epsilon ? Math.min(Math.max(x, 0), projection.width) : null;
 }
 
-export async function resolveFrameTreeEvent(coordinate: number, deviceId: string, sliceIndex: number): Promise<number | null> {
+export async function resolveFrameTreeEvent(coordinate: number, deviceId: string, sliceIndex: number, scope?: ComparisonQueryScope): Promise<number | null> {
     const eventId = Math.floor(coordinate);
     if (!deviceId || !Number.isSafeInteger(eventId) || eventId < 0) return null;
     const page = await getSnapshotEvent({
+        ...scope,
         deviceId,
         sliceIndex,
         isTable: true,

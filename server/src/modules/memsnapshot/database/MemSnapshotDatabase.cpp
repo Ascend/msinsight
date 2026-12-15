@@ -1164,6 +1164,94 @@ std::optional<TraceEntry> MemSnapshotDatabase::QueryTraceEntryById(const int64_t
     return std::nullopt;
 }
 
+std::optional<TraceEntry> MemSnapshotDatabase::QueryAllocatedPeak(
+    int64_t startEventId, int64_t endEventId, const std::string &deviceId) {
+    const auto sql = StringUtil::FormatString("SELECT id, allocated FROM {} WHERE id BETWEEN ? AND ? "
+                                              "ORDER BY allocated DESC, id ASC LIMIT 1",
+        GetTraceEntryTableNameByDeviceId(deviceId));
+    sqlite3_stmt *stmt = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        sqlite3_finalize(stmt);
+        return std::nullopt;
+    }
+    sqlite3_bind_int64(stmt, bindStartIndex, startEventId);
+    sqlite3_bind_int64(stmt, bindStartIndex + 1, endEventId);
+    std::optional<TraceEntry> result;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        result.emplace();
+        result->id = sqlite3_column_int64(stmt, resultStartIndex);
+        result->allocated = NumberUtil::Int64ToUint64(sqlite3_column_int64(stmt, resultStartIndex + 1));
+    }
+    sqlite3_finalize(stmt);
+    return result;
+}
+
+bool MemSnapshotDatabase::QueryAllocationStacks(
+    const std::string &deviceId, const std::vector<int64_t> &ids, std::map<int64_t, std::string> &stacks) {
+    constexpr size_t BATCH_SIZE = 512;
+    const auto table = GetTraceEntryTableNameByDeviceId(deviceId);
+    const int action = GetKeyInTableDictionaryMap(
+        traceEntryTablePrefix, std::string(TraceEntryTableColumn::ACTION), TRACE_ENTRY_ACTION_ALLOC);
+    for (size_t start = 0; start < ids.size(); start += BATCH_SIZE) {
+        const size_t end = std::min(start + BATCH_SIZE, ids.size());
+        std::string placeholders = "?";
+        for (size_t index = start + 1; index < end; ++index) {
+            placeholders += ",?";
+        }
+        const auto sql =
+            StringUtil::FormatString("SELECT id, callstack FROM {} WHERE action=? AND id IN ({})", table, placeholders);
+        sqlite3_stmt *stmt = nullptr;
+        if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+            sqlite3_finalize(stmt);
+            return false;
+        }
+        int bindIndex = bindStartIndex;
+        sqlite3_bind_int(stmt, bindIndex++, action);
+        for (size_t index = start; index < end; ++index) {
+            sqlite3_bind_int64(stmt, bindIndex++, ids[index]);
+        }
+        int status;
+        while ((status = sqlite3_step(stmt)) == SQLITE_ROW) {
+            const auto *stack = sqlite3_column_text(stmt, resultStartIndex + 1);
+            if (stack != nullptr && *stack != '\0') {
+                stacks.emplace(sqlite3_column_int64(stmt, resultStartIndex), reinterpret_cast<const char *>(stack));
+            }
+        }
+        sqlite3_finalize(stmt);
+        if (status != SQLITE_DONE) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool MemSnapshotDatabase::QueryFreeRequestedEventsUntil(
+    const std::string &deviceId, int64_t eventId, std::map<uint64_t, int64_t> &latestByAddress) {
+    const auto sql = StringUtil::FormatString("SELECT address, MAX(id) FROM {} WHERE action=? AND id BETWEEN 0 AND ? "
+                                              "GROUP BY address",
+        GetTraceEntryTableNameByDeviceId(deviceId));
+    sqlite3_stmt *stmt = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        sqlite3_finalize(stmt);
+        return false;
+    }
+    const int action = GetKeyInTableDictionaryMap(
+        traceEntryTablePrefix, std::string(TraceEntryTableColumn::ACTION), TRACE_ENTRY_ACTION_FREE_REQUESTED);
+    sqlite3_bind_int(stmt, bindStartIndex, action);
+    sqlite3_bind_int64(stmt, bindStartIndex + 1, eventId);
+    int status;
+    while ((status = sqlite3_step(stmt)) == SQLITE_ROW) {
+        const auto address = static_cast<uint64_t>(sqlite3_column_int64(stmt, resultStartIndex));
+        const int64_t id = sqlite3_column_int64(stmt, resultStartIndex + 1);
+        auto [it, inserted] = latestByAddress.emplace(address, id);
+        if (!inserted) {
+            it->second = std::max(it->second, id);
+        }
+    }
+    sqlite3_finalize(stmt);
+    return status == SQLITE_DONE;
+}
+
 std::optional<TraceEntry> MemSnapshotDatabase::QueryFreeRequestedTraceEntryByBlock(
     const Block &block, const std::string &deviceId) {
     const bool hasUpperBound = block.freeEventId > block.allocEventId;
@@ -1243,11 +1331,12 @@ bool MemSnapshotDatabase::QueryActiveBlocksByEventId(
     int bindIdx = bindStartIndex;
     sqlite3_bind_int64(stmt, bindIdx++, eventId);
     sqlite3_bind_int64(stmt, bindIdx++, eventId);
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
+    int status;
+    while ((status = sqlite3_step(stmt)) == SQLITE_ROW) {
         blocks.push_back(QueryBlockByStep(stmt));
     }
     sqlite3_finalize(stmt);
-    return true;
+    return status == SQLITE_DONE;
 }
 
 template bool MemSnapshotDatabase::QueryAllBlocks<Block>(std::vector<Block> &, const std::string &);

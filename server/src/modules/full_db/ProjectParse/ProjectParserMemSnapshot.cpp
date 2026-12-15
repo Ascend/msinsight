@@ -55,8 +55,7 @@ void ProjectParserMemSnapshot::Parser(const std::vector<ProjectExplorerInfo> &pr
     response.body.projectFileTree = projectInfos[0].projectFileTree;
     SetBaseActionOfResponse(response, projectInfos[0].fileName, projectInfos[0].fileName, projectInfos[0].fileName,
         {projectInfos[0].fileName}, static_cast<int64_t>(ProjectTypeEnum::DB_MEMSCOPE));
-    MemSnapshotParser::Instance().AsyncParseMemSnapshotPickle(projectInfos[0].fileName);
-    response.result = true;
+    response.result = MemSnapshotParser::Instance().AsyncParseMemSnapshotPickle(projectInfos[0].fileName);
 }
 
 ProjectTypeEnum ProjectParserMemSnapshot::GetProjectType(const std::string &dataPath) {

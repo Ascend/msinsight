@@ -78,7 +78,6 @@ export const useWatchVirtualRender = <T>({ visibleHeight, itemHeight, dataSource
     const targetRef = useRef(null);
 
     const [range, setRange] = useState<[number, number]>([0, 0]);
-    const prevDataSourceLengthRef = useRef(dataSource.length);
 
     const { visibleCount, totalHeight } = useMemo(() => getSize({ visibleHeight, itemHeight, count: dataSource.length }),
         [visibleHeight, itemHeight, dataSource.length]);
@@ -91,7 +90,7 @@ export const useWatchVirtualRender = <T>({ visibleHeight, itemHeight, dataSource
 
         const start = Math.floor((boxRef.current as HTMLElement).scrollTop / itemHeight);
         const end = start + visibleCount;
-        setRange([start, end]);
+        setRange(previous => previous[0] === start && previous[1] === end ? previous : [start, end]);
         const offset = start * itemHeight;
         (targetRef.current as HTMLElement).style.top = `${offset}px`;
     }, [visibleCount, totalHeight, targetRef.current, boxRef.current]);
@@ -101,13 +100,10 @@ export const useWatchVirtualRender = <T>({ visibleHeight, itemHeight, dataSource
     }, [updateRangeAndPosition]);
 
     useEffect(() => {
-        const currentLength = dataSource.length;
-        const isLengthChanged = currentLength !== prevDataSourceLengthRef.current;
 
         // 初始化范围
         setRange([0, visibleCount]);
 
-        prevDataSourceLengthRef.current = currentLength;
 
         // 初始化虚拟滚动逻辑
         const cleanup = initVirtual({
@@ -118,12 +114,16 @@ export const useWatchVirtualRender = <T>({ visibleHeight, itemHeight, dataSource
             resetScroll,
         });
 
-        // 如果数据长度发生变化（即追加数据），则主动更新一次范围和位置
-        if (isLengthChanged) {
-            updateRangeAndPosition();
-        }
+        // Resizing can preserve a nonzero scrollTop. Align the rendered rows with it immediately.
+        updateRangeAndPosition();
 
-        return cleanup;
+        const box = boxRef.current;
+        const observer = box && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateRangeAndPosition) : undefined;
+        if (box) observer?.observe(box);
+        return () => {
+            observer?.disconnect();
+            cleanup();
+        };
     }, [scrollEvent, totalHeight, dataSource.length, updateRangeAndPosition]); // 添加 updateRangeAndPosition 作为依赖
 
     const renderData = useMemo(() => dataSource.slice(...range), [dataSource, range]);

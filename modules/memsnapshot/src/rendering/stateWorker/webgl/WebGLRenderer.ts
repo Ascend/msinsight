@@ -95,8 +95,10 @@ export class WebGLRenderer {
     }
 
     updateCanvasSize(viewport: RenderOptions['viewport']): this {
-        this.canvas.width = Math.max(1, Math.floor(viewport.width));
-        this.canvas.height = Math.max(1, Math.floor(viewport.height));
+        const width = Math.max(1, Math.floor(viewport.width));
+        const height = Math.max(1, Math.floor(viewport.height));
+        if (this.canvas.width !== width) this.canvas.width = width;
+        if (this.canvas.height !== height) this.canvas.height = height;
         this.requestRender();
         return this;
     }

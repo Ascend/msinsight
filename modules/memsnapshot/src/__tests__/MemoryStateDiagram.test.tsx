@@ -16,8 +16,8 @@
  * -------------------------------------------------------------------------
  */
 import React from 'react';
-import { act, render } from '@testing-library/react';
-import { MemoryStateDiagram } from '../components/MemoryStateDiagram';
+import { act, render, waitFor } from '@testing-library/react';
+import { EventList, MemoryStateDiagram } from '../components/MemoryStateDiagram';
 import { getSnapshotEvent } from '../api/requests';
 
 jest.mock('../api/requests', () => ({
@@ -73,6 +73,18 @@ jest.mock('../common/components/leaks/tools', () => ({
 }));
 
 describe('snapshot event pagination during project switching', () => {
+    it('finishes locating a comparison event without changing the custom event selection', async () => {
+        (getSnapshotEvent as jest.Mock).mockResolvedValueOnce({ events: [{ id: 10, action: 'alloc' }], total: 1 });
+        const session: any = {
+            module: 'memsnapshot', deviceId: '0', deviceIds: { 0: ['BLOCK'] }, selectedSliceIndex: 0,
+            snapshotSlices: { 0: { slices: [{ startEventId: 0, endEventId: 12, ready: true }] } },
+            pendingEventLocate: { eventId: 10, deviceId: '0' }, leaksWorkerInfo: { clickItem: null },
+        };
+        const pick = jest.fn();
+        render(<EventList session={session} selectedEventId={10} onSelectEvent={pick} />);
+        await waitFor(() => expect(session.pendingEventLocate).toBeNull());
+        expect(pick).not.toHaveBeenCalled();
+    });
     it.each(['reset', 'unmount'])('stops requesting pages after %s', async transition => {
         let resolvePage: (value: any) => void = () => undefined;
         const request = getSnapshotEvent as jest.Mock;

@@ -15,12 +15,14 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
-import { useEffect, useLayoutEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { runInAction } from 'mobx';
 import type { MemoryContext as Session } from '../state/MemoryContext';
 import { bindBlockWorkerSession, subscribeBlockWorker, isCurrentBlockWorkerGeneration } from '../../leaksWorker/blockWorker/worker';
 // The mounted feature owns this subscription; replacing a session releases the old listener.
-const useBlockWorkerMessage = (session: Session | undefined): void => {
+const useBlockWorkerMessage = (session: Session | undefined, onBlockSelection?: (block: Block | null, selectionVersion?: number) => void): void => {
+    const onBlockSelectionRef = useRef(onBlockSelection);
+    onBlockSelectionRef.current = onBlockSelection;
     useLayoutEffect(() => bindBlockWorkerSession(session), [session]);
     useEffect(() => {
         const onMessage = (ev: MessageEvent<any>): void => {
@@ -49,6 +51,7 @@ const useBlockWorkerMessage = (session: Session | undefined): void => {
                     runInAction(() => {
                         session.leaksWorkerInfo.clickItem = ev.data.result;
                     });
+                    onBlockSelectionRef.current?.(ev.data.result, ev.data.selectionVersion);
                     break;
                 case 'transformResult':
                     runInAction(() => {

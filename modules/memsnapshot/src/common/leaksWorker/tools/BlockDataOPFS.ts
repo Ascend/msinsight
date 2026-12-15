@@ -131,6 +131,7 @@ export class BlockDataOPFS {
     private readonly storageKey: string;
     private dirHandle: FileSystemDirectoryHandle | null = null;
     private pathHandle: SyncHandle | null = null;
+    private releaseCacheLease?: () => void;
     private readonly asyncHandles: Map<number, AsyncHandle> = new Map();
     private readonly blockMetas: Map<number, BlockMeta[]> = new Map();
     private batchCount: number = 0;
@@ -182,6 +183,18 @@ export class BlockDataOPFS {
                 return;
             }
             throw error;
+        }
+    }
+
+    private static async evictCache(root: FileSystemDirectoryHandle, directoryName: string): Promise<void> {
+        // Other workers have separate activePersistentCaches maps. Check their leases before eviction.
+        if (typeof navigator !== 'undefined' && navigator.locks) {
+            const storageKey = directoryName.slice(DIR_NAME.length + 1);
+            await navigator.locks.request(`memsnapshot:${storageKey}`, { ifAvailable: true }, async lock => {
+                if (lock) await this.removeCacheDirectory(root, directoryName);
+            });
+        } else {
+            await this.removeCacheDirectory(root, directoryName);
         }
     }
 
@@ -264,7 +277,7 @@ export class BlockDataOPFS {
             const directoryCacheVersion = match[1];
             const directoryFileHash = match[2];
             if (directoryCacheVersion !== BLOCK_PATH_CACHE_VERSION) {
-                await this.removeCacheDirectory(root, directoryName);
+                await this.evictCache(root, directoryName);
                 continue;
             }
             let directory: FileSystemDirectoryHandle;
@@ -295,7 +308,7 @@ export class BlockDataOPFS {
                 if (this.activePersistentCaches.has(directoryFileHash)) {
                     continue;
                 }
-                await this.removeCacheDirectory(root, directoryName);
+                await this.evictCache(root, directoryName);
                 continue;
             }
             completeEntries.push({
@@ -320,7 +333,7 @@ export class BlockDataOPFS {
         unpinnedEntries.slice(0, remainingSlots).forEach(entry => retainedHashes.add(entry.fileHash));
         await Promise.all(completeEntries
             .filter(entry => !retainedHashes.has(entry.fileHash))
-            .map(entry => this.removeCacheDirectory(root, entry.directoryName)));
+            .map(entry => this.evictCache(root, entry.directoryName)));
     }
 
     static async removePersistentCachesBySourceHash(fileHash: unknown): Promise<void> {
@@ -369,9 +382,41 @@ export class BlockDataOPFS {
         this.hitTestCacheBytes = 0;
     }
 
+    private async claimCache(): Promise<boolean> {
+        if (this.releaseCacheLease) return true;
+        if (!navigator.locks) return !this.isWorker;
+        return new Promise<boolean>(resolve => {
+            const claimed = resolve;
+            void navigator.locks.request(`memsnapshot:${this.storageKey}`, { ifAvailable: true }, lock => {
+                if (!lock) {
+                    resolve(false);
+                    return;
+                }
+                return new Promise<void>(resolve => {
+                    this.releaseCacheLease = resolve;
+                    claimed(true);
+                });
+            }).catch(() => resolve(false));
+        });
+    }
+
+    private async pathIsBusy(): Promise<boolean> {
+        if (!this.isWorker || this.pathHandle !== null || !this.dirHandle) return false;
+        try {
+            const file = await this.dirHandle.getFileHandle(this.getWorkerPathFileName());
+            const handle = await file.createSyncAccessHandle();
+            handle.close();
+            return false;
+        } catch (error) {
+            return error instanceof DOMException && error.name === 'NoModificationAllowedError';
+        }
+    }
+
     dispose(): void {
         this.resetMemoryState();
         this.dirHandle = null;
+        this.releaseCacheLease?.();
+        this.releaseCacheLease = undefined;
     }
 
     async removeStorage(): Promise<void> {
@@ -1128,7 +1173,14 @@ export class BlockDataOPFS {
         } catch {
             // 缓存淘汰失败不能阻止当前数据继续加载。
         }
+        if (fileHash && !await blockDataOPFS.claimCache()) {
+            return this.prepareStorage({ ...options, blockDataOPFS, fileHash: undefined });
+        }
         const available = await blockDataOPFS.init();
+        // Also respect handles held by an older renderer that does not use Web Locks.
+        if (fileHash && available && await blockDataOPFS.pathIsBusy()) {
+            return this.prepareStorage({ ...options, blockDataOPFS, fileHash: undefined });
+        }
         return { fileHash, blockDataOPFS, available };
     }
 

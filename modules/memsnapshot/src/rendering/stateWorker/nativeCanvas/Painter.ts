@@ -65,7 +65,6 @@ export class Painter {
         this.context.clearRect(0, 0, viewport.width, viewport.height);
         this.context.translate(transform.x, transform.y);
         this.context.scale(this.getScaleX(transform), this.getScaleY(transform));
-        this.context.save();
         this.renderData(this.data, options, this.dimBase);
         this.renderHighlightFillData(this.highlightData, options);
         this.renderHighlightData(this.highlightData, options);

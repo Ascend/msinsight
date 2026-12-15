@@ -30,6 +30,7 @@ import {
 } from './sendNotification';
 import { NotificationMessage } from './notification';
 import { SessionAction } from '@/utils/enum';
+import { clearTemporarySnapshotCandidate, getSnapshotComparisonSources } from '../memSnapshotComparisonSources';
 import { customConsole as console } from '@insight/lib/utils';
 import { selectedClusterContext } from '@/cluster/selection';
 
@@ -188,6 +189,19 @@ export const openImportDialogHandler = (): void => {
     const session = store.sessionStore.activeSession;
 
     session.actionListener = { type: SessionAction.IMPORT_MOE_LOAD_DATA, value: '' };
+};
+
+export const openSnapshotComparisonImportHandler = (): void => {
+    const session = store.sessionStore.activeSession;
+    const baseline = session.dbPath;
+    if (!baseline || !getSnapshotComparisonSources(session).some(source => source.path === baseline)) return;
+    runInAction(() => {
+        session.actionListener = { type: SessionAction.IMPORT_SNAPSHOT_COMPARISON, value: baseline };
+    });
+};
+
+export const closeSnapshotComparisonHandler = (): void => {
+    clearTemporarySnapshotCandidate(store.sessionStore.activeSession);
 };
 
 export const clusterCompletedHandler = (e: any): void => {

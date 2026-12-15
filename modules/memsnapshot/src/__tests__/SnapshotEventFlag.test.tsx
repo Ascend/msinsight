@@ -23,6 +23,10 @@ import { createSession } from '../application/session';
 import { SnapshotEventFlag } from '../frameTree/SnapshotEventFlag';
 
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+const mockSetEventMarkerBlock = jest.fn();
+jest.mock('../common/leaksWorker/blockWorker/worker', () => ({
+    getBlockRenderer: () => ({ setEventMarkerBlock: mockSetEventMarkerBlock }),
+}));
 const theme = { bgColorCommon: '#fff', bgColorLight: '#f5f5f5', borderColorLight: '#ddd', primaryColor: '#0074d9' } as any;
 const sessionForAxis = (): ReturnType<typeof createSession> => {
     const session = createSession();
@@ -109,6 +113,44 @@ it('projects scaled marker surfaces and keyboard activation through the current 
     expect(select).toHaveBeenCalledTimes(2);
 });
 
+it('maps a plotted click to renderer coordinates and lets Shift select the timeline at the same pixel', () => {
+    const select = jest.fn();
+    const view = render(<ThemeProvider theme={theme}><SnapshotEventFlag session={sessionForAxis()} pickOnPlot onSelect={select} /></ThemeProvider>);
+    const surface = view.getByTestId('snapshot-event-pick-surface');
+    jest.spyOn(surface, 'getBoundingClientRect').mockReturnValue(bounds(500));
+    const pointer = { clientX: 250, clientY: 10, detail: 1 };
+    fireEvent.click(surface, pointer);
+    expect(select).toHaveBeenLastCalledWith(135, { clientX: 500, clientY: 320 });
+    fireEvent.click(surface, { ...pointer, shiftKey: true });
+    expect(select).toHaveBeenLastCalledWith(135);
+});
+
+it('previews the allocation of a hovered block, including when it starts offscreen', () => {
+    const session = sessionForAxis();
+    runInAction(() => {
+        session.leaksWorkerInfo.hoverItem = { id: 7, _startTimestamp: 125, _endTimestamp: 150, addr: '0', size: 10, path: [] };
+    });
+    const content = (allocation: number): JSX.Element => <ThemeProvider theme={theme}>
+        <SnapshotEventFlag session={session} pickOnPlot previewAllocation={allocation} onSelect={jest.fn()} />
+    </ThemeProvider>;
+    const view = render(content(125));
+    const surface = view.getByTestId('snapshot-event-pick-surface');
+    jest.spyOn(surface, 'getBoundingClientRect').mockReturnValue(bounds());
+    fireEvent.mouseMove(surface, { clientX: 700, clientY: 12 });
+    const line = (): HTMLElement => view.getByTestId('snapshot-event-preview');
+    expect(line().textContent).toBe('#125');
+    expect(line().style.left).toBe('300px');
+    fireEvent.keyDown(surface, { key: 'Shift' });
+    expect(line().textContent).toBe('#145');
+    expect(line().style.left).toBe('700px');
+    fireEvent.keyUp(surface, { key: 'Shift' });
+    view.rerender(content(95));
+    expect(line().textContent).toBe('← #95');
+    expect(line().style.left).toBe('0px');
+    fireEvent.mouseLeave(surface);
+    expect(view.queryByTestId('snapshot-event-preview')).toBeNull();
+});
+
 it('selects the maximum event from the last pixel without snapping a zoomed viewport to an offscreen maximum', () => {
     const session = sessionForAxis();
     runInAction(() => { session.leaksWorkerInfo.renderOptions.transform = { x: 0, y: 0, scaleX: 1, scaleY: 1 }; });
@@ -151,4 +193,20 @@ it('invalidates transient previews on pan and keeps the selection strip when the
     expect(view.getByRole('button', { name: 'frameTree.selectEventFromAxis' })).toBeTruthy();
     fireEvent.click(axis, { clientX: 0, detail: 1 });
     expect(select).not.toHaveBeenCalled();
+});
+
+it('keeps the block outline tied to the visible marker across pointer movement, zoom and unmount', () => {
+    const session = sessionForAxis();
+    runInAction(() => { session.loadingBlocks = false; });
+    const marker = { id: 125, eventId: 125, coordinate: 125, label: 'Overview', blockId: 0 };
+    const view = render(<ThemeProvider theme={theme}><SnapshotEventFlag session={session} markers={[marker]} /></ThemeProvider>);
+    expect(mockSetEventMarkerBlock).toHaveBeenLastCalledWith(0);
+    fireEvent.mouseLeave(view.getByTestId('snapshot-event-flag'));
+    expect(mockSetEventMarkerBlock).toHaveBeenCalledTimes(1);
+    act(() => runInAction(() => { session.leaksWorkerInfo.renderOptions.transform.x = -1000; }));
+    expect(mockSetEventMarkerBlock).toHaveBeenLastCalledWith();
+    act(() => runInAction(() => { session.leaksWorkerInfo.renderOptions.transform.x = -200; }));
+    expect(mockSetEventMarkerBlock).toHaveBeenLastCalledWith(0);
+    view.unmount();
+    expect(mockSetEventMarkerBlock).toHaveBeenLastCalledWith();
 });

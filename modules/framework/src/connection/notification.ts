@@ -24,6 +24,8 @@ import {
     updateSessionHandler,
     getLanguageHandler,
     openImportDialogHandler,
+    openSnapshotComparisonImportHandler,
+    closeSnapshotComparisonHandler,
     clusterCompletedHandler,
     clusterDurationCompletedHandler,
 } from './notificationHandler';
@@ -62,6 +64,8 @@ export const listenerMap: Record<string, ListenerCallback> = {
     getLanguage: getLanguageHandler,
     pluginMounted: sendWakeupPlugin,
     openImportDialog: openImportDialogHandler,
+    openSnapshotComparisonImport: openSnapshotComparisonImportHandler,
+    closeSnapshotComparison: closeSnapshotComparisonHandler,
     [PARSE_CLUSTER_COMPLETED]: clusterCompletedHandler,
     [PARSE_CLUSTER_STEP2_COMPLETED]: clusterDurationCompletedHandler,
     // Readiness is consumed by the source-bound ClusterApplicationFrame listener.

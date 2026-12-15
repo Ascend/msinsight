@@ -43,3 +43,12 @@ it('does not send unsafe or negative event IDs and rejects non-preceding results
     (getSnapshotEvent as jest.Mock).mockResolvedValue({ total: 1, events: [{ id: 200 }] });
     expect(await resolveFrameTreeEvent(135, '0', 2)).toBeNull();
 });
+
+it('resolves a picked coordinate against the selected comparison file and revision', async () => {
+    const scope = { snapshotComparisonFile: '/candidate.pkl', snapshotComparisonRevision: 'v2' };
+    (getSnapshotEvent as jest.Mock).mockResolvedValue({ events: [{ id: 132 }] });
+    expect(await resolveFrameTreeEvent(135.8, '1', 2, scope)).toBe(132);
+    expect(getSnapshotEvent).toHaveBeenCalledWith(expect.objectContaining({
+        ...scope, deviceId: '1', sliceIndex: 2, rangeFilters: { id: [0, 135] },
+    }));
+});

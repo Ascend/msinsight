@@ -21,8 +21,11 @@ import type { NotificationInterceptor } from './defs';
 import { type DataSource } from '@/centralServer/websocket/defs';
 import { updateSession } from '@/connection/notificationHandler';
 import { store } from '@/store';
-import type { CardRankInfo, RankInfo } from '@/entity/session';
-import { isActiveSnapshotSourceFile } from '../utils/filePath';
+import type { CardRankInfo, RankInfo, Session } from '@/entity/session';
+import { isActiveSnapshotSourceFile, normalizeFilePath } from '../utils/filePath';
+import { isTemporarySnapshotCandidate, rememberSnapshotComparisonSource, updateSnapshotComparisonSlice } from '../memSnapshotComparisonSources';
+import connector from '@/connection/index';
+import { sendMap } from './sendNotification';
 
 interface ImportActionBody {
     result: Array<{ rankId: string; dataPathList: string[] }>;
@@ -60,7 +63,8 @@ interface ParseStatisticNotification {
     rankIds: string[];
 }
 interface ParseLeaksNotification {
-    deviceIds: object;
+    dataSource?: DataSource;
+    deviceIds: Record<string, string[]>;
     threadIds: number[];
     dbPath: string;
     module: string;
@@ -86,6 +90,7 @@ interface ParseMemSnapshotSliceReadyNotification {
 }
 
 interface ParseMemSnapshotProgressNotification {
+    dataSource?: DataSource;
     fileId?: string;
     progress?: number;
 }
@@ -167,6 +172,16 @@ export const parseStatisticSuccessHandler: NotificationInterceptor<ParseStatisti
 };
 
 export const parseLeaksSuccessHandler: NotificationInterceptor<ParseLeaksNotification> = (data): void => {
+    if (data.module === 'memsnapshot') {
+        const session = store.sessionStore.activeSession;
+        if (data.dataSource && (data.dataSource.remote !== session.activeDataSource.remote ||
+            data.dataSource.port !== session.activeDataSource.port)) return;
+        rememberSnapshotComparisonSource(session, data.dbPath, data.fileHash ?? '',
+            (data.snapshotSlices ?? {}) as Session['snapshotSlices'], data.snapshotParsingComplete ?? true, data.deviceIds);
+        sendMap.memSnapshotComparisonSources('MemSnapshot');
+        if (isTemporarySnapshotCandidate(session, data.dbPath) &&
+            normalizeFilePath(session.toBeActivedProject?.selectedFilePath ?? '') !== normalizeFilePath(data.dbPath)) return;
+    }
     if (data.module === 'memsnapshot' && !isActiveDataSourceFile(data.dbPath)) {
         return;
     }
@@ -205,6 +220,10 @@ export const parseTritonSuccessHandler: NotificationInterceptor<ParseLeaksNotifi
 export const parseMemSnapshotProgressHandler: NotificationInterceptor<ParseMemSnapshotProgressNotification> = (data): void => {
     const session = store.sessionStore.activeSession;
     const fileId = data.fileId ?? '';
+    if (session && isTemporarySnapshotCandidate(session, fileId, data.dataSource) && Number.isFinite(data.progress)) {
+        connector.send({ event: 'snapshotComparisonProgress', body: { fileId, progress: clampMemSnapshotParseProgress(data.progress) }, to: 'MemSnapshot' });
+        return;
+    }
     if (!session || !isActiveDataSourceFile(fileId)) {
         return;
     }
@@ -217,7 +236,12 @@ export const parseMemSnapshotProgressHandler: NotificationInterceptor<ParseMemSn
 
 export const parseMemSnapshotSliceReadyHandler: NotificationInterceptor<ParseMemSnapshotSliceReadyNotification> = (data): void => {
     const session = store.sessionStore.activeSession;
-    if (!session || !isActiveDataSourceFile(data.fileId ?? '') || !data.fileHash || !session.fileHash ||
+    if (session && data.fileId && data.fileHash) {
+        updateSnapshotComparisonSlice(session, data.fileId, data.fileHash, data.deviceId, data.slice);
+        sendMap.memSnapshotComparisonSources('MemSnapshot');
+    }
+    if (!session || isTemporarySnapshotCandidate(session, data.fileId ?? '') ||
+        !isActiveDataSourceFile(data.fileId ?? '') || !data.fileHash || !session.fileHash ||
         data.fileHash !== session.fileHash) {
         return;
     }

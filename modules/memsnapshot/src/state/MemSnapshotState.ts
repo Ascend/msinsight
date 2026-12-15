@@ -19,6 +19,7 @@ import { STATE_WORKER_INFO_DEFAULT } from './defaults';
 import { makeAutoObservable, observable } from 'mobx';
 import type { AllocationData } from '../common/shared/api/types';
 import type { EvenItem } from '../api/types';
+import type { ComparisonQueryScope, ComparisonSource } from '../comparison/queries';
 
 export interface MemSnapshotSliceInfo {
     index: number;
@@ -35,6 +36,9 @@ export interface MemSnapshotDeviceSliceInfo {
 }
 
 export class MemSnapshotState {
+    comparisonSources: ComparisonSource[] = [];
+    comparisonScope?: ComparisonQueryScope = undefined;
+    comparisonImport?: { baselinePath: string; candidatePath: string; status: 'loading' | 'error' | 'ready'; progress?: number; reason?: string } = undefined;
     stateWorkerInfo: {
         renderOptions: RenderOptions;
         hoverItem: StateDataHoverResult | null;

@@ -20,13 +20,14 @@ import { CONTENT_LENGTH_PREFIX, getDevelopmentBackendHost, isResponse, LOCAL_HOS
 import connector from '@/connection';
 import { Modal } from 'antd';
 import { errorCenter, WsError, ErrorCode } from '@insight/lib/utils';
-import { connectRemote } from '../server';
+import { CONNECTION_MAP, connectRemote } from '../server';
 import { store } from '../../store';
 import { shouldForwardPendingImportCompletion } from '../../utils/filePath';
 import { runInAction } from 'mobx';
 import i18n from '@insight/lib/i18n';
 import { WebviewSocket } from '@/vscode-adapter/WebviewSocket';
 import { isVscodeEnv } from '@/vscode-adapter';
+import { isSnapshotComparisonRequest, isTemporarySnapshotCandidate } from '../../memSnapshotComparisonSources';
 
 const createRequestHead = function (
     id: number,
@@ -34,11 +35,16 @@ const createRequestHead = function (
     command: string,
     args: Request['params'],
 ): Request {
-    const params = {};
-    Object.assign(params, args);
+    const params = { ...args };
     let fileId = (params as any).dbPath ?? '';
     if (module === 'leaks') {
-        fileId = store.sessionStore.activeSession?.activeDataSource?.selectedFilePath ?? '';
+        fileId = typeof params.snapshotComparisonFile === 'string'
+            ? params.snapshotComparisonFile
+            : store.sessionStore.activeSession?.activeDataSource?.selectedFilePath ?? '';
+    }
+    if (module === 'leaks' && params.snapshotComparisonFile !== undefined) {
+        delete params.snapshotComparisonFile;
+        delete params.snapshotComparisonRevision;
     }
     return {
         id,
@@ -67,6 +73,8 @@ export class Connection {
     private readonly _responseHandlers: Map<number, ResponseHandler> = new Map();
     private readonly _requestMsg: Map<number, Request> = new Map();
     private _fetchFlag: boolean = true;
+    private readonly comparisonRequests = new WeakSet<Request>();
+    private comparisonPath?: string;
 
     constructor(initHost: ConnectHost) {
         console.info('[connector]', 'init');
@@ -158,6 +166,21 @@ export class Connection {
                 reject(new Error('connect failed.'));
             };
             this._ws.onclose = (ev: Event): void => {
+                const error = { code: -1, message: i18n.t('framework:error.ConnectionClosed') };
+                for (const [requestId, request] of this._requestMsg) {
+                    if (!this.comparisonRequests.has(request)) continue;
+                    this._responseHandlers.get(requestId)?.({ type: 'response', requestId, command: request.command, result: false, error });
+                    this._responseHandlers.delete(requestId);
+                    this._requestMsg.delete(requestId);
+                }
+                if (this.comparisonPath && CONNECTION_MAP.get(`${this._host.remote}:${this._host.port}`) === this &&
+                    isTemporarySnapshotCandidate(store.sessionStore.activeSession, this.comparisonPath, this._host)) {
+                    connector.send({
+                        event: 'snapshotComparisonFailed',
+                        to: 'MemSnapshot',
+                        body: { rankId: this.comparisonPath, error: error.message },
+                    });
+                }
                 Modal.error({
                     title: i18n.t('framework:error.ConnectionClosed'),
                     content: i18n.t('framework:error.ConnectionClosedMessage'),
@@ -189,7 +212,20 @@ export class Connection {
                 dataRequest.command,
                 dataRequest.params,
             );
-            this.request(msg);
+            if (module === 'leaks' && isSnapshotComparisonRequest(dataRequest)) {
+                this.comparisonRequests.add(msg);
+                this.request(msg).then(() => {
+                    if (msg.command === 'Memory/snapshot/parseComparison' && typeof msg.params?.path === 'string') {
+                        this.comparisonPath = msg.params.path;
+                    }
+                }, reason => {
+                    this._responseHandlers.delete(id);
+                    this._requestMsg.delete(id);
+                    reject(reason);
+                });
+            } else {
+                this.request(msg);
+            }
             const reqCallback = this.getCallback(resolve);
             if (this._responseHandlers.size > MAX_RESPONSE_HANDLERS) {
                 const firstKey = this._responseHandlers.keys().next().value;
@@ -231,9 +267,20 @@ export class Connection {
 
         // handle notifications
         if (!isResponse(msg)) {
+            if (msg.event === 'parse/fail' && msg.body?.snapshotComparison === true) {
+                if (typeof msg.body.rankId === 'string' &&
+                    isTemporarySnapshotCandidate(store.sessionStore.activeSession, msg.body.rankId, this._host)) {
+                    connector.send({ event: 'snapshotComparisonFailed', body: msg.body, to: 'MemSnapshot' });
+                }
+                return;
+            }
             if (msg.event === 'parse/leaksMemoryCompleted') {
                 const { toBeActivedProject } = store.sessionStore.activeSession;
-                if (!shouldForwardPendingImportCompletion(toBeActivedProject, msg.body?.dbPath)) {
+                const path = msg.body?.dbPath;
+                const temporary = typeof path === 'string' &&
+                    isTemporarySnapshotCandidate(store.sessionStore.activeSession, path, this._host);
+                if (!temporary &&
+                    !shouldForwardPendingImportCompletion(toBeActivedProject, msg.body?.dbPath)) {
                     console.warn(`event #${msg.event} has been abandoned`);
                     return;
                 }
@@ -249,7 +296,7 @@ export class Connection {
         // 抛弃和当前激活项目不一致的请求结果
         const requestMsg = this._requestMsg.get(reqId);
         const currentProjectName = store.sessionStore.activeSession?.activeDataSource?.projectName ?? '';
-        const isImport = requestMsg?.command === 'import/action';
+        const isImport = requestMsg?.command === 'import/action' || requestMsg?.command === 'Memory/snapshot/parseComparison';
         const isOldRequest = requestMsg?.projectName !== undefined && requestMsg.projectName !== currentProjectName;
         if (!isImport && isOldRequest) {
             console.warn(`request #${reqId} has been abandoned`);
@@ -285,6 +332,7 @@ export class Connection {
     }
 
     private initHeartCheck(): void {
+        if (!this.isConnected) return;
         this.sendHeartCheck();
         setTimeout(() => {
             this.initHeartCheck();

@@ -15,6 +15,7 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import { overviewCacheKey } from '../common/components/snapshotOverview';
 import type { MemSnapshotContext } from '../state/MemSnapshotContext';
 import { getBlockRenderer } from '../common/leaksWorker/blockWorker/worker';
 import { type AllocationData, type BlockParam, EventParam, type GraphParam } from '../common/shared/api/types';
@@ -25,6 +26,15 @@ import { runInAction } from 'mobx';
 import { ensureOpfsFallbackApproval, ensureOpfsOrWaitForFallbackApproval } from '../components/opfsFallback';
 import { createMemoryBlockContextKey, isMemoryBlockLoadReady } from '../common/components/blockLoadState';
 import { isMemSnapshotSliceReadyForQuery } from '../utils/memSnapshotSlices';
+import type { ComparisonQueryScope } from '../comparison/queries';
+
+interface ComparisonLifecycleLoad {
+    scope: ComparisonQueryScope;
+    role: 'A' | 'B';
+    isMounted: () => boolean;
+    onError: (error: unknown) => void;
+    onOverviewError?: (error: unknown) => void;
+}
 
 const captureRequestContext = (session: MemSnapshotContext): (() => boolean) => {
     const contextKey = createMemoryBlockContextKey(session);
@@ -279,7 +289,7 @@ const fetchSnapshotAllocationLinesPaginated = async (baseParam: GraphParam, isLa
     return merged;
 };
 
-export const getBarNewData = async (session: MemSnapshotContext): Promise<void> => {
+export const getBarNewData = async (session: MemSnapshotContext, comparison?: ComparisonLifecycleLoad): Promise<void> => {
     const { destroy: workerDestroy, setAllocationLines: workerSetAllocationLines, transform: workerTransform, loadMemoryBlockCache: workerLoadMemoryBlockCache, setMemoryBlockData: workerSetMemoryBlockData } = getBlockRenderer(session);
 
     if (session.module !== 'memsnapshot') return;
@@ -289,7 +299,8 @@ export const getBarNewData = async (session: MemSnapshotContext): Promise<void> 
     eventTableRequestSeqMap.set(session, (eventTableRequestSeqMap.get(session) ?? 0) + 1);
     if (session.deviceId === '') { return; }
     const isCurrentContext = captureRequestContext(session);
-    const isLatestRequest = (): boolean => barDataRequestSeqMap.get(session) === requestSeq && isCurrentContext();
+    const isLatestRequest = (): boolean => (comparison?.isMounted() ?? true) &&
+        barDataRequestSeqMap.get(session) === requestSeq && isCurrentContext();
     if (!isMemSnapshotSliceReadyForQuery(session)) {
         workerDestroy();
         runInAction(() => {
@@ -333,13 +344,16 @@ export const getBarNewData = async (session: MemSnapshotContext): Promise<void> 
     let requestActive = true;
     try {
         const param: BlockParam = {
+            ...comparison?.scope,
             deviceId: session.deviceId,
             relativeTime: true,
             eventType: session.eventType,
             isTable: false,
             sliceIndex: session.selectedSliceIndex,
         };
-        const cacheFileHash = createBlockPathCacheHash(session.snapshotParsingComplete && !session.memSnapshotCacheRefreshPending ? session.fileHash : '', param.deviceId, param.eventType, session.selectedSliceIndex);
+        // The active single-snapshot session may also be writing this window's cache.
+        const cacheEventType = comparison ? `${param.eventType}_preview_${comparison.role.toLowerCase()}` : param.eventType;
+        let cacheFileHash = createBlockPathCacheHash(session.snapshotParsingComplete && !session.memSnapshotCacheRefreshPending ? session.fileHash : '', param.deviceId, cacheEventType, session.selectedSliceIndex);
         // memscope 未拆 allocationLines 接口，折线仍在 Memory/leaks/allocations 中。
         // worker 按 generation 接受折线；必须在 cache hit / setMemoryBlockData 抬升 generation 之后再下发。
         const publishAllocationLines = (lines: Parameters<typeof workerSetAllocationLines>[0] | undefined): void => {
@@ -349,7 +363,8 @@ export const getBarNewData = async (session: MemSnapshotContext): Promise<void> 
             workerSetAllocationLines(lines);
         };
         const loadAllocation = async (): Promise<Parameters<typeof workerSetAllocationLines>[0] | undefined> => {
-            const cachedOverview = session.sliceOverviewData[param.deviceId]?.[param.sliceIndex ?? -1];
+            const cacheKey = overviewCacheKey(param.deviceId, param.eventType);
+            const cachedOverview = session.sliceOverviewData[cacheKey]?.[param.sliceIndex ?? -1];
             const [overview, lines] = await Promise.all([
                 cachedOverview ?? fetchSnapshotAllocationsPaginated(param, isLatestRequest),
                 fetchSnapshotAllocationLinesPaginated(param, isLatestRequest),
@@ -378,17 +393,28 @@ export const getBarNewData = async (session: MemSnapshotContext): Promise<void> 
 
                 session.sliceOverviewData = {
                     ...session.sliceOverviewData,
-                    [session.deviceId]: {
-                        ...(session.sliceOverviewData[session.deviceId] ?? {}),
+                    [cacheKey]: {
+                        ...(session.sliceOverviewData[cacheKey] ?? {}),
                         [session.selectedSliceIndex]: allocationResult,
                     },
                 };
             });
             return { reservedLine, processUsedLine, deviceUsedLine };
         };
+        const loadChartLines = async (): ReturnType<typeof loadAllocation> => {
+            try {
+                return await loadAllocation();
+            } catch (error) {
+                if (!comparison || error === SNAPSHOT_PAGINATION_SUPERSEDED) throw error;
+                if (requestActive && isLatestRequest()) {
+                    runInAction(() => { session.loadingOverview = false; });
+                    comparison.onOverviewError?.(error);
+                }
+            }
+        };
         const preloadRemainingOverviews = (): void => {
             if (session.snapshotParsingComplete && isLatestRequest()) {
-                void preloadSnapshotSliceOverviews(session);
+                void preloadSnapshotSliceOverviews(session, false, comparison);
             }
         };
         const transform = { x: 0, y: 0, scaleX: 1, scaleY: 1 };
@@ -396,7 +422,16 @@ export const getBarNewData = async (session: MemSnapshotContext): Promise<void> 
             session.leaksWorkerInfo.renderOptions.transform = transform;
         });
         workerTransform({ transform });
-        const cacheStatus: BlockPathCacheLoadStatus = await workerLoadMemoryBlockCache({ fileHash: cacheFileHash });
+        let cacheStatus: BlockPathCacheLoadStatus;
+        try {
+            cacheStatus = await workerLoadMemoryBlockCache({ fileHash: cacheFileHash });
+        } catch (error) {
+            if (!comparison || !cacheFileHash) throw error;
+            if (!isLatestRequest()) return;
+            // A failed preview cache must not prevent rebuilding the chart from the snapshot.
+            cacheFileHash = '';
+            cacheStatus = 'miss';
+        }
         if (!isLatestRequest()) {
             return;
         }
@@ -407,26 +442,24 @@ export const getBarNewData = async (session: MemSnapshotContext): Promise<void> 
             }
         }
         if (cacheStatus === 'hit') {
-            runInAction(() => {
-                session.loadingBlocks = false;
-                session.loadedMemoryBlockContextKey = blockContextKey;
-            });
-            publishAllocationLines(await loadAllocation());
-            preloadRemainingOverviews();
-            return;
+            if (!comparison) {
+                runInAction(() => {
+                    session.loadingBlocks = false;
+                    session.loadedMemoryBlockContextKey = blockContextKey;
+                });
+            }
+            publishAllocationLines(await loadChartLines());
+        } else {
+            const allocationTask = loadChartLines();
+            const loadBlocks = async (): Promise<void> => {
+                const data = await fetchSnapshotViewBlocksPaginated(param, isLatestRequest);
+                if (!requestActive || !isLatestRequest()) return;
+                const rendering = workerSetMemoryBlockData({ data, fileHash: cacheFileHash });
+                await Promise.all([rendering, allocationTask.then(publishAllocationLines)]);
+            };
+            await Promise.all([loadBlocks(), allocationTask]);
         }
-        const allocationTask = loadAllocation();
-        void allocationTask.catch(() => undefined);
-        const blockData = await fetchSnapshotViewBlocksPaginated(param, isLatestRequest); // leaks（Memory/leaks/blocks）保持单次请求
-        if (!isLatestRequest()) {
-            return;
-        }
-        const blockRenderTask = workerSetMemoryBlockData({ data: blockData, fileHash: cacheFileHash });
-        publishAllocationLines(await allocationTask);
-        await blockRenderTask;
-        if (!isLatestRequest()) {
-            return;
-        }
+        if (!isLatestRequest()) return;
         runInAction(() => {
             session.loadingBlocks = false;
             session.loadedMemoryBlockContextKey = blockContextKey;
@@ -444,21 +477,28 @@ export const getBarNewData = async (session: MemSnapshotContext): Promise<void> 
                 session.loadingOverview = false;
                 session.progressiveBlocksVisible = false;
             });
-            message.error(error.message);
+            if (comparison) comparison.onError(error);
+            else message.error(error.message);
         }
     }
 };
 
-export const preloadSnapshotSliceOverviews = async (session: MemSnapshotContext, includeSelected: boolean = false): Promise<AllocationData | undefined> => {
+export const preloadSnapshotSliceOverviews = async (
+    session: MemSnapshotContext,
+    includeSelected: boolean = false,
+    comparison?: ComparisonLifecycleLoad,
+): Promise<AllocationData | undefined> => {
     if (session.module !== 'memsnapshot') return;
     if (session.deviceId === '') {
         return;
     }
     const deviceId = session.deviceId;
     const eventType = session.eventType;
+    const cacheKey = overviewCacheKey(deviceId, eventType);
     const fileHash = session.fileHash;
     const deviceIds = session.deviceIds;
-    const isCurrent = (): boolean => session.fileHash === fileHash && session.deviceIds === deviceIds &&
+    const isCurrent = (): boolean => (comparison?.isMounted() ?? true) &&
+        session.fileHash === fileHash && session.deviceIds === deviceIds &&
         session.deviceIds?.[deviceId] !== undefined && session.eventType === eventType;
     const deviceSlices = session.snapshotSlices[deviceId];
     if (!deviceSlices) {
@@ -479,7 +519,7 @@ export const preloadSnapshotSliceOverviews = async (session: MemSnapshotContext,
         }
         const key = `${fileHash}:${deviceId}:${eventType}:${sliceIndex}`;
         const hasCurrentGlobalMax = session.snapshotGlobalMaxSizes?.[deviceId]?.[eventType] !== undefined;
-        if (hasCurrentGlobalMax && session.sliceOverviewData[deviceId]?.[sliceIndex] !== undefined) {
+        if (hasCurrentGlobalMax && session.sliceOverviewData[cacheKey]?.[sliceIndex] !== undefined) {
             continue;
         }
         const existingTask = pending?.get(key);
@@ -495,13 +535,14 @@ export const preloadSnapshotSliceOverviews = async (session: MemSnapshotContext,
             await acquireOverviewPreloadSlot();
             try {
                 if (!isCurrent()) { return; }
-                const allocationData = await fetchSnapshotAllocationsPaginated({ deviceId, eventType, sliceIndex }, isCurrent);
+                const param = { ...comparison?.scope, deviceId, eventType, sliceIndex };
+                const allocationData = await fetchSnapshotAllocationsPaginated(param, isCurrent);
                 if (!isCurrent()) { return; }
                 // Publish before releasing the pending entry. Completion promises never retain payloads.
                 runInAction(() => {
                     session.sliceOverviewData = {
                         ...session.sliceOverviewData,
-                        [deviceId]: { ...(session.sliceOverviewData[deviceId] ?? {}), [sliceIndex]: allocationData },
+                        [cacheKey]: { ...(session.sliceOverviewData[cacheKey] ?? {}), [sliceIndex]: allocationData },
                     };
                     updateSnapshotGlobalMaxSize(session, deviceId, eventType, getAllocationDataMaxSize(allocationData));
                 });
@@ -516,7 +557,7 @@ export const preloadSnapshotSliceOverviews = async (session: MemSnapshotContext,
         return task;
     });
     await Promise.all([...existingTasks, ...fetchedTasks]);
-    return isCurrent() ? session.sliceOverviewData[deviceId]?.[session.selectedSliceIndex] : undefined;
+    return isCurrent() ? session.sliceOverviewData[cacheKey]?.[session.selectedSliceIndex] : undefined;
 };
 
 export const getBlockTableData = async (session: MemSnapshotContext): Promise<void> => {
@@ -534,6 +575,7 @@ export const getBlockTableData = async (session: MemSnapshotContext): Promise<vo
         const currentPage = session.blocksCurrentPage;
         const pageSize = session.blocksPageSize;
         const blockParam: BlockParam = {
+            ...session.comparisonScope,
             deviceId: session.deviceId,
             relativeTime: true,
             eventType: session.eventType,
@@ -642,6 +684,7 @@ export const getEventTableData = async (session: MemSnapshotContext): Promise<vo
         const currentPage = session.eventsCurrentPage;
         const pageSize = session.eventsPageSize;
         const eventParam: EventParam = {
+            ...session.comparisonScope,
             deviceId: session.deviceId,
             relativeTime: true,
             startTimestamp: session.minTime,

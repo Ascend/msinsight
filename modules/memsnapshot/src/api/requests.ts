@@ -19,6 +19,7 @@ import type {
     AllocationData, BlockParam, BlocksTableData, EventParam, EventsTableData, GraphParam,
 } from '../common/shared/api/types';
 import type { AllocationLineData, LeakStatsData, LeakStatsParam } from './types';
+import type { ComparisonQueryScope } from '../comparison/queries';
 
 export const getSnapshotBlocks = async (params: BlockParam): Promise<RenderData> => {
     return window.request({ command: 'Memory/snapshot/blocks', params: { ...params } });
@@ -44,7 +45,7 @@ export const getSnapshotEvent = async (params: EventParam): Promise<EventsTableD
     return window.request({ command: 'Memory/snapshot/events', params: { ...params } });
 };
 
-export const getMemoryStateData = async (params: { eventId: number; deviceId: string; sliceIndex?: number }): Promise<{ segments: Segment[] }> => {
+export const getMemoryStateData = async (params: { eventId: number; deviceId: string; sliceIndex?: number } & Partial<ComparisonQueryScope>): Promise<{ segments: Segment[] }> => {
     return window.request({ command: 'Memory/snapshot/state', params: { ...params } });
 };
 
@@ -56,6 +57,6 @@ export const getSnapshotDetail = async (params: {
     segmentAddress?: string;
     stream?: number;
     sliceIndex?: number;
-}): Promise<{ [key: string]: any }> => {
+} & Partial<ComparisonQueryScope>): Promise<{ [key: string]: any }> => {
     return window.request({ command: 'Memory/snapshot/detail', params: { ...params } });
 };

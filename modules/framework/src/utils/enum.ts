@@ -42,6 +42,7 @@ export enum SessionAction {
     ADD_DATA_UNDER_PROJECT = 'add data under project',
     SWITCH_ACTIVE_MODULE = 'switch active module',
     IMPORT_MOE_LOAD_DATA = 'import MOE load data',
+    IMPORT_SNAPSHOT_COMPARISON = 'import snapshot comparison',
     NO_ACTION = 'no action',
 }
 

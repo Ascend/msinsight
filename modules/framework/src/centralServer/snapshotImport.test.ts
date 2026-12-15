@@ -59,3 +59,18 @@ it.each([true, false])('restores early snapshot completion only for the selected
     if (matching) expect(connector.send).toHaveBeenCalledWith(expect.objectContaining({ to: 'MemSnapshot', body: expect.objectContaining({ fileHash: 'early-hash', memSnapshotParseLoading: false }) }));
     CONNECTION_MAP.clear();
 });
+
+it.each([['/busy.pkl', false], ['/trace.json', true]] as const)(
+    'handles a declined import with a response body for %s', async (path, expected) => {
+        const session = { activeDataSource: {}, actionListener: {}, resetActionListener: jest.fn() } as unknown as Session;
+        (importProject as jest.Mock).mockResolvedValue({ result: false, body: { children: [] } });
+        (updateProject as jest.Mock).mockImplementation(() => {});
+        CONNECTION_MAP.set(`${GLOBAL_HOST.remote}:${GLOBAL_HOST.port}`, {} as any);
+        try {
+            await expect(addDataPath({ projectName: 'test', projectPath: [path] } as Project,
+                ProjectAction.ADD_FILE, false, session)).resolves.toBe(expected);
+            expect(session.resetActionListener).toHaveBeenCalledTimes(expected ? 1 : 0);
+        } finally {
+            CONNECTION_MAP.clear();
+        }
+    });

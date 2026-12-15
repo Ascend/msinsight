@@ -15,12 +15,14 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
-import { useEffect, useLayoutEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { runInAction } from 'mobx';
 import type { MemSnapshotContext as Session } from '../state/MemSnapshotContext';
 import { bindStateWorkerSession, isCurrentStateWorkerGeneration, subscribeStateWorker } from '../rendering/stateWorker/worker';
 // The mounted feature owns this subscription; replacing a session releases the old listener.
-const useStateWorkerMessage = (session: Session | undefined): void => {
+const useStateWorkerMessage = (session: Session | undefined, onPick?: () => void): void => {
+    const onPickRef = useRef(onPick);
+    onPickRef.current = onPick;
     useLayoutEffect(() => bindStateWorkerSession(session), [session]);
     useEffect(() => {
         const onMessage = (ev: MessageEvent<any>): void => {
@@ -41,6 +43,7 @@ const useStateWorkerMessage = (session: Session | undefined): void => {
                     runInAction(() => {
                         session.stateWorkerInfo.clickItem = ev.data.result;
                     });
+                    if (ev.data.picked && ev.data.result) onPickRef.current?.();
                     break;
                 default:
                     break;

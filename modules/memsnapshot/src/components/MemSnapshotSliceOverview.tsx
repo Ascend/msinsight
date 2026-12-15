@@ -426,7 +426,7 @@ interface CurveProps {
     children?: React.ReactNode;
 }
 
-const OverviewCurve = React.memo(({ points, index, start, end, min, max, height: initialHeight, adaptive = false, measureReady = true, nativeCanvas = false, children }: CurveProps): React.ReactElement => {
+export const OverviewCurve = React.memo(({ points, index, start, end, min, max, height: initialHeight, adaptive = false, measureReady = true, nativeCanvas = false, children }: CurveProps): React.ReactElement => {
     const ref = useRef<HTMLDivElement>(null);
     const paintRef = useRef<HTMLCanvasElement>(null);
     const painterRef = useRef<{ painter: Painter; ready: Promise<void>; canvas: HTMLCanvasElement; ratio: number }>();

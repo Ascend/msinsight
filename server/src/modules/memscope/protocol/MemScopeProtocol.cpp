@@ -45,6 +45,8 @@ void MemScopeProtocolUtil::RegisterJsonToRequestFuncs() {
     jsonToReqFactory.emplace(REQ_RES_MEM_SNAPSHOT_DETAIL, ProtocolUtil::BuildRequestFromJson<MemSnapshotDetailRequest>);
     jsonToReqFactory.emplace(REQ_RES_MEM_SNAPSHOT_STATE, ProtocolUtil::BuildRequestFromJson<MemSnapshotStateRequest>);
     jsonToReqFactory.emplace(
+        REQ_RES_MEM_SNAPSHOT_PARSE_COMPARISON, ProtocolUtil::BuildRequestFromJson<MemSnapshotParseComparisonRequest>);
+    jsonToReqFactory.emplace(
         REQ_RES_MEM_SNAPSHOT_LEAK_STATS, ProtocolUtil::BuildRequestFromJson<MemSnapshotLeakStatsRequest>);
 }
 
@@ -61,6 +63,7 @@ void MemScopeProtocolUtil::RegisterResponseToJsonFuncs() {
     resToJsonFactory.emplace(REQ_RES_MEM_SNAPSHOT_FRAME_TREE, ProtocolUtil::CommonResponseToJson);
     resToJsonFactory.emplace(REQ_RES_MEM_SNAPSHOT_DETAIL, ProtocolUtil::CommonResponseToJson);
     resToJsonFactory.emplace(REQ_RES_MEM_SNAPSHOT_STATE, ProtocolUtil::CommonResponseToJson);
+    resToJsonFactory.emplace(REQ_RES_MEM_SNAPSHOT_PARSE_COMPARISON, ProtocolUtil::CommonResponseToJson);
     resToJsonFactory.emplace(REQ_RES_MEM_SNAPSHOT_LEAK_STATS, ProtocolUtil::CommonResponseToJson);
 }
 

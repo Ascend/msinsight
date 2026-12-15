@@ -1248,7 +1248,7 @@ export const buildBlockViewPath = (blockView: RenderData): RenderData => {
     return blockView;
 };
 
-let X_GAP = 20;
+const getSegmentGap = (largestSegmentSize: number): number => Math.max(Math.round(largestSegmentSize / 100), 20);
 const Y_GAP = 20;
 const LINE_HEIGHT = 40;
 export const getMemoryStateRenderData = (data: Segment[]): Segment[] => {
@@ -1261,27 +1261,27 @@ export const getMemoryStateRenderData = (data: Segment[]): Segment[] => {
         return [];
     }
     const lastSegment = data[data.length - 1];
-    X_GAP = Math.max(Math.round(lastSegment.size / 100), 20); // segment间的间隔取最长行的1/100
-    const maxSizeX = lastSegment.size + X_GAP * 2; // 额外增加宽度，避免定格绘制
+    const gap = getSegmentGap(lastSegment.size); // segment间的间隔取最长行的1/100
+    const maxSizeX = lastSegment.size + gap * 2; // 额外增加宽度，避免定格绘制
     const stateRenderData: Segment[] = [];
     let currentRow = 0;
-    let currentRowSum = X_GAP; // 当前行总长
+    let currentRowSum = gap; // 当前行总长
     for (let i = 0; i < data.length; i++) {
         const segment = data[i];
         for (const block of segment.blocks) {
             block.colorIndex = hashAddressWithOffsetToIndex(segment.address, block.offset);
         }
-        if (segment.size + currentRowSum + X_GAP <= maxSizeX) {
+        if (segment.size + currentRowSum + gap <= maxSizeX) {
             segment.offsetX = currentRowSum;
             segment.offsetY = currentRow * (LINE_HEIGHT + Y_GAP) + Y_GAP;
             stateRenderData.push(segment);
-            currentRowSum += segment.size + X_GAP;
+            currentRowSum += segment.size + gap;
         } else {
             currentRow++;
-            segment.offsetX = X_GAP;
+            segment.offsetX = gap;
             segment.offsetY = currentRow * (LINE_HEIGHT + Y_GAP) + Y_GAP;
             stateRenderData.push(segment);
-            currentRowSum = segment.size + X_GAP * 2;
+            currentRowSum = segment.size + gap * 2;
         }
     }
     stateRenderDataCache.set(data, stateRenderData);
@@ -1317,6 +1317,16 @@ const getStateBlockSnapCandidate = (
     };
 };
 
+const selectSegment = ({ blocks, ...segment }: Segment): StateDataHoverResult => ({
+    type: 'segment',
+    data: {
+        ...segment,
+        allocated: segment.allocated ?? blocks.reduce((sum, block) => sum + block.size, 0),
+        blockCount: blocks.length,
+        blocks: [],
+    },
+});
+
 const searchStateDataDynamically = (
     data: Segment[],
     x: number,
@@ -1341,8 +1351,7 @@ const searchStateDataDynamically = (
                     return { type: 'block', data: { ...newSegment, blocks: [block] } };
                 }
             }
-            const { blocks, ...newSegment } = segment;
-            return { type: 'segment', data: { ...newSegment, blocks: [] } };
+            return selectSegment(segment);
         }
         if (snapHitWidth <= minHitWidth) {
             continue;
@@ -1376,7 +1385,7 @@ const searchStateDataDynamically = (
     if (blockSnapCandidates.length === 1) {
         return { type: 'block', data: { ...newSegment, blocks: [blockSnapCandidates[0].block] } };
     }
-    return { type: 'segment', data: { ...newSegment, blocks: [] } };
+    return selectSegment(segment);
 };
 
 export const getMemoryStateZoom = (data: Segment[], canvas: OffscreenCanvas | HTMLCanvasElement): RenderOptions['zoom'] => {
@@ -1384,7 +1393,7 @@ export const getMemoryStateZoom = (data: Segment[], canvas: OffscreenCanvas | HT
         return { x: 1, y: 1, offset: 0 };
     }
     const lastSegment = data[data.length - 1];
-    const maxSizeX = lastSegment.size + X_GAP * 2; // 最长的行，额外增加宽度，避免定格绘制
+    const maxSizeX = lastSegment.size + getSegmentGap(lastSegment.size) * 2; // 最长的行，额外增加宽度，避免定格绘制
 
     const maxSizeY = lastSegment.offsetY + LINE_HEIGHT + Y_GAP;
     return {

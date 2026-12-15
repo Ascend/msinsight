@@ -102,13 +102,14 @@ export const addDataPath = async function(project: Project, action: ProjectActio
             projectAction: action,
             isConflict,
         };
-        const { body: result, error } = await importProject(params) as Response<ImportResultBody>;
+        const { body: result, error, result: imported } = await importProject(params) as Response<ImportResultBody>;
 
         if (error) {
             const { code, message } = error;
             errorCenter.handleError(new WsError(code, message));
         }
 
+        if (imported === false && /\.(pkl|pickle)$/i.test(project.selectedFilePath?.length ? project.selectedFilePath : project.projectPath[0])) return false;
         if (!result) {
             connector.send({ event: 'remote/reset', body: {}, target: 'plugin' }); // 由于发送时页签应该只有 时间线、内存、算子 存在，所以这个事件只能被这三个页签收到
             return false;

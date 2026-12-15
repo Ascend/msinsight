@@ -35,6 +35,7 @@ import MemoryDataZoom from '../common/components/MemoryDataZoom';
 import { getBlockRenderer } from '../common/leaksWorker/blockWorker/worker';
 import { MemoryStateDiagram } from './MemoryStateDiagram';
 import PotentialLeakStats from './PotentialLeakStats';
+import { overviewCacheKey } from '../common/components/snapshotOverview';
 import MemSnapshotSliceOverview from './MemSnapshotSliceOverview';
 import { FrameTreePanel } from './FrameTreePanel';
 import { FrameTreeTabs } from '../frameTree/FrameTreeTabs';
@@ -342,7 +343,7 @@ const MemoryStack = observer(({ session }: {
                             requestRangeData(fullRange);
                         }} onTransformChange={syncDataZoomRange}/>
                     {deviceSlices
-                        ? <MemSnapshotSliceOverview deviceSlices={deviceSlices} overviewData={session.sliceOverviewData[session.deviceId] ?? {}} selectedSliceIndex={session.selectedSliceIndex} selectedRange={selectedRange} onSelectSlice={(sliceIndex): void => {
+                        ? <MemSnapshotSliceOverview deviceSlices={deviceSlices} overviewData={session.sliceOverviewData[overviewCacheKey(session.deviceId, session.eventType)] ?? {}} selectedSliceIndex={session.selectedSliceIndex} selectedRange={selectedRange} onSelectSlice={(sliceIndex): void => {
                             if (!(deviceSlices.slices[sliceIndex]?.ready)) {
                                 return;
                             }

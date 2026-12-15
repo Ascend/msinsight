@@ -155,6 +155,13 @@ MemSnapshotParser &MemSnapshotParser::Instance() {
 }
 
 void MemSnapshotParser::Reset() {
+    std::lock_guard<std::mutex> lock(taskMutex);
+    if (parseTask.valid()) {
+        parseTask.wait();
+    }
+    if (daemonTask.valid()) {
+        daemonTask.wait();
+    }
     MemSnapshotFrameTreeService::ClearCache();
     Server::ServerLog::Info("[Snapshot] Parser Reset.");
     _threadPool->Reset();
@@ -162,7 +169,15 @@ void MemSnapshotParser::Reset() {
     MemSnapshotDatabase::Reset();
 }
 
-void MemSnapshotParser::AsyncParseMemSnapshotPickle(const std::string &pickleFilePath) {
+bool MemSnapshotParser::AsyncParseMemSnapshotPickle(const std::string &pickleFilePath, bool comparison) {
+    std::lock_guard<std::mutex> lock(taskMutex);
+    const auto busy = [](const std::future<void> &task) {
+        return task.valid() && task.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+    };
+    if (busy(parseTask) || busy(daemonTask)) {
+        return false;
+    }
+    comparisonImport = comparison;
     const std::string realPicklePath = FileUtil::GetRealPath(pickleFilePath);
     const std::string &snapshotPath = realPicklePath.empty() ? pickleFilePath : realPicklePath;
     const std::string outputPath = MemSnapshotSliceService::GetArtifactDirectory(snapshotPath);
@@ -171,8 +186,9 @@ void MemSnapshotParser::AsyncParseMemSnapshotPickle(const std::string &pickleFil
     auto traceId = TraceIdManager::GenerateTraceId();
     Server::ServerLog::Info("[Snapshot] Parsing pickle file: %, log file: %, output db file: %.",
         parseContext.GetPicklePath(), parseContext.GetLogPath(), parseContext.GetOutputDbPath());
-    _threadPool->AddTask(ParseMemSnapshotTask, traceId);
-    _threadPool->AddTask(ParseDaemonTask, traceId);
+    parseTask = _threadPool->AddTask(ParseMemSnapshotTask, traceId);
+    daemonTask = _threadPool->AddTask(ParseDaemonTask, traceId);
+    return true;
 }
 
 MemSnapshotParserContext &MemSnapshotParser::GetParseContext() { return parseContext; }
@@ -466,6 +482,7 @@ std::unique_ptr<ParseFailEvent> MemSnapshotParser::BuildParseFailEventFromContex
     event->result = false;
     event->body.rankId = parseContext.GetPicklePath();
     event->body.error = errMsg;
+    event->body.snapshotComparison = comparisonImport;
     event->body.dbPath = parseContext.GetOutputDbPath();
     return event;
 }

@@ -463,10 +463,34 @@ struct MemSnapshotDetailRequest : Request {
     }
 };
 
+struct MemSnapshotParseComparisonRequest : Request {
+    MemSnapshotParseComparisonRequest() : Request(REQ_RES_MEM_SNAPSHOT_PARSE_COMPARISON) {}
+    std::string path;
+
+    static std::unique_ptr<Request> FromJson(const json_t &json, std::string &error) {
+        auto request = std::make_unique<MemSnapshotParseComparisonRequest>();
+        if (!ProtocolUtil::SetRequestBaseInfo(*request, json) || !json.HasMember("params") ||
+            !json["params"].IsObject() || !json["params"].HasMember("path") || !json["params"]["path"].IsString() ||
+            json["params"]["path"].GetStringLength() == 0) {
+            error = "Missing comparison snapshot path";
+            return nullptr;
+        }
+        JsonUtil::SetByJsonKeyValue(request->path, json["params"], "path");
+        return request;
+    }
+};
+
 struct MemSnapshotStateParams {
     uint64_t eventId{0};
     std::string deviceId;
     int sliceIndex{-1};
+    bool groupByStack{false};
+    bool mosaicPeak{false};
+    int64_t stackGroupOffset{-1};
+    int64_t stackTextOffset{0};
+    int64_t blockGroupIndex{-1};
+    int64_t blockOffset{0};
+    int64_t peakEndEventId{-1};
 
     bool CommonCheck(std::string &errorMsg) const {
         if (!CheckStrParamValid(deviceId, errorMsg)) {
@@ -475,6 +499,25 @@ struct MemSnapshotStateParams {
         }
         if (eventId > INT64_MAX) {
             errorMsg = "eventId exceeds INT64_MAX";
+            return false;
+        }
+        if (peakEndEventId < -1 ||
+            (peakEndEventId >= 0 && (!groupByStack || static_cast<uint64_t>(peakEndEventId) < eventId))) {
+            errorMsg = "Invalid peak event range";
+            return false;
+        }
+        if (stackTextOffset < 0 || (stackTextOffset && stackGroupOffset < 0) || stackGroupOffset < -1 ||
+            (stackGroupOffset >= 0 && !groupByStack)) {
+            errorMsg = "Invalid peak stack page offset";
+            return false;
+        }
+        if (mosaicPeak && (!groupByStack || peakEndEventId != -1)) {
+            errorMsg = "Mosaic peak requires stack grouping and a complete device trace";
+            return false;
+        }
+        if (blockGroupIndex < -1 || blockOffset < 0 || (blockOffset && blockGroupIndex < 0) ||
+            (blockGroupIndex >= 0 && (!groupByStack || stackGroupOffset >= 0))) {
+            errorMsg = "Invalid live block page";
             return false;
         }
         return true;
@@ -499,6 +542,13 @@ struct MemSnapshotStateRequest : Request {
         }
         const json_t &param_json = json["params"];
         JsonUtil::SetByJsonKeyValue(reqPtr->params.eventId, param_json, "eventId");
+        JsonUtil::SetByJsonKeyValue(reqPtr->params.groupByStack, param_json, "groupByStack");
+        JsonUtil::SetByJsonKeyValue(reqPtr->params.stackTextOffset, param_json, "stackTextOffset");
+        JsonUtil::SetByJsonKeyValue(reqPtr->params.blockGroupIndex, param_json, "blockGroupIndex");
+        JsonUtil::SetByJsonKeyValue(reqPtr->params.blockOffset, param_json, "blockOffset");
+        JsonUtil::SetByJsonKeyValue(reqPtr->params.stackGroupOffset, param_json, "stackGroupOffset");
+        JsonUtil::SetByJsonKeyValue(reqPtr->params.mosaicPeak, param_json, "mosaicPeak");
+        JsonUtil::SetByJsonKeyValue(reqPtr->params.peakEndEventId, param_json, "peakEndEventId");
         JsonUtil::SetByJsonKeyValue(reqPtr->params.deviceId, param_json, "deviceId");
         JsonUtil::SetByJsonKeyValue(reqPtr->params.sliceIndex, param_json, "sliceIndex");
         return reqPtr;

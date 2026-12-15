@@ -20,6 +20,7 @@ import { ServerConnector } from '@insight/lib/connection';
 import { INTERCEPTOR_HANDLERS, NOTIFICATION_INTERCEPTOR_HANDLERS, NOTIFICATION_STATISTIC_HANDLERS } from './interceptor';
 import { listenerMap } from './notification';
 import { store } from '@/store';
+import { isSnapshotComparisonRequest, requestSnapshotComparison } from '../memSnapshotComparisonSources';
 import { requestModule } from '@/centralServer/server';
 import { GLOBAL_HOST } from '@/centralServer/websocket/defs';
 import { message } from 'antd';
@@ -69,7 +70,9 @@ export function registerEventListeners(): void {
             message.warning(warning);
             return { dataSource: remote, body: { error: { code: 'MODERN_CLUSTER_COMPARISON_UNAVAILABLE', message: warning } } };
         }
-        const result = await requestModule(module, args);
+        const result = isSnapshotComparisonRequest(args)
+            ? await requestSnapshotComparison(session, module, args, () => requestModule(module, args))
+            : await requestModule(module, args);
         return { dataSource: remote, body: result };
     });
 }

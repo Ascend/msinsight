@@ -28,6 +28,7 @@ let zoom: RenderOptions['zoom'];
 let renderer: WebGLRenderer | null;
 
 let hoverItem: StateDataHoverResult | null = null;
+let selectionVisible = true;
 let clickItem: StateDataHoverResult | null = null;
 
 const initCanvasHandler = async (payload: InitCanvasPayload): Promise<void> => {
@@ -75,7 +76,7 @@ const debouncedSearchBlockData = debounce((payload: HoverItemPayload & { generat
 
 const clickItemHandler = (payload: ClickItemPayload & { generation?: number }): void => {
     clickItem = searchStateDataByPoint(memoryStateData, payload, transform, zoom);
-    self.postMessage({ generation: payload.generation, type: 'clickItemResult', result: clickItem, selectionVersion: payload.selectionVersion });
+    self.postMessage({ generation: payload.generation, type: 'clickItemResult', picked: true, result: clickItem, selectionVersion: payload.selectionVersion });
     renderHighlintData();
 };
 
@@ -92,7 +93,7 @@ const hoverItemHandler = (payload: HoverItemPayload): void => {
 // 通过这个方法，优先高亮hover数据
 const renderHighlintData = (): void => {
     const result = getHighlightData();
-    renderer?.setBaseDimmed(clickItem !== null);
+    renderer?.setBaseDimmed(selectionVisible && clickItem !== null);
     renderer?.setHighlightData(result);
 };
 
@@ -108,10 +109,10 @@ const isSameHighlightItem = (a: StateDataHoverResult | null, b: StateDataHoverRe
 
 const getHighlightData = (): StateDataHoverResult[] => {
     const result: StateDataHoverResult[] = [];
-    if (clickItem !== null) {
+    if (selectionVisible && clickItem !== null) {
         result.push(clickItem);
     }
-    if (hoverItem !== null && !isSameHighlightItem(hoverItem, clickItem)) {
+    if (hoverItem !== null && (!selectionVisible || !isSameHighlightItem(hoverItem, clickItem))) {
         result.push(hoverItem);
     }
     return result;
@@ -129,6 +130,10 @@ const destroyHandler = (): void => {
 };
 
 const Handlers: PayloadHandlers = {
+    setSelectionVisible: payload => {
+        selectionVisible = payload.visible;
+        void renderHighlintData();
+    },
     initCanvas: initCanvasHandler,
     setMemoryStateData: setMemoryStateDataHandler,
     resizeCanvas: resizeCanvasHandler,

@@ -313,9 +313,38 @@ struct MemSnapshotDetailResponse : public JsonResponse {
     }
 };
 
+struct MemSnapshotParseComparisonResponse : public JsonResponse {
+    MemSnapshotParseComparisonResponse() : JsonResponse(REQ_RES_MEM_SNAPSHOT_PARSE_COMPARISON) {}
+
+    [[nodiscard]] std::optional<document_t> ToJson() const override {
+        document_t json(kObjectType);
+        ProtocolUtil::SetResponseJsonBaseInfo(*this, json);
+        json_t body(kObjectType);
+        JsonUtil::AddMember(json, "body", body, json.GetAllocator());
+        return std::optional<document_t>{std::move(json)};
+    }
+};
+
+struct MemSnapshotStackGroup {
+    uint64_t bytes{0};
+    uint64_t blockCount{0};
+    std::vector<int64_t> samples;
+    int64_t blockGroupIndex{-1};
+};
+
 struct MemSnapshotStateResponse : public JsonResponse {
     MemSnapshotStateResponse() : JsonResponse(REQ_RES_MEM_SNAPSHOT_STATE) {}
     std::vector<SegmentItemDTO> segments;
+    std::optional<int64_t> comparisonEventId;
+    std::optional<int> peakSliceIndex;
+    std::optional<std::vector<int64_t>> blockIds;
+    uint64_t blockTotal{0};
+    std::optional<int64_t> nextStackGroupOffset;
+    int64_t nextStackTextOffset{0};
+    std::string stackFragment;
+    uint64_t allocatedBytes{0};
+    bool coverageComplete{true};
+    std::map<std::string, MemSnapshotStackGroup> stackGroups;
 
     [[nodiscard]] std::optional<document_t> ToJson() const override {
         document_t json(kObjectType);
@@ -327,6 +356,46 @@ struct MemSnapshotStateResponse : public JsonResponse {
             segmentsJson.PushBack(segment.ToJson(allocator), allocator);
         }
         JsonUtil::AddMember(body, "segments", segmentsJson, allocator);
+        if (blockIds) {
+            json_t ids(kArrayType);
+            for (const auto id : *blockIds) {
+                ids.PushBack(id, allocator);
+            }
+            JsonUtil::AddMember(body, "blockIds", ids, allocator);
+            JsonUtil::AddMember(body, "blockTotal", blockTotal, allocator);
+        }
+        if (comparisonEventId) {
+            JsonUtil::AddMember(body, "eventId", *comparisonEventId, allocator);
+            if (!stackFragment.empty()) {
+                JsonUtil::AddMember(body, "stackFragment", stackFragment, allocator);
+                JsonUtil::AddMember(body, "nextStackTextOffset", nextStackTextOffset, allocator);
+            }
+            if (nextStackGroupOffset) {
+                JsonUtil::AddMember(body, "nextStackGroupOffset", *nextStackGroupOffset, allocator);
+            }
+            if (peakSliceIndex) {
+                JsonUtil::AddMember(body, "peakSliceIndex", *peakSliceIndex, allocator);
+            }
+            JsonUtil::AddMember(body, "allocatedBytes", std::to_string(allocatedBytes), allocator);
+            JsonUtil::AddMember(body, "coverageComplete", coverageComplete, allocator);
+            json_t groups(kArrayType);
+            for (const auto &[stack, group] : stackGroups) {
+                json_t item(kObjectType);
+                JsonUtil::AddMember(item, "stack", stack, allocator);
+                JsonUtil::AddMember(item, "bytes", std::to_string(group.bytes), allocator);
+                JsonUtil::AddMember(item, "blockCount", group.blockCount, allocator);
+                if (group.blockGroupIndex >= 0) {
+                    JsonUtil::AddMember(item, "blockGroupIndex", group.blockGroupIndex, allocator);
+                }
+                json_t samples(kArrayType);
+                for (const auto id : group.samples) {
+                    samples.PushBack(id, allocator);
+                }
+                JsonUtil::AddMember(item, "samples", samples, allocator);
+                groups.PushBack(item, allocator);
+            }
+            JsonUtil::AddMember(body, "groups", groups, allocator);
+        }
         JsonUtil::AddMember(json, "body", body, allocator);
         return std::optional<document_t>{std::move(json)};
     }

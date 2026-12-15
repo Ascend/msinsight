@@ -10,6 +10,8 @@
  * See the Mulan PSL v2 for more details.
  */
 
+export const overviewCacheKey = (device: string, type: string): string => type === 'BLOCK' ? device : JSON.stringify([device, type]);
+
 export interface OverviewPoint {
     timestamp: number;
     totalSize: number;

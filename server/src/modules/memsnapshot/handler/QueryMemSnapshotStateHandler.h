@@ -35,6 +35,9 @@ class QueryMemSnapshotStateHandler : public MemSnapshotRequestHandler {
     bool HandleRequest(std::unique_ptr<Protocol::Request> requestPtr) override;
 
   private:
+    bool BuildStackComparison(const MemSnapshotStateRequest &request, MemSnapshotStateResponse &response,
+        const MemSnapshotResolvedRequest &resolved, std::string &error);
+    bool SelectAllocatedPeak(MemSnapshotStateRequest &request, std::string &error);
     const std::string LOG_TAG = "[MemSnapshotStateHandler] ";
     static void BuildSegmentsStateInfoFromSegments(
         const std::vector<Segment> &segments, std::vector<SegmentItemDTO> &stateInfos);

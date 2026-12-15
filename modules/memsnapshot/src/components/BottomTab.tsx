@@ -16,7 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import { NoData, DetailTabsWrapper, DetailContextMenu, DetailContextMenuItem, DetailTabLabel, DetailPanel, DetailCard, DetailFieldList, DetailField, DetailFieldName, DetailFieldValue } from '../common/shared/components/DetailStyles';
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Spin, Tabs } from 'antd';
 import { DrawerButton, Resizer } from '@insight/lib';
 import { type Theme, useTheme } from '@emotion/react';
@@ -140,6 +140,14 @@ const DetailMainLayout = styled.div`
     gap: 14px;
     align-items: stretch;
 
+    @container snapshot-side (min-width: 0px) {
+        display: flex; flex-direction: column; gap: 6px; height: auto;
+        > :not(:first-child) {
+            border-top: 1px solid ${props => props.theme.borderColorLight};
+            padding-top: 4px;
+        }
+    }
+
     @media (max-width: 920px) {
         grid-template-columns: 1fr;
     }
@@ -179,6 +187,14 @@ const EventTabsWrapper = styled.div`
     min-height: 0;
     height: 100%;
 
+    @container snapshot-side (min-width: 0px) {
+        display: flex;
+        flex-direction: column;
+        height: auto;
+        gap: 0;
+
+    }
+
     @media (max-width: 920px) {
         grid-template-columns: 1fr;
     }
@@ -193,6 +209,20 @@ const EventTypeList = styled.div`
     border: 1px solid ${(props): string => props.theme.borderColorLight};
     border-radius: 4px;
     background: ${(props): string => props.theme.bgColor};
+    @container snapshot-side (min-width: 0px) {
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-self: stretch;
+        width: auto;
+        max-width: none;
+        padding: 2px 6px 0;
+        border: 0;
+        border-bottom: 1px solid ${props => props.theme.borderColorLight};
+        border-radius: 0;
+        background: transparent;
+        padding-inline: 0;
+    }
+
 `;
 const EventTypeButton = styled.button`
     max-width: 150px;
@@ -219,6 +249,14 @@ const EventTypeButton = styled.button`
     &:hover {
         color: ${(props): string => props.theme.textColorPrimary};
     }
+    @container snapshot-side (min-width: 0px) {
+        border-radius: 0;
+        &[data-active='true'] {
+            background: transparent;
+            box-shadow: inset 0 -2px ${props => props.theme.primaryColor};
+            color: ${props => props.theme.primaryColor};
+        }
+    }
 `;
 const EventTabContent = styled.div`
     box-sizing: border-box;
@@ -231,6 +269,11 @@ const EventTabContent = styled.div`
     border: 1px solid ${(props): string => props.theme.borderColorLight};
     border-radius: 4px;
     background: ${(props): string => props.theme.bgColorLight};
+    @container snapshot-side (min-width: 0px) {
+        border: 0; border-radius: 0; overflow: visible;
+        padding: 10px 0 0;
+        background: transparent;
+    }
 `;
 const EventDetailLayout = styled.div`
     display: grid;
@@ -241,8 +284,17 @@ const EventDetailLayout = styled.div`
     gap: 14px;
     align-items: stretch;
 
+    @container snapshot-side (min-width: 0px) {
+        display: flex; flex-direction: column; height: auto; gap: 10px;
+    }
+
     @media (max-width: 920px) {
         grid-template-columns: 1fr;
+    }
+    @container snapshot-side (min-width: 580px) {
+        display: grid;
+        grid-template-columns: minmax(200px, 2fr) minmax(0, 3fr);
+        align-items: start;
     }
 `;
 const EventDetailSingleColumn = styled.div`
@@ -266,7 +318,7 @@ const DetailPre = styled.pre`
     white-space: pre-wrap;
     word-break: break-word;
 `;
-const SNAPSHOT_EVENT_KEYS = ['Alloc Event', 'Free Requested Event', 'Free Completed Event', 'Alloc Or Map Event'];
+export const SNAPSHOT_EVENT_KEYS = ['Alloc Event', 'Free Requested Event', 'Free Completed Event', 'Alloc Or Map Event'];
 const CALL_STACK_KEYS = ['CallStack', 'Callstack'];
 const SNAPSHOT_NESTED_KEYS = new Set([...SNAPSHOT_EVENT_KEYS, ...CALL_STACK_KEYS]);
 
@@ -285,6 +337,7 @@ interface DetailEventTab {
     value: any;
 }
 interface SliceDetailTab {
+    relatedKey?: string;
     key: string;
     label: string;
     titleId?: number;
@@ -301,32 +354,43 @@ interface SliceDetailTab {
         event?: EvenItem;
     };
 }
+export type ActiveSnapshotDetail = Pick<SliceDetailTab, 'kind' | 'label' | 'titleId' | 'detailData' | 'relatedKey'>;
+
 interface SliceDetailState {
     tabs: SliceDetailTab[];
     activeKey: string;
 }
-const EventDetailSwitcher = ({ events, renderContent }: {
+const EventDetailSwitcher = ({ events, renderContent, selectedKey, onSelect }: {
+    selectedKey?: string;
+    onSelect?: (key: string) => void;
     events: DetailEventTab[];
     renderContent: (event: DetailEventTab) => JSX.Element;
 }): JSX.Element => {
-    const [activeKey, setActiveKey] = useState(events[0]?.key ?? '');
+    const tabId = useId();
+    const { t } = useTranslation('leaks');
+    const [localKey, setLocalKey] = useState(events[0]?.key ?? '');
+    const activeKey = onSelect ? selectedKey ?? events[0]?.key : localKey;
     const resolvedActiveKey = events.some(item => item.key === activeKey) ? activeKey : (events[0]?.key ?? '');
     const activeEvent = events.find(item => item.key === resolvedActiveKey);
     if (activeEvent === undefined) {
         return <></>;
     }
     return <EventTabsWrapper>
-        <EventTypeList role="tablist">
-            {events.map(item => <EventTypeButton key={item.key} type="button" role="tab" aria-selected={item.key === resolvedActiveKey} data-active={item.key === resolvedActiveKey} title={item.label} onClick={(): void => setActiveKey(item.key)}>
+        <EventTypeList role="tablist" aria-label={t('slice.relatedEvents')}>
+            {events.map(item => <EventTypeButton key={item.key} type="button" role="tab" id={`${tabId}-${events.indexOf(item)}`} aria-controls={`${tabId}-panel`} aria-selected={item.key === resolvedActiveKey} data-active={item.key === resolvedActiveKey} title={item.label} onClick={(): void => (onSelect ?? setLocalKey)(item.key)}>
                 {item.label}
             </EventTypeButton>)}
         </EventTypeList>
-        <EventTabContent>{renderContent(activeEvent)}</EventTabContent>
+        <EventTabContent role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${events.indexOf(activeEvent)}`}>{renderContent(activeEvent)}</EventTabContent>
     </EventTabsWrapper>;
 };
-const SliceDetail = observer(({ session, detailContextKey }: {
+export const SliceDetail = observer(({ session, detailContextKey, onNavigateSelection, onSelectEvent, onActiveDetailChange, identity }: {
+    identity?: React.ReactNode;
     session: Session;
     detailContextKey: string;
+    onNavigateSelection?: (type: 'block' | 'event' | 'state', eventId?: number) => void;
+    onSelectEvent?: (eventId: number) => void;
+    onActiveDetailChange?: (detail?: ActiveSnapshotDetail) => void;
 }): JSX.Element => {
     const { selectItem: workerSelectBlockItem } = getBlockRenderer(session);
     const { selectItem: workerSelectStateItem } = getStateRenderer(session);
@@ -335,9 +399,15 @@ const SliceDetail = observer(({ session, detailContextKey }: {
     const [noData, setNoData] = useState(false);
     const [detailTabs, setDetailTabs] = useState<SliceDetailTab[]>([]);
     const [activeDetailTabKey, setActiveDetailTabKey] = useState('');
+    const activeDetail = detailTabs.find(tab => tab.key === activeDetailTabKey);
+    useEffect(() => {
+        onActiveDetailChange?.(activeDetail);
+        return () => onActiveDetailChange?.(undefined);
+    }, [activeDetail, onActiveDetailChange]);
     const [dragDetailTabKey, setDragDetailTabKey] = useState('');
     const [dragOverDetailTabKey, setDragOverDetailTabKey] = useState('');
     const detailTabLabelRefs = useRef(new Map<string, HTMLSpanElement>());
+    const scrollSlider = useRef<HTMLInputElement>(null);
     const detailTabPositionsRef = useRef(new Map<string, DOMRect>());
     const detailStateCacheRef = useRef(new Map<string, SliceDetailState>());
     const detailContextKeyRef = useRef(detailContextKey);
@@ -369,15 +439,15 @@ const SliceDetail = observer(({ session, detailContextKey }: {
         return tab.label;
     };
     const getDetailTabLabel = (tab: SliceDetailTab): string => {
+        if (session.comparisonScope) return getDetailTabTitle(tab);
         return tab.titleId !== undefined ? `#${tab.titleId}` : getDetailTabTitle(tab);
     };
     const translateDetailKey = (key: string): string => {
         return t(key, { defaultValue: key });
     };
     const formatSegmentTabLabel = (allocOrMapEventId?: number): string => {
-        return allocOrMapEventId !== undefined && allocOrMapEventId >= 0
-            ? `Seg#${allocOrMapEventId}`
-            : 'Seg#unknown';
+        const id = allocOrMapEventId !== undefined && allocOrMapEventId >= 0 ? allocOrMapEventId : 'unknown';
+        return session.comparisonScope ? `${t('segment')} #${id}` : `Seg#${id}`;
     };
     const cloneBlock = (block: Block | null | undefined): Block | null => {
         if (block === null || block === undefined) {
@@ -405,7 +475,7 @@ const SliceDetail = observer(({ session, detailContextKey }: {
         };
     };
     const getSnapshotDetailData = async (type: string, id: number, deviceId: string): Promise<SnapshotDetailData> => {
-        return getSnapshotDetail({ type, id, deviceId, sliceIndex: session.selectedSliceIndex });
+        return getSnapshotDetail({ type, id, deviceId, sliceIndex: session.selectedSliceIndex, ...session.comparisonScope });
     };
     const normalizeStateBlockDetailData = (detailData: SnapshotDetailData, stateSelection: StateDataHoverResult): SnapshotDetailData => {
         if (stateSelection.type !== 'block') {
@@ -474,7 +544,8 @@ const SliceDetail = observer(({ session, detailContextKey }: {
         if (tab?.selection?.type === 'state') {
             const state = cloneStateSelection(tab.selection.state);
             workerSelectBlockItem({ item: null, selectionVersion });
-            workerSelectStateItem({ item: state, selectionVersion });
+            const waitingForEvent = session.comparisonScope && state?.data.eventId !== session.stateWorkerInfo.eventId;
+            if (!waitingForEvent) workerSelectStateItem({ item: state, selectionVersion });
             runInAction(() => {
                 session.selectionVersion = selectionVersion;
                 session.leaksWorkerInfo.clickItem = null;
@@ -493,6 +564,7 @@ const SliceDetail = observer(({ session, detailContextKey }: {
                 session.stateWorkerInfo.clickItem = null;
                 session.clickEventItem = event;
             });
+            if (event) onSelectEvent?.(event.id);
             return;
         }
         workerSelectBlockItem({ item: null, selectionVersion });
@@ -506,7 +578,13 @@ const SliceDetail = observer(({ session, detailContextKey }: {
     };
     const selectDetailTab = (targetKey: string): void => {
         setActiveDetailTabKey(targetKey);
-        applyTabSelection(detailTabs.find(item => item.key === targetKey));
+        const tab = detailTabs.find(item => item.key === targetKey);
+        const selection = tab?.selection;
+        if (selection) {
+            onNavigateSelection?.(selection.type,
+                selection.event?.id ?? selection.state?.data.eventId);
+        }
+        applyTabSelection(tab);
     };
     const clearDetailState = (): void => {
         detailStateCacheRef.current.clear();
@@ -540,10 +618,10 @@ const SliceDetail = observer(({ session, detailContextKey }: {
         setContextMenu(menu => ({ ...menu, visible: false }));
         setDetailTabs(cachedState.tabs);
         setActiveDetailTabKey(nextActiveKey);
-        applyTabSelection(cachedState.tabs.find(tab => tab.key === nextActiveKey));
+        if (!session.comparisonScope) applyTabSelection(cachedState.tabs.find(tab => tab.key === nextActiveKey));
     }, [detailContextKey]);
     useEffect(() => {
-        if (session.loadingBlocks || session.loadingState) {
+        if (session.comparisonScope !== undefined || session.loadingBlocks || session.loadingState) {
             return;
         }
         const activeTab = detailTabs.find(tab => tab.key === activeDetailTabKey);
@@ -554,6 +632,49 @@ const SliceDetail = observer(({ session, detailContextKey }: {
     const getDetailTabElement = (tabKey: string): HTMLElement | null => {
         return (detailTabLabelRefs.current.get(tabKey)?.closest('.ant-tabs-tab') as HTMLElement | null) ?? null;
     };
+    useLayoutEffect(() => {
+        if (!session.comparisonScope) return;
+        const tab = getDetailTabElement(activeDetailTabKey);
+        const strip = tab?.closest<HTMLElement>('.ant-tabs-nav-wrap');
+        if (!strip || !tab) return;
+        const reveal = (): void => {
+            const item = tab.getBoundingClientRect();
+            const viewport = strip.getBoundingClientRect();
+            if (item.right > viewport.right) strip.scrollLeft += item.right - viewport.right;
+            else if (item.left < viewport.left) strip.scrollLeft -= viewport.left - item.left;
+        };
+        const wheel = (event: WheelEvent): void => {
+            if (event.ctrlKey || strip.scrollWidth <= strip.clientWidth) return;
+            event.stopPropagation();
+            event.preventDefault();
+            const delta = event.deltaX || event.deltaY;
+            strip.scrollLeft += delta * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientWidth : 1);
+        };
+        const syncSlider = (): void => {
+            const slider = scrollSlider.current;
+            if (!slider) return;
+            const extent = strip.scrollWidth - strip.clientWidth;
+            slider.hidden = extent <= 0;
+            slider.max = String(extent);
+            slider.value = String(strip.scrollLeft);
+            slider.style.left = `${strip.offsetLeft}px`;
+            slider.style.width = `${strip.clientWidth}px`;
+            slider.style.setProperty('--thumb-width', `${100 * strip.clientWidth / (strip.scrollWidth || 1)}%`);
+        };
+        const resize = (): void => { reveal(); syncSlider(); };
+        resize();
+        const observer = new ResizeObserver(resize);
+        const list = strip.querySelector('.ant-tabs-nav-list');
+        if (list) observer.observe(list);
+        strip.addEventListener('scroll', syncSlider);
+        observer.observe(strip);
+        strip.addEventListener('wheel', wheel, { passive: false, capture: true });
+        return () => {
+            observer.disconnect();
+            strip.removeEventListener('scroll', syncSlider);
+            strip.removeEventListener('wheel', wheel, true);
+        };
+    }, [activeDetailTabKey, session.comparisonScope, detailTabs.length]);
     const captureDetailTabPositions = (): void => {
         const positions = new Map<string, DOMRect>();
         detailTabLabelRefs.current.forEach((_, key) => {
@@ -888,15 +1009,22 @@ const SliceDetail = observer(({ session, detailContextKey }: {
         if (!hasAnyDetail) {
             return <DetailPanel><DetailCard>{renderNoFramesNotice()}</DetailCard></DetailPanel>;
         }
+        const basicInfo = <DetailCard>
+            {renderFieldList(basicEntries)}
+        </DetailCard>;
         if (hasRelatedEvents) {
+            const selectRelated = (key: string): void => {
+                setDetailTabs(tabs => tabs.map(item => item.key === tab.key ? { ...item, relatedKey: key } : item));
+            };
             return <DetailPanel>
                 <DetailMainLayout>
-                    <DetailCard>{renderFieldList(basicEntries)}</DetailCard>
+                    {basicInfo}
                     <DetailColumn>
-                        <EventDetailSwitcher events={relatedEventTabs} renderContent={(item): JSX.Element => <>
-                            {renderEventDetailContent(item.value)}
-                            {renderExtraSnapshotData(extraEntries)}
-                        </>}/>
+                        <EventDetailSwitcher events={relatedEventTabs} selectedKey={tab.relatedKey}
+                            onSelect={onActiveDetailChange ? selectRelated : undefined} renderContent={(item): JSX.Element => <>
+                                {renderEventDetailContent(item.value)}
+                                {renderExtraSnapshotData(extraEntries)}
+                            </>}/>
                     </DetailColumn>
                 </DetailMainLayout>
             </DetailPanel>;
@@ -904,7 +1032,7 @@ const SliceDetail = observer(({ session, detailContextKey }: {
         if (!hasEventInfo && basicEntries.length > 0) {
             return <DetailPanel>
                 <DetailMainLayout>
-                    <DetailCard>{renderFieldList(basicEntries)}</DetailCard>
+                    {basicInfo}
                     <DetailCard>{renderNoFramesNotice()}</DetailCard>
                 </DetailMainLayout>
             </DetailPanel>;
@@ -912,7 +1040,7 @@ const SliceDetail = observer(({ session, detailContextKey }: {
         return <DetailPanel>
             {hasEventInfo
                 ? <DetailMainLayout>
-                    <DetailCard>{renderFieldList(basicEntries)}</DetailCard>
+                    {basicInfo}
                     <DetailCard>{renderEventInfo(tab, type, extraEntries)}</DetailCard>
                 </DetailMainLayout>
                 : renderFieldList(basicEntries)}
@@ -1021,6 +1149,7 @@ const SliceDetail = observer(({ session, detailContextKey }: {
                 selection: { type: 'state', state: stateSelection },
             });
             getSnapshotDetail({
+                ...session.comparisonScope,
                 type: 'segment',
                 id: -1,
                 deviceId: session.deviceId,
@@ -1177,6 +1306,7 @@ const SliceDetail = observer(({ session, detailContextKey }: {
         };
     }, [session.clickEventItem]);
     useEffect(() => {
+        if (session.comparisonScope) return;
         if (deviceIdRef.current !== session.deviceId) {
             detailStateCacheRef.current.clear();
             deviceIdRef.current = session.deviceId;
@@ -1201,8 +1331,18 @@ const SliceDetail = observer(({ session, detailContextKey }: {
         children: tab.key === activeDetailTabKey ? renderDetailContent(tab) : null,
     }));
     if (detailTabs.length > 0) {
-        return <DetailTabsWrapper onClick={(): void => setContextMenu(menu => ({ ...menu, visible: false }))}>
-            <Tabs type="editable-card" hideAdd size="small" activeKey={activeDetailTabKey} items={tabItems} destroyInactiveTabPane onChange={selectDetailTab} onEdit={(targetKey, action): void => {
+        const scrollbar = session.comparisonScope && <input className="detail-tab-scroll" type="range" min={0}
+            ref={scrollSlider} aria-label={t('scrollObjectTabs')} onChange={event => {
+                const strip = getDetailTabElement(activeDetailTabKey)?.closest<HTMLElement>('.ant-tabs-nav-wrap');
+                if (strip) strip.scrollLeft = event.currentTarget.valueAsNumber;
+            }} />;
+        return <DetailTabsWrapper onClick={(): void => setContextMenu(menu => ({ ...menu, visible: false }))}
+            onFocusCapture={ev => {
+                // The comparison strip scrolls natively. rc-tabs resets scrollLeft on pointer focus,
+                // which can move the clicked tab before pointerup.
+                if (session.comparisonScope && ev.target.matches('.ant-tabs-tab-btn:not(:focus-visible)')) ev.stopPropagation();
+            }}>
+            <Tabs tabBarExtraContent={identity ? { left: identity, right: scrollbar } : undefined} type="editable-card" hideAdd size="small" activeKey={activeDetailTabKey} items={tabItems} destroyInactiveTabPane onChange={selectDetailTab} onEdit={(targetKey, action): void => {
                 if (action === 'remove') {
                     removeDetailTab(String(targetKey));
                 }
@@ -1218,6 +1358,7 @@ const SliceDetail = observer(({ session, detailContextKey }: {
         </DetailTabsWrapper>;
     }
     return <>
+        {identity}
         {noData
             ? <NoData>{(t('noData', { returnObjects: true }) as string[]).map((item, index) => <div key={index}>{item}</div>)}</NoData>
             : <NoData>{t('selectDetailTip')}</NoData>}
