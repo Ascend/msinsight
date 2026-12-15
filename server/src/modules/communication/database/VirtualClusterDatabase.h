@@ -129,6 +129,8 @@ class VirtualClusterDatabase : public Database {
     void ClearCache() { opTypeStatisticsCache_.Clear(); }
 
   protected:
+    bool ExecuteQueryAllMatrixList(const std::string &table, const std::string &stepColumn,
+        const std::string &operatorColumn, const std::string &step, std::vector<MatrixInfoDo> &rows);
     const static inline int doubleReservedNum = 3;
     const static inline int slowRankOpCount = 3;
     const std::string totalOpInfo = "Total Op Info";

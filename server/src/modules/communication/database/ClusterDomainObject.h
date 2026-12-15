@@ -33,6 +33,7 @@ struct MatrixInfoDo {
     double transitSize = 0;
     double transitTime = 0;
     double bandwidth = 0;
+    std::vector<std::string> transportTypes;
 };
 
 struct OperatorTimeDo {

@@ -1,5 +1,11 @@
 {
   "communication": {
+    "AllMatrixIncomplete": "Communication matrix totals are incomplete or invalid. ALL cannot be calculated.",
+    "MatrixLoadFailed": "Failed to load the communication matrix.",
+    "Mixed": "Mixed",
+    "TransportTypes": "Transport types",
+    "TransportTypesComparison": "Comparison transport types",
+    "TransportTypesBaseline": "Baseline transport types",
     "Find in Timeline": "Find in Timeline",
     "Find in Communication": "Find in Communication",
     "Show in Timeline": "Show in Timeline",

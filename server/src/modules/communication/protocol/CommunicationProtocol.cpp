@@ -143,6 +143,13 @@ std::unique_ptr<Request> CommunicationProtocol::ToMatrixListRequest(const json_t
         error = "Failed to set request base info to matrix list request.";
         return nullptr;
     }
+    if (json["params"].HasMember("aggregateAll")) {
+        if (!json["params"]["aggregateAll"].IsBool()) {
+            error = "aggregateAll must be a boolean.";
+            return nullptr;
+        }
+        reqPtr->params.aggregateAll = json["params"]["aggregateAll"].GetBool();
+    }
     JsonUtil::SetByJsonKeyValue(reqPtr->params.iterationId, json["params"], "iterationId");
     JsonUtil::SetByJsonKeyValue(reqPtr->params.operatorName, json["params"], "operatorName");
     JsonUtil::SetByJsonKeyValue(reqPtr->params.stage, json["params"], "stage");

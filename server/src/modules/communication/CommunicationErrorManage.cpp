@@ -40,6 +40,8 @@ const std::map<ErrorCode, std::string> errorMessages = {
         "Required communication statistics tables or columns are missing"},
     {ErrorCode::COMMUNICATION_STATISTICS_INVALID_DATA, "Invalid communication statistics or group mapping data"},
     {ErrorCode::QUERY_COMMUNICATION_STATISTICS_FAILED, "Failed to query communication statistics"},
+    {ErrorCode::INCOMPLETE_MATRIX_TOTALS, "Communication matrix totals are incomplete or invalid; unable to aggregate"},
+    {ErrorCode::QUERY_ALL_MATRIX_FAILED, "Failed to aggregate communication matrix"},
 };
 
 const std::string &GetErrorMessage(ErrorCode code) {

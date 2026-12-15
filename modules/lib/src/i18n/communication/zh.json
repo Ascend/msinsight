@@ -1,5 +1,11 @@
 {
   "communication": {
+    "AllMatrixIncomplete": "通信矩阵总计不完整或无效，无法计算 ALL 汇总。",
+    "MatrixLoadFailed": "通信矩阵加载失败。",
+    "Mixed": "Mixed",
+    "TransportTypes": "实际链路类型",
+    "TransportTypesComparison": "比对实际链路类型",
+    "TransportTypesBaseline": "基线实际链路类型",
     "bandwidth": "带宽",
     "transitSize": "传输大小",
     "transportType": "链路方式",

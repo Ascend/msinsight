@@ -38,8 +38,11 @@ export interface ConditionDataType {
     pgName: string;
     groupIdHash: string;
     baselineGroupIdHash: string;
+    aggregateAll?: boolean;
+    clusterPath?: string;
 }
 export const totalOperator = 'Total Op Info';
+export const allCommunicationGroups = 'ALL';
 export enum AnalysisType { COMMUNICATION_DURATION_ANALYSIS = 'CommunicationDurationAnalysis', COMMUNICATION_MATRIX = 'CommunicationMatrix' };
 
 export const defaultCondition = {
@@ -51,6 +54,7 @@ export const defaultCondition = {
     pgName: '',
     groupIdHash: '',
     baselineGroupIdHash: '',
+    aggregateAll: false,
 };
 const defaultOptionMap = {
     clusterOptions: [],
@@ -131,11 +135,11 @@ function getStageValueByObserveCondition(condition: ConditionDataType, stageOpti
     return res;
 }
 
-const getOptionsAndValue = async (session: Session, initObj: ConditionDataType, initOptionMap: optionMapDataType, key?: keyof ConditionDataType, val?: any):
+const getSingleOptionsAndValue = async (session: Session, initObj: ConditionDataType, initOptionMap: optionMapDataType, key?: keyof ConditionDataType, val?: any):
 Promise<{condition: ConditionDataType;optionMap: optionMapDataType}> => {
     if (key !== undefined) {
         const condition = { ...initObj, [key]: val };
-        const optionMap = initOptionMap;
+        const optionMap = { ...initOptionMap };
         if (condition.stage === '') {
             // stage === '' 时，页面不显示单选框，此时应该恢复 type 的默认值
             condition.type = defaultCondition.type;
@@ -197,6 +201,74 @@ Promise<{condition: ConditionDataType;optionMap: optionMapDataType}> => {
         optionMap: { iterationOptions, baselineIterationOptions, stageOptions, operatorOptions },
         condition: { iterationId, stage, pgName, type, operatorName, baselineIterationId, groupIdHash, baselineGroupIdHash },
     };
+};
+
+function restoreSingleGroup(condition: ConditionDataType, options: optionDataType[], previous?: ConditionDataType): ConditionDataType {
+    const value = getUsableVal(previous ? getStageKeyFromCondition(previous) : '', options, '', getDefaultStageOptValue).toString();
+    const [groupIdHash = '', baselineGroupIdHash = ''] = value.split(':');
+    return {
+        ...condition,
+        aggregateAll: false,
+        stage: getStageByValue(options, value),
+        pgName: getPgNameByValue(options, value),
+        groupIdHash,
+        baselineGroupIdHash,
+        operatorName: previous?.operatorName ?? totalOperator,
+    };
+}
+
+function canAggregateAll(condition: ConditionDataType, isCompare: boolean): boolean {
+    return condition.type === AnalysisType.COMMUNICATION_MATRIX && condition.iterationId !== '' &&
+        (!isCompare || condition.baselineIterationId !== '');
+}
+
+const getOptionsAndValue = async (
+    session: Session, initObj: ConditionDataType, initOptionMap: optionMapDataType,
+    key?: keyof ConditionDataType, val?: any, previousSingle?: ConditionDataType,
+): Promise<{condition: ConditionDataType; optionMap: optionMapDataType}> => {
+    const choosingAll = key === 'stage' && val === allCommunicationGroups;
+    const leavingAll = initObj.aggregateAll &&
+        ((key === 'stage' && !choosingAll) || (key === 'type' && val === AnalysisType.COMMUNICATION_DURATION_ANALYSIS));
+    if (choosingAll || (initObj.aggregateAll && !leavingAll)) {
+        let condition = { ...initObj };
+        const optionMap = { ...initOptionMap };
+        if (key === undefined) {
+            const iterations = await getiterationOptions(session.isCompare);
+            optionMap.iterationOptions = iterations.compare;
+            optionMap.baselineIterationOptions = iterations.baseline;
+            condition.iterationId = getUsableVal(condition.iterationId, iterations.compare, '').toString();
+            condition.baselineIterationId = getUsableVal(condition.baselineIterationId, iterations.baseline, '').toString();
+        } else if (key === 'iterationId' || key === 'baselineIterationId') {
+            condition = { ...condition, [key]: val };
+        }
+        if (key === undefined || key === 'iterationId' || key === 'baselineIterationId') {
+            optionMap.stageOptions = await getStageOptions(condition, session);
+        }
+        if (canAggregateAll(condition, session.isCompare)) {
+            optionMap.operatorOptions = [{ value: totalOperator, label: totalOperator }];
+            return {
+                optionMap,
+                condition: {
+                    ...condition,
+                    aggregateAll: true,
+                    stage: allCommunicationGroups,
+                    operatorName: totalOperator,
+                    type: AnalysisType.COMMUNICATION_MATRIX,
+                    pgName: '',
+                    groupIdHash: '',
+                    baselineGroupIdHash: '',
+                },
+            };
+        }
+        const single = restoreSingleGroup(condition, optionMap.stageOptions, previousSingle);
+        const result = await getSingleOptionsAndValue(session, single, optionMap);
+        return { ...result, condition: { ...result.condition, aggregateAll: false } };
+    }
+    const single = leavingAll
+        ? restoreSingleGroup(initObj, initOptionMap.stageOptions, previousSingle)
+        : { ...initObj, aggregateAll: false };
+    const result = await getSingleOptionsAndValue(session, single, initOptionMap, key, val);
+    return { ...result, condition: { ...result.condition, aggregateAll: false } };
 };
 
 // step选项
@@ -318,17 +390,22 @@ interface FilterProps {
 const Filter = observer(({ session, handleFilterChange, onLoadingChange }: FilterProps) => {
     const [condition, setCondition] = useState<ConditionDataType>(defaultCondition);
     const [optionMap, setOptionMap] = useState<optionMapDataType>(defaultOptionMap);
+    const optionMapRef = useRef(optionMap);
     const conditionRef = useRef<ConditionDataType>(condition);
     const latestOptionRequestId = useRef(0);
+    const lastSingleCondition = useRef<ConditionDataType>();
+    const clusterPath = useRef(session.selectedClusterPath);
     const activeCommunicator = session.activeCommunicator?.value;
 
     const handleChange = (key: keyof ConditionDataType, val: any): void => {
         updateCondition(conditionRef.current, key, val);
     };
     const updateCondition = async (initObj: ConditionDataType, key?: keyof ConditionDataType, val?: any): Promise<void> => {
+        const requestId = ++latestOptionRequestId.current;
         if (!session.clusterCompleted) {
+            onLoadingChange?.(false);
             delayExecute(() => {
-                if (!session.clusterCompleted) {
+                if (requestId === latestOptionRequestId.current && !session.clusterCompleted) {
                     const resetCondition = { ...defaultCondition, type: conditionRef.current.type };
                     conditionRef.current = resetCondition;
                     setCondition(resetCondition);
@@ -337,16 +414,20 @@ const Filter = observer(({ session, handleFilterChange, onLoadingChange }: Filte
             });
             return;
         }
-        const requestId = ++latestOptionRequestId.current;
         onLoadingChange?.(true);
         try {
-            const { condition: newCondition, optionMap: newOptionMap } = await getOptionsAndValue(session, initObj, optionMap, key, val);
+            const { condition: newCondition, optionMap: newOptionMap } = await getOptionsAndValue(
+                session, initObj, optionMap, key, val, lastSingleCondition.current);
             if (requestId !== latestOptionRequestId.current) {
                 return;
             }
             newCondition.targetOperatorName = session.targetOperator?.name;
             conditionRef.current = newCondition;
+            if (!newCondition.aggregateAll && newCondition.stage !== '') {
+                lastSingleCondition.current = newCondition;
+            }
             setCondition(newCondition);
+            optionMapRef.current = newOptionMap;
             setOptionMap(newOptionMap);
         } finally {
             if (requestId === latestOptionRequestId.current) {
@@ -359,7 +440,9 @@ const Filter = observer(({ session, handleFilterChange, onLoadingChange }: Filte
         const applyPendingCondition = (): void => {
             const externalCondition = pendingConditionUpdate ?? observeCondition.value;
             pendingConditionUpdate = undefined;
-            const newCondition = { ...conditionRef.current, ...externalCondition };
+            const current = conditionRef.current;
+            const single = current.aggregateAll ? restoreSingleGroup(current, optionMapRef.current.stageOptions, lastSingleCondition.current) : current;
+            const newCondition = { ...single, ...externalCondition, aggregateAll: false };
             conditionRef.current = newCondition;
             updateCondition(newCondition);
         };
@@ -374,6 +457,11 @@ const Filter = observer(({ session, handleFilterChange, onLoadingChange }: Filte
         };
     }, []);
     useEffect(() => {
+        if (clusterPath.current !== session.selectedClusterPath || !session.clusterCompleted) {
+            lastSingleCondition.current = undefined;
+            conditionRef.current = { ...defaultCondition, type: conditionRef.current.type };
+        }
+        clusterPath.current = session.selectedClusterPath;
         updateCondition(conditionRef.current);
     }, [session.clusterCompleted, session.durationFileCompleted, session.selectedClusterPath, session.communicatorData.partitionModes, session.isCompare]);
     useEffect(() => {
@@ -432,13 +520,15 @@ function FilterCom({ optionMap, condition, handleChange, session }: IcomProps): 
         <Form.Item label={t('searchCriteria.CommunicationGroup')}>
             <Select
                 id={'communicationGroup-select'}
-                value={generateStageKeyValue(condition.groupIdHash, condition.baselineGroupIdHash)}
+                value={condition.aggregateAll ? allCommunicationGroups : generateStageKeyValue(condition.groupIdHash, condition.baselineGroupIdHash)}
                 style={{ width: 200 }}
                 onChange={(val: string): void => {
                     handleChange('stage', val);
                 }}
                 filterOption={(input: any, option: any): boolean => (option?.label as string).toLowerCase().includes(input.toLowerCase())}
-                options={optionMap.stageOptions}
+                options={canAggregateAll(condition, session.isCompare)
+                    ? [...optionMap.stageOptions, { value: allCommunicationGroups, label: allCommunicationGroups }]
+                    : optionMap.stageOptions}
                 showSearch
                 dropdownMatchSelectWidth
             />
@@ -462,7 +552,7 @@ function FilterCom({ optionMap, condition, handleChange, session }: IcomProps): 
                 }}
                 options={optionMap.operatorOptions}
                 showSearch={true}
-                disabled={session.isCompare}
+                disabled={session.isCompare || condition.aggregateAll}
                 dropdownMatchSelectWidth
             />
         </Form.Item>

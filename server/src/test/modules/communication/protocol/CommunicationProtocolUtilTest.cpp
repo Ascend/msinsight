@@ -843,3 +843,45 @@ TEST_F(CommunicationProtocolUtilTest, DurationDifferenceRejectsNegativeAndNonFin
         EXPECT_TRUE(std::isnan((baseline - compare).elapseTime));
     }
 }
+
+TEST_F(CommunicationProtocolUtilTest, AllMatrixFlagIsOptionalAndStrictlyBoolean) {
+    for (const std::string flag : {"", ",\"aggregateAll\":false", ",\"aggregateAll\":true", ",\"aggregateAll\":1",
+             ",\"aggregateAll\":\"true\"", ",\"aggregateAll\":null"}) {
+        Dic::document_t json;
+        const auto text = std::string(R"({"id":1,"moduleName":"communication","type":"request",
+            "command":"communication/matrix/bandwidthInfo","params":{"iterationId":"2",
+            "stage":"ALL","operatorName":"Total Op Info","clusterPath":"/cluster")") +
+            flag + "}}";
+        json.Parse(text.c_str());
+        ASSERT_FALSE(json.HasParseError());
+        std::string error;
+        auto request = protocol.FromJson(json, error);
+        const bool invalid = flag.find(":1") != std::string::npos || flag.find(":\"true\"") != std::string::npos ||
+            flag.find(":null") != std::string::npos;
+        if (invalid) {
+            EXPECT_EQ(request, nullptr);
+        } else {
+            ASSERT_NE(request, nullptr);
+            EXPECT_EQ(
+                dynamic_cast<MatrixBandwidthRequest &>(*request).params.aggregateAll, flag == ",\"aggregateAll\":true");
+        }
+    }
+}
+
+TEST_F(CommunicationProtocolUtilTest, AllMatrixTypesAreSerializedWithoutChangingLegacyResponses) {
+    MatrixListResponse response;
+    response.body.matrixList.push_back({0, 1, {}});
+    auto &data = response.body.matrixList.front().matrixData.compare;
+    std::string error;
+    auto legacy = protocol.ToJson(response, error);
+    ASSERT_TRUE(legacy.has_value());
+    EXPECT_FALSE((*legacy)["body"]["matrixList"][0]["matrixData"]["compare"].HasMember("transportTypes"));
+    data.transportTypes = {"HCCS", "RDMA"};
+    data.transportType = "Mixed";
+    auto all = protocol.ToJson(response, error);
+    ASSERT_TRUE(all.has_value());
+    const auto &types = (*all)["body"]["matrixList"][0]["matrixData"]["compare"]["transportTypes"];
+    ASSERT_EQ(types.Size(), 2);
+    EXPECT_STREQ(types[0].GetString(), "HCCS");
+    EXPECT_STREQ(types[1].GetString(), "RDMA");
+}

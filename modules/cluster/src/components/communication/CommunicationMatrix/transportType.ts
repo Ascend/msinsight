@@ -26,10 +26,15 @@ enum CompareRes {
     DIFFERENT = 1,
 }
 
-export const allTransporType = ['HCCS', 'PCIE', 'RDMA', 'LOCAL', 'SIO', 'UB'];
+export const allTransporType = ['HCCS', 'PCIE', 'RDMA', 'LOCAL', 'SIO', 'UB', 'Mixed'];
+const canonicalTypes = (data: {transportTypes?: string[]; transportType: string[]}): string =>
+    JSON.stringify([...new Set(data.transportTypes ?? data.transportType.filter(Boolean))].sort());
 export const getTransporTypeNumber = (item: HeatmapData, matrixType: MatrixTypeValues, isCompare: boolean): number => {
     if (isCompare) {
         const compareData = item[HeatmapDataIndex.DATA];
+        if (compareData.compare.transportTypes !== undefined || compareData.baseline.transportTypes !== undefined) {
+            return canonicalTypes(compareData.compare) === canonicalTypes(compareData.baseline) ? CompareRes.SAME : CompareRes.DIFFERENT;
+        }
         return compareData.compare[matrixType][0] === compareData.baseline[matrixType][0] ? CompareRes.SAME : CompareRes.DIFFERENT;
     }
     const type = item[HeatmapDataIndex.VALUE] as string;
@@ -46,7 +51,7 @@ export const transportTypeVisualMap: PiecewiseVisualMapOption = {
     dimension: 2,
 };
 
-export const getTransportTypeVisualMap = (isCompare: boolean, t: TFunction): PiecewiseVisualMapOption => {
+export const getTransportTypeVisualMap = (isCompare: boolean, t: TFunction, showMixed = false): PiecewiseVisualMapOption => {
     return {
         ...transportTypeVisualMap,
         pieces: isCompare
@@ -61,6 +66,7 @@ export const getTransportTypeVisualMap = (isCompare: boolean, t: TFunction): Pie
                 { value: 3, label: allTransporType[3], color: COLOR.BAND_3 },
                 { value: 4, label: allTransporType[4], color: COLOR.BAND_4 },
                 { value: 5, label: allTransporType[5], color: COLOR.BAND_5 },
+                ...(showMixed ? [{ value: 6, label: t('Mixed'), color: COLOR.GREY_40 }] : []),
             ],
     };
 };
@@ -84,7 +90,12 @@ export const getTransportTypeSerie = ({ data, rankIds, type, isCompare, t }: {
                 const num = params.value[HeatmapDataIndex.VALUE] as number;
                 if (isCompare) {
                     const compareData = params.value[HeatmapDataIndex.DATA];
-                    return num === CompareRes.DIFFERENT ? `${compareData.baseline[type][0]}->${compareData.compare[type][0]}` : `${compareData.compare[type][0]}`;
+                    const baselineType = compareData.baseline[type][0];
+                    const compareType = compareData.compare[type][0];
+                    if (num !== CompareRes.DIFFERENT) {
+                        return `${compareType}`;
+                    }
+                    return baselineType === compareType ? t('Different') : `${baselineType}->${compareType}`;
                 }
                 return allTransporType[num] ?? '';
             },

@@ -286,6 +286,15 @@ std::optional<document_t> MatrixDataToJson(const MatrixData &matrixData, Documen
     JsonUtil::AddMember(res, "transitTime", matrixData.transitTime, allocator);
     JsonUtil::AddMember(res, "bandwidth", matrixData.bandwidth, allocator);
     JsonUtil::AddMember(res, "opName", matrixData.opName, allocator);
+    if (!matrixData.transportTypes.empty()) {
+        json_t types(kArrayType);
+        for (const auto &type : matrixData.transportTypes) {
+            json_t value;
+            value.SetString(type.c_str(), type.size(), allocator);
+            types.PushBack(value, allocator);
+        }
+        JsonUtil::AddMember(res, "transportTypes", types, allocator);
+    }
     return std::optional<document_t>(std::move(res));
 }
 

@@ -21,6 +21,7 @@ import ResizeObserver from 'resize-observer-polyfill';
 import { getInstanceByDom } from 'echarts';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
+import { message } from 'antd';
 import { COLOR, getDecimalCount, getCompareName, getBaselineName } from '../Common';
 import type { ConditionDataType } from './Filter';
 import type { CompareData, VoidFunction } from '../../utils/interface';
@@ -54,6 +55,7 @@ interface MatrixData {
     transitSize: number;
     transitTime: number;
     transportType: string;
+    transportTypes?: string[];
 }
 
 interface MergedMatrixData {
@@ -62,6 +64,7 @@ interface MergedMatrixData {
     transitSize: number[];
     transitTime: number[];
     transportType: string[];
+    transportTypes?: string[];
 }
 
 interface ChartData {
@@ -122,7 +125,9 @@ function wrapData(dataSource: ChartData, t: TFunction): any {
     option.xAxis.data = rankIds;
     option.yAxis.data = rankIds;
     option.series = [getSeries({ data, rankIds, t, type, isCompare })];
-    option.visualMap = getVisualMap({ type, min, max, dataLength: data.length, isCompare, t });
+    const showMixed = data.some(item => item[HeatmapDataIndex.DATA].compare.transportTypes !== undefined ||
+        item[HeatmapDataIndex.DATA].baseline.transportTypes !== undefined);
+    option.visualMap = getVisualMap({ type, min, max, dataLength: data.length, isCompare, showMixed, t });
     return option;
 }
 
@@ -271,6 +276,15 @@ function getDisplayList({ t, type, isCompare, data }:
         });
         list.push(...allTypeList);
     }
+    if (compare.transportTypes !== undefined) {
+        list.push({
+            label: isCompare ? t('TransportTypesComparison') : t('TransportTypes'),
+            content: compare.transportTypes.join(', '),
+        });
+    }
+    if (isCompare && baseline.transportTypes !== undefined) {
+        list.push({ label: t('TransportTypesBaseline'), content: baseline.transportTypes.join(', ') });
+    }
 
     return list;
 }
@@ -283,11 +297,11 @@ const baseVisualMap: PiecewiseVisualMapOption = {
     textStyle: { color: COLOR.GREY_40 },
     dimension: 2,
 };
-function getVisualMap({ dataLength, min, max, type, isCompare = false, t }: {
-    dataLength: number;min: number;max: number;isCompare?: boolean;type: MatrixType; t: TFunction;
+function getVisualMap({ dataLength, min, max, type, isCompare = false, showMixed = false, t }: {
+    dataLength: number;min: number;max: number;isCompare?: boolean;showMixed?: boolean;type: MatrixType; t: TFunction;
 }): VisualMapComponentOption {
     if (type === MatrixType.TRANSPORT_TYPE) {
-        return getTransportTypeVisualMap(isCompare, t);
+        return getTransportTypeVisualMap(isCompare, t, showMixed);
     }
     if (dataLength > 0 || isFinite(max)) {
         let inRange = { color: [COLOR.BAND_0, COLOR.BAND_1, COLOR.BAND_2, COLOR.BAND_3] };
@@ -315,9 +329,10 @@ function getVisualMap({ dataLength, min, max, type, isCompare = false, t }: {
 
 // 将 MatrixType 对应的 value 转为对象
 function mapValuesToEnum(data: Record<string, any>): Omit<MergedMatrixData, 'opName'> {
-    return Object.fromEntries(
-        Object.values(MatrixType).map((key) => [key, [data[key]]]),
-    ) as Omit<MergedMatrixData, 'opName'>;
+    return {
+        ...Object.fromEntries(Object.values(MatrixType).map((key) => [key, [data[key]]])),
+        ...(data.transportTypes !== undefined ? { transportTypes: data.transportTypes } : {}),
+    } as Omit<MergedMatrixData, 'opName'>;
 }
 
 interface UpdateChartParams {
@@ -329,16 +344,33 @@ interface UpdateChartParams {
     t: TFunction;
     isCompare: boolean;
 }
+
+export function getMatrixRange(data: HeatmapData[]): Range {
+    if (data.length === 0) {
+        return { min: 0, max: 0 };
+    }
+    let min = Infinity;
+    let max = -Infinity;
+    for (const item of data) {
+        const raw = item[HeatmapDataIndex.VALUE];
+        const value = typeof raw === 'number' ? raw : 0;
+        min = Math.min(min, value);
+        max = Math.max(max, value);
+    }
+    return { min, max };
+}
+
 // 图表更新
 const updateChart = ({ dataSource, switchCondition, range, shouldUpdateRange, setRange, t, isCompare }: UpdateChartParams): void => {
     const { data, rankIds } = dataSource;
+    const rankSet = new Set(rankIds);
     const result = data.reduce((acc: Record<string, HeatmapData>, cur) => {
         const { srcRank, dstRank, matrixData: { compare, baseline, diff } } = cur;
         const key = `${srcRank}-${dstRank}`;
         const compareValue = compare[switchCondition.type];
         const diffValue = diff[switchCondition.type];
         const value = isCompare ? diffValue : compareValue;
-        let match = rankIds.includes(srcRank) && rankIds.includes(dstRank);
+        let match = rankSet.has(srcRank) && rankSet.has(dstRank);
         if (!switchCondition.showInner) {
             match = match && srcRank !== dstRank;
         }
@@ -375,9 +407,7 @@ const updateChart = ({ dataSource, switchCondition, range, shouldUpdateRange, se
     }, {});
 
     const dataList = Object.values(result);
-    const values: number[] = dataList.map((item: HeatmapData) => typeof item[HeatmapDataIndex.VALUE] === 'number' ? item[HeatmapDataIndex.VALUE] as number : 0);
-    const min = dataList.length > 0 ? Math.min(...values) : 0;
-    const max = dataList.length > 0 ? Math.max(...values) : 0;
+    const { min, max } = getMatrixRange(dataList);
     if (shouldUpdateRange) {
         setRange({ min, max });
     }
@@ -391,12 +421,25 @@ const updateData = async(condition: ConditionDataType, setDataSource: VoidFuncti
         setDataSource({ data: [], rankIds: [] });
         return;
     }
-    const param = { iterationId, pgName, stage, operatorName, isCompare, baselineIterationId, groupIdHash, baselineGroupIdHash };
+    const param = {
+        iterationId,
+        pgName,
+        stage,
+        operatorName,
+        isCompare,
+        baselineIterationId,
+        groupIdHash,
+        baselineGroupIdHash,
+        ...(condition.aggregateAll ? { aggregateAll: true } : {}),
+    };
     const res = await queryCommunicationMatrix(param);
+    if (condition.aggregateAll && !Array.isArray(res?.matrixList)) {
+        throw new Error('Invalid ALL communication matrix response');
+    }
     const data = res?.matrixList ?? [];
     // 从矩阵数据中获取要展示的rankId列表
     let rankIds: number[];
-    if (stage === 'p2p') {
+    if (stage === 'p2p' || condition.aggregateAll) {
         rankIds = Array.from(
             new Set(
                 data.flatMap(({ srcRank, dstRank }: {srcRank: number; dstRank: number}) => [srcRank, dstRank]),
@@ -450,14 +493,27 @@ const CommunicationMatrix = observer(({ isShow, conditions, session }: { isShow:
     };
 
     useEffect(() => {
+        let current = true;
         if (isShow) {
-            if (session.clusterCompleted) {
-                updateData(conditions, setDataSource, session.isCompare);
-            } else {
-                setDataSource({ data: [], rankIds: [] });
+            setDataSource({ data: [], rankIds: [] });
+            const clusterMatches = conditions.clusterPath === undefined || conditions.clusterPath === session.selectedClusterPath;
+            if (session.clusterCompleted && clusterMatches) {
+                void updateData(conditions, (data: DataSource) => {
+                    if (current) {
+                        setDataSource(data);
+                    }
+                }, session.isCompare).catch((error: unknown) => {
+                    if (!current) {
+                        return;
+                    }
+                    setDataSource({ data: [], rankIds: [] });
+                    const code = (error as {code?: number})?.code;
+                    message.error(t(conditions.aggregateAll && code === 3111 ? 'AllMatrixIncomplete' : 'MatrixLoadFailed'));
+                });
             }
         }
-    }, [isShow, conditions, session.isCompare]);
+        return () => { current = false; };
+    }, [isShow, conditions, session.isCompare, session.clusterCompleted, session.selectedClusterPath]);
 
     useEffect(() => {
         needsChartUpdate.current = true;

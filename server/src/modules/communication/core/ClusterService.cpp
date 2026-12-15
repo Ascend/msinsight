@@ -35,6 +35,7 @@
 #include "BaselineManager.h"
 #include "TrackInfoManager.h"
 #include "ClusterService.h"
+#include "AllMatrixInfo.h"
 
 namespace Dic {
 namespace Module {
@@ -388,6 +389,37 @@ void ClusterService::MergeMatrixInfo(Protocol::MatrixListResponseBody &body, con
 
         body.matrixList.push_back(matrix);
     }
+}
+
+bool ClusterService::QueryAllMatrixInfo(
+    const Protocol::MatrixBandwidthParam &params, Protocol::MatrixListResponseBody &body) {
+    body.matrixList.clear();
+    SetCommunicationError(ErrorCode::QUERY_ALL_MATRIX_FAILED);
+    std::string error;
+    if (!params.aggregateAll || !params.CheckParams(error)) {
+        SetCommunicationError(ErrorCode::PARAMS_ERROR);
+        return false;
+    }
+    const auto query = [](const std::string &path, const std::string &step, std::vector<MatrixInfoDo> &result) {
+        auto database = Timeline::DataBaseManager::Instance().GetClusterDatabase(path);
+        Protocol::MatrixBandwidthParam side;
+        side.aggregateAll = true;
+        side.iterationId = step;
+        std::vector<MatrixInfoDo> rows;
+        return database != nullptr && database->QueryMatrixList(side, rows) && AggregateAllMatrixInfo(rows, result);
+    };
+    std::vector<MatrixInfoDo> compare;
+    std::vector<MatrixInfoDo> baseline;
+    if (!query(params.clusterPath, params.iterationId, compare)) {
+        return false;
+    }
+    if (params.isCompare &&
+        !query(BaselineManager::Instance().GetBaseLineClusterPath(), params.baselineIterationId, baseline)) {
+        return false;
+    }
+    MergeMatrixInfo(body, compare, baseline);
+    ModuleRequestHandler::ResetRequestContextError();
+    return true;
 }
 
 void ClusterService::QueryMatrixInfo(Protocol::MatrixBandwidthParam &params, Protocol::MatrixListResponseBody &body) {

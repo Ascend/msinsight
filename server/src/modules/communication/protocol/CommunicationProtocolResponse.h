@@ -467,6 +467,7 @@ struct MatrixData {
     double transitSize = 0;
     double transitTime = 0;
     double bandwidth = 0;
+    std::vector<std::string> transportTypes;
     MatrixData operator-(const MatrixData &matrixData) const {
         MatrixData res;
         // 精度

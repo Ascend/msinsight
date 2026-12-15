@@ -17,7 +17,11 @@
  */
 
 #include <gtest/gtest.h>
+#include <chrono>
+#include <filesystem>
 #include "CommunicationProtocolRequest.h"
+#include "CommunicationProtocolResponse.h"
+#include "DataBaseManager.h"
 #include "../../timeline/handler/HandlerTest.cpp"
 #include "CommunicationOperatorListsHandler.h"
 #include "BandwidthHandler.h"
@@ -31,6 +35,7 @@
 #include "DurationListHandler.h"
 #include "CommunicationAdvisorHandler.h"
 #include "CommunicationSlowRankAnalysisHandler.h"
+#include "CommunicationErrorManage.h"
 
 using namespace Dic::Module;
 using namespace Dic::Module::Communication;
@@ -254,4 +259,70 @@ TEST_F(HandlerTest, CommunicationSlowRankAnalysisHandlerExecSqlFailed) {
     CommunicationSlowRankAnalysisHandler handler;
     bool result = handler.HandleRequest(std::move(request));
     EXPECT_EQ(result, false);
+}
+
+TEST_F(HandlerTest, AllMatrixFailureIsReportedInsteadOfPartialSuccess) {
+    ResponseCapture capture;
+    auto request = std::make_unique<MatrixBandwidthRequest>();
+    request->params.stage = "ALL";
+    request->params.operatorName = "Total Op Info";
+    request->params.iterationId = "2";
+    request->params.clusterPath = "missing-all-matrix-cluster";
+    request->params.aggregateAll = true;
+    MatrixListHandler handler;
+    EXPECT_FALSE(handler.HandleRequest(std::move(request)));
+    ASSERT_EQ(capture.session->responses.size(), 1);
+    EXPECT_FALSE(capture.session->responses[0]->result);
+    ASSERT_TRUE(capture.session->responses[0]->error.has_value());
+    EXPECT_EQ(capture.session->responses[0]->error->code,
+        static_cast<int>(Dic::Module::Communication::ErrorCode::QUERY_ALL_MATRIX_FAILED));
+}
+
+TEST_F(HandlerTest, AllMatrixRejectsASingleOperatorRequest) {
+    ResponseCapture capture;
+    auto request = std::make_unique<MatrixBandwidthRequest>();
+    request->params.stage = "ALL";
+    request->params.operatorName = "allReduce";
+    request->params.iterationId = "2";
+    request->params.clusterPath = "cluster";
+    request->params.aggregateAll = true;
+    MatrixListHandler handler;
+    EXPECT_FALSE(handler.HandleRequest(std::move(request)));
+    ASSERT_EQ(capture.session->responses.size(), 1);
+    ASSERT_TRUE(capture.session->responses[0]->error.has_value());
+    EXPECT_EQ(capture.session->responses[0]->error->code, 1101);
+}
+
+TEST_F(HandlerTest, AllMatrixEmptyStepReturnsARealSuccessfulResponse) {
+    ResponseCapture capture;
+    const auto path = std::filesystem::temp_directory_path() /
+        ("issue28-handler-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".db");
+    auto &manager = Dic::Module::Timeline::DataBaseManager::Instance();
+    struct Cleanup {
+        std::string path;
+        ~Cleanup() {
+            Dic::Module::Timeline::DataBaseManager::Instance().EraseClusterDb(path);
+            std::filesystem::remove(path);
+        }
+    } cleanup{path.string()};
+    manager.CreateClusterConnectionPool(path.string(), path.string(), Dic::Module::Timeline::DataType::DB);
+    {
+        auto db = manager.GetClusterDatabase(path.string());
+        ASSERT_NE(db, nullptr);
+        ASSERT_TRUE(db->ExecSql(
+            "CREATE TABLE ClusterCommunicationMatrix (group_name TEXT,src_rank INTEGER,"
+            "dst_rank INTEGER,transport_type TEXT,transit_size REAL,transit_time REAL,step TEXT,hccl_op_name TEXT)"));
+    }
+    auto request = std::make_unique<MatrixBandwidthRequest>();
+    request->params.stage = "ALL";
+    request->params.operatorName = "Total Op Info";
+    request->params.iterationId = "2";
+    request->params.clusterPath = path.string();
+    request->params.aggregateAll = true;
+    MatrixListHandler handler;
+    EXPECT_TRUE(handler.HandleRequest(std::move(request)));
+    ASSERT_EQ(capture.session->responses.size(), 1);
+    EXPECT_TRUE(capture.session->responses[0]->result);
+    const auto &response = dynamic_cast<MatrixListResponse &>(*capture.session->responses[0]);
+    EXPECT_TRUE(response.body.matrixList.empty());
 }

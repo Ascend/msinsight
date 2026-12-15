@@ -38,6 +38,8 @@ class ClusterService {
         const Protocol::IterationsRequest &request, Protocol::IterationsOrRanksResponse &response);
     static void QueryGroupInfo(const Protocol::MatrixGroupRequest &request, Protocol::MatrixGroupResponse &response);
     static void QueryMatrixInfo(Protocol::MatrixBandwidthParam &params, Protocol::MatrixListResponseBody &body);
+    static bool QueryAllMatrixInfo(
+        const Protocol::MatrixBandwidthParam &params, Protocol::MatrixListResponseBody &body);
     static void QueryOperatorList(Protocol::DurationListParams &params, Protocol::OperatorListsResponseBody &body);
     static void QueryDurationList(Protocol::DurationListParams &params, Protocol::DurationListsResponseBody &body);
     static bool AnalyzeCommunicationSlowRanks(

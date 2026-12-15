@@ -42,7 +42,15 @@ bool MatrixListHandler::HandleRequest(std::unique_ptr<Protocol::Request> request
         return false;
     }
     // query data
-    ClusterService::QueryMatrixInfo(request.params, response.body);
+    if (request.params.aggregateAll) {
+        if (!ClusterService::QueryAllMatrixInfo(request.params, response.body)) {
+            SetResponseResult(response, false);
+            SendResponse(std::move(responsePtr), false);
+            return false;
+        }
+    } else {
+        ClusterService::QueryMatrixInfo(request.params, response.body);
+    }
     SendResponse(std::move(responsePtr), true);
     return true;
 }

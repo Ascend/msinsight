@@ -461,3 +461,56 @@ TEST_F(CommunicationProtocolRequestTest, CommunicationAdvisorParamTestNormal) {
     std::string msg;
     EXPECT_EQ(param.CheckParams(msg), true);
 }
+
+TEST_F(CommunicationProtocolRequestTest, AllMatrixRequiresAnExplicitConsistentScope) {
+    Dic::Protocol::MatrixBandwidthParam param;
+    param.stage = "ALL";
+    param.operatorName = "Total Op Info";
+    param.iterationId = "2";
+    param.clusterPath = "/cluster";
+    std::string error;
+    EXPECT_FALSE(param.aggregateAll);
+    EXPECT_TRUE(param.CheckParams(error));
+    param.aggregateAll = true;
+    EXPECT_TRUE(param.CheckParams(error));
+    for (auto member : {&Dic::Protocol::MatrixBandwidthParam::pgName, &Dic::Protocol::MatrixBandwidthParam::groupIdHash,
+             &Dic::Protocol::MatrixBandwidthParam::baselineGroupIdHash}) {
+        param.*member = "group";
+        EXPECT_FALSE(param.CheckParams(error));
+        param.*member = "";
+    }
+    param.stage = "(0, 1)";
+    EXPECT_FALSE(param.CheckParams(error));
+    param.stage = "ALL";
+    param.operatorName = "AllReduce";
+    EXPECT_FALSE(param.CheckParams(error));
+}
+
+TEST_F(CommunicationProtocolRequestTest, AllMatrixRequiresStepsForEachRequestedSide) {
+    Dic::Protocol::MatrixBandwidthParam param;
+    param.stage = "ALL";
+    param.operatorName = "Total Op Info";
+    param.clusterPath = "/cluster";
+    param.aggregateAll = true;
+    std::string error;
+    EXPECT_FALSE(param.CheckParams(error));
+    param.iterationId = "2";
+    EXPECT_TRUE(param.CheckParams(error));
+    param.isCompare = true;
+    EXPECT_FALSE(param.CheckParams(error));
+    param.baselineIterationId = "1";
+    EXPECT_TRUE(param.CheckParams(error));
+    param.iterationId.clear();
+    EXPECT_FALSE(param.CheckParams(error));
+}
+
+TEST_F(CommunicationProtocolRequestTest, OrdinaryMatrixStillAllowsEmptySteps) {
+    Dic::Protocol::MatrixBandwidthParam param;
+    param.stage = "(0, 1)";
+    param.operatorName = "Total Op Info";
+    param.clusterPath = "/cluster";
+    std::string error;
+    EXPECT_TRUE(param.CheckParams(error));
+    param.isCompare = true;
+    EXPECT_TRUE(param.CheckParams(error));
+}

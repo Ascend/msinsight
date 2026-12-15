@@ -31,7 +31,7 @@ import {
     GetSlowRankListResult,
     GetSlowRankListParams,
 } from './interface';
-import { createCancelableApi, createSmartDebounceRequestFunc } from '@insight/lib/utils';
+import { createCancelableApi, createSmartDebounceRequestFunc, type RequestOptions } from '@insight/lib/utils';
 import { store } from '../store';
 import type { AnalysisChartData, OperatorTimeInfo } from '../components/communication/CommunicationTimeAnalysisChart';
 import type { DataItem } from '../components/communication/CommunicationTimeChart';
@@ -318,9 +318,11 @@ export const queryTopSummary = async (param: ParamsWithClusterPath<{isCompare?: 
  * @param {string} operatorName 算子名
  * @return {[]} 返回数组
  */
-export const queryCommunicationMatrix = async(param: { iterationId: string ; pgName: string ; stage: string ; operatorName: string; isCompare: boolean; groupIdHash: string; baselineGroupIdHash: string}):
+export const queryCommunicationMatrix = async(param: { iterationId: string ; pgName: string ; stage: string ; operatorName: string; isCompare: boolean; groupIdHash: string; baselineGroupIdHash: string; baselineIterationId?: string; aggregateAll?: boolean}):
 Promise<any> => {
-    return window.requestDataDebounced('communication/matrix/bandwidthInfo', withClusterPath(param));
+    // The matrix owns error reporting so superseded requests cannot display stale errors.
+    const request: (command: string, params: unknown, module?: string, options?: RequestOptions) => Promise<any> = window.requestDataDebounced;
+    return request('communication/matrix/bandwidthInfo', withClusterPath(param), undefined, { silent: true });
 };
 
 export interface QueryFwpBwdTimelineParams {

@@ -23,12 +23,66 @@
 #include "CollectionUtil.h"
 #include "TraceTime.h"
 #include "VirtualClusterDatabase.h"
+#include "CommunicationErrorManage.h"
 
 namespace Dic {
 namespace Module {
 using namespace Dic::Server;
 
 VirtualClusterDatabase::~VirtualClusterDatabase() { ReleaseStmt(); }
+
+bool VirtualClusterDatabase::ExecuteQueryAllMatrixList(const std::string &table, const std::string &stepColumn,
+    const std::string &operatorColumn, const std::string &step, std::vector<MatrixInfoDo> &rows) {
+    std::unique_lock<std::recursive_mutex> lock(mutex);
+    rows.clear();
+    // One statement gives validation and aggregation the same SQLite read snapshot.
+    // Table and column names are internal constants, never request parameters.
+    // Materialize so total matching can use an automatic index instead of rescanning the source for each detail.
+    const std::string sql = "WITH scoped AS MATERIALIZED (SELECT group_name, src_rank, dst_rank, transport_type, "
+                            "transit_size, transit_time, " +
+        operatorColumn + " AS op FROM " + table + " WHERE " + stepColumn +
+        " = ?), "
+        "invalid AS (SELECT 1 FROM scoped d WHERE d.group_name IS NULL OR d.op IS NULL "
+        "OR d.transport_type IS NULL OR d.src_rank IS NULL OR d.dst_rank IS NULL "
+        "OR (d.op = 'Total Op Info' AND (typeof(d.transit_size) NOT IN ('integer','real') "
+        "OR typeof(d.transit_time) NOT IN ('integer','real') OR d.transit_size < 0 OR d.transit_time < 0)) "
+        "OR (d.op <> 'Total Op Info' AND NOT EXISTS "
+        "(SELECT 1 FROM scoped t WHERE t.op = 'Total Op Info' AND t.group_name = d.group_name "
+        "AND t.src_rank = d.src_rank AND t.dst_rank = d.dst_rank AND t.transport_type = d.transport_type)) LIMIT 1) "
+        "SELECT src_rank, dst_rank, transport_type, SUM(transit_size), SUM(transit_time), 0, 'Total Op Info', 0 "
+        "FROM scoped WHERE op = 'Total Op Info' AND NOT EXISTS (SELECT 1 FROM invalid) "
+        "GROUP BY src_rank, dst_rank, transport_type "
+        "UNION ALL SELECT 0, 0, '', 0, 0, 0, '', 1 WHERE EXISTS (SELECT 1 FROM invalid)";
+    sqlite3_stmt *raw = nullptr;
+    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &raw, nullptr) != SQLITE_OK) {
+        return false;
+    }
+    const std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> stmt(raw, sqlite3_finalize);
+    if (sqlite3_bind_text(raw, 1, step.c_str(), step.size(), SQLITE_TRANSIENT) != SQLITE_OK) {
+        return false;
+    }
+    std::vector<MatrixInfoDo> result;
+    int status;
+    while ((status = sqlite3_step(raw)) == SQLITE_ROW) {
+        if (sqlite3_column_int(raw, 7) != 0) {
+            Communication::SetCommunicationError(Communication::ErrorCode::INCOMPLETE_MATRIX_TOTALS);
+            return false;
+        }
+        MatrixInfoDo row;
+        row.srcRank = sqlite3_column_int(raw, 0);
+        row.dstRank = sqlite3_column_int(raw, 1);
+        row.transportType = sqlite3_column_string(raw, 2);
+        row.transitSize = sqlite3_column_double(raw, 3);
+        row.transitTime = sqlite3_column_double(raw, 4);
+        row.opName = "Total Op Info";
+        result.emplace_back(std::move(row));
+    }
+    if (status != SQLITE_DONE) {
+        return false;
+    }
+    rows = std::move(result);
+    return true;
+}
 
 bool VirtualClusterDatabase::HasColumn(const std::string &tableName, const std::string &columnName) {
     if (!Database::CheckTableExist(tableName)) {

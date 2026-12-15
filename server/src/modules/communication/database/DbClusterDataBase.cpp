@@ -123,6 +123,10 @@ bool DbClusterDataBase::GetGroups(std::vector<GroupInfoDo> &groupList) {
 
 bool DbClusterDataBase::QueryMatrixList(
     Protocol::MatrixBandwidthParam &param, std::vector<MatrixInfoDo> &matrixInfoDoList) {
+    if (param.aggregateAll) {
+        return ExecuteQueryAllMatrixList(
+            TABLE_COMM_ANALYZER_MATRIX, "step", "hccl_op_name", "step" + param.iterationId, matrixInfoDoList);
+    }
     if (!CheckTableExist(TABLE_COMM_ANALYZER_MATRIX)) {
         matrixInfoDoList.clear();
         return true;

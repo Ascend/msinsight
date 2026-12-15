@@ -400,8 +400,19 @@ struct MatrixBandwidthParam {
     std::string baselineIterationId;
     std::string clusterPath;
     std::string baselineGroupIdHash;
+    bool aggregateAll = false;
     bool CheckParams(std::string &errorMsg) const {
         std::string paramError;
+        if (aggregateAll &&
+            (stage != "ALL" || operatorName != "Total Op Info" || !pgName.empty() || !groupIdHash.empty() ||
+                !baselineGroupIdHash.empty())) {
+            errorMsg = "[Communication] ALL requires Total Op Info and no communication group selectors.";
+            return false;
+        }
+        if (aggregateAll && (iterationId.empty() || (isCompare && baselineIterationId.empty()))) {
+            errorMsg = "[Communication] ALL requires a step for each requested side.";
+            return false;
+        }
         if (!CheckStrParamValidEmptyAllowed(this->iterationId, paramError)) {
             errorMsg = "[Communication] Failed to check iteration id." + paramError;
             return false;

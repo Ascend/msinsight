@@ -34,6 +34,7 @@ class ClusterCovert {
         matrix.transportType = matrixDo.transportType;
         matrix.opName = matrixDo.opName;
         matrix.bandwidth = matrixDo.bandwidth;
+        matrix.transportTypes = matrixDo.transportTypes;
         return matrix;
     }
 

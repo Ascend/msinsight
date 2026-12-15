@@ -652,6 +652,10 @@ std::vector<CommGroupParallelInfo> TextClusterDatabase::GetAllGroupInfo() {
 
 bool TextClusterDatabase::QueryMatrixList(
     Protocol::MatrixBandwidthParam &param, std::vector<MatrixInfoDo> &matrixInfoDoList) {
+    if (param.aggregateAll) {
+        return ExecuteQueryAllMatrixList(
+            TABLE_COMMUNICATION_MATRIX, "iteration_id", "op_sort", param.iterationId, matrixInfoDoList);
+    }
     // 查询集群通信
     std::string sql = "SELECT src_rank as srcRank, dst_rank as dstRank, "
                       "transport_type as transportType, "
