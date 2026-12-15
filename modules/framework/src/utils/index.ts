@@ -21,6 +21,8 @@ import { message } from 'antd';
 import { handleProjectAction } from '@/utils/Project';
 import { checkPathValid } from '@/utils/Resource';
 import { Project } from '@/centralServer/websocket/defs';
+import VersionInfo from '@/version_info.json';
+import { getDocumentationUrl } from './documentation';
 
 export function firstLetterUpper(value: string): string {
     const word = String(value);
@@ -65,6 +67,6 @@ export function registerDragAndDropFile(): void {
 }
 
 export const HELP_LINKS = {
-    documentation: 'https://msinsight.readthedocs.io/',
+    documentation: getDocumentationUrl(VersionInfo.version),
     help_feedback: 'https://gitcode.com/Ascend/msinsight/issues',
 };
