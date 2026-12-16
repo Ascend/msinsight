@@ -4,6 +4,7 @@
 
 |使用案例|场景说明|
 |-|-|
+|《[用 Insight 提高 ResNet50 离线图像分类吞吐量](./NPU_Scalar_Sync/NPU_Scalar_Sync.md)》|先在小模型上查明逐次读回标签的等待，再用 ResNet50 验证窗口读取和 Conv–BN 折叠的效果。提供原始时间线和复现步骤。|
 |《[基于 MindStudio Insight 定位集群快慢卡问题](./Cluster_Slow_Rank_Analysis.md)》|以“Summary 发现卡间性能差异 → Communication 定位等待/同步异常 → Timeline 对比快慢卡 → 判断慢卡负载偏高”为主线，介绍使用 MindStudio Insight 定位集群快慢卡问题的分析方法。|
 |《[基于 Linux Kernel ftrace 的 Host Bound 问题分析](./Host_Bound_Analysis_with_Linux_Kernel_Trace.md)》|分析 Host Bound 问题时，通常需要采集 Linux Kernel ftrace 数据来观察 CPU 上的进程调度情况。MindStudio Insight 提供了 ftrace_tools，其中 trace_record.py 用于采集 ftrace 数据，trace_convert.py 用于转换数据格式，trace_analyze.py 用于离线统计分析。这些脚本支持将 ftrace 数据与 Profiling 数据导入同一工程进行联合分析。|
 |《[JupyterLab安装指南](./Jupyter_Plugin_Installation_Guide.md)》|对于大模型的性能测试来说，往往采集的Profiling很大，或存在无法从服务器导出的场景。这时候使用图形化界面分析存在困难。MindStudio Insight 提供了基于 Jupyter 的插件可供使用，无需从服务器下载 Profiling 数据到本地，可以通过 Jupyter 以 web 界面的形式在本地进行分析。|

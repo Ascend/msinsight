@@ -1,0 +1,10 @@
+# Install after selecting a matching CANN / torch / torch_npu stack.
+# torch and torch_npu are deliberately not replaced by this requirements file.
+torchvision==0.22.1
+numpy
+pillow
+decorator
+attrs
+psutil
+pyyaml
+scipy

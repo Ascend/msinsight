@@ -58,4 +58,8 @@ zh/support/issue_feedback/*
 :glob:
 
 zh/best_practices/*
+zh/best_practices/NPU_Scalar_Sync/NPU_Scalar_Sync
+zh/best_practices/NPU_Scalar_Sync/NPU_Scalar_Sync_Reproduction
+zh/best_practices/NPU_Scalar_Sync/NPU_Scalar_Sync_EN
+zh/best_practices/NPU_Scalar_Sync/NPU_Scalar_Sync_Reproduction_EN
 ```
