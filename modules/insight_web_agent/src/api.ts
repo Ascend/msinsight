@@ -35,7 +35,17 @@ export const fetchReport = (artifactId: string, version: number, signal?: AbortS
 interface PromptResponse {
     ok?: boolean;
     sessionId?: string;
+    traceId?: string;
     error?: string;
+}
+
+export function fetchSessionRuns(sessionId: string, agent: string, signal?: AbortSignal): Promise<{
+    runs: { traceId: string; phase: string; startedAt: number }[];
+}> {
+    return requestJson(`/api/sessions/traces?${new URLSearchParams({ sessionId, agent })}`, { signal });
+}
+export function fetchSessionRun(sessionId: string, agent: string, traceId: string, signal?: AbortSignal): Promise<unknown> {
+    return requestJson(`/api/sessions/traces?${new URLSearchParams({ sessionId, agent, traceId })}`, { signal });
 }
 
 interface SessionsResponse {

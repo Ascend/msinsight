@@ -39,7 +39,7 @@ jest.mock('../../components/SessionHistoryPopover', () => ({
 
 const mockUseChatState = useChatState as jest.Mock;
 
-const renderSidebar = (overrides: Record<string, unknown> = {}) => {
+const renderSidebar = (overrides: Record<string, unknown> = {}, toggle?: () => void) => {
     const state = {
         createSession: jest.fn(),
         activeAgentName: 'DeepSeek',
@@ -58,8 +58,8 @@ const renderSidebar = (overrides: Record<string, unknown> = {}) => {
         ...overrides,
     };
     mockUseChatState.mockReturnValue(state);
-    render(<SessionSidebar />);
-    return state;
+    const { unmount } = render(<SessionSidebar onToggleTrace={toggle} />);
+    return { ...state, unmount };
 };
 
 test('the read-only catalog distinguishes Host tools from CLI tools and bundled MCP servers', async () => {
@@ -84,6 +84,23 @@ test('the read-only catalog distinguishes Host tools from CLI tools and bundled 
     expect(dialog).not.toHaveTextContent('msinsight-capabilities');
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /save|reload MCP/i })).not.toBeInTheDocument();
+});
+
+test('the debug viewer has an independent toolbar action and no visibility shortcut', () => {
+    const toggle = jest.fn();
+    renderSidebar({}, toggle);
+    const trace = screen.getByRole('button', { name: 'View run trace' });
+    fireEvent.keyDown(window, { key: 'T', ctrlKey: true, shiftKey: true, altKey: true });
+    expect(trace).toBeVisible();
+    expect(toggle).not.toHaveBeenCalled();
+    fireEvent.click(trace);
+    expect(toggle).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Export sessions' })).toBeVisible();
+});
+
+test('no trace action without an active conversation', () => {
+    renderSidebar();
+    expect(screen.queryByRole('button', { name: 'View run trace' })).toBeNull();
 });
 
 test('refreshes agents from the top-left agent picker footer', async () => {

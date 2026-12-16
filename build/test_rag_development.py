@@ -365,6 +365,28 @@ def test_rag_online_routes_builders_and_packaging_without_dropping_rag(monkeypat
     assert calls[-1] is (not online)
 
 
+@pytest.mark.parametrize("debug", [False, True])
+def test_agent_trace_build_is_opt_in_for_both_bundles(monkeypatch, tmp_path, debug):
+    top = load_top_build_module()
+    monkeypatch.setattr(sys, "argv", ["build.py", "--debug"] if debug else ["build.py"])
+    monkeypatch.setattr(top, "get_os_tag", lambda: "win")
+    monkeypatch.setattr(top, "PROJECT_PATH", str(tmp_path))
+    context = top.build_context_from_args(top.parse_args(), {})
+    commands = []
+
+    def capture(command, *_args, **_kwargs):
+        commands.append(command)
+        return 1 if command[1].startswith("server:build") else 0
+
+    monkeypatch.setattr(top, "exec_command", capture)
+    monkeypatch.setattr(top, "run_parallel_functions", lambda builders: dict(builders)["frontend"]())
+    monkeypatch.setattr(top.os, "putenv", lambda *_: None)
+    assert top.build_core_artifacts(context) == 1
+    assert ("--debug" in commands[0]) is debug
+    assert commands[-1] == [top.Const.PNPM, "server:build:debug" if debug else "server:build"]
+    assert top.product_output(context.debug) == tmp_path / ("out/debug" if debug else "out")
+
+
 def test_online_rag_preflight_fails_before_cleanup_or_dependency_install(monkeypatch, tmp_path):
     top = load_top_build_module()
     monkeypatch.setattr(top, "parse_args", lambda: SimpleNamespace(build_version="26.2.0", whl_version=None, type=None))

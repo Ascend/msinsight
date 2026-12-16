@@ -54,6 +54,7 @@ product
 /.claude/
 
 insight_web_agent_*.log
+agent-traces.sqlite*
 
 # RAG runtime artifacts are externally provisioned build inputs, never source files.
 /modules/insight_web_agent/rag-runtime/models/

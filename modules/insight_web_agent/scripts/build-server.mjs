@@ -37,7 +37,9 @@ const targetEnvironment = Object.freeze({
     platform: "MSINSIGHT_RAG_TARGET_PLATFORM",
 });
 
-const options = parseBuildOptions(process.argv.slice(2));
+const args = process.argv.slice(2);
+const debug = args.length === 1 && args[0] === "--debug";
+const options = parseBuildOptions(debug ? [] : args);
 const preflight = options.mode === "code-only" ? null : await preflightBundledRag(options);
 const staging = join(rootDir, `.dist-server.${process.pid}.${randomUUID()}.staging`);
 
@@ -105,6 +107,7 @@ async function buildEntries(target) {
         await build({
             banner: { js: esmRequireBanner },
             bundle: true,
+            define: { "process.env.MSINSIGHT_TRACE_BUILD": JSON.stringify(debug ? "debug" : "release") },
             entryPoints: [entry],
             external: entry.includes("native-agent") ? ["node:*"] : ["node:*", ...externalRagModules],
             format: "esm",
@@ -215,11 +218,11 @@ function parseBuildOptions(args, env = process.env) {
         arch: env[targetEnvironment.arch] ?? process.arch,
         libc: env[targetEnvironment.libc],
     });
-    // The server build accepts no command-line options; RAG inputs come from MSINSIGHT_RAG_* only.
+    // Apart from --debug, the server build accepts no command-line options; RAG inputs come from MSINSIGHT_RAG_* only.
     // A lone `--` separator is a conventional no-op (e.g. `npm run server:build --`) and is ignored.
     const effectiveArgs = args.length === 1 && args[0] === "--" ? [] : args;
     if (effectiveArgs.length > 0) {
-        throw new Error(`Unknown server build option: ${effectiveArgs[0]} (the server build accepts no command-line options)`);
+        throw new Error(`Unknown server build option: ${effectiveArgs[0]} (no command-line options other than --debug are supported)`);
     }
     const environmentConfigured = Object.values(ragEnvironment).some((name) => Object.hasOwn(env, name));
     if (environmentConfigured) {

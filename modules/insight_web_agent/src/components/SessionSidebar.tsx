@@ -121,6 +121,10 @@ const Container = styled.div`
     .icon-button:hover {
         background: ${(props): string => props.theme.bgColorDark};
     }
+    .trace-action[aria-pressed="true"] {
+        color: ${(props): string => props.theme.primaryColor};
+        background: ${(props): string => props.theme.bgColorLight};
+    }
 
     .icon-button img {
         width: 16px;
@@ -221,7 +225,7 @@ const AgentSelectActionButton = styled.button`
     }
 `;
 
-export const SessionSidebar = (): JSX.Element => {
+export const SessionSidebar = ({ onToggleTrace, showingTrace = false }: { onToggleTrace?: () => void; showingTrace?: boolean }): JSX.Element => {
     const {
         createSession,
         activeAgentName,
@@ -360,6 +364,13 @@ export const SessionSidebar = (): JSX.Element => {
                         <img src={exportIcon} alt="" />
                     </button>
                 </Dropdown>
+                {onToggleTrace && <button type="button" className="icon-button trace-action"
+                    aria-label={t('viewRunTrace')} aria-pressed={showingTrace}
+                    title={showingTrace ? t('backToConversation') : t('viewRunTrace')} onClick={onToggleTrace}>
+                    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                        <path d="M2 2v12h12M4.5 4h4M7 7.5h5M5 11h3" />
+                    </svg>
+                </button>}
                 <button aria-label={t('agentSettings')} className="icon-button" onClick={() => openSettings(false)}
                     ref={settingsButtonRef} title={t('agentSettings')} type="button">
                     <img src={settingsIcon} alt="" />

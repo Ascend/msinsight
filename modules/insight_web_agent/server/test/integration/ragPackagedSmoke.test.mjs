@@ -79,7 +79,7 @@ test("bundled RAG is preactivated and passes lifecycle verify", {
     assert.equal(existsSync(join(distDir, "rag-data", verified.kbVersion, "bm25-domain-dict.txt")), true);
     assert.equal(existsSync(join(distDir, "rag-seed")), false);
     assert.equal(["development", "product-bundled"].includes(metadata.mode), true);
-    assert.equal(metadata.releaseEligible, metadata.mode === "product-bundled");
+    assert.equal(metadata.releaseEligible, metadata.mode === "product-bundled" && metadata.traceDebug !== true);
     if (metadata.mode === "development") {
         // Optional stale-artifact guard: when the build pipeline wants to pin
         // the expected dev installer version (protect against verifying a

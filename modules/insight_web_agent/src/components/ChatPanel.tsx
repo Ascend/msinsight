@@ -25,6 +25,7 @@ import { getCompletionItems } from './CommandChip';
 import { Composer } from './Composer';
 import { MessageList, ModelSwitchNotice } from './MessageList';
 import { WelcomePanel } from './WelcomePanel';
+import { SessionRuns } from './SessionRuns';
 
 const Container = styled.section`
     flex: 1 1 auto;
@@ -47,6 +48,29 @@ const Container = styled.section`
     .session-title-slot:empty {
         display: none;
     }
+
+    .trace-breadcrumb {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        max-width: 100%;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: ${p => p.theme.mode === 'dark' ? '#96c0ff' : '#205db2'};
+        font: inherit;
+        cursor: pointer;
+    }
+    .trace-breadcrumb svg {
+        flex: none;
+        box-sizing: border-box;
+        padding: 5px;
+        border-radius: ${p => p.theme.borderRadiusLarge};
+        background: ${p => p.theme.primaryColorLight5};
+    }
+    .trace-breadcrumb:hover svg { background: ${p => p.theme.primaryColorLight4}; }
+    .trace-breadcrumb:active svg { background: ${p => p.theme.primaryColorLight3}; }
+    .trace-breadcrumb:hover .session-title { color: inherit; }
 
     .session-title {
         width: 100%;
@@ -201,9 +225,9 @@ const Container = styled.section`
 
 `;
 
-export const ChatPanel = (): JSX.Element => {
+export const ChatPanel = ({ showingTrace = false, onBack }: { showingTrace?: boolean; onBack?: () => void }): JSX.Element => {
     const { t, i18n } = useTranslation('insightWebAgent');
-    const { availableCommands, availableSkills, currentSessionId, isDraftSession, messages, messagesRef, notices = [], pendingPrompt, respondToPermission, resumeWorkspaceAnalysis, sessions, scrollToLatestRequest = 0 } = useChatState();
+    const { availableCommands, availableSkills, currentSessionId, activeAgentName, isDraftSession, messages, messagesRef, notices = [], pendingPrompt, respondToPermission, resumeWorkspaceAnalysis, sessions, scrollToLatestRequest = 0 } = useChatState();
     const completions = useMemo(() => getCompletionItems(availableCommands, availableSkills), [availableCommands, availableSkills]);
     const { contentRef, showLatest, onScroll, onWheel, scrollToLatest } = useChatScroll({
         containerRef: messagesRef, messages, notices, sessionId: currentSessionId, isDraftSession, scrollRequest: scrollToLatestRequest,
@@ -213,13 +237,20 @@ export const ChatPanel = (): JSX.Element => {
         : sessions.find((session) => session.sessionId === currentSessionId)?.title?.trim();
     const currentTitle = sessionTitle ? formatSessionTitle(sessionTitle, i18n.language, t('newSession')) : undefined;
     const latestVisible = messages.length > 0 && showLatest;
-
     return (
         <Container>
             <div className="session-title-slot">
-                {currentTitle ? <div className="session-title" title={currentTitle}>{currentTitle}</div> : null}
+                {showingTrace ? <button className="trace-breadcrumb" type="button" onClick={onBack}
+                    aria-label={t('backToConversation')} title={t('backToConversation')}>
+                    <svg aria-hidden="true" width="28" height="28" viewBox="0 0 18 18" fill="none"
+                        stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M15 9H3m5.5-5.5L3 9l5.5 5.5" />
+                    </svg>
+                    <span className="session-title">{currentTitle || t('newSession')}</span>
+                </button> : currentTitle ? <div className="session-title" title={currentTitle}>{currentTitle}</div> : null}
             </div>
-            <div className={`conversation-content${messages.length ? ' has-messages' : ''}`}>
+            {showingTrace && currentSessionId && activeAgentName && <SessionRuns key={JSON.stringify([activeAgentName,currentSessionId])} sessionId={currentSessionId} agent={activeAgentName} />}
+            <div hidden={showingTrace} className={`conversation-content${messages.length ? ' has-messages' : ''}`}>
                 {messages.length
                     ? <section className="messages" ref={messagesRef} onScroll={onScroll} onWheel={onWheel}>
                         <div className="messages-content" ref={contentRef}>
@@ -258,7 +289,7 @@ export const ChatPanel = (): JSX.Element => {
                     </svg>}
                 </button>
             </div>
-            <div className="composer-slot"><Composer /></div>
+            <div hidden={showingTrace} className="composer-slot"><Composer /></div>
         </Container>
     );
 };

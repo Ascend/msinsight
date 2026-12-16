@@ -1,0 +1,11 @@
+{
+  "name": "@msinsight/run-trace",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": "./contract.ts",
+    "./viewer": "./TraceExplorer.tsx"
+  },
+  "peerDependencies": { "react": "^18.2.0" }
+}

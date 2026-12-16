@@ -12,6 +12,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createRuntime, createAiSdkModel } from "../../native-agent/runtime/aiSdkRuntime.mjs";
+import { createAcpSessionNotifier } from "../../native-agent/acp/sessionUpdates.mjs";
+import { createChatService } from "../../services/chatService.mjs";
+import { createRuntimeState, getSessionContext } from "../../state/runtimeState.mjs";
+import { TraceArchive } from "../../observability/runTrace.ts";
+import { createTraceObserver } from "../../observability/traceObserver.ts";
+import { createNativeContextTrace } from "../../observability/nativeContextTrace.ts";
+import { nativeToolPayload } from "../../observability/toolPayload.ts";
+import { TEXT_BUDGET } from "../../observability/hostWire.ts";
 
 const createNotifier = () => {
     const updates = [];
@@ -21,9 +29,26 @@ const createNotifier = () => {
         sendSessionThinkingChunk: (sessionId, text) => updates.push({ type: "thinking", sessionId, text }),
         sendAgentActivityUpdate: (sessionId, activity) => updates.push({ type: "activity", sessionId, activity }),
         sendContextUsageUpdate: (sessionId, usage) => updates.push({ type: "usage", sessionId, usage }),
+        sendContextTrace: (sessionId, kind, detail) => updates.push({type: "context", sessionId, kind, detail}),
         sendToolCallUpdate: (sessionId, kind, toolCall) => updates.push({ type: "tool", sessionId, kind, toolCall: { ...toolCall } }),
     };
 };
+
+test("late usage remains bound to its model attempt and trace write failures stay local", () => {
+    const notifier = createNotifier();
+    const trace = createNativeContextTrace(notifier, "session");
+    const first = trace.beginAttempt();
+    first.prepared(0, [{ role: "user" }], 0, false);
+    const retry = trace.beginAttempt();
+    retry.prepared(0, [{ role: "user" }], 0, false);
+    retry.finished({ inputTokens: 100 });
+    first.finished({ inputTokens: 80 });
+    first.finished({ inputTokens: 90 });
+    const usage = notifier.updates.filter(event => event.kind === "native_step_usage");
+    assert.deepEqual(usage.map(({ detail }) => [detail.attempt, detail.step, detail.inputTokens]), [[2, 1, 100], [1, 1, 80]]);
+    notifier.sendContextTrace = () => { throw new Error("output closed"); };
+    assert.doesNotThrow(() => trace.compaction("committed", 5));
+});
 
 for (const outcome of ["success", "error", "pending"]) test(`tool ${outcome}: recover only settled results without replay`, async (t) => {
     const root = await mkdtemp(join(tmpdir(), "native-tool-recovery-"));
@@ -102,6 +127,71 @@ const asAsyncStream = (factory) => ({
         yield* factory();
     },
 });
+
+for (const [capture, size] of [[true, 6000], [true, TEXT_BUDGET + 10], [false, 6000]]) {
+    test(`native tool preview and Host trace have independent limits (capture=${capture}, size=${size})`, async t => {
+        const root = await mkdtemp(join(tmpdir(), "native-trace-preview-"));
+        t.after(() => rm(root, { recursive: true, force: true }));
+        const state = createRuntimeState();
+        state.initialized = true;
+        state.activeAgentName = "msinsight-native";
+        const session = createSession();
+        const value = "x".repeat(size);
+        const input = { query: "i".repeat(5000) };
+        let finished;
+        const done = new Promise(resolve => { finished = resolve; });
+        const updates = [];
+        const notifier = createAcpSessionNotifier({ write(line) {
+            const message = JSON.parse(line);
+            if (message.params?.update?.toolCallId) updates.push(message.params.update);
+            chat.handleAcpNotification(message);
+        } }, { toolPayload: capture ? nativeToolPayload : undefined });
+        const runtime = createRuntime({
+            createContextTrace: createNativeContextTrace,
+            aiSdkStoragePath: root, notifier, modelCatalog: { defaultModelId: "test", models: [{ id: "test" }] },
+            createModel: () => ({}), toolRegistry: { list: () => [] },
+            streamTextImpl: options => ({ fullStream: asAsyncStream(async function* () {
+                await options.prepareStep({ stepNumber: 0, messages: options.messages });
+                yield { type: "tool-call", toolCallId: "t", toolName: "read", input };
+                yield { type: "tool-result", toolCallId: "t", toolName: "read", input, output: value };
+                yield { type: "text-delta", text: "done" };
+                options.onStepFinish({ usage: { inputTokens: 125, outputTokens: 9 } });
+            }), response: Promise.resolve({ messages: [] }) }),
+        });
+        const traceArchive = new TraceArchive(":memory:");
+        t.after(() => traceArchive.close());
+        const chat = createChatService({
+            state, traceObserver: createTraceObserver(traceArchive, state, capture),
+            sessionService: { applyPreferredModel() {}, refreshSessions() {} },
+            eventBus: { broadcast(event) { if (event.type === "prompt_status" && !event.pendingPrompt) finished(); } },
+            acpAdapter: { request: () => runtime.runPrompt({ session, sessionId: session.sessionId, userText: "check", controller: new AbortController() }) },
+        });
+        const { traceId } = await chat.prompt("check", { sessionId: session.sessionId });
+        await done;
+        const messages = getSessionContext(state, session.sessionId).messages;
+        const preview = messages.at(-1).content.find(block => block.type === "tool").toolCall;
+        assert.equal(preview.output, `${value.slice(0,4000)}…`);
+        assert.ok(preview.input.endsWith("…"));
+        const trace = chat.trace(session.sessionId, traceId);
+        const prepared = trace.events.find(e => e.kind === "context.prepared");
+        assert.ok(prepared);
+        assert.equal(prepared.inputTokens, 125);
+        assert.equal(prepared.outputTokens, 9);
+        assert.deepEqual(traceArchive.get("msinsight-native", session.sessionId, traceId), trace);
+        assert.deepEqual([prepared.attempt,prepared.step,prepared.user,prepared.projectedMessages,prepared.summarizedMessages], [1,1,1,1,0]);
+        const [start, end] = trace.events.filter(e => e.kind === "acp.tool");
+        assert.equal(trace.truncated, capture && size > TEXT_BUDGET);
+        if (capture) {
+            assert.deepEqual(JSON.parse(start.input), input);
+            assert.equal(end.input, undefined);
+            assert.equal(end.output, value.slice(0, TEXT_BUDGET - "check".length - start.input.length));
+        } else {
+            assert.ok(updates.every(update => !update._meta));
+            assert.equal(start.input, undefined);
+            assert.equal(end.output, undefined);
+        }
+    });
+}
 
 test("AI SDK runtime streams ordered content, executes native tools, and restores persisted history", async (t) => {
     const root = await mkdtemp(join(tmpdir(), "msinsight-ai-sdk-runtime-"));
@@ -455,17 +545,19 @@ test("rate-limited replies persist only visible user text", async (t) => {
     assert.equal(restoredSession.messages[0].content[0].text, "Visible request");
 });
 
-for (const failure of ["length", "disk"]) {
-    test(`summary ${failure} keeps prior checkpoint and raw history`, async (t) => {
+for (const failure of ["length", "disk", undefined]) {
+    test(`summary ${failure ?? "commit"} records checkpoint outcome without changing raw history`, async (t) => {
         const root = await mkdtemp(join(tmpdir(), "native-compaction-failure-"));
         t.after(() => rm(root, { recursive: true, force: true }));
         const raw = Array.from({ length: 5 }, () => [
             { role: "user", content: "question" }, { role: "assistant", content: "x".repeat(3000) },
         ]).flat();
         const session = { ...createSession(), runtimeSession: { kind: "ai-sdk", modelMessages: raw, uiMessages: [] } };
+        const notifier = createNotifier();
         const runtime = createRuntime({
-            env: { MSINSIGHT_NATIVE_COMPACTION_INPUT_BUDGET: "3000" },
-            aiSdkStoragePath: root, notifier: createNotifier(), toolRegistry: { list: () => [] }, createModel: () => ({}),
+            env: { MSINSIGHT_NATIVE_MODEL: "test", MSINSIGHT_NATIVE_COMPACTION_INPUT_BUDGET: "10000", MSINSIGHT_NATIVE_COMPACTION_THRESHOLD: "35" },
+            createContextTrace: createNativeContextTrace,
+            aiSdkStoragePath: root, notifier, toolRegistry: { list: () => [] }, createModel: () => ({}),
             streamTextImpl: (options) => {
                 if (options.system.startsWith("Summarize the supplied")) return {
                     fullStream: asAsyncStream(async function* () {
@@ -482,7 +574,12 @@ for (const failure of ["length", "disk"]) {
         });
         await runtime.runPrompt({ session, sessionId: session.sessionId, userText: "continue", controller: new AbortController() });
         // A rejected summary must never advance the checkpoint or leak its text into UI history.
-        assert.equal(session.runtimeSession.compaction, undefined);
+        assert.equal(Boolean(session.runtimeSession.compaction), !failure);
+        const results = notifier.updates.filter(u => u.kind === "native_compaction_result");
+        assert.deepEqual(results.map(u => u.detail.outcome), [failure ? "failed" : "committed"]);
+        assert.ok(results[0].detail.coveredMessages > 0);
+        const prepared = notifier.updates.find(u => u.kind === "native_context_prepared");
+        assert.equal(prepared.detail.summarizedMessages, failure ? 0 : results[0].detail.coveredMessages);
         assert.deepEqual(session.runtimeSession.modelMessages.slice(0, 10), raw.slice(0, 10));
         assert.doesNotMatch(JSON.stringify(session.messages), /short/);
     });

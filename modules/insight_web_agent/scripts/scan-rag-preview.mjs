@@ -49,7 +49,7 @@ try {
     }
     const metadata = JSON.parse(readFileSync(join(bundle, "rag-build-mode.json"), "utf8"));
     assert.equal(["development", "product-bundled"].includes(metadata.mode), true);
-    assert.equal(metadata.releaseEligible, metadata.mode === "product-bundled");
+    assert.equal(metadata.releaseEligible, metadata.mode === "product-bundled" && metadata.traceDebug !== true);
     assert.equal(metadata.consumerAcceptanceEvaluated, false);
     assert.equal(metadata.promotionEvaluated, false);
 

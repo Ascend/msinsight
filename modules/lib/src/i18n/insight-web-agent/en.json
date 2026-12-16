@@ -36,6 +36,8 @@
     "lastModelCannotDelete": "Keep at least one model candidate.",
     "modelCandidates": "Model candidates",
 
+    "viewRunTrace": "View run trace",
+    "backToConversation": "Back to conversation",
     "exportSessions": "Export sessions",
     "exportCurrentChoice": "Current session",
     "exportHistoryChoice": "Historical sessions",

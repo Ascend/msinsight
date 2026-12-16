@@ -25,7 +25,10 @@
   "scripts": {
     "start": "cross-env HOST=127.0.0.1 DISABLE_ESLINT_PLUGIN=true REACT_APP_ACP_CAPABILITY_TOKEN=msinsight-local-development-only craco start",
     "server": "cross-env ACP_CAPABILITY_TOKEN=msinsight-local-development-only ACP_ALLOWED_ORIGINS=http://localhost:3011,http://127.0.0.1:3011 node server/index.mjs --host 127.0.0.1 --port 9090",
+    "start:debug": "cross-env MSINSIGHT_TRACE_BUILD=debug npm start",
+    "server:debug": "cross-env MSINSIGHT_TRACE_BUILD=debug ACP_CAPABILITY_TOKEN=msinsight-local-development-only ACP_ALLOWED_ORIGINS=http://localhost:3011,http://127.0.0.1:3011 node --experimental-strip-types server/index.mjs --host 127.0.0.1 --port 9090",
     "server:build": "node scripts/build-server.mjs",
+    "server:build:debug": "node scripts/build-server.mjs --debug",
     "server:build:test": "node --test server/test/integration/nativeAgentPackagedEntry.test.mjs server/test/integration/ragPackagedEntry.test.mjs server/test/integration/ragPackagedSmoke.test.mjs",
     "test:bot-ui": "node ../testing/run.cjs --module insight_web_agent --watchAll=false --runInBand --testPathPattern=src/test/",
     "rag": "node server/rag-cli.mjs",
@@ -33,7 +36,8 @@
     "rag:coverage": "node scripts/check-rag-coverage.mjs",
     "rag:preview:scan": "node scripts/scan-rag-preview.mjs --root dist-server",
     "rag:smoke:required": "node scripts/run-required-rag-smoke.mjs",
-    "build": "cross-env DISABLE_ESLINT_PLUGIN=true craco build",
+    "build": "cross-env MSINSIGHT_TRACE_BUILD=release DISABLE_ESLINT_PLUGIN=true craco build",
+    "build:debug": "cross-env MSINSIGHT_TRACE_BUILD=debug DISABLE_ESLINT_PLUGIN=true craco build",
     "test": "node ../testing/run.cjs --module insight_web_agent",
     "test:dev": "node ../testing/run.cjs --module insight_web_agent --watch"
   },

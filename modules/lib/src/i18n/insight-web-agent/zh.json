@@ -36,6 +36,8 @@
     "lastModelCannotDelete": "至少保留一个模型候选。",
     "modelCandidates": "模型候选列表",
 
+    "viewRunTrace": "查看运行轨迹",
+    "backToConversation": "返回会话",
     "exportSessions": "导出会话",
     "exportCurrentChoice": "当前会话",
     "exportHistoryChoice": "历史会话",

@@ -17,14 +17,18 @@
  */
 
 /** 功能：创建 ACP JSON-RPC 输出器和 session/update 通知发送器。 */
-export const createAcpSessionNotifier = (output = process.stdout) => ({
+export const createAcpSessionNotifier = (output = process.stdout, trace) => ({
     writeJson: (value) => writeJson(output, value),
     sendSessionChunk: (sessionId, text) => sendSessionContentChunk(output, sessionId, "agent_message_chunk", text),
     sendSessionThinkingChunk: (sessionId, text) => sendSessionContentChunk(output, sessionId, "agent_thought_chunk", text),
     sendSessionContentChunk: (sessionId, kind, text) => sendSessionContentChunk(output, sessionId, kind, text),
     sendAgentActivityUpdate: (sessionId, activity) => sendAgentActivityUpdate(output, sessionId, activity),
     sendContextUsageUpdate: (sessionId, usage) => sendContextUsageUpdate(output, sessionId, usage),
-    sendToolCallUpdate: (sessionId, kind, toolCall) => sendToolCallUpdate(output, sessionId, kind, toolCall),
+    sendContextTrace: !trace ? undefined : (sessionId, kind, detail) => writeJson(output, {
+        jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { kind, detail } },
+    }),
+    sendToolCallUpdate: (sessionId, kind, toolCall, raw) => sendToolCallUpdate(output, sessionId, kind, toolCall,
+        raw ? trace?.toolPayload?.(raw) : undefined),
 });
 
 /** 功能：把 JSON-RPC 对象序列化为单行 JSON 并写入 ACP stdout。 */
@@ -78,7 +82,7 @@ const sendContextUsageUpdate = (output, sessionId, usage) => {
 };
 
 /** 功能：构造并输出工具开始或更新通知，包含输入、进度、输出和耗时。 */
-const sendToolCallUpdate = (output, sessionId, kind, toolCall) => {
+const sendToolCallUpdate = (output, sessionId, kind, toolCall, tracePayload) => {
     writeJson(output, {
         jsonrpc: "2.0",
         method: "session/update",
@@ -88,6 +92,7 @@ const sendToolCallUpdate = (output, sessionId, kind, toolCall) => {
                 kind,
                 toolCallId: toolCall.toolCallId,
                 title: toolCall.name,
+                ...(tracePayload && { _meta: { "msinsight.dev/tool-trace": tracePayload } }),
                 status: toolCall.status,
                 rawInput: toolCall.input,
                 content: toolCall.progress,

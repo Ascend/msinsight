@@ -32,6 +32,9 @@ export const createRouter = ({ agentController, chatController, sessionControlle
         if (req.method === "GET" && url.pathname === "/api/state") {
             return chatController.getState(req, res);
         }
+        if (process.env.MSINSIGHT_TRACE_BUILD === "debug" && req.method === "GET" && url.pathname === "/api/sessions/traces") {
+            return chatController.traces(res, url.searchParams);
+        }
 
         if (req.method === "GET" && url.pathname === "/api/agent-config") {
             return agentConfigController.get(req, res);

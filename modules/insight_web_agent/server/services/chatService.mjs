@@ -29,7 +29,7 @@ import { visibleCitationResult } from "./rag/citationCorrelation.mjs";
 
 const WORKSPACE_INTERRUPTION_LIMIT = 3;
 
-export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionService, state, sessionManager, contextAssembler, frontendCommandService, workspaceCorrelation, permissionService, citationService, citationCorrelation, getPromptConfigurationError, memoryTuningPrompt = "", slowCardAnalysisPrompt = "" }) => {
+export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionService, state, sessionManager, contextAssembler, frontendCommandService, workspaceCorrelation, permissionService, citationService, citationCorrelation, traceObserver, getPromptConfigurationError, memoryTuningPrompt = "", slowCardAnalysisPrompt = "" }) => {
     const adapter = acpAdapter ?? acpClient;
     const serviceContext = { eventBus, state, citationService, hiddenPromptTexts: [memoryTuningPrompt, slowCardAnalysisPrompt] };
     const workspaceTurns = new WeakMap();
@@ -182,15 +182,17 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
                     ...images.map((image) => ({ ...image, type: "image" })),
                 ],
             };
+            const run = traceObserver?.start(sessionId, sessionContext, options.promptPreset ?? "none",
+                promptText, images.length, Boolean(hiddenContext?.pageObservation));
             sessionContext.messages.push(userMessage, assistant);
             workspaceTurns.set(sessionContext, { assistant, interruptions: 0, toolCalls: new Map() });
             eventBus.broadcast({ type: "message_added", sessionId, message: userMessage });
             eventBus.broadcast({ type: "message_added", sessionId, message: assistant });
             eventBus.broadcast({ type: "prompt_status", sessionId, pendingPrompt: true });
 
-            runPrompt(sessionId, promptText, images, hiddenContext, assistant, hostPrompt);
+            runPrompt(sessionId, promptText, images, hiddenContext, assistant, hostPrompt, run);
             sessionService.refreshSessions();
-            return { ok: true, sessionId };
+            return { ok: true, sessionId, ...(run && { traceId: run.trace.traceId }) };
         } catch (error) {
             const sessionId = ownedPromptContext?.sessionId ?? String(options.sessionId ?? "").trim();
             if (ownedPromptContext) {
@@ -209,13 +211,12 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
         }
     };
 
-    const runPrompt = async (sessionId, promptText, images, hiddenContext, assistant, hostPrompt) => {
+    const runPrompt = async (sessionId, promptText, images, hiddenContext, assistant, hostPrompt, run) => {
         try {
             console.log(`Prompt execution started: sessionId=${sessionId}, textLength=${promptText.length}, images=${images.length}, hiddenContext=${Boolean(hiddenContext)}`);
-            await adapter.request("session/prompt", {
-                sessionId,
-                prompt: createPromptContent(promptText, images, hiddenContext, hostPrompt),
-            });
+            const prompt = createPromptContent(promptText, images, hiddenContext, hostPrompt);
+            run?.request(prompt);
+            await adapter.request("session/prompt", { sessionId, prompt });
             console.log(`Prompt execution completed: sessionId=${sessionId}`);
 
             if (!assistant.content.length && assistant.completionStatus !== "workspace_interference") {
@@ -234,6 +235,7 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
             const turn = currentTurn(sessionId);
             if (turn?.assistant === assistant) turn.toolCalls.clear();
             assistant.completionStatus ??= "completed";
+            run?.finish(assistant.completionStatus);
             assistant.completedAt ??= Date.now();
             await citationService?.finalizeMessage(sessionId, assistant).catch((error) => console.warn(`Citation receipt persistence failed: ${error.code ?? "write_failed"}`));
             const sessionContext = getSessionContext(state, sessionId);
@@ -258,6 +260,7 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
         const assistant = turn?.assistant ?? sessionContext.messages.findLast((message) => message.role === "assistant" && !message.permission);
         if (assistant && sessionContext.pendingPrompt) {
             assistant.completionStatus = completionStatus;
+            traceObserver?.active(sessionContext)?.finish(completionStatus);
             assistant.completedAt = Date.now();
             turn?.toolCalls.clear();
             await citationService?.finalizeMessage(sessionId, assistant).catch((error) => console.warn(`Citation receipt persistence failed: ${error.code ?? "write_failed"}`));
@@ -309,6 +312,8 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
 
         const sessionContext = getSessionContext(state, sessionId);
         if (!sessionContext.replayingHistory && (!sessionContext.pendingPrompt || wasStopped(currentTurn(sessionId)?.assistant))) return;
+        const run = traceObserver?.active(sessionContext);
+        run?.update(kind, update);
         // Replay fragments are private until session/load completes and history is filtered.
         // Configuration updates above remain independent of history presentation.
         const sourceMessageId = update.messageId ?? update.message_id;
@@ -328,6 +333,7 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
                 (block) => block.type === "tool" && block.toolCall.toolCallId === id,
             )?.toolCall;
             const toolCall = normalizeToolCall(update, previous, { nativeErrorContract: state.activeAgentName === "msinsight-native" });
+            if (toolCall) run?.tool(source, toolCall);
             if (toolCall) upsertToolCall(contentContext, sessionId, toolCall);
             if (toolCall) workspaceCorrelation?.consume(sessionId, source, toolCall, previous?.status, currentTurn(sessionId)?.toolCalls);
             if (toolCall) citationCorrelation?.consume(sessionId, source, toolCall);
@@ -349,6 +355,7 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
         if (kind === "context_usage_update") {
             const contextUsage = normalizeContextUsage(update.contextUsage);
             if (contextUsage) {
+                run?.usage(contextUsage.tokens, contextUsage.budget);
                 sessionContext.contextUsage = contextUsage;
                 eventBus.broadcast({ type: "context_usage", sessionId, contextUsage });
             }
@@ -368,10 +375,14 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
             return;
         }
 
+        run?.output(content);
         for (const block of content) appendContentBlock(contentContext, sessionId, "assistant", block);
     };
 
-    return { cancel, captureWorkspaceTurn, handleAcpNotification, initialize, isWorkspacePaused, prompt, recordWorkspaceOutcome };
+    return {
+        cancel, captureWorkspaceTurn, handleAcpNotification, initialize, isWorkspacePaused, prompt, recordWorkspaceOutcome,
+        traces: traceObserver?.traces, trace: traceObserver?.trace,
+    };
 };
 
 const wasStopped = (assistant) => assistant?.completionStatus === "cancelled" || assistant?.completionStatus === "workspace_interference";

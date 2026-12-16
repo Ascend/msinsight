@@ -42,6 +42,7 @@ export const createRuntime = ({
     aiSdkStoragePath,
     toolRegistry,
     notifier,
+    createContextTrace,
     streamTextImpl = streamText,
     createModel = createAiSdkModel,
     retrySleep = sleep,
@@ -73,6 +74,7 @@ export const createRuntime = ({
         }
 
         const state = await getSessionState(session);
+        const contextTrace = createContextTrace?.(notifier, sessionId);
         const observationContext = changedPageObservation(session, pageObservation);
         const modelInput = createPageContextPrompt(userText, observationContext);
         const userMessage = { role: "user", content: modelInput || "Please analyze the current Insight page." };
@@ -151,9 +153,11 @@ export const createRuntime = ({
                     if (!candidate) throw new Error("Context summary was incomplete, empty, or did not reduce the request within budget");
                     // rename 为提交点：落盘成功后才发布到内存，之后的取消不回滚。
                     await saveSessionState(session, state, candidate, controller.signal);
+                    contextTrace?.compaction("committed", candidate.coveredMessageCount);
                     // 检查点变更后投影前缀不同，旧锚点随之失效。
                     usageAnchor = undefined;
                 } catch (error) {
+                    contextTrace?.compaction(controller.signal.aborted ? "cancelled" : "failed", plan.coveredMessageCount);
                     controller.signal.throwIfAborted();
                     failure = error;
                     failedCompactionBoundary = plan.coveredMessageCount;
@@ -193,6 +197,7 @@ export const createRuntime = ({
         try {
             let responseMessages;
             for (let attempt = 0; ; attempt++) {
+                const traceAttempt = contextTrace?.beginAttempt();
                 const generation = new AbortController();
                 const signal = AbortSignal.any([controller.signal, generation.signal]);
                 const retained = structuredClone(streamState.history);
@@ -221,10 +226,12 @@ export const createRuntime = ({
                                 : currentSystem;
                             const overrides = finalStep ? { toolChoice: "none", system: stepSystem } : { system: stepSystem };
                             pendingAnchor = { messageCount: messages.length, modelId: session.modelId, system: stepSystem };
+                            traceAttempt?.prepared(stepNumber, projected, state.compaction?.coveredMessageCount ?? 0, finalStep);
                             return { ...overrides, messages: projected };
                         },
                         // 真实 usage 锚定后续估算；inputTokens 已含缓存，不再重复相加。
                         onStepFinish: (step) => {
+                            traceAttempt?.finished(step?.usage);
                             const anchorRequest = pendingAnchor;
                             pendingAnchor = undefined;
                             if (!anchorRequest || anchorRequest.modelId !== session.modelId) return;
@@ -554,7 +561,7 @@ const startToolCall = ({ state, sessionId, notifier }, event) => {
         startedAt: Date.now(),
     };
     state.content.push({ id: toolCallId, type: "tool", toolCall });
-    notifier.sendToolCallUpdate(sessionId, "tool_call", toolCall);
+    notifier.sendToolCallUpdate(sessionId, "tool_call", toolCall, { input: event.input });
 };
 
 const finishToolCall = (context, event, failed) => {
@@ -576,7 +583,10 @@ const finishToolCall = (context, event, failed) => {
     const startedAt = state.toolStartedAt.get(toolCallId);
     toolCall.durationMs = startedAt === undefined ? undefined : Date.now() - startedAt;
     if (!block) state.content.push({ id: toolCallId, type: "tool", toolCall });
-    notifier.sendToolCallUpdate(sessionId, "tool_call_update", toolCall);
+    notifier.sendToolCallUpdate(sessionId, "tool_call_update", toolCall, {
+        ...(!block && { input: event.input }),
+        output: failed ? errorOutput : event.output,
+    });
     state.activeToolCalls.delete(toolCallId);
     state.toolStartedAt.delete(toolCallId);
     if (!state.activeToolCalls.size) setInferredActivity(context, "analyzing_tool_results");

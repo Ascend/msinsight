@@ -19,6 +19,21 @@ import { json } from "../http/response.mjs";
 import { publicState } from "../state/runtimeState.mjs";
 
 export const createChatController = ({ chatService, state }) => ({
+    traces(res, params) {
+        res.setHeader("Cache-Control", "no-store");
+        const sessionId = params.get("sessionId");
+        if (!sessionId || sessionId.length > 1024) {
+            return json(res, { error: "trace_session_mismatch" }, 400);
+        }
+        if (params.has("agent") && params.get("agent") !== state.activeAgentName) {
+            return json(res, { error: "trace_session_mismatch" }, 409);
+        }
+        const id = params.get("traceId");
+        const result = id === null ? chatService.traces(sessionId) : chatService.trace(sessionId, id);
+        if (result === null) return json(res, { error: "trace_archive_unavailable" }, 503);
+        if (result === undefined) return json(res, { error: "trace_not_found" }, 404);
+        return json(res, id === null ? { runs: result } : result);
+    },
     getState(_req, res) {
         console.log("Returning public state");
         return json(res, publicState(state));

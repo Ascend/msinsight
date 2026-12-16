@@ -22,6 +22,7 @@ import { useChatState } from '../hooks/useChatState';
 import { ChatPanel } from './ChatPanel';
 import { SessionSidebar } from './SessionSidebar';
 import { ReportWorkspace } from './ReportWorkspace';
+import { useSessionTrace } from './SessionRuns';
 
 const Container = styled.main`
     width: 100%;
@@ -57,9 +58,10 @@ const Container = styled.main`
 `;
 
 export const ChatPage = (): JSX.Element => {
-    const { agentDiscoveryLoading, switchingAgent, ragStatus } = useChatState();
+    const { agentDiscoveryLoading, switchingAgent, ragStatus, currentSessionId, activeAgentName, isDraftSession } = useChatState();
     const { t } = useTranslation('insightWebAgent');
     const loading = agentDiscoveryLoading || switchingAgent;
+    const { showingTrace, toggleTrace, closeTrace } = useSessionTrace(activeAgentName, loading || isDraftSession ? undefined : currentSessionId);
 
     return (
         <Container aria-busy={loading}>
@@ -69,8 +71,8 @@ export const ChatPage = (): JSX.Element => {
             {(ragStatus?.phase === 'failed' || (ragStatus?.phase === 'disabled' && ragStatus.reason !== 'disabled')) && (
                 <div className="rag-status" role="status">{t('ragUnavailable')}</div>
             )}
-            <SessionSidebar />
-            <ReportWorkspace><ChatPanel /></ReportWorkspace>
+            <SessionSidebar onToggleTrace={toggleTrace} showingTrace={showingTrace} />
+            <ReportWorkspace><ChatPanel showingTrace={showingTrace} onBack={closeTrace} /></ReportWorkspace>
             {loading && (
                 <div className="agent-loading-mask" role="status" aria-live="polite">
                     {t(agentDiscoveryLoading ? 'loading' : 'switchingAgent')}

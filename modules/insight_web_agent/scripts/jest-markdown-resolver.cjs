@@ -16,9 +16,22 @@
  * -------------------------------------------------------------------------
  */
 const { createRequire } = require('node:module');
-const { join } = require('node:path');
+const { existsSync } = require('node:fs');
+const { join, resolve } = require('node:path');
+
+// Both workspace Jest and CRA must use the same optional viewer as webpack.
+const viewerDir = resolve(__dirname, '../../../insighteval/packages/run-trace');
+const panelViewer = join(viewerDir, 'panelViewer.tsx');
+const viewerEnabled = existsSync(panelViewer);
+const viewerPort = resolve(__dirname, '../src/components/traceViewerPort');
 
 module.exports = (request, options) => {
+    if (viewerEnabled && request.endsWith('traceViewerPort') && resolve(options.basedir, request) === viewerPort) {
+        return panelViewer;
+    }
+    if (options.basedir === viewerDir && (request === 'react' || request === 'react/jsx-runtime')) {
+        return require.resolve(request);
+    }
     try {
         return options.defaultResolver(request, options);
     } catch (error) {

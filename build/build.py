@@ -36,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import List
 from node_runtime import stage_node_runtime
@@ -120,10 +121,13 @@ class Const:
 
 
 class BuildContext:
-    def __init__(self, build_version: str, whl_version: str, os_tag: str, rag=None, rag_build_online=False):
+    def __init__(
+        self, build_version: str, whl_version: str, os_tag: str, rag=None, rag_build_online=False, *, debug=False
+    ):
         self.build_version = build_version
         self.whl_version = whl_version
         self.os_tag = os_tag
+        self.debug = debug
         self.rag = rag
         self.rag_build_online = rag_build_online
         self.rag_facts = None
@@ -250,7 +254,7 @@ def build_server(offline=False):
     return 0
 
 
-def build_frontend(allow_dependency_install=True):
+def build_frontend(allow_dependency_install=True, *, debug=False):
     if allow_dependency_install:
         os.putenv('npm_config_strict_ssl', 'false')
         os.putenv('npm_config_registry', 'https://registry.npmmirror.com/')
@@ -259,6 +263,8 @@ def build_frontend(allow_dependency_install=True):
     module_name = 'frontend'
     module_build_path = os.path.join(PROJECT_PATH, Const.MODULES_DIR, Const.BUILD_DIR)
     module_command = [Const.PYTHON, 'build.py']
+    if debug:
+        module_command.append('--debug')
     if not allow_dependency_install:
         module_command.append('--no-install')
     result = exec_command(module_command, module_build_path, module_name)
@@ -289,7 +295,7 @@ def build_frontend_offline():
 def build_acp_node_service(context=None):
     module_name = 'acp_node_service'
     acp_module_path = os.path.join(PROJECT_PATH, Const.MODULES_DIR, Const.insight_web_agent_DIR)
-    command = [Const.PNPM, 'server:build']
+    command = [Const.PNPM, 'server:build:debug' if getattr(context, 'debug', False) else 'server:build']
     result = exec_command(command, acp_module_path, module_name, env=rag_subprocess_environment(context))
     if result != 0:
         return 1
@@ -369,7 +375,12 @@ def get_package_name(version: str, os_tag: str):
     return f"{Const.ASCEND_INSIGHT_PREFIX}_{version}_{os_tag}{Const.PACKAGE_SUFFIX}"
 
 
-def build_jupyterlab(jupyterlab_version, os_name, allow_dependency_install=True):
+def product_output(debug):
+    root = Path(PROJECT_PATH) / Const.OUT_DIR
+    return root / 'debug' if debug else root
+
+
+def build_jupyterlab(jupyterlab_version, os_name, allow_dependency_install=True, debug=False):
     # 设置环境变量暂时不构建jupyterlab
     if os.getenv('BUILD_JUPYTERLAB', '').lower() != 'true':
         logging.info('The JupyterLab extension is not compiled because BUILD_JUPYTERLAB is not set.')
@@ -416,7 +427,7 @@ def build_jupyterlab(jupyterlab_version, os_name, allow_dependency_install=True)
 
     # copy jupyterlab plugin to out directory
     plugin_name = 'mindstudio_insight_jupyterlab-' + jupyterlab_version + '-py3-none-' + get_os_platform() + '.whl'
-    dst_file = os.path.join(PROJECT_PATH, Const.OUT_DIR, plugin_name)
+    dst_file = os.path.join(product_output(debug), plugin_name)
     whl_source_path = os.path.join(plugin_path, 'output')
     for file in os.listdir(whl_source_path):
         if file.endswith('.whl'):
@@ -498,7 +509,7 @@ def seed_default_workspace_skills(preview_dir: str) -> int:
     return 0
 
 
-def build_package(version, os_name, offline=False):
+def build_package(version, os_name, offline=False, debug=False):
     os.putenv('CARGO_REGISTRY', 'https://mirrors.tuna.tsinghua.edu.cn/git/crates.io-index')
     if os.getenv('BEPHOME') is not None:  # 规避目前cargo不能跑bep问题
         os.putenv('LD_PRELOAD', '')
@@ -548,7 +559,7 @@ def build_package(version, os_name, offline=False):
     result = exec_command(cmd_list, Const.PLATFORM_DIR, 'bin_package')
     if result != 0:
         return 1
-    return zip_package(profiler_path, package_name, preview_dir, target_dir)
+    return zip_package(profiler_path, package_name, preview_dir, target_dir, debug)
 
 
 file_names = {
@@ -806,7 +817,7 @@ def build_platform_package(dst_file: str, package_name: str, preview_dir: str, t
     return package_linux(dst_file, preview_dir)
 
 
-def zip_package(profiler_path, package_name, preview_dir: str, target_dir: str):
+def zip_package(profiler_path, package_name, preview_dir: str, target_dir: str, debug=False):
     system = platform.system()
     bin_file = file_names.get((system, 'bin'), 'MindStudioInsight')
     target_file = file_names.get((system, 'target'), 'MindStudio-Insight')
@@ -823,7 +834,7 @@ def zip_package(profiler_path, package_name, preview_dir: str, target_dir: str):
                 Path(preview_dir) / target_file,
             )
     # 打包
-    dst_file = os.path.join(PROJECT_PATH, Const.OUT_DIR, package_name)
+    dst_file = os.path.join(product_output(debug), package_name)
     # 此时目录preview/下的目录结构
     # MindStudio-Insight        rust底座打包二进制
     # resources                 资源目录
@@ -1144,12 +1155,12 @@ def update_winexe_version_info(version: str) -> None:
         logging.error('Failed to write main.rc because %s', e)
 
 
-def build_product_parallel(build_version, whl_version, os_name, offline=False):
+def build_product_parallel(build_version, whl_version, os_name, offline=False, debug=False):
     logging.info('Start to build products')
     funcs = [build_package, build_jupyterlab]
     args_list = [
-        (build_version, os_name, offline),
-        (whl_version, os_name, not offline),
+        (build_version, os_name, offline, debug),
+        (whl_version, os_name, not offline, debug),
     ]
 
     with multiprocessing.Pool(
@@ -1294,6 +1305,9 @@ def clean_build_cache():
 
 def parse_args():
     parser = argparse.ArgumentParser(description='Build for Insight')
+    parser.add_argument(
+        '--debug', action='store_true', help='Build a developer package with Agent tracing in out/debug'
+    )
     parser.add_argument('-r', '--revision', type=str, default=None, help='Specify the revision version')
     parser.add_argument('-b', '--build_version', type=str, default=None, help='Specify the build version')
     parser.add_argument('-w', '--whl_version', type=str, default=None, help='Specify the whl version')
@@ -1393,6 +1407,7 @@ def build_context_from_args(args, env=None) -> BuildContext:
         os_tag=get_os_tag(),
         rag=rag,
         rag_build_online=rag_build_mode == '1',
+        debug=getattr(args, 'debug', False),
     )
 
 
@@ -1421,6 +1436,8 @@ def run_parallel_functions(named_functions):
 
 def build_core_artifacts(context: BuildContext):
     frontend_builder = build_frontend_offline if context.offline else build_frontend
+    if context.debug:
+        frontend_builder = partial(build_frontend, allow_dependency_install=not context.offline, debug=True)
     server_builder = build_server_offline if context.offline else build_server
     if context.rag is not None:
         # Native MinGW compilation is memory-bound; development builds avoid competing frontends.
@@ -1447,11 +1464,14 @@ def build_optional_artifacts(context: BuildContext):
 
 
 def package_products(context: BuildContext):
+    if context.debug:
+        product_output(True).mkdir(parents=True, exist_ok=True)
     return build_product_parallel(
         context.build_version,
         context.whl_version,
         context.os_tag,
         offline=context.offline,
+        debug=context.debug,
     )
 
 
@@ -1475,7 +1495,7 @@ def write_development_bundle_metadata(context: BuildContext):
     except (OSError, json.JSONDecodeError) as error:
         logging.error('Unable to read preactivated RAG install identity: %s', error)
         return 1
-    release_eligible = context.rag.mode == 'product-bundled'
+    release_eligible = context.rag.mode == 'product-bundled' and not context.debug
     metadata = {
         'schemaVersion': '1.0',
         'mode': context.rag.mode,
@@ -1483,6 +1503,7 @@ def write_development_bundle_metadata(context: BuildContext):
         'peNumericVersion': context.rag.version.pe_numeric,
         'consumerAcceptanceEvaluated': False,
         'promotionEvaluated': False,
+        **({'traceDebug': True} if context.debug else {}),
         'releaseEligible': release_eligible,
         'releaseStatus': 'release-eligible' if release_eligible else 'development-integration-only',
         'package': {
@@ -1562,11 +1583,11 @@ def propagate_final_bundle_metadata(context: BuildContext):
 def finalize_installer_evidence(context: BuildContext):
     if context.rag is None or platform.system() != Const.WINDOWS_OS:
         return 0
-    installer = Path(PROJECT_PATH) / Const.OUT_DIR / get_package_name(context.build_version, context.os_tag)
+    installer = product_output(context.debug) / get_package_name(context.build_version, context.os_tag)
     if installer.is_symlink() or not installer.is_file():
         logging.error('Final installer is absent; external RAG metadata was not generated.')
         return 1
-    release_eligible = context.rag.mode == 'product-bundled'
+    release_eligible = context.rag.mode == 'product-bundled' and not context.debug
     metadata = {
         'schemaVersion': '1.0',
         'mode': context.rag.mode,
@@ -1574,6 +1595,7 @@ def finalize_installer_evidence(context: BuildContext):
         'peNumericVersion': context.rag.version.pe_numeric,
         'consumerAcceptanceEvaluated': False,
         'promotionEvaluated': False,
+        **({'traceDebug': True} if context.debug else {}),
         'releaseEligible': release_eligible,
         'releaseStatus': 'release-eligible' if release_eligible else 'development-integration-only',
         'package': {

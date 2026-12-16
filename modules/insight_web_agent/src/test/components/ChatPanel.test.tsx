@@ -23,6 +23,7 @@ import { ChatPanel } from '../../components/ChatPanel';
 jest.mock('../../hooks/useChatState', () => ({
     useChatState: jest.fn(),
 }));
+jest.mock('../../api', () => ({ fetchSessionRuns: async () => ({ runs: [] }) }));
 
 jest.mock('../../components/Composer', () => ({ Composer: () => <div>Composer</div> }));
 jest.mock('../../components/MessageList', () => ({
@@ -47,6 +48,32 @@ const chatState = {
 };
 
 const originalResizeObserver = globalThis.ResizeObserver;
+test('trace stays collapsed until opened and can be closed without losing the conversation', () => {
+    mockUseChatState.mockReturnValue({ ...chatState, activeAgentName: 'native' });
+    const back = jest.fn();
+    const view = render(<ChatPanel onBack={back} />);
+    expect(screen.queryByRole('region', { name: 'Agent 运行轨迹' })).toBeNull();
+    expect(screen.getByText('Messages')).toBeVisible();
+    view.rerender(<ChatPanel showingTrace onBack={back} />);
+    expect(screen.getByRole('region', { name: 'Agent 运行轨迹' })).toBeVisible();
+    const button = screen.getByRole('button', { name: 'Back to conversation' });
+    expect(button).toHaveTextContent('Analyze operator jitter');
+    expect(button).not.toHaveTextContent('Back to conversation');
+    expect(button).not.toHaveAttribute('aria-keyshortcuts');
+    fireEvent.keyDown(button, { key: 'Escape' });
+    expect(back).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Analyze operator jitter'));
+    expect(back).toHaveBeenCalledTimes(1);
+    view.rerender(<ChatPanel />);
+    expect(screen.getByText('Messages')).toBeVisible();
+});
+
+test('an untitled session still has a visible return action without any runs', async () => {
+    mockUseChatState.mockReturnValue({ ...chatState, activeAgentName: 'native', sessions: [] });
+    render(<ChatPanel showingTrace onBack={jest.fn()} />);
+    expect(await screen.findByText('暂无运行轨迹')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Back to conversation' })).toHaveTextContent('New session');
+});
 let resize: () => void;
 const disconnect = jest.fn();
 

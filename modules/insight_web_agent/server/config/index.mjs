@@ -442,6 +442,8 @@ const createRuntimeConfig = (rootDir, resourceDir, env, startupCapabilityCenter)
         activeAgentName: agentServer.name,
         agentServer,
         host,
+        captureTraceContent: process.env.MSINSIGHT_TRACE_BUILD === "debug"
+            && ["127.0.0.1", "::1", "localhost"].includes(host) && env.INSIGHT_TRACE_CONTENT !== "0",
         port,
         capabilityToken,
         allowedOrigins,

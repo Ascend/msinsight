@@ -58,6 +58,27 @@ indefinitely.
 
 版本及各平台发行包的 SHA-256 固定在 `build/node_runtime.py`。在线构建从 Node.js 官网下载并校验，默认缓存于 `.cache/node-runtime/`。可通过 `MSINSIGHT_NODE_ARCHIVE_DIR` 指定发行包缓存目录；离线构建须预先放入对应的官方发行包，文件名及校验值必须与代码一致，缺失或不匹配时构建失败。升级时应同步更新版本、校验值并验证各目标平台兼容性。
 
+## 运行轨迹
+
+在仓库根目录执行以下构建命令。构建前请备份需要保留的旧产物，顶层脚本会清理输出目录。
+
+| 版本 | 构建命令 | 输出目录 | 运行轨迹 |
+| --- | --- | --- | --- |
+| 正式包 | `python build/build.py` | `out/` | 无入口、无轨迹采集和查询接口 |
+| 开发调试包 | `python build/build.py --debug` | `out/debug/` | 会话工具栏直接显示独立的轨迹图标 |
+
+`--debug` 同时选择 Web Agent 和 Host 的调试构建，桌面壳仍使用 Cargo release 构建。正式包不加载轨迹查看器，运行时传入参数或修改环境变量均无法启用。调试包仅用于内部开发。只构建模块时，在本目录分别运行 `npm run build:debug` 和 `npm run server:build:debug`。本地联调可在两个终端运行 `npm run start:debug` 和 `npm run server:debug`，普通 `npm start` 和 `npm run server` 默认关闭轨迹。
+
+打开会话后点击“查看运行轨迹”，点击返回或按 Esc 回到对话。每轮独立归档，可切换轮次或导出已结束的轨迹。事件按序等宽排列，滚轮缩放、横拖框选，“全图”恢复当前筛选范围。搜索覆盖已采集正文。工具起止事件可互相跳转，耗时取 Host 观测时间差。“已完成”表示 Agent 报告调用结束，业务效果需要独立核验。
+
+模型步骤编号为“尝试序号.步骤序号”。Native 报告消息组成和 SDK 返回的输入、输出 token 数。上下文占用是单次窗口读数，不累计为模型计费量。外部 Agent 仅展示其通过 ACP 上报的信息。
+
+调试版 Host 仅在本机回环地址默认采集本轮输入、可见回答及工具参数、返回值。启动前设置 `$env:INSIGHT_TRACE_CONTENT='0'` 可仅记录元数据。正文可能含敏感信息，请在导出前检查。关闭采集不会清除旧数据。图片只计数，不记录隐藏项目资源或思考正文。每轮最多 512 个事件，正文合计最多 524288 个 UTF-16 单元，历史轮次只按 ID 关联。SQLite 归档每个会话最多保留 16 轮，全部会话合计最多 2048 轮。
+
+调试版 `GET /api/sessions/traces?sessionId=...&agent=...` 列出轮次，增加 `traceId` 返回本轮 `msinsight.agent-run.v2` 轨迹，沿用 Host 鉴权。修改共享协议后，在仓库根目录执行 `node insighteval/scripts/sync-host-wire.ts --write` 同步 Host 副本。
+
+## 工具栏
+
 工具栏中的 Insight Bot 入口使用 Logo 展示名称，悬停时显示提示并旋转一圈。提示框指向图标中心，在窗口右侧向左展开。
 
 ## 接口错误与语言

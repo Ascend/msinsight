@@ -96,6 +96,10 @@ const withHostEnv = (agentServer) => ({
             ? {
                 ACP_CAPABILITY_TOKEN: config.capabilityToken,
                 MSINSIGHT_NATIVE_CAPABILITY_TOKEN: nativeCapabilityAccessToken,
+                ...(process.env.MSINSIGHT_TRACE_BUILD === "debug" && {
+                    MSINSIGHT_TRACE_BUILD: "debug",
+                    MSINSIGHT_NATIVE_TRACE_CONTENT: config.captureTraceContent ? "1" : "0",
+                }),
                 MSINSIGHT_NATIVE_STORE_DIR: join(config.rootDir, ".msinsight_native_agent"),
                 MSINSIGHT_NATIVE_CLI_CAPABILITIES: JSON.stringify(config.configuredCapabilities.map(
                     ({ name, description, timeoutMs }) => ({ name, description, timeoutMs }),
@@ -107,9 +111,12 @@ const withHostEnv = (agentServer) => ({
 
 const resolveAgentArgs = (agentServer) => {
     if (agentServer.name !== "msinsight-native") return agentServer.args;
-    return (agentServer.args ?? []).map((arg) => (
-        arg === "server/native-agent/index.mjs" ? resolveNativeAgentEntry() : arg
-    ));
+    return (agentServer.args ?? []).flatMap((arg) => {
+        if (arg !== "server/native-agent/index.mjs") return [arg];
+        const entry = resolveNativeAgentEntry();
+        return process.env.MSINSIGHT_TRACE_BUILD === "debug" && sourceResourceRoot
+            ? ["--experimental-strip-types", entry] : [entry];
+    });
 };
 
 const resolveNativeAgentEntry = () => {
@@ -308,8 +315,18 @@ const sessionManager = createSessionManager({
     capabilitySessionIntegration,
 });
 const sessionTitleStore = await createSessionTitleStore({ filePath: join(config.rootDir, "session-titles.json") });
+// esbuild replaces this comparison with a literal and omits the archive from release bundles.
+let traceArchive;
+let traceObserver;
+if (process.env.MSINSIGHT_TRACE_BUILD === "debug") {
+    const { TraceArchive } = await import("./observability/runTrace.ts");
+    const { createTraceObserver } = await import("./observability/traceObserver.ts");
+    traceArchive = TraceArchive.forHost(config.rootDir);
+    traceObserver = createTraceObserver(traceArchive, state, config.captureTraceContent);
+}
 const sessionService = createSessionService({
     citationService,
+    traceArchive,
     titleStore: sessionTitleStore,
     acpClient: acpAdapter,
     config,
@@ -322,6 +339,7 @@ const sessionService = createSessionService({
 chatService = createChatService({
     citationCorrelation,
     citationService,
+    traceObserver,
     acpAdapter,
     eventBus,
     workspaceCorrelation,
@@ -660,6 +678,7 @@ const shutdown = (exitCode = 0) => {
         await activeAcpClient?.disconnect?.().catch((error) => {
             console.warn(`Failed to disconnect ACP adapter: ${error.message}`);
         });
+        traceArchive?.close();
         process.exitCode = exitCode;
     })();
     return shutdownPromise;

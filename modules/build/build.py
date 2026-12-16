@@ -30,6 +30,7 @@ import platform
 import shutil
 import subprocess
 import sys
+from functools import partial
 
 BUILD_DIR = os.path.dirname(os.path.abspath(__file__))
 MODULES_DIR = os.path.dirname(BUILD_DIR)
@@ -115,7 +116,7 @@ def execute_cmd(module, module_dir, cmd):
         return proc.returncode
 
 
-def build_module(module):
+def build_module(module, *, debug=False):
     """
     构建单个模块，首先先npm install --force安装依赖，然后npm run build进行编译，最终拷贝结果到framework/public/plugins对应目录里
 
@@ -131,7 +132,8 @@ def build_module(module):
 
     pnpm_cmd = 'pnpm.cmd' if platform.system() == 'Windows' else 'pnpm'
 
-    result = execute_cmd(MODULES_MAP.get(module), module_dir, [pnpm_cmd, 'build'])
+    script = 'build:debug' if debug and module == 'insight_web_agent' else 'build'
+    result = execute_cmd(MODULES_MAP.get(module), module_dir, [pnpm_cmd, script])
     if result != 0:
         logging.error('[%s]Failed to build %s, %s', MODULES_MAP.get(module), module, result)
         return 1
@@ -141,7 +143,7 @@ def build_module(module):
     return result
 
 
-def parallel_build(install_dependencies=True):
+def parallel_build(install_dependencies=True, *, debug=False):
     """
     采用多进程实现并行构建，
 
@@ -154,7 +156,7 @@ def parallel_build(install_dependencies=True):
 
     modules = list(MODULES_MAP.keys())
     with multiprocessing.Pool(processes=BUILD_PROCESS_COUNT) as pool:
-        results = pool.map(build_module, modules)
+        results = pool.map(partial(build_module, debug=debug), modules)
 
     for _, result in enumerate(results):
         if result != 0:
@@ -175,11 +177,12 @@ def main():
         action='store_true',
         help='reuse prepared dependencies; force-install if required frontend dependencies are missing',
     )
+    parser.add_argument('--debug', action='store_true', help='Include the Agent trace viewer')
     args = parser.parse_args()
 
     clean()
 
-    return parallel_build(install_dependencies=not args.no_install)
+    return parallel_build(install_dependencies=not args.no_install, debug=args.debug)
 
 
 if __name__ == '__main__':

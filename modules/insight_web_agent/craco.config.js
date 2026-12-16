@@ -17,6 +17,8 @@
  */
 const path = require('path');
 const ModuleScopePlugin = require('react-dev-utils/ModuleScopePlugin');
+const viewerDir = path.resolve(__dirname, '../../insighteval/packages/run-trace');
+const viewerEnabled = process.env.MSINSIGHT_TRACE_BUILD === 'debug';
 
 module.exports = {
     devServer: {
@@ -27,6 +29,10 @@ module.exports = {
         alias: {
             '@': path.resolve(__dirname, 'src'),
             '@insight/lib': path.resolve(__dirname, '../lib/src'),
+            ...(viewerEnabled ? {
+                './traceViewerPort$': path.join(viewerDir, 'panelViewer.tsx'),
+                react: path.dirname(require.resolve('react/package.json')),
+            } : { './SessionRuns$': path.resolve(__dirname, 'src/components/traceViewerPort.tsx') }),
         },
         configure: (webpackConfig) => {
             webpackConfig.resolve.plugins = webpackConfig.resolve.plugins.filter(
@@ -35,7 +41,8 @@ module.exports = {
             const oneOfRule = webpackConfig.module.rules.find((rule) => Array.isArray(rule.oneOf));
             const babelRule = oneOfRule?.oneOf.find((rule) => String(rule.loader ?? '').includes('babel-loader') && rule.options?.presets);
             if (babelRule) {
-                babelRule.include = [path.resolve(__dirname, 'src'), path.resolve(__dirname, '../lib/src')];
+                babelRule.include = [path.resolve(__dirname, 'src'), path.resolve(__dirname, '../lib/src'),
+                    ...(viewerEnabled ? [viewerDir] : [])];
             }
             return webpackConfig;
         },

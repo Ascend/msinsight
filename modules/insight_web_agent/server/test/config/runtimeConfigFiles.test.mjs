@@ -20,10 +20,18 @@ const execFileAsync = promisify(execFile);
 const moduleRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const configModuleUrl = new URL("../../config/index.mjs", import.meta.url).href;
 
-const loadConfigInChild = (rootDir, env = {}, resourceDir = moduleRoot) => execFileAsync(process.execPath, [
+test("normal Native Agent modules load without TypeScript support", async () => {
+    await execFileAsync(process.execPath, [
+        "--no-experimental-strip-types", "--input-type=module", "--eval",
+        'await import("./server/native-agent/acp/sessionUpdates.mjs"); await import("./server/native-agent/runtime/aiSdkRuntime.mjs");',
+    ], { cwd: moduleRoot, env: { ...process.env, MSINSIGHT_TRACE_BUILD: "release" } });
+});
+
+const loadConfigInChild = (rootDir, env = {}, resourceDir = moduleRoot, flags = []) => execFileAsync(process.execPath, [
     "--input-type=module",
     "--eval",
-    "const { config } = await import(process.env.TEST_CONFIG_MODULE_URL); process.stdout.write(JSON.stringify({ activeAgentName: config.activeAgentName, configuredCapabilities: config.configuredCapabilities, configuredMcpServers: Object.keys(config.configuredMcpServers), memoryTuningPrompt: config.memoryTuningPrompt, slowCardAnalysisPrompt: config.slowCardAnalysisPrompt }));",
+    "const { config } = await import(process.env.TEST_CONFIG_MODULE_URL); process.stdout.write(JSON.stringify({ captureTraceContent: config.captureTraceContent, activeAgentName: config.activeAgentName, configuredCapabilities: config.configuredCapabilities, configuredMcpServers: Object.keys(config.configuredMcpServers), memoryTuningPrompt: config.memoryTuningPrompt, slowCardAnalysisPrompt: config.slowCardAnalysisPrompt }));",
+    "--", "config-probe", ...flags,
 ], {
     cwd: dirname(fileURLToPath(import.meta.url)),
     env: {
@@ -34,6 +42,17 @@ const loadConfigInChild = (rootDir, env = {}, resourceDir = moduleRoot) => execF
         TEST_CONFIG_MODULE_URL: configModuleUrl,
         ...env,
     },
+});
+
+test("only a loopback debug Host records trace bodies", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "insight-trace-config-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const mode = async (build, value, host = "127.0.0.1") => JSON.parse((await loadConfigInChild(root,
+        { HOST: host, MSINSIGHT_TRACE_BUILD: build, INSIGHT_TRACE_CONTENT: value }, root, ["--trace-content"])).stdout).captureTraceContent;
+    assert.equal(await mode("release", "1"), false);
+    assert.equal(await mode("debug", undefined), true);
+    assert.equal(await mode("debug", "0"), false);
+    assert.equal(await mode("debug", "1", "0.0.0.0"), false);
 });
 
 test("Node startup creates missing ACP configuration files", async (t) => {

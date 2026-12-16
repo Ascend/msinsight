@@ -20,6 +20,11 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createChatService, createPromptContent } from "../../services/chatService.mjs";
 import { createWorkspaceTurnCorrelation, workspaceReceiptBlock } from "../../services/workspaceTurnCorrelation.mjs";
+import { citationReceiptBlock } from "../../services/rag/citationCorrelation.mjs";
+import { createChatController } from "../../controllers/chatController.mjs";
+import { TraceArchive, TraceRun } from "../../observability/runTrace.ts";
+import { createTraceObserver } from "../../observability/traceObserver.ts";
+import { isRunTrace, TEXT_BUDGET, TRACE_LIMIT } from "../../observability/hostWire.ts";
 import { createContextAssembler } from "../../services/contextAssembler.mjs";
 import { createRuntimeState } from "../../state/runtimeState.mjs";
 import { getNativeConfigurationError } from "../../native-agent/config/modelConfiguration.mjs";
@@ -234,8 +239,123 @@ test("ordinary prompt does not copy configured base rules into ACP resources", a
     assert.equal(JSON.stringify(prompt).includes("Host system instructions"), false);
 });
 
-test("prompt includes the prompt-scoped page observation in hidden context", async () => {
-    const { service, calls } = createPromptTestService();
+test("a Host without a trace archive does not start a recorder", async () => {
+    const { service, state } = createPromptTestService();
+    const result = await service.prompt("hello", { sessionId: "session-1" });
+    await waitForPromptCompletion(state);
+    assert.ok(!("traceId" in result));
+    assert.ok(!("traceRun" in state.sessionContexts.get("session-1")));
+});
+
+const testArchive = t => {
+    const archive = new TraceArchive(":memory:");
+    t.after(() => archive.close());
+    return archive;
+};
+
+test("finished traces survive both limits and an SQLite round trip", t => {
+    const archive = testArchive(t);
+    for (const phase of ["completed", "failed", "cancelled"]) {
+        const run = new TraceRun("none", true, "go");
+        run.output("x".repeat(TEXT_BUDGET));
+        assert.equal(run.trace.events[1].text.length, TEXT_BUDGET - 2);
+        assert.equal(run.trace.truncated, true);
+        for (let i = 0; i < TRACE_LIMIT; i++) run.usage(i, 1000);
+        assert.equal(run.trace.events.length, TRACE_LIMIT - 1);
+        run.finish(phase);
+        assert.equal(run.trace.events.length, TRACE_LIMIT);
+        assert.equal(run.trace.events.at(-1).status, phase);
+        assert.ok(archive.save("first", "s", run.trace));
+        const saved = archive.get("first", "s", run.trace.traceId);
+        assert.ok(isRunTrace(saved));
+        assert.deepEqual(saved, run.trace);
+    }
+});
+
+test("trace API distinguishes stale Agent requests, absent history and unavailable storage", t => {
+    const state = { activeAgentName: "first", sessionContexts: new Map() };
+    const archive = testArchive(t);
+    const observer = createTraceObserver(archive, state, false);
+    const controller = createChatController({ state, chatService: observer });
+    const read = query => {
+        const res = {
+            setHeader() {},
+            writeHead(status) { this.status = status; },
+            end(body) { this.body = JSON.parse(body); },
+        };
+        controller.traces(res, new URLSearchParams(query));
+        return res;
+    };
+    const run = new TraceRun("none");
+    run.finish("completed");
+    archive.save("first", "s", run.trace);
+    const id = run.trace.traceId;
+    assert.deepEqual(read({ sessionId: "s", traceId: id }).body, run.trace);
+    state.activeAgentName = "second";
+    assert.equal(read({ sessionId: "s", agent: "first" }).status, 409);
+    assert.deepEqual(read({ sessionId: "s", agent: "second" }).body, { runs: [] });
+    assert.equal(read({ sessionId: "s", traceId: id }).status, 404);
+    const fail = () => { throw new Error("private archive path"); };
+    t.mock.method(archive, "list", fail);
+    t.mock.method(archive, "get", fail);
+    for (const query of [{ sessionId: "s" }, { sessionId: "s", traceId: id }]) {
+        const res = read(query);
+        assert.equal(res.status, 503);
+        assert.equal(res.body.code, "trace_archive_unavailable");
+        assert.doesNotMatch(JSON.stringify(res.body), /private archive path/);
+    }
+});
+
+test("ACP usage_update is trace-only and does not change the chat context indicator", async t => {
+    const sessionId = "session-1";
+    for (const traceArchive of [undefined, testArchive(t)]) {
+        const request = () => service.handleAcpNotification({
+            method: "session/update", params: { sessionId, update: { kind: "usage_update", used: 42, size: 1024 } },
+        });
+        const { service, events, state } = createPromptTestService("", request, undefined, "", "", { traceArchive });
+        const { traceId } = await service.prompt("usage", { sessionId });
+        await waitForPromptCompletion(state);
+        assert.equal(state.sessionContexts.get(sessionId).contextUsage, undefined);
+        assert.equal(events.some(event => event.type === "context_usage"), false);
+        if (traceArchive) {
+            const usage = service.trace(sessionId, traceId).events.find(event => event.kind === "context.usage");
+            assert.deepEqual([usage.tokens, usage.budget], [42, 1024]);
+        }
+    }
+});
+
+test("an unavailable archive keeps the current turn readable only for its Agent and session", async () => {
+    const sessionId = "session-1";
+    const archive = new TraceArchive(import.meta.dirname); // A directory cannot be opened as a database file.
+    let finish;
+    const request = () => new Promise(resolve => { finish = resolve; });
+    const { service, state } = createPromptTestService("", request, undefined, "", "", { traceArchive: archive });
+    state.activeAgentName = "first";
+    const { traceId } = await service.prompt("offline", { sessionId });
+    const session = state.sessionContexts.get(sessionId);
+    assert.equal(service.traces(sessionId)[0].phase, "running");
+    assert.ok(!JSON.stringify(session).includes(traceId));
+    session.replayingHistory = true;
+    service.handleAcpNotification({
+        method: "session/update", params: { sessionId, update: { kind: "usage_update", used: 20, size: 100 } },
+    });
+    session.replayingHistory = false;
+    finish();
+    await waitForPromptCompletion(state);
+    assert.equal(session.pendingPrompt, false);
+    assert.equal(service.traces(sessionId)[0].phase, "completed");
+    assert.equal(service.trace(sessionId, traceId).events.some(event => event.kind === "context.usage"), false);
+    state.activeAgentName = "second";
+    assert.equal(service.traces(sessionId), null);
+    assert.equal(service.trace(sessionId, traceId), null);
+    state.activeAgentName = "first";
+    state.sessionContexts.set(sessionId, { ...session });
+    assert.equal(service.traces(sessionId), null);
+    assert.equal(service.trace(sessionId, traceId), null);
+});
+
+test("prompt includes the prompt-scoped page observation in hidden context", async t => {
+    const { service, calls } = createPromptTestService("", undefined, undefined, "", "", { traceArchive: testArchive(t) });
     const pageObservation = {
         collectedAt: 100,
         module: {
@@ -245,12 +365,18 @@ test("prompt includes the prompt-scoped page observation in hidden context", asy
         },
     };
 
-    await service.prompt("observe", { sessionId: "session-1", pageObservation });
+    const { traceId } = await service.prompt("observe", { sessionId: "session-1", pageObservation });
     await waitForPromptCall(calls, 1);
 
     const promptCall = calls.find((call) => call.method === "session/prompt");
     const hiddenContext = JSON.parse(promptCall.params.prompt[0].resource.text.split("\n").slice(1).join("\n"));
     assert.deepEqual(hiddenContext.data.pageObservation, pageObservation);
+    const trace = service.trace("session-1", traceId);
+    assert.equal(trace.events.find(e => e.kind === "context.session").pageContext, true);
+    const injection = trace.events.find(e => e.kind === "context.injected");
+    assert.equal(injection.resource, "project_context");
+    assert.equal(injection.chars, promptCall.params.prompt[0].resource.text.length);
+    assert.doesNotMatch(JSON.stringify(injection), /memscope\.system\.blocks/);
 });
 
 test("prompt reads raw hidden context from the context assembler", async () => {
@@ -377,6 +503,7 @@ const createPromptTestService = (systemPrompt = "", promptRequest, ragService, m
         },
     };
 
+    const { traceArchive, captureTraceContent = false, ...options } = serviceOptions;
     const service = createChatService({
         acpClient,
         eventBus: { broadcast: (event) => events.push(event) },
@@ -385,12 +512,13 @@ const createPromptTestService = (systemPrompt = "", promptRequest, ragService, m
             refreshSessions: async () => {},
         },
         state,
+        traceObserver: traceArchive && createTraceObserver(traceArchive, state, captureTraceContent),
         contextAssembler: createContextAssembler({ state }),
         ragService,
         systemPrompt,
         memoryTuningPrompt,
         slowCardAnalysisPrompt,
-        ...serviceOptions,
+        ...options,
     });
 
     return { service, calls, events, state };
@@ -520,11 +648,47 @@ test("cancelling a turn preserves its stopped state when the old request finishe
     await waitForPromptCompletion(state);
 });
 
-test("workspace interference stops only the originating turn, preserves partial output and starts fresh after resuming", async () => {
+test("archived turns link by ID without sharing their content budget or exposing internal receipts", async t => {
+    const archive = new TraceArchive(":memory:");
+    t.after(() => archive.close());
+    const sessionId = "session-1";
+    const receipt = crypto.randomUUID();
+    let answer = "x".repeat(TEXT_BUDGET);
+    const request = () => {
+        const notify = update => service.handleAcpNotification({ method: "session/update", params: { sessionId, update } });
+        notify({ kind: "tool_call", toolCallId: "call", title: "rag_retrieve", status: "completed",
+            rawOutput: { content: [{ type: "text", text: "evidence" }, citationReceiptBlock(receipt), workspaceReceiptBlock(receipt)] } });
+        notify({ kind: "agent_message_chunk", content: { type: "text", text: answer } });
+    };
+    const { service, state } = createPromptTestService("", request, undefined, "", "", {
+        traceArchive: archive, captureTraceContent: true,
+    });
+    state.activeAgentName = "test-agent";
+    const first = await service.prompt("first question", { sessionId });
+    await waitForPromptCompletion(state);
+    assert.ok(!("traceRun" in state.sessionContexts.get(sessionId)));
+    answer = "second answer";
+    const second = await service.prompt("second question", { sessionId });
+    await waitForPromptCompletion(state);
+    assert.equal(service.trace(sessionId, first.traceId).truncated, true);
+    assert.deepEqual(service.traces(sessionId).map(run => run.traceId), [second.traceId, first.traceId]);
+    const trace = archive.get(state.activeAgentName, sessionId, second.traceId);
+    assert.ok(isRunTrace(trace));
+    assert.equal(trace.truncated, false);
+    assert.equal(trace.events.find(event => event.kind === "context.session").previousTraceId, first.traceId);
+    assert.equal(trace.events.find(event => event.kind === "assistant.output").text, answer);
+    assert.match(trace.events.find(event => event.kind === "acp.tool").output, /evidence/);
+    assert.ok(!JSON.stringify(trace).includes(receipt));
+    assert.doesNotMatch(JSON.stringify(trace), /first question/);
+    assert.equal(archive.get("another-agent", sessionId, second.traceId), undefined);
+});
+
+test("workspace interference stops only the originating turn, preserves partial output and starts fresh after resuming", async t => {
     const finish = [];
-    const { service, state, events, calls } = createPromptTestService("", () => new Promise((resolve) => finish.push(resolve)));
+    const { service, state, events, calls } = createPromptTestService("", () => new Promise((resolve) => finish.push(resolve)),
+        undefined, "", "", { traceArchive: testArchive(t) });
     const session = "session-1";
-    await service.prompt("analyze", { sessionId: session });
+    const { traceId } = await service.prompt("analyze", { sessionId: session });
     const turnId = service.captureWorkspaceTurn(session);
     const context = state.sessionContexts.get(session);
     const assistant = context.messages.at(-1);
@@ -543,6 +707,8 @@ test("workspace interference stops only the originating turn, preserves partial 
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(calls.filter((call) => call.method === "session/cancel").length, 1);
     assert.equal(events.filter((event) => event.type === "prompt_status").at(-1).completionStatus, "workspace_interference");
+    assert.equal(service.trace(session, traceId).phase, "cancelled");
+    assert.ok(isRunTrace(service.trace(session, traceId)));
     assert.equal(context.pendingPrompt, false);
     assert.equal(service.isWorkspacePaused(session), true);
     assert.equal(assistant.content.at(-1).text, "First finding");

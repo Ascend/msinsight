@@ -41,13 +41,17 @@ export const downloadSessionExport = <T extends SessionExportArtifact>(document:
         revealExportedFile(document.savedPath);
         return;
     }
+    downloadJson(document, document.filename);
+};
+
+export function downloadJson(document: object, filename: string): void {
     const blob = new Blob([JSON.stringify(document, null, 2)], { type: 'application/json' });
     const objectUrl = URL.createObjectURL(blob);
     const link = window.document.createElement('a');
     link.href = objectUrl;
-    link.download = document.filename;
+    link.download = filename;
     window.document.body.appendChild(link);
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-};
+}

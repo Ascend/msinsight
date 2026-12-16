@@ -77,7 +77,13 @@ const skillDirectory = existsSync(workspaceSkillsDir)
 const storeDir = resolve(process.env.MSINSIGHT_NATIVE_STORE_DIR ?? join(process.cwd(), ".msinsight_native_agent"));
 const aiSdkStoragePath = join(storeDir, "ai-sdk");
 
-const notifier = createAcpSessionNotifier(process.stdout);
+// Only source debug runs need Node's TypeScript loader. Packaged builds use esbuild.
+const trace = process.env.MSINSIGHT_TRACE_BUILD === "debug" ? {
+    createContextTrace: (await import("../observability/nativeContextTrace.ts")).createNativeContextTrace,
+    toolPayload: process.env.MSINSIGHT_NATIVE_TRACE_CONTENT === "1"
+        ? (await import("../observability/toolPayload.ts")).nativeToolPayload : undefined,
+} : undefined;
+const notifier = createAcpSessionNotifier(process.stdout, trace);
 const developmentRoots = process.env.MSINSIGHT_NATIVE_DEVELOPMENT === "1"
     ? String(process.env.MSINSIGHT_NATIVE_DEVELOPMENT_ROOTS ?? "").split(delimiter).map((path) => path.trim()).filter(Boolean).map(resolve)
     : [];
@@ -128,7 +134,7 @@ const modelConfig = process.env.MSINSIGHT_NATIVE_CONFIG_PATH
     ? JSON.parse((await readFile(process.env.MSINSIGHT_NATIVE_CONFIG_PATH, "utf8")).replace(/^﻿/, ""))
     : { model: process.env.MSINSIGHT_NATIVE_MODEL };
 const modelCatalog = normalizeModelCatalog(modelConfig);
-const aiRuntime = createRuntime({ aiSdkStoragePath, toolRegistry, notifier, modelCatalog });
+const aiRuntime = createRuntime({ aiSdkStoragePath, toolRegistry, notifier, modelCatalog, createContextTrace: trace?.createContextTrace });
 const mcpTools = createNativeMcpTools({
     sessions, toolRegistry, hostClient,
     onStatus: (sessionId, servers) => notifier.writeJson({

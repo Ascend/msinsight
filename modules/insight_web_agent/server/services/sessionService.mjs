@@ -23,7 +23,7 @@ import { buildSessionExport, writeSessionExport } from "./sessionExport.mjs";
 import { validSessionTitle } from "./sessionTitleStore.mjs";
 import { filterHistoryMessages } from "./historyContentFilter.mjs";
 
-export const createSessionService = ({ acpClient, config, eventBus, state, sessionManager, capabilitySessionIntegration, permissionService, titleStore, citationService }) => {
+export const createSessionService = ({ acpClient, config, eventBus, state, sessionManager, capabilitySessionIntegration, permissionService, titleStore, citationService, traceArchive }) => {
     let mutationQueue = Promise.resolve();
     const configSessionIds = new Set();
 
@@ -380,11 +380,17 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
             }
 
             console.log(`Deleting ACP session: sessionId=${targetSessionId}`);
+            const traceOwner = state.activeAgentName ?? "";
             const result = await manager.endSession(targetSessionId);
             if (result.error) return result;
             // Receipt snapshots are per-session; release them with the session so the store
             // does not grow forever. Failure here must not undo a successful deletion.
             await citationService?.discardSession?.(targetSessionId);
+            try {
+                traceArchive?.remove(traceOwner, targetSessionId);
+            } catch {
+                console.warn("Session deleted but its trace archive could not be cleared");
+            }
             await refreshSessions();
             console.log(`Session deleted locally: sessionId=${targetSessionId}`);
             return result;
