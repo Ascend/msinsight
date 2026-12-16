@@ -114,7 +114,7 @@
 
     - 回显如下，表示已开启。
 
-        ```text
+        ```output
         mindstudio_insight_jupyterlab enabled
             - Validating mindstudio_insight_jupyterlab...
               mindstudio_insight_jupyterlab  OK
@@ -130,7 +130,7 @@
 
     **注意事项**
 
-    - 如果本机未安装浏览器，或者大模型性能调优数据及JupyterLab存在于服务器上，需要在服务器上启用服务并加载数据，然后使用本地浏览器访问查看。启用JupyterLab服务的具体操作可参考以下步骤。
+    - 如果本机未安装浏览器，或者大模型性能调优数据及JupyterLab存在于服务器上，需要在服务器上启用服务并加载数据，然后使用本地浏览器访问查看。启用JupyterLab服务的具体操作可参考以下步骤：
         1. 创建JupyterLab配置文件。此处的配置为JupyterLab官方配置，与MindStudio Insight插件无关。
 
             ```shell
@@ -140,7 +140,7 @@
         2. 进入jupyter目录，打开jupyter\_lab\_config.py配置文件。
         3. 修改配置文件。搜索关键字“c.ServerApp.ip”和“c.ServerApp.open\_browser”，删除所在行前面的注释符号，并修改为如下配置后保存，使配置文件生效。
 
-            ```text
+            ```output
             # 修改使其生效（去掉配置文件注释）
             c.ServerApp.ip = '0.0.0.0'
             c.ServerApp.open_browser = False
@@ -148,7 +148,7 @@
 
         4. 配置完成后，参见[3](#jupyter_3)重新启动JupyterLab服务并打开MindStudio Insight工具。
 
-    - 如果您当前使用的云平台已经集成了JupyterLab服务，且需要在云平台上使用MindStudio Insight工具，那么可在云平台上安装Jupyter代理服务插件**jupyter-server-proxy**，即可正常使用MindStudio Insight工具。<br>
+    - 如果当前使用的云平台已经集成了JupyterLab服务，且需要在云平台上使用MindStudio Insight工具，那么可在云平台上安装Jupyter代理服务插件**jupyter-server-proxy**，即可正常使用MindStudio Insight工具。<br>
     如果云平台无法安装Jupyter代理服务插件，且公网未开放9000\~9099端口，则无法使用MindStudio Insight工具。
         1. 安装Jupyter代理服务插件。
 

@@ -27,7 +27,7 @@ MindStudio Insight提供指令流水视图、算子源码视图以及算子运�
 
 |采集模式|适用场景|采集命令示例|生成文件|
 |--|--|--|--|
-|上板采集（msopprof）|需要真实硬件性能数据，分析实际运行耗时、内存带宽、Cache行为等。|`msopprof --output=./output_dir ./op_executable`|visualize_data.bin|
+|上板采集（msOpProf）|需要真实硬件性能数据，分析实际运行耗时、内存带宽、Cache行为等。|`msopprof --output=./output_dir ./op_executable`|visualize_data.bin|
 |仿真采集（msopprof simulator）|无真实硬件或需要指令级详细分析，如指令流水追踪、代码热点定位等。|`msopprof simulator --soc-version=Ascendxxxyy --output=./output_dir ./op_executable`|trace.json、visualize_data.bin|
 
 > [!NOTE]
@@ -62,11 +62,11 @@ MindStudio Insight提供指令流水视图、算子源码视图以及算子运�
 
 **约束**
 
-- MindStudio Insight在算子调优场景下，支持导入的json文件中，需要在文件内容中第一个中括号之前有"profilingType":"op"字段标识，才可被导入。由msOpProf工具生成的json文件默认包含此字段；若导入失败，请检查json文件内容是否包含此字段。
+- MindStudio Insight在算子调优场景下，支持导入的JSON文件中，需要在文件内容中第一个中括号之前有"profilingType":"op"字段标识，才可被导入。由msOpProf工具生成的json文件默认包含此字段；若导入失败，请检查json文件内容是否包含此字段。
 - 支持以文件夹方式导入json文件，一个文件夹下可存在多个子文件夹，但是子文件夹下不能存在多个json文件，不同的json文件需要放在不同的子文件夹下。
-- 建议导入的 JSON 单文件大小不超过 10 GB。超过 10 GB 时，需确认警告后才能继续导入。单文件大小不得超过 20 GB。
+- 建议导入的 JSON 单文件大小不超过10GB。超过10GB 时，需确认警告后才能继续导入。单文件大小不得超过20GB。
 - 支持导入的二进制bin文件只允许单个文件导入，不支持以文件夹方式导入。
-- 建议导入的 `.bin` 单文件大小不超过 10 GB。超过 10 GB 时，需确认警告后才能继续导入。单文件大小不得超过 20 GB。
+- 建议导入的 `.bin` 单文件大小不超过10GB。超过10GB时，需确认警告后才能继续导入。单文件大小不得超过20GB。
 - 仅Ascend 950PR&950DT系列产品支持通过“msopprof”方式采集指令流水图可视化呈现文件，数据展示在时间线（Timeline）界面。其他硬件型号可通过“msopprof simulator”仿真模式采集trace.json文件，在时间线界面查看指令流水。
 
 **术语说明**

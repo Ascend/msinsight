@@ -48,7 +48,7 @@ MindStudio Insight支持导入性能数据文件，提供时间线视图、内�
 - memory\_record.csv和operator\_memory.csv两个文件必须同时存在且保证在同一目录，导入成功后内存（Memory）界面才能正常展示。
 - 导入单卡时，不展示概览（Summary）和通信（Communication）界面。
 - 当采集MindSpore训练/推理数据时，在GRAPH模式下，编译优化等级参数jit\_level设置为O2，且调用step接口方式采集的性能数据，在导入MindStudio Insight工具时，不支持展示通信（Communication）界面。
-- 对于未完成性能数据解析的PROF\__XXX_目录，需要先使用msprof命令行的export功能解析并导出性能数据文件后才可以使用MindStudio Insight工具展示，数据使用msprof命令行解析并导出的操作请参见《性能调优工具指南》中的“msprof模型调优工具 \> 离线解析”章节。
+- 对于未完成性能数据解析的PROF\__XXX_目录，需要先使用msProf命令行的export功能解析并导出性能数据文件后才可以使用MindStudio Insight工具展示，数据使用msprof命令行解析并导出的操作请参见《性能调优工具指南》中的“msprof模型调优工具 \> 离线解析”章节。
 - 支持导入算子打点数据文件，获取文件方式请参见《性能调优工具指南》中的“Ascend PyTorch Profiler”章节“msprof\_tx”相关内容，导入成功后会在时间线（Timeline）界面展示打点数据。
 - 当导入集群数据时，如果性能数据文件中包含cluster\_analysis\_output目录文件，导入成功后，概览（Summary）和通信（Communication）界面会根据cluster\_analysis\_output目录文件内容呈现相关信息；如果性能数据文件中不包含cluster\_analysis\_output目录文件，在MindStudio Insight工具中导入数据时，会生成对应的cluster\_analysis\_output目录文件。
 - 在集群场景下，使用Ascend PyTorch Profiler接口或者MindSpore Profiler接口采集到的性能数据，需要使用MindStudio Insight工具显示，则建议配置repeat=1，不推荐配置为0。如果repeat\>1，则需要将采集的性能数据文件夹分为repeat等份，按照文件夹名称中的时间戳先后将文件分别放到不同文件夹下重新导入，才可正常展示。
@@ -57,7 +57,7 @@ MindStudio Insight支持导入性能数据文件，提供时间线视图、内�
 - 当导入数据的目录中同时存在单卡数据和集群数据，MindStudio Insight仅支持解析集群数据并进行可视化展示。
 - 支持profiling采集数据（.text格式和.db格式）与ftrace_tools转换的独立Ftrace数据（.json格式和.db格式）联合导入，先添加其中一个采集方式的数据工程，再从该工程中添加另一个采集方式的数据文件。
 - 支持随msprof profiling DB自动导入其中的Host Ftrace，无需额外转换或单独追加Ftrace文件。
-- 支持导入由PyTorch Profiler（基于mspti + kineto插件）采集的NPU数据可视化展示，文件格式为`.pt.trace.json`。针对多卡场景，目前暂不支持将多个文件放入同一目录下批量导入，仅支持“单卡追加导入”，在已导入的单卡`.pt.trace.json`项目中追加导入其他卡的`.pt.trace.json`文件实现数据可视化。
+- 支持导入由PyTorch Profiler（基于msPTI + kineto插件）采集的NPU数据可视化展示，文件格式为`.pt.trace.json`。针对多卡场景，目前暂不支持将多个文件放入同一目录下批量导入，仅支持“单卡追加导入”，在已导入的单卡`.pt.trace.json`项目中追加导入其他卡的`.pt.trace.json`文件实现数据可视化。
 
 **采集配置与参数说明**
 
@@ -93,15 +93,15 @@ MindStudio Insight支持导入性能数据文件，提供时间线视图、内�
 |profiler_level|ProfilerLevel|Level0|采集等级，可选Level_none、Level0、Level1、Level2。|不同等级对应不同的生成文件和展示界面，详见[表 2 采集等级与数据对应关系](#采集等级与数据对应关系)。|
 |aic_metrics|AiCMetrics|AiCoreNone|AI Core性能指标采集项，可选AiCoreNone、PipeUtilization等。|设置为PipeUtilization且profiler_level为Level1及以上时，算子详情中展示AI Core性能指标字段（如aicore_time、aic_mac_ratio等）。|
 |msprof_tx|bool|False|是否启用msprof_tx打点采集。|设置为True时，时间线（Timeline）界面展示打点数据。|
-|mstx_domain_include|List[str]|[]|MSTX打点包含的域。|仅展示指定域的MSTX打点数据。|
-|mstx_domain_exclude|List[str]|[]|MSTX打点排除的域。|排除指定域的MSTX打点数据。|
+|mstx_domain_include|List[str]|[]|msTX打点包含的域。|仅展示指定域的MSTX打点数据。|
+|mstx_domain_exclude|List[str]|[]|msTX打点排除的域。|排除指定域的MSTX打点数据。|
 |l2_cache|bool|False|是否采集L2 Cache信息。|设置为True时，算子详情中展示L2 Cache相关字段。|
 |op_attr|bool|False|是否采集算子属性信息。|设置为True且profiler_level为Level2时，算子详情中展示Attr Info字段。|
 |data_simplification|bool|False|是否启用数据精简。|启用后将精简采集数据，减少数据量。|
 |record_op_args|bool|False|是否记录算子参数。|设置为True时，算子详情中展示Args字段。|
 |gc_detect_threshold|int/None|None|GC检测阈值，单位为毫秒。|设置后，时间线（Timeline）界面展示Python GC泳道，显示超过阈值的GC事件。|
 |host_sys|List[HostSystem]|[]|Host侧系统指标采集，可选CPU、MEM。|设置后，时间线（Timeline）界面展示Host侧CPU/内存利用率数据泳道。|
-|sys_io|bool|False|是否采集系统IO信息。|设置为True时，时间线（Timeline）界面展示系统IO相关数据。|
+|sys_io|bool|False|是否采集系统I/O信息。|设置为True时，时间线（Timeline）界面展示系统IO相关数据。|
 |sys_interconnection|bool|False|是否采集系统互连信息。|设置为True时，时间线（Timeline）界面展示系统互连相关数据。|
 
 **torch_npu.profiler.profile主接口参数说明**
@@ -245,7 +245,7 @@ torch_npu.profiler.profile主接口的参数说明如[表 4 torch_npu.profiler.p
     |场景|卡数量|导入数据|界面展示|
     |--|--|--|--|
     |小集群|不超过32卡。|可导入采集到的全部原始数据。|时间线（Timeline）<br>内存（Memory）<br>算子（Operator）<br>概览（Summary）<br>通信（Communication）|
-    |大集群|超过32卡、千卡、万卡等。|采用mstt工具集中的msprof-analyze的集群分析能力预处理的原始性能数据，可得到基于通信域的通信分析和迭代耗时分析，导入预处理后得到的数据。<br> msprof-analyze工具的下载与使用请参见[安装msprof-analyze](https://gitcode.com/Ascend/msprof-analyze/blob/master/docs/zh/install_guide/msprof-analyze_install_guide.md)。<br> 1. 将所有以“ascend_pt”或“ascend_ms”结尾的目录汇总至同一文件夹。<br> 2. 使用msprof-analyze工具生成通信相关文件“cluster_analysis_output”目录，“cluster_analysis_output”目录中数据文件请参见[**表 18** cluster\_analysis\_output目录文件](#目录文件)。<br> 3. 将生成的“cluster_analysis_output”目录文件拷贝至本地，并导入MindStudio Insight工具。<br> 4. 可先前往通信（Communication）界面分析后，导入对应小集群数据或者单卡数据，再次仔细分析。|概览（Summary）<br>通信（Communication）|
+    |大集群|超过32卡、千卡、万卡等。|采用msTT工具集中的msprof-analyze的集群分析能力预处理的原始性能数据，可得到基于通信域的通信分析和迭代耗时分析，导入预处理后得到的数据。<br> msprof-analyze工具的下载与使用请参见[安装msprof-analyze](https://gitcode.com/Ascend/msprof-analyze/blob/master/docs/zh/install_guide/msprof-analyze_install_guide.md)。<br> 1. 将所有以“ascend_pt”或“ascend_ms”结尾的目录汇总至同一文件夹。<br> 2. 使用msprof-analyze工具生成通信相关文件“cluster_analysis_output”目录，“cluster_analysis_output”目录中数据文件请参见[**表 18** cluster\_analysis\_output目录文件](#目录文件)。<br> 3. 将生成的“cluster_analysis_output”目录文件拷贝至本地，并导入MindStudio Insight工具。<br> 4. 可先前往通信（Communication）界面分析后，导入对应小集群数据或者单卡数据，再次仔细分析。|概览（Summary）<br>通信（Communication）|
 
     如果在大集群场景下，直接导入性能调优工具采集的全部原始数据，解析耗时较长，不建议直接导入。
 

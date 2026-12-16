@@ -22,7 +22,7 @@
 
     当本地无Linux服务器时，可通过连接远端的Linux服务器，使用X11、VNC、xRDP等方式将远端Linux服务器中的桌面或软件界面转发到本地显示，例如，本地Windows桌面显示Linux服务器上的应用程序界面。MindStudio Insight可通过转发能力，在Linux服务器上实现界面转发，便于开发者使用。不过与本地方式相比，转发方式受网络性能影响，可能存在网络延迟，会造成工具安装使用过程中出现卡顿问题。
 
-本文档主要介绍X11和VNC两种转发方式，开发者可根据实际情况选择其中一种转发方式，可参见[**表 1**  转发方式说明](#转发方式说明)进行选择。通过转发方式安装使用MindStudio Insight，首先需要安装转发方式和软件依赖，安装操作请参见[安装依赖](#安装依赖)章节。
+本文档主要介绍X11和VNC两种转发方式，开发者可根据实际情况选择其中一种转发方式，可参见[**表 1** 转发方式说明](#转发方式说明)进行选择。通过转发方式安装使用MindStudio Insight，首先需要安装转发方式和软件依赖，安装操作请参见[安装依赖](#安装依赖)章节。
 
 > [!NOTE]
 >
@@ -44,7 +44,7 @@
 |类别|限制要求|
 |--|--|
 |硬件|- 内存：最小4GB，推荐8GB及以上<br> - 磁盘空间：最小6GB|
-|系统要求|- glibc版本应大于或等于2.27<br> - 操作系统自带GUI桌面或具有X11或VNC转发功能|
+|系统要求|- Glibc版本应大于或等于2.27<br> - 操作系统自带GUI桌面或具有X11或VNC转发功能|
 |支持的操作系统|以apt作为包管理软件类型的操作系统：<br> - Ubuntu 18.04-x86_64/aarch64<br> - Ubuntu 20.04-x86_64/aarch64<br> - Ubuntu 22.04-x86_64/aarch64<br> - CentOS 8.2-x86_64/aarch64<br> - Debian 10.0<br> - Debian 10.8<br> 以yum/dnf作为包管理软件类型的操作系统：<br> - EulerOS 2.8-aarch64<br> - EulerOS 2.12-aarch64<br> - openEuler 20.03-x86_64/aarch64<br> - openEuler 22.03 LTS-x86_64/aarch64<br> - openEuler 22.03 LTS<br> - openEuler 22.03 LTS SP4<br> - HCE 2.0<br> - CULinux 3.0<br> - Kylin V10 SP3<br> - EulerOS 2.13-aarch64<br> - HCE 2.0.2503-x86<br> - Tlinux 3.1-内核版本5.4<br> - BClinux 21.10 U4<br> - TencentOS Server 4.4-x86|
 
 > [!NOTE]
@@ -68,8 +68,8 @@
 | gtk3-devel webkit2gtk3-devel | EulerOS和openEuler系统中，MindStudio Insight显示运行依赖的库文件，必选。 |
 | xterm | MindStudio Insight通过X11转发的依赖文件。当选择X11转发方式时，所有系统必选。 |
 | x11-apps | Ubuntu系统中，MindStudio Insight通过X11转发的依赖文件。当选择X11转发方式时，必选。 |
-| xorg-x11-xauth | CentOS、EulerOS和OpenEuler系统中，MindStudio Insight通过X11转发的依赖文件。当选择X11转发方式时，必选。 |
-| xfce4 | Ubuntu、CentOS、OpenEuler系统中，MindStudio Insight通过VNC转发的依赖文件。当选择VNC转发方式时，必选。 |
+| xorg-x11-xauth | CentOS、EulerOS和openEuler系统中，MindStudio Insight通过X11转发的依赖文件。当选择X11转发方式时，必选。 |
+| xfce4 | Ubuntu、CentOS、openEuler系统中，MindStudio Insight通过VNC转发的依赖文件。当选择VNC转发方式时，必选。 |
 | gnome-desktop | EulerOS系统中，MindStudio Insight通过VNC转发的依赖文件。当选择VNC转发方式时，必选。 |
 | click | MindStudio Insight已集成msprof-analyze集群分析工具所依赖的Python库。版本要求见msprof-analyze工具的[build.txt文件](https://gitcode.com/Ascend/msprof-analyze/blob/master/requirements/build.txt)。 |
 | networkx | MindStudio Insight已集成msprof-analyze集群分析工具所依赖的Python库。版本要求见msprof-analyze工具的[build.txt文件](https://gitcode.com/Ascend/msprof-analyze/blob/master/requirements/build.txt)。 |
@@ -157,7 +157,7 @@
 
         > [!NOTE]
         >
-        > EulerOS 2.12操作系统是基于openEuler 22.03 LTS SP1开发，需要先配置OpenEuler 22.03 LTS SP1的源，再执行安装命令。配置OpenEuler的源具体操作请参见[OpenEuler软件源配置](https://mirrors.huaweicloud.com/mirrorDetail/5ebe3408c8ac54047fe607f0?mirrorName=openeuler&catalog=os)。
+        > EulerOS 2.12操作系统是基于openEuler 22.03 LTS SP1开发，需要先配置openEuler 22.03 LTS SP1的源，再执行安装命令。配置openEuler的源具体操作请参见[openEuler软件源配置](https://mirrors.huaweicloud.com/mirrorDetail/5ebe3408c8ac54047fe607f0?mirrorName=openeuler&catalog=os)。
 
 2. 使用root用户，执行以下命令，安装MindStudio Insight通过VNC转发的桌面依赖。
 
@@ -167,7 +167,7 @@
         apt-get install -y xfce4 xfce4-goodies
         ```
 
-    - CentOS/EulerOS/OpenEuler等以yum/dnf作为包管理软件类型的操作系统
+    - CentOS/EulerOS/openEuler等以yum/dnf作为包管理软件类型的操作系统
         1. 执行以下命令，查询是否存在xfce。
 
             ```shell
@@ -201,7 +201,7 @@
         apt-get install -y tightvncserver
         ```
 
-    - CentOS/EulerOS/OpenEuler等以yum/dnf作为包管理软件类型的操作系统
+    - CentOS/EulerOS/openEuler等以yum/dnf作为包管理软件类型的操作系统
 
         ```shell
         yum install -y tigervnc-server
@@ -340,7 +340,7 @@ vncserver -localhost -geometry 1920x1080
     apt-get update
     ```
 
-- CentOS/EulerOS/OpenEuler等以yum/dnf作为包管理软件类型的操作系统
+- CentOS/EulerOS/openEuler等以yum/dnf作为包管理软件类型的操作系统
 
     ```shell
     yum makecache
@@ -348,7 +348,7 @@ vncserver -localhost -geometry 1920x1080
 
 > [!NOTE]
 >
-> 如果OpenEuler及其衍生操作系统，在安装过程中提示找不到相关依赖，可能原因是系统配置的源没有相关依赖，可参见[配置源](https://www.hiascend.com/forum/thread-02101178181671140059-1-1.html)配置新的源，并重新安装对应依赖。
+> 如果openEuler及其衍生操作系统，在安装过程中提示找不到相关依赖，可能原因是系统配置的源没有相关依赖，可参见[配置源](https://www.hiascend.com/forum/thread-02101178181671140059-1-1.html)配置新的源，并重新安装对应依赖。
 
 **操作步骤**
 
@@ -359,7 +359,7 @@ vncserver -localhost -geometry 1920x1080
         sudo apt install -y libwebkit2gtk-4.0-dev
         ```
 
-    - CentOS/EulerOS/OpenEuler等以yum/dnf作为包管理软件类型的操作系统
+    - CentOS/EulerOS/openEuler等以yum/dnf作为包管理软件类型的操作系统
 
         1. 执行以下命令，查询webkit2gtk库文件。
 
@@ -391,7 +391,7 @@ vncserver -localhost -geometry 1920x1080
 
         > [!NOTE]
         >
-        > EulerOS 2.12操作系统是基于OpenEuler 22.03 LTS SP1开发，需要先配置OpenEuler 22.03 LTS SP1的源，再执行安装命令。配置OpenEuler的源具体操作请参见[OpenEuler软件源配置](https://mirrors.huaweicloud.com/mirrorDetail/5ebe3408c8ac54047fe607f0?mirrorName=openeuler&catalog=os)。
+        > EulerOS 2.12操作系统是基于openEuler 22.03 LTS SP1开发，需要先配置openEuler 22.03 LTS SP1的源，再执行安装命令。配置openEuler的源具体操作请参见[openEuler软件源配置](https://mirrors.huaweicloud.com/mirrorDetail/5ebe3408c8ac54047fe607f0?mirrorName=openeuler&catalog=os)。
 
 2. 执行以下命令，安装MindStudio Insight通过X11转发的依赖文件。
 
@@ -401,7 +401,7 @@ vncserver -localhost -geometry 1920x1080
         sudo apt-get install -y xterm x11-apps
         ```
 
-    - CentOS/EulerOS/OpenEuler等以yum/dnf作为包管理软件类型的操作系统
+    - CentOS/EulerOS/openEuler等以yum/dnf作为包管理软件类型的操作系统
 
         ```shell
         sudo yum install -y xterm xorg-x11-xauth

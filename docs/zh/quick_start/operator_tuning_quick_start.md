@@ -70,7 +70,7 @@ MindStudio Insight支持导入[msOpProf](https://gitcode.com/Ascend/msopprof)工
 
 **观察目标：** 先查看算子整体耗时，判断是否明显偏离预期。
 
-![base info question](./figures/quick_start/operator_quick_start_base_info.png)
+![Details（详情）页签基础信息区域截图，展示算子名称、内存负载等汇总指标，其中算子整体耗时明显高于预期基准](./figures/quick_start/operator_quick_start_base_info.png)
 
 在基础信息部分，发现算子用时约 **90+ μs**。
 
@@ -84,7 +84,7 @@ MindStudio Insight支持导入[msOpProf](https://gitcode.com/Ascend/msopprof)工
 
 **下一步：** 继续查看流水占比，判断耗时是否集中在不符合预期的计算单元上。
 
-![pipe cube scalar high](./figures/quick_start/operator_quick_start_pipe_cube_scalar.png)
+![内存负载分析中的流水占比柱状图，Cube流水中Scalar活跃度占比明显偏高，与矩阵计算主导的预期不符](./figures/quick_start/operator_quick_start_pipe_cube_scalar.png)
 
 在内存负载分析部分，查看流水情况，发现 Cube 流水中 Scalar 活跃度较高。对于矩阵乘法主导的算子，通常期望主要计算耗时集中在 Cube 相关计算上；如果 Scalar 行为占比明显偏高，说明算子中可能存在较多标量配置、控制或对象初始化操作，需要继续定位具体来源。
 
@@ -96,7 +96,7 @@ MindStudio Insight支持导入[msOpProf](https://gitcode.com/Ascend/msopprof)工
 
 **观察目标：** 查看 Scalar 泳道中的行为分布，确认上板数据中观察到的 Scalar 活跃问题是否能在时间线上定位。
 
-![timeline scalar unit](./figures/quick_start/operator_quick_start_timeline_scalar_unit.png)
+![Timeline（时间线）页签的Scalar泳道视图，泳道内行为片段密集，反映Scalar活跃度较高](./figures/quick_start/operator_quick_start_timeline_scalar_unit.png)
 
 在 Timeline（时间线）页签查看算子运行过程的行为。可以看到 Scalar 泳道中的行为较多，这与上板数据中“Scalar 活跃度较高”的初步结论一致。
 
@@ -104,11 +104,11 @@ MindStudio Insight支持导入[msOpProf](https://gitcode.com/Ascend/msopprof)工
 
 **判断依据：** 如果某类 Scalar 行为出现次数多，或在时间线上形成密集片段，通常说明该行为可能对整体耗时有明显贡献，应优先定位其源码来源。
 
-![find max behavior](./figures/quick_start/operator_quick_start_find_max_behavior.gif)
+![Timeline（时间线）中框选Scalar泳道并按行为次数排序、定位耗时最明显行为的操作演示](./figures/quick_start/operator_quick_start_find_max_behavior.gif)
 
 选中目标行为后，在详情区域查看关联源码位置。
 
-![detail code position](./figures/quick_start/operator_quick_start_detail_code_position.png)
+![选中Scalar行为后详情区域截图，显示该行为关联的用户源码文件路径与行号，可据此定位代码位置](./figures/quick_start/operator_quick_start_detail_code_position.png)
 
 从详情区域可以定位到用户源码位置，示例路径如下：
 
@@ -122,7 +122,7 @@ MindStudio Insight支持导入[msOpProf](https://gitcode.com/Ascend/msopprof)工
 
 **操作：** 切换到 Source（源码）页签，打开之前找到的用户代码。
 
-![source code position](./figures/quick_start/operator_quick_start_source_code.png)
+![Source（源码）页签打开用户源码文件，定位到REGIST_MATMUL_OBJ宏调用所在代码行](./figures/quick_start/operator_quick_start_source_code.png)
 
 ```c
 206     REGIST_MATMUL_OBJ(&pipe, GetSysWorkSpacePtr(), matmulLeakyKernel.matmulObj, &matmulLeakyKernel.tiling);

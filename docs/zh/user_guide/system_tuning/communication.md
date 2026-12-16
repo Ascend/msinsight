@@ -2,7 +2,7 @@
 
 ## 功能说明
 
-通信（Communication）界面用于展示集群中全网链路性能以及所有节点的通信性能，通过集群通信与计算重叠时间的分析可以找出集群训练中的慢主机或慢节点。
+通信（Communication）界面用于展示集群中全网链路性能以及所有节点的通信性能，通过集群通信与计算重叠时间的分析可以识别集群训练中的慢主机或慢节点。
 
 ## 界面介绍
 
@@ -61,9 +61,9 @@
 |传输时间（ms）|Transit Time(ms)|通信时长。表示通信算子的通信耗时，统计SDMA链路（server内通信）和RDMA链路（server间通信）的通信算子总耗时。如果通信耗时过长，可能是某条链路存在问题。|
 |同步时间（ms）|Synchronization Time(ms)|同步时长。卡间第一次通信前节点之间进行同步需要的时长，用来区分等待时间过长是慢节点还是慢链路造成的。|
 |等待时间（ms）|Wait Time(ms)|等待时长。节点之间通信前首先需要进行同步，确保通信的两个节点同步完成，再进行通信。|
-|同步时间占比|Synchronization Time Ratio|同步时长占比。同步时长占比（Synchronization Time Ratio） = 同步时长（Synchronization Time） / (同步时长（Synchronization Time） + 通信时长（Transit Time）)，通信前的同步时长占比越大说明通信效率越低，可能存在慢卡的情况。|
-|等待时间占比|Wait Time Ratio|通信算子的等待时长占比。等待时长占比（Wait Time Ratio） = 等待时长（Wait Time）/ (等待时长（Wait Time） + 通信时长（Transit Time）)，等待时长占比越大代表该节点的等待时长占总通信耗时越长，通信效率越低。|
-|空闲时间（ms）|Idle Time(ms)|通信算子下发耗时。通信算子下发耗时（Idle Time）= 算子的通信总耗时（Elapsed Time）- 通信时长（Transit Time）- 等待时长（Wait Time）。|
+|同步时间占比|Synchronization Time Ratio|同步时长占比。同步时长占比（Synchronization Time Ratio）=同步时长（Synchronization Time）/(同步时长（Synchronization Time）+通信时长（Transit Time）)，通信前的同步时长占比越大说明通信效率越低，可能存在慢卡的情况。|
+|等待时间占比|Wait Time Ratio|通信算子的等待时长占比。等待时长占比（Wait Time Ratio）=等待时长（Wait Time）/(等待时长（Wait Time）+通信时长（Transit Time）)，等待时长占比越大代表该节点的等待时长占总通信耗时比例越大，通信效率越低。|
+|空闲时间（ms）|Idle Time(ms)|通信算子下发耗时。通信算子下发耗时（Idle Time）=算子的通信总耗时（Elapsed Time）-通信时长（Transit Time）-等待时长（Wait Time）。|
 |SDMA带宽（GB）|SDMA BW(GB)|SDMA带宽。|
 |RDMA带宽（GB）|RDMA BW(GB)|RDMA带宽。|
 |带宽分析|Bandwidth Analysis|带宽分析。单击对应的“查看更多”后可查看对应节点指定算子的带宽详情，如[**图 3** 带宽分析](#带宽分析)所示。|
@@ -248,7 +248,7 @@
 |--|--|--|
 |**慢卡参数**|||
 |卡号|Rank ID|慢卡的卡序号。|
-|耗时差值(ms)|Elapsed Time Difference(ms)|耗时差值 = 最快卡耗时 - 当前卡耗时，单位为ms。通信时间耗时差值在一定程度上代表可减少的通信时间。|
+|耗时差值(ms)|Elapsed Time Difference(ms)|耗时差值 = 最快卡耗时 - 当前卡耗时，单位为ms。通信耗时差值在一定程度上代表可减少的通信时间。|
 |耗时(ms)|Elapsed Time(ms)|当前卡通信算子耗时总和。|
 |**异常算子参数**|||
 |排序|Index|异常算子的Top排序。|

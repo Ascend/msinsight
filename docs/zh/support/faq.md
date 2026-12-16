@@ -16,8 +16,8 @@
 
 **解决方案**
 
-1. 单击[链接](https://developer.microsoft.com/en-US/microsoft-edge/webview2/#download-section)，进入 Microsoft 官网。
-2. 下载 “Evergreen Standalone Installer” 中的 x64 安装包，如[**图 1**  WebView2 安装包](#WebView2 安装包)所示。
+1. 单击[WebView2 运行时下载页面](https://developer.microsoft.com/en-US/microsoft-edge/webview2/#download-section)，进入 Microsoft 官网。
+2. 下载 “Evergreen Standalone Installer” 中的 x64 安装包，如[**图 1** WebView2 安装包](#WebView2 安装包)所示。
 
     **图 1** WebView2 安装包<a id="WebView2 安装包"></a>
     ![](./figures/FAQ/webview2_installer_1.png "WebView2 安装包")
@@ -74,7 +74,7 @@
 方案一：
 
 1. 在远程登录工具菜单栏单击“Settings \> Configuration”。此处以 MobaXterm 工具为例。
-2. 选择“X11”页签，在“Clipboard”选项中选择“disable"copy on select"”，如[**图 1**  MobaXterm Configuration](#MobaXterm Configuration)所示。
+2. 选择“X11”页签，在“Clipboard”选项中选择“disable"copy on select"”，如[**图 1** MobaXterm Configuration](#MobaXterm Configuration)所示。
 
     **图 1** MobaXterm Configuration<a id="MobaXterm Configuration"></a>
     ![](./figures/FAQ/MobaXterm-Configuration.png "MobaXterm-Configuration")
@@ -101,7 +101,7 @@ MindStudio Insight 仅支持导入本地磁盘目录，而网络磁盘未映射�
 **解决方案**
 
 1. 打开电脑的文件资源管理器。
-2. 单击“此电脑 \> 映射网络驱动器”，弹出“映射网络驱动器”弹窗，如[**图 1**  映射网络驱动器](#映射网络驱动器)所示。
+2. 单击“此电脑 \> 映射网络驱动器”，弹出“映射网络驱动器”弹窗，如[**图 1** 映射网络驱动器](#映射网络驱动器)所示。
 
     **图 1** 映射网络驱动器<a id="映射网络驱动器"></a>
     ![](./figures/FAQ/map_network_drive_1.png "映射网络驱动器")
@@ -149,7 +149,7 @@ MindStudio Insight 仅支持导入本地磁盘目录，而网络磁盘未映射�
 
 **问题现象**
 
-在 Linux 系统中使用“X11 方式”或“VNC 方式”启动 MindStudio Insight 时，工具界面白屏，出现“cannot open shared object file swrast\_dri.so”报错信息，如[**图 1**  报错截图](#报错截图)所示。
+在 Linux 系统中使用“X11 方式”或“VNC 方式”启动 MindStudio Insight 时，工具界面白屏，出现“cannot open shared object file swrast\_dri.so”报错信息，如[**图 1** 报错截图](#报错截图)所示。
 
 **图 1** 报错截图<a id="报错截图"></a>
 ![](./figures/FAQ/error_screenshot_1.png "报错截图")
@@ -172,7 +172,7 @@ MindStudio Insight 仅支持导入本地磁盘目录，而网络磁盘未映射�
 
 **问题现象**
 
-在 Linux 系统上，使用“VNC 方式”启动 MindStudio Insight 时，出现“Oh no! Something has gone wrong.”报错弹窗，如[**图 1**  报错信息](#报错信息)所示。
+在 Linux 系统上，使用“VNC 方式”启动 MindStudio Insight 时，出现“Oh no! Something has gone wrong.”报错弹窗，如[**图 1** 报错信息](#报错信息)所示。
 
 **图 1** 报错信息<a id="报错信息"></a>
 ![VNC 方式启动 MindStudio Insight 时弹出的“Oh no! Something has gone wrong.”报错弹窗](./figures/FAQ/error_message_1.png "报错信息")
@@ -209,7 +209,7 @@ VNC在某些情况下需要通过SSH通道来实现连接，而TCP转发正是�
 
 **解决方案**
 
-可参见[链接](https://www.hiascend.com/forum/thread-02101178181671140059-1-1.html)配置新的源，并重新安装对应依赖。
+可参见[openEuler 软件源配置说明](https://www.hiascend.com/forum/thread-02101178181671140059-1-1.html)配置新的源，并重新安装对应依赖。
 
 ## 11. 导入数据时页面显示黑屏怎么办？
 
@@ -270,7 +270,7 @@ unset HTTP_PROXY
 
 No parsable files found
 
-![image.png](figures/FAQ/No_Parsable_Files_Found/no-parsable-files-found-error.png)
+![导入文件时界面提示 No parsable files found 的报错弹窗截图](figures/FAQ/No_Parsable_Files_Found/no-parsable-files-found-error.png)
 
 **解决方案**
 
@@ -319,15 +319,15 @@ WebSocket is already in CLOSING or CLOSED state! You are advised to restart Mind
 
 **解决方案**
 
-1. 首先排查是否为代理设置问题，进入主机设置界面，查看***网络代理和 Internet > 代理 > 手动设置代理***；
+1. 首先排查是否为代理设置问题，进入主机设置界面，查看***网络和 Internet > 代理 > 手动设置代理***；
 
    ![image.png](./figures/FAQ/MindStudio_Insight_Disconnect/network-proxy-settings.png)
 2. 单击“编辑”进行查看；
 
-   ![代理编辑界面](./figures/FAQ/MindStudio_Insight_Disconnect/proxy-edit-interface.png)
+   ![主机网络代理手动设置中单击“编辑”后打开的代理配置与白名单编辑界面](./figures/FAQ/MindStudio_Insight_Disconnect/proxy-edit-interface.png)
 3. 查看上图代理白名单中是否有**<-loopback>**关键字，如果有的话删除后保存；
 
-   ![代理白名单](./figures/FAQ/MindStudio_Insight_Disconnect/proxy-whitelist.png)
+   ![代理白名单列表中删除 <-loopback> 关键字的设置位置](./figures/FAQ/MindStudio_Insight_Disconnect/proxy-whitelist.png)
 4. 若去掉该白名单后影响本地 Web 的一些访问，可以增加关键字![image.png](./figures/FAQ/MindStudio_Insight_Disconnect/localhost-keyword.png)，然后重新打开 MindStudio Insight 使用；
 5. 若不存在该关键字且修改后无效，请联系 MindStudio Insight 工具接口人进一步定位。
 
@@ -392,7 +392,7 @@ Host 侧事件和 Device 侧事件分别采集，并换算到同一时间轴。�
 1. 选择“恢复所有卡的默认偏移量”，排除手动设置的卡或泳道时间戳偏移。
 2. 查看连线两端“选中详情”中的 `Raw Start`，确认 Device 侧原始时间戳是否早于 Host 侧。
 3. 若大量连线存在近似固定的时间偏差，可使用卡或泳道的时间戳偏移进行临时展示校准。该操作仅改变显示位置，不会修改原始时间戳。
-4. 若偏差较大、随采集时间持续变化，或影响性能分析，请检查 CANN、Profiler、torch_npu 与 MindStudio Insight 版本是否配套，并使用推荐版本重新采集数据。
+4. 若偏差较大、随采集时间持续变化，或影响性能分析，请检查 CANN、Profiler、TorchNPU 与 MindStudio Insight 版本是否配套，并使用推荐版本重新采集数据。
 5. 若重新采集后问题仍然存在，请反馈原始 Profiling 数据、相关组件版本、异常连线类型、端点时间戳及问题截图，以便进一步定位。
 
 <a id="faq-communication-cluster-data-type"></a>
@@ -411,7 +411,7 @@ MindStudio Insight 在导入集群数据时确定数据类型，Communication �
 
 **正常数据目录（适用于 msProf 26.1.0）**
 
-以下目录结构由 msProf 26.1.0 的数据导出约定保证，目录示例可参考 [26.1.0 集群分析工具文档](https://gitcode.com/Ascend/msprof-analyze/blob/tag_MindStudio_26.1.0.B100_002/docs/zh/user_guide/cluster_analyse_instruct.md)。该目录结构仅适用于 msprof 26.1.0，后续版本如有变化，请以对应版本的上游文档为准。
+以下目录结构由 msProf 26.1.0 的数据导出约定保证，目录示例可参考 [26.1.0 集群分析工具文档](https://gitcode.com/Ascend/msprof-analyze/blob/tag_MindStudio_26.1.0.B100_002/docs/zh/user_guide/cluster_analyse_instruct.md)。该目录结构仅适用于 msProf 26.1.0，后续版本如有变化，请以对应版本的上游文档为准。
 
 以下目录树仅列出 Communication 页面判断和读取通信数据时使用的关键文件。集群目录中通常包含多个 Rank 目录，每个 Rank 的文件结构应保持一致。
 
@@ -466,7 +466,7 @@ No available port between 9000 and 9100
 
 **原因分析**
 
-MindStudio Insight 桌面端需要在 `127.0.0.1:9000~9100` 中分配本机前后端通信端口。Windows 排除端口范围（常见于 Hyper-V、WinNAT、WSL、Docker）覆盖该区间，或其它进程占满该区间时，无法分配端口。桌面端不支持通过配置项更改该端口范围。
+MindStudio Insight 桌面端需要在 `127.0.0.1:9000~9100` 中分配本机前后端通信端口。Windows 排除端口范围（常见于 Hyper-V、WinNAT、WSL、Docker）覆盖该区间，或其他进程占满该区间时，无法分配端口。桌面端不支持通过配置项更改该端口范围。
 
 **解决方案**
 

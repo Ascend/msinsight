@@ -23,7 +23,7 @@
 
 🔹 **[2026.07.25]**：MindStudio Insight 26.1.0 版本上线，围绕 Host 侧性能分析、内存快照分析、容器化部署、Web 访问和 Timeline 交互体验持续增强，主要面向昇腾 AI 性能调优场景的开发者。
 
-🔹 **[2026.04.29]**：MindStudio Insight 26.0.0 版本上线，支持 Host Bound 问题定位、RL 性能分析和 Snapshot 内存大数据分析。
+🔹 **[2026.04.29]**：MindStudio Insight 26.0.0 版本上线，支持 Host Bound 问题定位、RL 性能分析和 Snapshot 内存快照分析。
 
 </span>
 
@@ -39,7 +39,7 @@
 
 <div align="left">
   <h4>▶️ 核心能力快速演示</h4>
-  <img src="./assets/demo-system.gif" alt="系统调优演示" width="800">
+  <img src="./assets/demo-system.gif" alt="系统调优数据导入与性能分析过程演示，展示在Timeline视图中查看通信、内存和算子耗时分布的操作过程" width="800">
   <p><sup>图示：系统调优数据导入与性能分析过程演示</sup></p>
 </div>
 

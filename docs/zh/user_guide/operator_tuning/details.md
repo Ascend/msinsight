@@ -29,12 +29,12 @@
 |名称|Name|算子名称。|
 |时长(μs)|Duration (μs)|算子总耗时。|
 |算子类型|Op Type|算子类型。有mix、vector、cube和AiCore四种类型。|
-|设备号|Device Id|设备id。|
+|设备号|Device ID|设备ID。|
 |进程号|Pid|进程号。|
 |Block数量|Block Dim|Sub Block的数量。当算子类型为vector、cube和AiCore时，为此参数名称。|
 |混合Block数量|Mix Block Dim|Sub Block的数量。当算子类型为mix时，为此参数名称。|
-|Block详情|Block Detail|Sub Block耗时详情。当算子类型为vector、cube和AiCore时，为此参数名称，其中字段解释如[**表 2**  Block详情字段说明](#Block详情字段说明)所示。|
-|混合Block详情|Mix Block Detail|Sub Block耗时详情。当算子类型为mix时，为此参数名称，其中字段解释如[**表 3**  混合Block详情字段说明](#混合Block详情字段说明)所示。|
+|Block详情|Block Detail|Sub Block耗时详情。当算子类型为vector、cube和AiCore时，为此参数名称，其中字段解释如[**表 2** Block详情字段说明](#Block详情字段说明)所示。|
+|混合Block详情|Mix Block Detail|Sub Block耗时详情。当算子类型为mix时，为此参数名称，其中字段解释如[**表 3** 混合Block详情字段说明](#混合Block详情字段说明)所示。|
 
 **表 2** Block详情字段说明<a id="Block详情字段说明"></a>
 
@@ -159,7 +159,7 @@ Roofline模型图上会显示算力名称，用于描述计算最大算力的指
 
 **计算工作负载分析（Compute Workload Analysis）**
 
-区域四是计算工作负载分析（Compute Workload Analysis），以柱状图和数据窗格呈现方式查看相应信息，便于开发人员分析。如[**图 7** 计算工作负载分析](#计算工作负载分析)所示，参数解释如[**表 8**  计算工作负载分析参数说明](#计算工作负载分析参数说明)所示，柱状图和数据窗格的参数是依据实际采集的数据进行展示。图标![](../figures/operator_tuning/zh-cn_image_0000002532040351.png)中的内容为各个Block的计算工作负载分析结果。
+区域四是计算工作负载分析（Compute Workload Analysis），以柱状图和数据窗格呈现方式查看相应信息，便于开发人员分析，如[**图 7** 计算工作负载分析](#计算工作负载分析)所示，参数解释如[**表 8**  计算工作负载分析参数说明](#计算工作负载分析参数说明)所示，柱状图和数据窗格的参数是依据实际采集的数据进行展示。图标![](../figures/operator_tuning/zh-cn_image_0000002532040351.png)中的内容为各个Block的计算工作负载分析结果。
 
 **图 7**  计算工作负载分析<a id="计算工作负载分析"></a>
 ![计算工作负载分析（Compute Workload Analysis）界面，以柱状图和数据窗格展示各Block的计算负载](../figures/operator_tuning/compute_workload_analysis_1.png)
@@ -197,7 +197,7 @@ Roofline模型图上会显示算力名称，用于描述计算最大算力的指
 |寄存器冲突阻塞|Register_bank_conflict|寄存器Bank冲突。由于指令访问同一组寄存器时发生冲突，导致流水线暂停以避免数据错误的阻塞周期。|
 |资源冲突阻塞|Resource_conflict|资源冲突。由于多个指令同时竞争同一硬件资源而无法并行执行，导致流水线暂停的阻塞周期。|
 |ScoreBoard未准备阻塞|ScoreBoard_Not_Ready|记分牌未就绪。由于ScoreBoard状态尚未就绪（如前序指令仍在占用相关资源或寄存器），当前指令无法继续执行而导致的流水线阻塞。|
-|Warp Level同步阻塞|Warp_Level_Sync|Warp级同步等待。在多线程执行中，为确保同Warp内线程的同步与一致性，在未满足同步条件时对指令执行进行的阻塞。|
+|Warp Level同步阻塞|Warp_Level_Sync|Warp级同步等待。在多线程执行中，为确保同Warp内线程的同步与一致性，在未满足同步条件时对指令执行进行阻塞。|
 |active|active|无阻塞成功发射指令的次数。|
 |其他阻塞|Others|指除已明确分类的阻塞原因外，由其他异常或控制逻辑触发的流水线暂停周期。|
 
@@ -270,8 +270,8 @@ Roofline模型图上会显示算力名称，用于描述计算最大算力的指
     |Time(μs)|Time(μs)|Scalar计算单元的运行时间。|
     |等待周期|Wait Cycles|对应pipe上被阻塞的cycle数。|
     |活跃率（%）|Active Rate(%)|运行cycle数占总的cycle的百分比。|
-    |UB Core0|UB Core0|mix算子Aicore内core0的ub储存单元。|
-    |UB Core1|UB Core1|mix算子Aicore内core1的ub储存单元。|
+    |UB Core0|UB Core0|mix算子Aicore内core0的UB储存单元。|
+    |UB Core1|UB Core1|mix算子Aicore内core1的UB储存单元。|
     |Vector Core0|Vector Core0|vector计算单元。|
     |Vector Core1|Vector Core1|vector计算单元。|
 
@@ -332,7 +332,7 @@ Roofline模型图上会显示算力名称，用于描述计算最大算力的指
 
 **查看Cycles**
 
-在“Pipe Utilization”柱状图区域，鼠标滚动至对应指令柱状图上，会显示真实Cycles信息。如[**图 10** 查看Cycles](#查看Cycles)所示。
+在“Pipe Utilization”柱状图区域，鼠标悬停于对应指令柱状图上，会显示真实Cycles信息，如[**图 10** 查看Cycles](#查看Cycles)所示。
 
 **图 10** 查看Cycles<a id="查看Cycles"></a>
 ![在Pipe Utilization柱状图区域将鼠标悬停于指令柱状图上，浮层显示该指令的真实Cycles信息](../figures/operator_tuning/view_cycles_1.png)

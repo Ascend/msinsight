@@ -1,6 +1,6 @@
 # 算子（Operator）<a id="operator"></a>
 
-本文档介绍算子（Operator）界面，涵盖参数配置栏、耗时百分比饼状图与耗时统计详情数据表三个区域，以及计算算子、通信算子各分组方式的字段说明，适用于使用MindStudio Insight分析算子耗时以定位性能瓶颈的开发者。
+本文档介绍算子（Operator）界面，涵盖参数配置栏、耗时百分比饼状图与耗时统计及详情数据表三个区域，以及计算算子、通信算子各分组方式的字段说明，适用于使用MindStudio Insight分析算子耗时以定位性能瓶颈的开发者。
 
 ## 功能说明
 
@@ -22,14 +22,14 @@
   |--|--|--|
   |分组方式|Group by|- 计算算子（Computing Operator）：展示所有计算算子的详细信息，帮助开发者找到耗时较大的计算算子。<br> - 计算算子类型（Computing Operator Type）：统计相同类型的计算算子，计算其总耗时、最大耗时及平均耗时等信息，并支持查看特定类型下的计算算子详情信息，帮助开发者快速识别特定类型计算算子性能瓶颈，如AI CPU算子等。<br> - 计算算子名称和输入shape（Computing Operator Name and Input Shape）：统计相同类型和Input Shape的算子，计算其总耗时、最大耗时及平均耗时等信息，并支持查看特定类型下的算子详情信息，帮助开发者快速识别某类型算子在特定Input下的性能瓶颈。<br> - 通信算子（Communication Operator）：展示所有通信算子的详细信息，帮助开发者找到耗时较大的通信算子。<br> - 通信算子类型（Communication Operator Type）：统计相同类型的通信算子，计算其总耗时、最大耗时及平均耗时等信息，并支持查看特定类型下的通信算子详情信息，帮助开发者快速识别特定类型通信算子性能瓶颈。|
   |卡序号|Rank ID|支持按单卡维度展示算子性能数据。|
-  |前|Top|可通过配置Top参数值选择展示总耗时最长的TopN条数据，默认值为15；选择自定义（Custom）时，可以自定义数据条数。|
+  |前|Top|可通过配置Top参数值选择展示总耗时最长的Top N条数据，默认值为15；选择自定义（Custom）时，可以自定义数据条数。|
   |机器名称|Host Name|仅当导入的db场景文件中存在名称为“HOST_INFO”的表时，才存在该选项。|
 
 - 区域二：耗时百分比饼状图。
     - 当“分组方式”选择“计算算子”、“计算算子类型”或“计算算子名称和输入shape”时，页面会显示2个饼状图，左边展示不同计算算子类型耗时的占比，此视图受区域一中的前（Top）配置影响，只显示Top N或全部计算算子或计算算子类型的占比；右边展示的为Top N或全部计算算子/计算算子类型按加速器核耗时占比情况，如AI Core、AI CPU等。
     - 当“分组方式”选择“通信算子”或“通信算子类型”时，页面显示1个饼状图，展示不同通信算子类型耗时的占比，视图受区域一中前（Top）配置影响，只显示Top N或全部通信算子或通信算子类型的占比。
 
-- 区域三：耗时统计及详情数据表，展示算子统计信息或者详细信息数据，可以通过单击“查看更多”进一步查看详细信息；也可单击表格右上方的“导出”按钮，将算子详情表中的所有数据导出为.csv格式的文件。单个 CSV 文件的导出阈值为 **2 GB**。
+- 区域三：耗时统计及详情数据表，展示算子统计信息或者详细信息数据，可以通过单击“查看更多”进一步查看详细信息；也可单击表格右上方的“导出”按钮，将算子详情表中的所有数据导出为.csv格式的文件。单个 CSV 文件的导出阈值为 **2GB**。
 
 ## 使用说明
 
@@ -61,7 +61,7 @@
 
 > [!NOTE]
 >
-> 如果采集配置中设置了`aic_metrics=torch_npu.profiler.AiCMetrics.PipeUtilization`且profiler_level为Level1及以上，计算算子详情中会展示AI Core和AI Vector Core性能指标字段，详细字段说明请参见[AI Core/AI Vector Core性能指标字段说明](system_tuning_overview.md#ai-core性能指标字段说明)。
+> 如果采集配置中设置了`aic_metrics=torch_npu.profiler.AiCMetrics.PipeUtilization`且`profiler_level`为Level1及以上，计算算子详情中会展示AI Core和AI Vector Core性能指标字段，详细字段说明请参见[AI Core/AI Vector Core性能指标字段说明](system_tuning_overview.md#ai-core性能指标字段说明)。
 
 **计算算子类型（Computing Operator Type）**
 

@@ -37,7 +37,7 @@ pip install msmemscope
 | --- | --- | --- | --- |
 | 命令行采集 | 通用命令行方式，适用于多种框架 | `msmemscope --output=./output python train.py` | memscope_dump_{timestamp}.db |
 | Python接口采集 | 需要自定义采集范围和参数项 | 参见[msMemScope Python接口采集](https://gitcode.com/Ascend/msmemscope/blob/master/docs/zh/user%5Fguide/memory%5Fprofile.md#python接口采集功能介绍) | memscope_dump_{timestamp}.db |
-| mstx打点采集 | 结合mstx打点能力 | 参见[msMemScope mstx打点采集](https://gitcode.com/Ascend/msmemscope/blob/master/docs/zh/user%5Fguide/memory%5Fprofile.md#mstx打点采集功能介绍) | memscope_dump_{timestamp}.db |
+| msTX打点采集 | 结合msTX打点能力 | 参见[msMemScope msTX打点采集](https://gitcode.com/Ascend/msmemscope/blob/master/docs/zh/user%5Fguide/memory%5Fprofile.md#mstx打点采集功能介绍) | memscope_dump_{timestamp}.db |
 
 > [!NOTE]
 >
@@ -95,7 +95,7 @@ pip install msmemscope
 
 内存详情（MemScope）界面包含调用栈火焰图（区域一）、内存块生命周期图（区域二）、内存详情拆解图（区域三）和内存详情表（区域四）。
 
-- 区域一：调用栈火焰图，通过选择线程ID，展示对应的Python调用栈图；在“搜索”输入框中输入要搜索的函数名，或单击下拉框选择函数名，可选多个函数名进行搜索，调用栈图中会高亮显示搜索的函数，如[**图 1** 调用栈火焰图](#调用栈火焰图)所示。
+- 区域一：调用栈火焰图，通过选择线程ID，展示对应的Python调用栈图；在“搜索”输入框中输入要搜索的函数名，或单击下拉框选择函数名，可选多个函数名进行搜索，调用栈火焰图中会高亮显示搜索的函数，如[**图 1** 调用栈火焰图](#调用栈火焰图)所示。
 
   > [!NOTE]
   >
@@ -170,7 +170,7 @@ MindStudio Insight调用栈火焰图和内存块生命周期图通过控制下�
 
 如果需要查看指定的内存层级，可单击“内存详情拆解图”下方的层级目录条进入所选层级。
 
-- 当类型选择HAL时，“内存详情拆解图”中仅展示通过CANN级别分类分级的内存数据，如[**图 6** CANN级别内存详情拆解图](#CANN级别内存详情拆解图)所示。
+- 当类型选择HAL时，“内存详情拆解图”中仅展示按CANN级别分类分级的内存数据，如[**图 6** CANN级别内存详情拆解图](#CANN级别内存详情拆解图)所示。
 
     **图 6** CANN级别内存详情拆解图<a id="CANN级别内存详情拆解图"></a>
 
@@ -254,7 +254,7 @@ MindStudio Insight调用栈火焰图和内存块生命周期图通过控制下�
     |内存地址|Addr|内存地址。|
     |特有属性|Attr|内存事件特有属性，每个事件类型有各自的属性项。|
     |调用栈(Python)|Call Stack(Python)|Python调用栈。仅当数据中采集到该信息时显示该字段。|
-    |调用栈(C)|Call Stack(C)|C调用栈。仅当数据中采集到该信息时，则显示该字段。|
+    |调用栈(C)|Call Stack(C)|C调用栈。仅当数据中采集到该信息时显示该字段。|
 
     > [!NOTE]
     >

@@ -1,6 +1,6 @@
 # 强化学习（RL）<a id="rl"></a>
 
-本文档介绍强化学习（RL）界面的功能与界面构成，提供强化学习过程中各阶段流水图的可视化展示，帮助开发者全面了解运行情况、定位问题并进行分析优化，适用于需要分析强化学习训练性能的开发者。
+本文档介绍强化学习（RL）界面的参数配置栏与任务执行时间线两大区域，说明mstx打点数据导入与多框架性能数据导入的前提条件，适用于需要分析强化学习训练性能的开发者。
 
 ## 功能说明
 
@@ -10,7 +10,7 @@
 
 **注意事项**
 
-- 仅当导入使用mstx打点采集到的控制流数据时，才会展示任务执行时间线。mstx打点采集方式请参见《Ascend PyTorch调优工具》文档中的“[采集并解析性能数据（torch_npu.profiler.profile）](https://gitcode.com/Ascend/pytorch/blob/v2.7.1-26.1.0/docs/zh/ascend_pytorch_profiler/ascend_pytorch_profiler_user_guide.md#%E9%87%87%E9%9B%86%E5%B9%B6%E8%A7%A3%E6%9E%90%E6%80%A7%E8%83%BD%E6%95%B0%E6%8D%AEtorch_npuprofilerprofile)”章节内容。
+- 仅当导入使用msTX打点采集到的控制流数据时，才会展示任务执行时间线。msTX打点采集方式请参见《Ascend PyTorch调优工具》文档中的“[采集并解析性能数据（torch_npu.profiler.profile）](https://gitcode.com/Ascend/pytorch/blob/v2.7.1-26.1.0/docs/zh/ascend_pytorch_profiler/ascend_pytorch_profiler_user_guide.md#%E9%87%87%E9%9B%86%E5%B9%B6%E8%A7%A3%E6%9E%90%E6%80%A7%E8%83%BD%E6%95%B0%E6%8D%AEtorch_npuprofilerprofile)”章节内容。
 - 当导入verl（Volcano Engine Reinforcement Learning for LLMs）和MindSpeed框架的性能数据时，需分别导入各自的性能数据文件夹，不支持将两种数据合并放在同一文件夹中导入。
 
 ## 界面介绍

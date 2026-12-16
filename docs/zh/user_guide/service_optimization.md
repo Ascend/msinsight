@@ -16,7 +16,7 @@ MindStudio Insight工具以时间线（Timeline）的呈现方式，将请求端
 
 ## 数据说明
 
-MindStudio Insight支持导入性能数据文件，并以图形化形式呈现相关内容。在服务化调优场景中，主要支持导入两种数据类型，分别为可视化折线图的SQLite数据库文件（profiler.db）和推理服务化请求trace数据的json文件（chrome\_tracing.json）。
+MindStudio Insight支持导入性能数据文件，并以图形化形式呈现相关内容。在服务化调优场景中，主要支持导入两种数据类型，分别为可视化折线图的SQLite数据库文件（profiler.db）和推理服务化请求trace数据的JSON文件（chrome\_tracing.json）。
 
 根据文件类型的不同，MindStudio Insight提供了灵活的导入方式，具体如[**表 1** 数据导入方式](#数据导入方式)所示。
 
@@ -76,7 +76,7 @@ MindStudio Insight支持导入性能数据文件，并以图形化形式呈现�
 |END_PRE|请求转移到END_PRE状态的时刻。|
 |STOP|batch进入STOP状态的时刻。|
 |PREFILL_HOLD|batch进入PREFILL_HOLD状态的时刻。|
-|http|http请求完整生命周期数据，包含http请求的接收、encode、decode的时间。|
+|http|HTTP请求完整生命周期数据，包含HTTP请求的接收、encode、decode的时间。|
 |batchFrameworkProcessing|组batch数据，包含组batch时间、当前batch的类型（prefill或者decode）、请求的rid和迭代次数。|
 |preprocessBatch|IBIS数据下发中给batch添加参数的时间，单位ns。|
 |SerializeExecuteMessage|IBIS数据下发中序列化时间，单位ns。|
@@ -147,7 +147,7 @@ MindStudio Insight支持导入性能数据文件，并以图形化形式呈现�
 |name|name|具体改变显存使用的方法。|
 |real_start_time_ms|real_start_time_ms|发生显存使用情况变更的时间，单位ms。|
 |device_kvcache_left|device_kvcache_left|显存中剩余blocks数量。|
-|kvcache_usage_rate|kvcache_usage_rate|kvcache利用率。|
+|kvcache_usage_rate|kvcache_usage_rate|KVCache利用率。|
 |**batch_info**|**batch_info**|服务化推理batch为粒度的详细数据，包含组batch和执行batch两种耗时信息。|
 |name|name|用于区分组batch和执行batch。name为batchFrameworkProcessing表示组batch；name为modelExec表示执行batch。|
 |res_list|res_list|batch组合情况。|
@@ -159,13 +159,13 @@ MindStudio Insight支持导入性能数据文件，并以图形化形式呈现�
 |dp*_rid|dp*_rid|DP域包含的请求ID，*表示DP域ID，取值为[0, n-1]。|
 |dp*_size|dp*_size|DP域的batchsize，*表示DP域ID，取值为[0, n-1]。|
 |dp*_forward_ms|dp*_forward_ms|DP域中执行时长最长的forward的执行时间，单位ms，*表示DP域ID，取值为[0, n-1]。|
-|**request_data**|**request_data**|服务化推理请求为粒度的详细数据，包括TTFT、请求的输入输出长度信息。|
+|**request_data**|**request_data**|以服务化推理请求为粒度的详细数据，包括TTFT、请求的输入输出长度信息。|
 |http_rid|http_rid|HTTP请求ID。|
 |start_time_ms|start_time_ms|请求到达的时间，单位ms。|
 |recv_token_size|recv_token_size|请求的输入长度。|
 |reply_token_size|reply_token_size|请求的输出长度。|
 |execution_time_ms|execution_time_ms|请求端到端耗时，单位ms。|
-|queue_wait_time_ms|queue_wait_time_ms|请求在整个推理过程中在队列中等待的时间，这里包括waiting状态和pending状态的时间，单位ms。|
+|queue_wait_time_ms|queue_wait_time_ms|请求在整个推理过程中在队列中等待的时间，这里包括WAITING状态和PENDING状态的时间，单位ms。|
 |first_token_latency|first_token_latency|首Token延迟，单位ms。|
 |**forward_info**|**forward_info**|服务化推理模型前向执行过程的详细数据。|
 |name|name|标注forward事件，代表模型前向执行过程。|
@@ -190,7 +190,7 @@ MindStudio Insight支持导入性能数据文件，并以图形化形式呈现�
 **图 4** 生成色块折线图<a id="生成色块折线图"> </a>
 ![生成色块折线图后的折线图界面：该泳道平均持续时间与持续时间数据详情](./figures/service_optimization/generate_heatmap_line_chart_1.png "生成色块折线图")
 
-如果在折线图中发现异常，需要定位异常点，可区域放大选择需查看的异常点，在折线图下方数据详情表格中找到对应数据，在数据所在行单击鼠标右键，选择“跳转至时间线视图”，可跳转至时间线（Timeline）界面，定位至具体的色块上，如[**图 5** 跳转至时间线视图](#跳转至时间线视图-13)所示。
+如果在折线图中发现异常，需要定位异常点，可区域放大选择需查看的异常点，在折线图下方数据详情表格中查找对应数据，在数据所在行单击鼠标右键，选择“跳转至时间线视图”，可跳转至时间线（Timeline）界面，定位至具体的色块上，如[**图 5** 跳转至时间线视图](#跳转至时间线视图-13)所示。
 
 **图 5** 跳转至时间线视图<a id="跳转至时间线视图-13"> </a>
 ![跳转至时间线视图后定位到的具体色块在对应泳道上的位置展示](./figures/service_optimization/jump_to_timeline_view_13_1.png "跳转至时间线视图-13")

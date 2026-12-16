@@ -41,7 +41,7 @@
     |寄存器状态|GPR Status|寄存器依赖信息，以图形化展示，由多列带箭头的直线组成，每一列代表一个寄存器。其中左实心箭头表示为写，右空心箭头为读，竖线表示当前寄存器仍在使用。当鼠标悬停在寄存器上时，会显示寄存器信息。<br> 仅Ascend 950PR&950DT系列产品导出的数据支持显示该参数。|-|
     |时钟周期|Cycles|该行指令在每个Core上执行消耗的Cycles（时钟周期）。|100|
     |L2 Cache命中率|L2 Cache Hit Rate|该行指令在所有Core上执行的L2 Cache命中率。仅当使用msopprof采集的数据支持显示该参数。|72%|
-    |处理数据量(Bytes)|Process Bytes|该行指令在每个Core上执行处理的数据量，单位Byte。|2048|
+    |处理数据量（Byte）|Process Bytes|该行指令在每个Core上执行处理的数据量，单位Byte。|2048|
     |UB单元读冲突|UB Read Conflict|Vector计算类指令在UB Bank上读的冲突情况。仅当使用msopprof simulator采集的数据支持显示该参数。|1|
     |UB单元写冲突|UB Write Conflict|Vector计算类指令在UB Bank上写的冲突情况。仅当使用msopprof simulator采集的数据支持显示该参数。|0|
     |Vector计算单元利用率百分比|Vector Utilization Percentage|Vector计算单元的利用率，单位%。仅当使用msopprof simulator采集的数据支持显示该参数。|35.29|
@@ -72,7 +72,7 @@
 
 **查看关联指令**
 
-单击源文件代码属性表中任意一行代码，则在指令表中将高亮显示此行代码的相关指令。指令表上方会显示当前选中代码的行数（Line）和此行代码关联的指令总数（Related Instructions Count），如[**图 3** 查看关联指令](#查看关联指令)所示，此行代码所处位置是第10行，且关联的指令总数为112个。
+单击源文件代码属性表中任意一行代码，则在指令表中将高亮显示此行代码的相关指令。指令表上方会显示当前选中代码的行号（Line）和此行代码关联的指令总数（Related Instructions Count），如[**图 3** 查看关联指令](#查看关联指令)所示，此行代码所处位置是第10行，且关联的指令总数为112个。
 
 **图 3** 查看关联指令<a id="查看关联指令"></a>
 ![查看关联指令界面，点击源文件代码属性表某行后指令表高亮显示其关联指令，并显示行号与关联指令总数](../figures/operator_tuning/view_associated_instructions_1.png "查看关联指令")

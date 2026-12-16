@@ -1,8 +1,10 @@
 # 流水图调优指导
 
+本文档介绍算子流水图的读图与调优方法，包括泳道分类、常见瓶颈的识别思路以及CopyIn/CopyOut流水编排的优化方向，适用于使用AscendC开发算子并需要进行性能调优的开发者。
+
 ![算子流水图整体界面：纵向按AI Core划分泳道，横向时间轴展示各核MTE2/MTE3/Vector/Cube流水与重叠情况](./figures/source_tuning/timeline.png "timeline")
 
-算子执行过程是一个多核并发的过程，所以在流水图中一级泳道按照AiCore进行分类，泳道名格式：core_id.coreTypeCoreId。coreType有两类：cube和vec。
+算子执行过程是一个多核并发的过程，所以在流水图中一级泳道按照AI Core进行分类，泳道名格式：core_id.coreTypeCoreId。coreType有两类：cube和vec。
 
 ## 泳道介绍
 
@@ -42,7 +44,7 @@ CACHE_MISS泳道：标志了cache_miss事件的发生
 
 ## 调优原则
 
-AscendC是SPMD模型，即多个核心上运行同一份kernel，用block_idx处理不同的数据分片。因此流水掩盖在AscendC调优上非常重要。
+Ascend C是SPMD模型，即多个核心上运行同一份kernel，用block_idx处理不同的数据分片。因此流水掩盖在Ascend C调优上非常重要。
 
 流水图调优目标不是让某个流水最短，而是让计算流少等，搬运流少堵塞，多核负载均衡。理想状态是计算流和搬运流尽量充分掩盖。
 
@@ -718,7 +720,7 @@ host tiling 阶段提前决定分支
 适度 unroll，但避免代码膨胀
 ```
 
-**CACHEMISS：指令局部性差**
+**CACHE_MISS：指令局部性差**
 
 ```text
 热路径代码过大
