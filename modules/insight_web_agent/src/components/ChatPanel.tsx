@@ -16,9 +16,11 @@
  * -------------------------------------------------------------------------
  */
 import styled from '@emotion/styled';
+import { FolderOutlined } from '@ant-design/icons';
 import React, { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatSessionTitle } from '../formatSessionTitle';
+import { projectLabel } from '../projectLabel';
 import { useChatState } from '../hooks/useChatState';
 import { useChatScroll } from '../hooks/useChatScroll';
 import { getCompletionItems } from './CommandChip';
@@ -206,6 +208,27 @@ const Container = styled.section`
         min-width: 0;
     }
 
+    .composer-project {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin: -8px 20px 12px;
+        color: ${(props): string => props.theme.textColorSecondary};
+        font-size: 12px;
+        line-height: 18px;
+    }
+
+    .composer-project .anticon {
+        flex: none;
+        font-size: 14px;
+    }
+
+    .composer-project-name {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
     .welcome-stack {
         height: 100%;
         min-height: 0;
@@ -227,14 +250,15 @@ const Container = styled.section`
 
 export const ChatPanel = ({ showingTrace = false, onBack }: { showingTrace?: boolean; onBack?: () => void }): JSX.Element => {
     const { t, i18n } = useTranslation('insightWebAgent');
-    const { availableCommands, availableSkills, currentSessionId, activeAgentName, isDraftSession, messages, messagesRef, notices = [], pendingPrompt, respondToPermission, resumeWorkspaceAnalysis, sessions, scrollToLatestRequest = 0 } = useChatState();
+    const { activeProject, availableCommands, availableSkills, currentSessionId, activeAgentName, isDraftSession, messages, messagesRef, notices = [], pendingPrompt, respondToPermission, resumeWorkspaceAnalysis, sessions, scrollToLatestRequest = 0 } = useChatState();
     const completions = useMemo(() => getCompletionItems(availableCommands, availableSkills), [availableCommands, availableSkills]);
     const { contentRef, showLatest, onScroll, onWheel, scrollToLatest } = useChatScroll({
         containerRef: messagesRef, messages, notices, sessionId: currentSessionId, isDraftSession, scrollRequest: scrollToLatestRequest,
     });
-    const sessionTitle = isDraftSession
-        ? undefined
-        : sessions.find((session) => session.sessionId === currentSessionId)?.title?.trim();
+    const currentSession = isDraftSession ? undefined : sessions.find(session => session.sessionId === currentSessionId);
+    const projectName = isDraftSession ? activeProject?.name : currentSession?.projectName;
+    const projectPath = isDraftSession ? activeProject?.path : currentSession?.projectPath;
+    const sessionTitle = currentSession?.title?.trim();
     const currentTitle = sessionTitle ? formatSessionTitle(sessionTitle, i18n.language, t('newSession')) : undefined;
     const latestVisible = messages.length > 0 && showLatest;
     return (
@@ -289,7 +313,13 @@ export const ChatPanel = ({ showingTrace = false, onBack }: { showingTrace?: boo
                     </svg>}
                 </button>
             </div>
-            <div hidden={showingTrace} className="composer-slot"><Composer /></div>
+            <div hidden={showingTrace} className="composer-slot">
+                <Composer />
+                {projectName && <div className="composer-project" title={projectPath || projectName}>
+                    <FolderOutlined aria-hidden="true" />
+                    <span className="composer-project-name">{projectLabel(projectName)}</span>
+                </div>}
+            </div>
         </Container>
     );
 };

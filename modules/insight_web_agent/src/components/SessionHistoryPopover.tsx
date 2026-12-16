@@ -18,6 +18,7 @@
 import styled from '@emotion/styled';
 import { formatSessionTitle } from '../formatSessionTitle';
 import { matchesSessionTitle } from '../sessionTitleMatch';
+import { projectLabel } from '../projectLabel';
 import type { TFunction } from 'i18next';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -124,9 +125,46 @@ const PopoverContainer = styled.div`
     .history-list {
         min-height: 0;
         display: grid;
+        grid-template-columns: minmax(0, 1fr);
         gap: 2px;
         overflow-y: auto;
         scrollbar-gutter: stable;
+    }
+
+    .project-toggle {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        padding: 7px 8px;
+        background: transparent;
+        color: inherit;
+        border: 0;
+        border-radius: ${(props): string => props.theme.borderRadiusLarge};
+        font: inherit;
+        cursor: pointer;
+    }
+
+    .project-toggle:hover {
+        background: ${(props): string => props.theme.primaryColorLight5};
+    }
+
+    .project-toggle::before {
+        content: '';
+        width: 6px;
+        height: 6px;
+        border: solid currentColor;
+        border-width: 0 1.5px 1.5px 0;
+        transform: rotate(-45deg);
+    }
+
+    .project-toggle[aria-expanded='true']::before { transform: rotate(45deg); }
+    .project-toggle.current { color: ${(props): string => props.theme.primaryColor}; }
+    .project-toggle .session-title { font-weight: 600; text-align: left; flex: 1; }
+    .project-sessions {
+        margin: 0 0 4px 11px;
+        padding-left: 5px;
+        border-left: 1px solid ${(props): string => props.theme.borderColorLight};
     }
 
     .history-row {
@@ -320,6 +358,8 @@ export const SessionHistoryPopover = ({
     const searchRef = useRef<HTMLInputElement>(null);
     const previousStatusesRef = useRef<Map<string, string>>(new Map());
     const [query, setQuery] = useState('');
+    const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+    const [searchCollapsed, setSearchCollapsed] = useState<Set<string>>(new Set());
     const [editor, setEditor] = useState<{ session: SessionItem; title: string }>();
     const [renaming, setRenaming] = useState(false);
     const [renameError, setRenameError] = useState('');
@@ -352,9 +392,25 @@ export const SessionHistoryPopover = ({
         const displayTitle = formatSessionTitle(originalTitle, language, newSessionLabel);
         return { session, originalTitle, displayTitle };
     }), [language, newSessionLabel, sessions]);
-    const filteredSessions = useMemo(() => sessionTitles.filter(({ originalTitle, displayTitle }) =>
-        matchesSessionTitle(displayTitle, query) || (originalTitle !== displayTitle && matchesSessionTitle(originalTitle, query))),
-    [query, sessionTitles]);
+    const unbound = t('sessionUnbound');
+    const groups = useMemo(() => {
+        const projects = new Map<string, { key: string; label: string; path: string; items: typeof sessionTitles }>();
+        for (const item of sessionTitles) {
+            const { projectName, projectPath } = item.session;
+            const key = projectName ? JSON.stringify([projectName, projectPath]) : '';
+            const label = projectName ? projectLabel(projectName) : unbound;
+            const matchesProject = projectName && matchesSessionTitle(label, query);
+            if (!matchesProject && !matchesSessionTitle(item.displayTitle, query) &&
+                !matchesSessionTitle(item.originalTitle, query)) continue;
+            let group = projects.get(key);
+            if (!group) {
+                group = { key, label, path: projectPath || projectName || '', items: [] };
+                projects.set(key, group);
+            }
+            group.items.push(item);
+        }
+        return [...projects.values()].sort((left, right) => Number(!left.key) - Number(!right.key));
+    }, [query, sessionTitles, unbound]);
 
     useEffect(() => {
         const nextStatuses = new Map<string, string>();
@@ -434,13 +490,13 @@ export const SessionHistoryPopover = ({
             window.removeEventListener('resize', updatePosition);
             window.removeEventListener('scroll', updatePosition, true);
         };
-    }, [anchorRef, filteredSessions.length, open]);
+    }, [anchorRef, groups, collapsed, searchCollapsed, open]);
 
     if (!open) return null;
     const popoverStyle: CSSProperties = position
         ? { left: position.left, top: position.top }
         : { left: 0, top: 0, visibility: 'hidden' };
-    const sessionList = filteredSessions.map(({ session, originalTitle, displayTitle: sessionTitle }) => {
+    const renderSession = ({ session, originalTitle, displayTitle: sessionTitle }: typeof sessionTitles[number]): JSX.Element => {
         const active = session.sessionId === currentSessionId;
         const status = getEffectiveStatus(session);
         const unread = unreadSessionIds.has(session.sessionId);
@@ -526,7 +582,7 @@ export const SessionHistoryPopover = ({
                 </form>}
             </div>
         );
-    });
+    };
 
     return createPortal(
         <PopoverContainer aria-label={t('sessionHistory')} ref={popoverRef} role="dialog" style={popoverStyle}>
@@ -536,7 +592,10 @@ export const SessionHistoryPopover = ({
                     <img alt="" className="search-icon" src={searchIcon} />
                     <input
                         aria-label={t('searchSessions')}
-                        onChange={(event) => setQuery(event.target.value)}
+                        onChange={(event) => {
+                            setSearchCollapsed(new Set());
+                            setQuery(event.target.value);
+                        }}
                         placeholder={t('searchSessionsPlaceholder')}
                         ref={searchRef}
                         type="search"
@@ -545,9 +604,28 @@ export const SessionHistoryPopover = ({
                 </label>
             </div>
             <div className="history-list">
-                {filteredSessions.length > 0
-                    ? sessionList
-                    : <div className="history-empty">{t('noMatchingSessions')}</div>}
+                {groups.length === 0 && <div className="history-empty">{t('noMatchingSessions')}</div>}
+                {groups.map(({ key, label, path, items }) => {
+                    const expanded = !(query.trim() ? searchCollapsed : collapsed).has(key);
+                    const toggle = query.trim() ? setSearchCollapsed : setCollapsed;
+                    const current = items.some(item => item.session.sessionId === currentSessionId);
+                    const unread = items.some(item => unreadSessionIds.has(item.session.sessionId));
+                    return <div key={key}>
+                        <button className={`project-toggle${current ? ' current' : ''}`} type="button"
+                            title={path || label} aria-label={label} aria-expanded={expanded}
+                            onClick={() => toggle(previous => {
+                                const next = new Set(previous);
+                                if (expanded) next.add(key);
+                                else next.delete(key);
+                                return next;
+                            })}>
+                            <span className="session-title">{label}</span>
+                            {unread && !expanded && <span className="session-state" style={{ background: 'currentColor' }} />}
+                            <span className="session-meta">{items.length}</span>
+                        </button>
+                        {expanded && <div className="project-sessions">{items.map(renderSession)}</div>}
+                    </div>;
+                })}
             </div>
         </PopoverContainer>,
         document.body,

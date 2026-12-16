@@ -29,7 +29,7 @@ import { visibleCitationResult } from "./rag/citationCorrelation.mjs";
 
 const WORKSPACE_INTERRUPTION_LIMIT = 3;
 
-export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionService, state, sessionManager, contextAssembler, frontendCommandService, workspaceCorrelation, permissionService, citationService, citationCorrelation, traceObserver, getPromptConfigurationError, memoryTuningPrompt = "", slowCardAnalysisPrompt = "" }) => {
+export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionService, state, sessionManager, contextAssembler, frontendCommandService, workspaceCorrelation, permissionService, citationService, citationCorrelation, projectStore, traceObserver, getPromptConfigurationError, memoryTuningPrompt = "", slowCardAnalysisPrompt = "" }) => {
     const adapter = acpAdapter ?? acpClient;
     const serviceContext = { eventBus, state, citationService, hiddenPromptTexts: [memoryTuningPrompt, slowCardAnalysisPrompt] };
     const workspaceTurns = new WeakMap();
@@ -162,6 +162,9 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
                     { sessionId },
                 );
             }
+            const project = options.project ?? { name: "", path: "" };
+            const conflict = projectStore?.bind(state.activeAgentName, sessionId, project);
+            if (conflict) return conflict;
             sessionContext.pendingPrompt = true;
             ownedPromptContext = sessionContext;
             const hiddenContext = await contextAssembler?.assemble?.(sessionContext, options.pageObservation);
@@ -192,7 +195,7 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
 
             runPrompt(sessionId, promptText, images, hiddenContext, assistant, hostPrompt, run);
             sessionService.refreshSessions();
-            return { ok: true, sessionId, ...(run && { traceId: run.trace.traceId }) };
+            return { ok: true, sessionId, ...projectStore?.describe(state.activeAgentName, sessionId), ...(run && { traceId: run.trace.traceId }) };
         } catch (error) {
             const sessionId = ownedPromptContext?.sessionId ?? String(options.sessionId ?? "").trim();
             if (ownedPromptContext) {

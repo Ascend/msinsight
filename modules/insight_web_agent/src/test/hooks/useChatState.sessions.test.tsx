@@ -42,6 +42,7 @@ jest.mock('../../api', () => ({
 }));
 
 let chat: ReturnType<typeof useChatState>;
+let changeProject: (name: string, path: string) => void;
 let eventSource: { onmessage?: (event: { data: string }) => void };
 const originalEventSource = globalThis.EventSource;
 const mockSendPrompt = api.sendPrompt as jest.Mock;
@@ -92,7 +93,8 @@ beforeEach(async () => {
         eventSource = source;
         return source;
     }) as unknown as typeof EventSource;
-    render(<ChatStateProvider><Probe /></ChatStateProvider>);
+    const view = render(<ChatStateProvider><Probe /></ChatStateProvider>);
+    changeProject = (name, path) => view.rerender(<ChatStateProvider project={{ name, path }}><Probe /></ChatStateProvider>);
     await waitFor(() => expect(chat.isDraftSession).toBe(true));
 });
 
@@ -105,6 +107,44 @@ const modelOptions = (currentValue: string, ids: string[]): ConfigOption[] => [{
     options: ids.map((value) => ({ value, name: value })),
 }];
 const savedConfig = { activeAgentName: 'agent-a' } as AgentConfigSnapshot;
+
+test('switching projects restores the selected conversation and independent drafts by name and path', async () => {
+    changeProject('demo', '/a');
+    mockSendPrompt.mockResolvedValueOnce({ sessionId: 'first', projectName: 'demo', projectPath: '/a' });
+    await send('first question');
+    emit({ type: 'prompt_status', sessionId: 'first', pendingPrompt: false });
+    await act(async () => chat.createSession());
+    mockSendPrompt.mockResolvedValueOnce({ sessionId: 'second', projectName: 'demo', projectPath: '/a' });
+    await send('second question');
+    await select('first');
+    act(() => chat.setInput('draft A'));
+    changeProject('demo', '/b');
+    expect(chat.isDraftSession).toBe(true);
+    expect(chat.input).toBe('');
+    act(() => chat.setInput('draft B'));
+    changeProject('demo', '/a');
+    expect(chat.currentSessionId).toBe('first');
+    expect(chat.input).toBe('draft A');
+    changeProject('demo', '/b');
+    expect(chat.isDraftSession).toBe(true);
+    expect(chat.input).toBe('draft B');
+    expect(api.cancelPrompt).not.toHaveBeenCalled();
+});
+
+test('a late session acknowledgement stays with the project that sent it', async () => {
+    const creation = deferred();
+    mockSendPrompt.mockReturnValueOnce(creation.promise);
+    changeProject('A', '/a');
+    await send('working');
+    changeProject('B', '/b');
+    const result = { sessionId: 'actual', projectName: 'A', projectPath: '/a' };
+    await act(async () => creation.resolve(result));
+    expect(chat.isDraftSession).toBe(true);
+    changeProject('A', '/a');
+    expect(chat.currentSessionId).toBe('actual');
+    expect(chat.pendingPrompt).toBe(true);
+    expect(api.loadSession).not.toHaveBeenCalled();
+});
 
 test('browses loaded user inputs by session and restores the unsent draft after the newest entry', async () => {
     (api.loadSession as jest.Mock).mockResolvedValueOnce({

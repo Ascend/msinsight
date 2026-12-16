@@ -58,6 +58,36 @@ const renderPopover = (overrides: Partial<React.ComponentProps<typeof SessionHis
     return { onAttentionChange, onClose, onDelete, onExport, onSelect };
 };
 
+test('groups conversations under short project names and restores collapsed groups after search', async () => {
+    const path = 'D:\\data\\training\\';
+    const items = [
+        { ...sessions[0], projectName: path },
+        { ...sessions[1], projectName: path },
+        { sessionId: 'other', projectName: '/data/training', title: 'Other run' },
+        { sessionId: 'old', title: 'Old conversation' },
+    ];
+    const { onSelect } = renderPopover({ sessions: items });
+    const group = await screen.findByTitle(path);
+    expect(group).toHaveTextContent('training2');
+    expect(screen.getAllByRole('button', { name: 'training' })).toHaveLength(2);
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(path);
+    expect(screen.getByText('Unbound conversations')).toBeVisible();
+    fireEvent.click(group);
+    expect(group).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText(sessions[0].title)).not.toBeInTheDocument();
+    expect(screen.getByText('Other run')).toBeVisible();
+    expect(onSelect).not.toHaveBeenCalled();
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'training' } });
+    expect(screen.getByText(sessions[0].title)).toBeVisible();
+    expect(screen.queryByText('Old conversation')).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: '' } });
+    expect(group).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(group);
+    fireEvent.click(screen.getByText(sessions[1].title));
+    expect(onSelect).toHaveBeenCalledWith(items[1]);
+});
+
 test('filters sessions and selects a matching conversation', async () => {
     const { onClose, onSelect } = renderPopover();
 

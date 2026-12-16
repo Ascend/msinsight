@@ -20,6 +20,7 @@ import {
     useCallback,
     useContext,
     useEffect,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -30,6 +31,7 @@ import { t } from 'i18next';
 import { toCommandError } from '@insight/lib/FrontendAgentCommand';
 import { cancelPrompt, claimFrontendCommand, deleteSession, exportSession, fetchAgents, fetchSessions, fetchState, isBackendUnavailableError, loadSession, renameSession, refreshAgents as requestAgentRefresh, respondFrontendCommand, respondPermission, sendPrompt, setSessionMode, setSessionModel, switchAgent } from '../api';
 import { downloadSessionExport } from '../sessionExportDownload';
+import type { ActiveProject } from '../connection';
 import { cancelFrontendCommand, requestFrontendCommand } from '../bridge/frontendAgentCommandTransport';
 import { deliverReceipt, prepareReceipt, type ReceiptBody } from '../bridge/frontendCommandReceipt';
 import { subscribeEvents } from '../eventStream';
@@ -41,6 +43,7 @@ import type { AgentCapabilities, AgentConfigSnapshot, AgentInfo, AgentServerItem
 const EMPTY_NOTICES: ConversationNotice[] = [];
 
 interface ChatStateValue {
+    activeProject?: ActiveProject;
     ragStatus?: RagStatus;
     configOptions: ConfigOption[];
     configOptionsLoading: boolean;
@@ -158,7 +161,15 @@ const showError = (error: unknown): void => {
     showMessage('error', error instanceof Error ? error.message : String(error));
 };
 
-export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.Element => {
+const matchesProject = (session: SessionItem, project?: ActiveProject): boolean => {
+    if (!project) return true;
+    if (!project.name) return !session.projectName;
+    return session.projectName === project.name && session.projectPath === project.path;
+};
+
+const projectKey = (agent: string | undefined, project: ActiveProject): string => JSON.stringify([agent, project.name, project.path]);
+
+export const ChatStateProvider = ({ children, project }: { children: ReactNode; project?: ActiveProject }): JSX.Element => {
     const [state, setState] = useState<ChatState>(initialState);
     const [draft, setDraft] = useState<{
         text: string;
@@ -202,6 +213,8 @@ export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.El
         textarea.setSelectionRange(textarea.value.length, textarea.value.length);
     }, [inputFocusRequest]);
     const [images, setImages] = useState<ImageAttachment[]>([]);
+    const projectRef = useRef(project);
+    const projectViews = useRef(new Map<string, { sessionId?: string; draft: typeof draft; images: ImageAttachment[] }>());
     const messagesRef = useRef<HTMLDivElement>(null);
     const [scrollToLatestRequest, setScrollToLatestRequest] = useState(0);
     const [welcomeAnimationRequest, setWelcomeAnimationRequest] = useState(0);
@@ -209,6 +222,7 @@ export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.El
     const pendingSessionSequenceRef = useRef(0);
     const renameRequestsRef = useRef(new Map<string, number>());
     const queuedPromptsInFlightRef = useRef(new Set<string>());
+    const cancellingRef = useRef(new Set<string>());
     const pendingCreationsRef = useRef(new Map<string, ReturnType<typeof sendPrompt>>());
     const frontendCommandsRef = useRef(new Set<string>());
     const receiptControllersRef = useRef(new Map<string, AbortController>());
@@ -715,7 +729,7 @@ export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.El
             return;
         }
         sessionAgentNameRef.current = nextState.activeAgentName;
-        const firstSession = next.find((session) => !session.isPending);
+        const firstSession = next.find(session => !session.isPending && matchesProject(session, projectRef.current));
         if (firstSession) {
             await selectSessionById(firstSession.sessionId, nextState.activeAgentName);
             return;
@@ -819,11 +833,11 @@ export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.El
     const handleDeleteSession = async (session: SessionItem): Promise<void> => {
         if (session.pendingPrompt || session.isPending) return;
         const previousState = state;
-        const nextSession = state.sessions.filter((item) => item.sessionId !== session.sessionId)[0];
+        const nextSession = state.sessions.find(item => item.sessionId !== session.sessionId && matchesProject(item, project));
         const shouldLoadNextSession = state.activeSessionId === session.sessionId
             && nextSession
             && !state.sessionRecords[nextSession.sessionId]?.loaded;
-        setState((current) => getOptimisticDeleteState(current, session));
+        setState((current) => getOptimisticDeleteState(current, session, nextSession));
 
         try {
             await deleteSession(session.sessionId);
@@ -884,8 +898,10 @@ export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.El
 
     const sendPromptNow = useCallback(async (prompt: QueuedPrompt, isDraftSession: boolean, sessionId?: string): Promise<void> => {
         const pendingSession = stateRef.current.sessions.find((session) => session.sessionId === sessionId && session.isPending);
+        const origin = projectRef.current;
+        const agent = stateRef.current.activeAgentName;
         const optimisticSession = isDraftSession || !sessionId
-            ? createOptimisticSession(prompt, `__pending_session__:${++pendingSessionSequenceRef.current}`)
+            ? createOptimisticSession(prompt, `__pending_session__:${++pendingSessionSequenceRef.current}`, origin)
             : pendingSession;
         setState((current) => markPromptStarted(current, sessionId, optimisticSession));
 
@@ -895,8 +911,16 @@ export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.El
             request = sendPrompt(prompt.text, Boolean(optimisticSession), optimisticSession ? undefined : sessionId, prompt.images, prompt.mode, undefined, prompt.promptPreset);
             if (optimisticSession) pendingCreationsRef.current.set(optimisticSession.sessionId, request);
             const body = await request;
-            setState((current) => applyPromptSessionResult(current, prompt, optimisticSession, body.sessionId));
+            if (origin && optimisticSession && body.sessionId) {
+                const saved = projectViews.current.get(projectKey(agent, origin));
+                if (saved?.sessionId === optimisticSession.sessionId) saved.sessionId = body.sessionId;
+            }
+            setState((current) => applyPromptSessionResult(current, prompt, optimisticSession, body));
         } catch (error) {
+            if (stateRef.current.activeSessionId === (optimisticSession?.sessionId ?? sessionId)) {
+                setDraft(current => current.text ? current : { text: prompt.text, promptPreset: prompt.promptPreset });
+                setImages(current => current.length ? current : prompt.images);
+            }
             setState((current) => markPromptFailed(current, optimisticSession, sessionId));
             showError(error);
             await refreshInitialState();
@@ -943,12 +967,15 @@ export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.El
                 sessionId = result.sessionId;
                 if (!sessionId) return;
             }
+            if (sessionId) cancellingRef.current.add(sessionId);
             setState((current) => markPromptCancelled(current, sessionId));
             if (!sessionId) return;
             await cancelPrompt(sessionId);
         } catch (error) {
             showError(error);
             await refreshInitialState();
+        } finally {
+            if (sessionId && cancellingRef.current.delete(sessionId)) setState(current => ({ ...current }));
         }
     };
 
@@ -1181,7 +1208,28 @@ export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.El
         }
     };
 
+    useLayoutEffect(() => {
+        const previous = projectRef.current;
+        projectRef.current = project;
+        if (!project || (previous?.name === project.name && previous.path === project.path)) return;
+        if (!state.initialized || state.switchingAgent || !initialSessionInitializedRef.current) return;
+        const agent = state.activeAgentName;
+        const selected = state.sessions.find(item => item.sessionId === state.activeSessionId);
+        if (previous && (state.isDraftSession || (selected && matchesProject(selected, previous)))) {
+            projectViews.current.set(projectKey(agent, previous), { sessionId: state.activeSessionId, draft, images });
+        }
+        const saved = projectViews.current.get(projectKey(agent, project));
+        const candidates = state.sessions.filter(item => matchesProject(item, project));
+        const target = saved && !saved.sessionId ? undefined
+            : candidates.find(item => item.sessionId === saved?.sessionId) ?? candidates[0];
+        if (target) void selectSessionById(target.sessionId);
+        else void createDraftSession();
+        setDraft(saved?.draft ?? { text: '' });
+        setImages(saved?.images ?? []);
+    }, [project?.name, project?.path]);
+
     const value = useMemo<ChatStateValue>(() => ({
+        activeProject: project,
         ragStatus: state.ragStatus,
         configOptions: getActiveConfigOptions(state),
         configOptionsLoading: !state.agentError && (state.switchingAgent || state.agentDiscoveryLoading || state.initialized !== true),
@@ -1232,7 +1280,7 @@ export const ChatStateProvider = ({ children }: { children: ReactNode }): JSX.El
         refreshAgents,
         applyAgentConfigSnapshot,
         respondToPermission,
-    }), [images, draft, state, scrollToLatestRequest, welcomeAnimationRequest]);
+    }), [images, draft, state, project, scrollToLatestRequest, welcomeAnimationRequest]);
 
     return <ChatStateContext.Provider value={value}>{children}</ChatStateContext.Provider>;
 };
@@ -1476,9 +1524,11 @@ const mergeSessionStatuses = (sessions: SessionItem[], records: Record<string, S
     });
 };
 
-const createOptimisticSession = (prompt: QueuedPrompt, sessionId: string): SessionItem => {
+const createOptimisticSession = (prompt: QueuedPrompt, sessionId: string, project?: ActiveProject): SessionItem => {
     return {
         sessionId,
+        projectName: project?.name,
+        projectPath: project?.path,
         title: getPromptTitle(prompt),
         updatedAt: 'Creating...',
         isPending: true,
@@ -1491,7 +1541,7 @@ const applyPromptSessionResult = (
     state: ChatState,
     prompt: QueuedPrompt,
     optimisticSession: SessionItem | undefined,
-    sessionId: string | undefined,
+    { sessionId, projectName, projectPath }: Awaited<ReturnType<typeof sendPrompt>>,
 ): ChatState => {
     if (!sessionId) return state;
 
@@ -1520,7 +1570,8 @@ const applyPromptSessionResult = (
         ...state,
         activeSessionId: optimisticSession && state.activeSessionId === optimisticSession.sessionId ? sessionId : state.activeSessionId,
         sessionRecords,
-        sessions: mergeSessionStatuses(sessions, sessionRecords),
+        sessions: mergeSessionStatuses(sessions, sessionRecords).map(session =>
+            session.sessionId === sessionId && projectName ? { ...session, projectName, projectPath } : session),
     };
 };
 
@@ -1667,12 +1718,11 @@ const getPromptTitle = (prompt: QueuedPrompt): string => {
     return prompt.images.length === 1 ? 'Image' : `${prompt.images.length} images`;
 };
 
-const getOptimisticDeleteState = (state: ChatState, deletedSession: SessionItem): ChatState => {
+const getOptimisticDeleteState = (state: ChatState, deletedSession: SessionItem, nextSession?: SessionItem): ChatState => {
     const sessions = state.sessions.filter((session) => session.sessionId !== deletedSession.sessionId);
     const { [deletedSession.sessionId]: _deletedRecord, ...sessionRecords } = state.sessionRecords;
     if (state.activeSessionId !== deletedSession.sessionId) return { ...state, sessions, sessionRecords };
 
-    const nextSession = sessions[0];
     if (!nextSession) {
         return {
             ...state,

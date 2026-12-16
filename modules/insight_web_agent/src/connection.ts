@@ -46,6 +46,25 @@ export interface HostContext {
     [key: string]: any;
 }
 
+export interface ActiveProject { name: string; path: string }
+
+export const getProject = (busyMessage: string): Promise<ActiveProject> => {
+    return new Promise<ActiveProject>((resolve, reject) => {
+        const channel = new MessageChannel();
+        const finish = (project?: ActiveProject): void => {
+            clearTimeout(timeout);
+            channel.port1.close();
+            if (project) resolve(project);
+            else reject(new Error(busyMessage));
+        };
+        const timeout = window.setTimeout(() => finish(), 5000);
+        channel.port1.onmessage = event => finish(event.data);
+        window.parent.postMessage(withWindowMessageChannel(ACP_MESSAGE_CHANNEL, {
+            event: 'insightWebAgent/getProject',
+        }), parentWindowMessageOrigin(), [channel.port2]);
+    });
+};
+
 export const registerHostEventHandlers = (handlers: HostNotificationHandlers): (() => void) => {
     const fromHost = (event: MessageEvent): boolean => event.source === window.parent &&
         matchesWindowMessageOrigin(event.origin, parentWindowMessageOrigin());

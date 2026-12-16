@@ -43,6 +43,7 @@ export const createChatController = ({ chatService, state }) => ({
         console.log(`Prompt requested: sessionId=${String(body?.sessionId ?? "")}, newSession=${Boolean(body?.newSession)}, images=${Array.isArray(body?.images) ? body.images.length : 0}`);
         const result = await chatService.prompt(body?.text, {
             newSession: Boolean(body?.newSession),
+            project: body?.project,
             sessionId: body?.sessionId,
             images: Array.isArray(body?.images) ? body.images : [],
             mode: body?.mode,

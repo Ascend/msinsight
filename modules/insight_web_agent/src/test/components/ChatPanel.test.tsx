@@ -113,6 +113,24 @@ const renderScrollablePanel = () => {
     return { container, update, scroll, unmount: view.unmount };
 };
 
+test('the project below the composer follows the session binding or the active draft project', () => {
+    const activeProject = { name: 'New project', path: '/data/new' };
+    const bound = { ...chatState.sessions[0], projectName: 'D:\\data\\Training', projectPath: 'D:\\data\\Training' };
+    mockUseChatState.mockReturnValue({ ...chatState, activeProject, sessions: [bound] });
+    const view = render(<ChatPanel />);
+    const footer = screen.getByText('Composer').nextElementSibling;
+    expect(footer).toHaveTextContent('Training');
+    expect(footer).toHaveAttribute('title', bound.projectPath);
+    expect(footer?.querySelector('.anticon-folder')).toBeInTheDocument();
+    expect(view.container.querySelector('.session-title-slot')).not.toHaveTextContent('Training');
+    mockUseChatState.mockReturnValue({ ...chatState, activeProject, isDraftSession: true });
+    view.rerender(<ChatPanel />);
+    expect(screen.getByTitle('/data/new')).toHaveTextContent('New project');
+    mockUseChatState.mockReturnValue(chatState);
+    view.rerender(<ChatPanel />);
+    expect(screen.getByText('Composer').nextElementSibling).toBeNull();
+});
+
 test('follows streaming content while already at the bottom', () => {
     const { container, update } = renderScrollablePanel();
     expect(container.scrollTop).toBe(600);

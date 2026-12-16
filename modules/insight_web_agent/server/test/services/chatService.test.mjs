@@ -16,7 +16,10 @@
  * -------------------------------------------------------------------------
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createSessionProjectStore } from "../../services/sessionProjectStore.mjs";
 import { test } from "node:test";
 import { createChatService, createPromptContent } from "../../services/chatService.mjs";
 import { createWorkspaceTurnCorrelation, workspaceReceiptBlock } from "../../services/workspaceTurnCorrelation.mjs";
@@ -523,6 +526,55 @@ const createPromptTestService = (systemPrompt = "", promptRequest, ragService, m
 
     return { service, calls, events, state };
 };
+
+test("incomplete and legacy project identities leave the session available for a real project", async context => {
+    const root = mkdtempSync(join(tmpdir(), "insight-session-project-"));
+    context.after(() => rmSync(root, { recursive: true, force: true }));
+    const sessionId = "session-1";
+    const agent = "OpenCode";
+    const key = JSON.stringify([agent, sessionId]);
+    const placeholder = { name: "profile-1", path: "" };
+    writeFileSync(join(root, "session-projects-lite.json"), JSON.stringify([[key, placeholder]]));
+    const projectStore = createSessionProjectStore(root);
+    const { service, state } = createPromptTestService("", undefined, undefined, "", "", { projectStore });
+    state.activeAgentName = agent;
+    assert.deepEqual(projectStore.describe(agent, sessionId), {});
+    for (const project of [undefined, placeholder, { name: "", path: "/datasets/a" }]) {
+        assert.equal((await service.prompt("continue", { sessionId, project })).ok, true);
+        await waitForPromptCompletion(state);
+        assert.deepEqual(projectStore.describe(agent, sessionId), {});
+    }
+    const project = { name: "A", path: "/datasets/a" };
+    assert.equal((await service.prompt("analyze", { sessionId, project })).projectName, "A");
+    await waitForPromptCompletion(state);
+    assert.equal((await service.prompt("continue", { sessionId })).error, "project_mismatch");
+});
+
+test("session project survives restart and rejects a different project before any ACP prompt", async context => {
+    const root = mkdtempSync(join(tmpdir(), "insight-session-project-"));
+    context.after(() => rmSync(root, { recursive: true, force: true }));
+    const sessionId = "session-1";
+    const project = { name: "A", path: "/datasets/a" };
+    const first = createPromptTestService("", undefined, undefined, "", "", { projectStore: createSessionProjectStore(root) });
+    first.state.activeAgentName = "OpenCode";
+    assert.equal((await first.service.prompt("analyze", { sessionId, project })).projectName, "A");
+    await waitForPromptCompletion(first.state);
+    const projectStore = createSessionProjectStore(root);
+    const restored = createPromptTestService("", undefined, undefined, "", "", { projectStore });
+    restored.state.activeAgentName = "OpenCode";
+    assert.deepEqual(projectStore.describe("OpenCode", sessionId), { projectName: "A", projectPath: "/datasets/a" });
+    assert.deepEqual(projectStore.describe("other", sessionId), {});
+    for (const other of [{ name: "B", path: "/datasets/b" }, { ...project, path: "/datasets/b" }, { name: "", path: "" }]) {
+        const result = await restored.service.prompt("continue", { sessionId, project: other });
+        assert.equal(result.error, "project_mismatch");
+        assert.equal(result.status, 409);
+    }
+    assert.equal(restored.calls.length, 0);
+    assert.equal((await restored.service.prompt("continue", { sessionId, project })).ok, true);
+    await waitForPromptCompletion(restored.state);
+    projectStore.remove("OpenCode", sessionId);
+    assert.deepEqual(createSessionProjectStore(root).describe("OpenCode", sessionId), {});
+});
 
 const waitForPromptCompletion = async (state) => {
     for (let index = 0; index < 10; index += 1) {

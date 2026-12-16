@@ -23,7 +23,7 @@ import React, { useEffect, useState } from 'react';
 import { isBackendUnavailableError, updateContext } from './api';
 import { ACP_NODE_VERSION, ACP_STATUS, apiBase } from './env';
 import { reportBackendUnavailable } from './backendConnection';
-import { notifyHostReady, notifyReportReady, registerHostEventHandlers, requestHostInitStatus } from './connection';
+import { type ActiveProject, notifyHostReady, notifyReportReady, registerHostEventHandlers, requestHostInitStatus } from './connection';
 import { ChatStateProvider } from './hooks/useChatState';
 import { ChatPage } from './components/ChatPage';
 import { BackendUnavailableDialog } from './components/BackendUnavailableDialog';
@@ -36,6 +36,7 @@ const App = (): JSX.Element => {
     const reportOnly = new URLSearchParams(window.location.search).get('view') === 'report';
     const [themeName, setThemeName] = useState(themeInstance.getCurrentTheme());
     const [locale, setLocale] = useState<Locale>((i18n.language as Locale) || 'zhCN');
+    const [project, setProject] = useState<ActiveProject>();
 
     useEffect(() => {
         if (ACP_STATUS !== 'ready' && ACP_STATUS !== 'starting') {
@@ -76,7 +77,12 @@ const App = (): JSX.Element => {
             setTheme: applyTheme,
             switchLanguage: applyLanguage,
             updateContext: (context): void => {
-                if (!reportOnly) synchronizeContext(context);
+                if (reportOnly) return;
+                const { projectPath, ...publicContext } = context;
+                if (typeof context.profileId === 'string' && typeof projectPath === 'string') {
+                    setProject({ name: context.profileId, path: projectPath });
+                }
+                void synchronizeContext(publicContext);
             },
         });
         if (reportOnly) notifyReportReady();
@@ -103,7 +109,7 @@ const App = (): JSX.Element => {
         <SharedConfigProvider locale={locale}>
             {reportOnly
                 ? <ReportPage />
-                : <ChatStateProvider>
+                : <ChatStateProvider project={project}>
                     <ChatPage />
                     <BackendUnavailableDialog />
                 </ChatStateProvider>}

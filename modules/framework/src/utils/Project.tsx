@@ -48,6 +48,7 @@ import { cancelBaselineData, updateProjectNameHandler } from '@/utils/Compare';
 import { updateRankMapByProjectName } from '@/utils/Rank';
 import { closeLoading, openLoading } from '@/utils/useLoading';
 import { DEFAULT_ACTIVE_DATASOURCE } from '@/entity/session';
+import { beginProjectChange, endProjectChange } from '@/agent/projectGuard';
 
 export interface UpdateProjectParam {
     projectAction: ProjectAction;
@@ -123,14 +124,12 @@ export const loadHistoryProject = async(): Promise<void> => {
 export async function handleProjectAction({ action, project, isConflict, selectedFileType, selectedFilePath, selectedRankId }:
 {action: ProjectAction;project: Project;isConflict: boolean;selectedFileType?: LayerType;selectedFilePath?: string;selectedRankId?: string}): Promise<void> {
     const session = store.sessionStore.activeSession;
-    runInAction(async() => {
-        const { activeDataSource, dataSources } = session;
+    const active = session.activeDataSource;
+    if (project.projectName === active.projectName && arraysValueEqual(project.projectPath, active.projectPath)) return;
+    beginProjectChange();
+    const operation = runInAction(async() => {
+        const { dataSources } = session;
         const newProject = { ...project };
-
-        // 如果目标内容就是当前选中内容，则不做任何处理直接返回
-        if (newProject.projectName === activeDataSource.projectName && arraysValueEqual(newProject.projectPath, activeDataSource.projectPath)) {
-            return;
-        }
 
         openLoading();
         // 切换项目
@@ -161,7 +160,9 @@ export async function handleProjectAction({ action, project, isConflict, selecte
         const path = newProject.projectPath[0].includes(newProject.projectName) ? newProject.projectName : newProject.projectPath[0];
         localStorageService.setItem(LocalStorageKey.LAST_FILE_PATH, path);
     });
+    const change = operation.finally(endProjectChange);
     cancelBaselineData();
+    await change;
 }
 // 允许2个数组值重复或乱序
 function arraysValueEqual<T>(a: T[], b: T[]): boolean {
@@ -228,6 +229,7 @@ function getMergedDataSources(oldDataSources: DataSource[], dataSource: DataSour
 // 移除项目
 export const removeProject = (projectIndex: number): void => {
     const session = store.sessionStore.activeSession;
+    beginProjectChange();
     runInAction(async() => {
         try {
             const dataSource = session.dataSources[projectIndex];
@@ -248,6 +250,8 @@ export const removeProject = (projectIndex: number): void => {
             session.deleteDataSource(projectIndex);
         } catch {
             console.error('remove error');
+        } finally {
+            endProjectChange();
         }
         closeLoading();
     });
@@ -256,8 +260,10 @@ export const removeProject = (projectIndex: number): void => {
 // 移除多个项目
 export const removeProjects = async (projectNameList: React.Key[] = []): Promise<void> => {
     const session = store.sessionStore.activeSession;
-    runInAction(async() => {
+    beginProjectChange();
+    await runInAction(async() => {
         try {
+            openLoading();
             await clearProjects(projectNameList);
             // 目录更新
             session.dataSources = session.dataSources.filter(dataSource => !projectNameList.includes(dataSource.projectName));
@@ -274,14 +280,17 @@ export const removeProjects = async (projectNameList: React.Key[] = []): Promise
             }
         } catch {
             console.error('remove error');
+        } finally {
+            endProjectChange();
+            closeLoading();
         }
-        closeLoading();
     });
 };
 
 // 移除文件
 export const removeDataPath = (projectIndex: number, dataPath: string): void => {
     const session = store.sessionStore.activeSession;
+    beginProjectChange();
     runInAction(async() => {
         try {
             const dataSource = session.dataSources[projectIndex];
@@ -312,6 +321,8 @@ export const removeDataPath = (projectIndex: number, dataPath: string): void => 
             }
         } catch {
             console.error('removeSingle error');
+        } finally {
+            endProjectChange();
         }
         closeLoading();
     });
@@ -319,6 +330,7 @@ export const removeDataPath = (projectIndex: number, dataPath: string): void => 
 
 // 修改工程名
 export const updateProjectName = async (oldProjectName: string, newProjectName: string): Promise<boolean> => {
+    beginProjectChange();
     try {
         const existed = isProjectNameExisted(newProjectName);
         if (existed) {
@@ -338,6 +350,8 @@ export const updateProjectName = async (oldProjectName: string, newProjectName: 
     } catch {
         Message.warning(i18n.t('Update Project Name Failed', { ns: 'framework' }));
         return false;
+    } finally {
+        endProjectChange();
     }
 };
 

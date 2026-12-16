@@ -20,7 +20,7 @@ import { sortByTimeDescending } from '@insight/lib/utils';
 import i18n from '@insight/lib/i18n';
 import { apiErrorMessage } from './apiErrorMessage';
 import type { ErrorResponseBody } from './apiErrors';
-import type { HostContext } from './connection';
+import { getProject, type HostContext } from './connection';
 import { apiUrl, ACP_STATUS, ACP_NODE_VERSION, ACP_STARTUP_STATUS_URL, capabilityAuthHeaders } from './env';
 import { reportBackendAvailable, reportBackendUnavailable } from './backendConnection';
 import { canAttemptAcpRequest, type AcpRuntimeStatus, type AcpUnavailableReason } from './acpStatus';
@@ -33,6 +33,8 @@ export const fetchReport = (artifactId: string, version: number, signal?: AbortS
 );
 
 interface PromptResponse {
+    projectName?: string;
+    projectPath?: string;
     ok?: boolean;
     sessionId?: string;
     traceId?: string;
@@ -319,7 +321,7 @@ export const exportSessionBatch = (body: { jobId: string; keys?: string[]; persi
     });
 };
 
-export const sendPrompt = (
+export const sendPrompt = async (
     text: string,
     newSession?: boolean,
     sessionId?: string,
@@ -328,9 +330,10 @@ export const sendPrompt = (
     pageObservation?: Record<string, unknown>,
     promptPreset?: PromptPreset,
 ): Promise<PromptResponse> => {
+    const project = window.parent === window ? undefined : await getProject(i18n.t('insightWebAgent:projectChanging'));
     return requestJson<PromptResponse>('/api/prompt', {
         method: 'POST',
-        body: JSON.stringify({ text, newSession, sessionId, images, mode, pageObservation, promptPreset }),
+        body: JSON.stringify({ text, newSession, sessionId, images, mode, pageObservation, promptPreset, project }),
     });
 };
 

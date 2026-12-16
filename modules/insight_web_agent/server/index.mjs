@@ -50,6 +50,7 @@ import { createSessionService } from "./services/sessionService.mjs";
 import { createSessionBatchExportService } from "./services/sessionBatchExport.mjs";
 import { createSessionExportSource } from "./services/sessionExportSource.mjs";
 import { createSessionTitleStore } from "./services/sessionTitleStore.mjs";
+import { createSessionProjectStore } from "./services/sessionProjectStore.mjs";
 import { syncPackagedSkills } from "./services/workspaceSkillSync.mjs";
 import { createEventBus } from "./state/eventBus.mjs";
 import { createRuntimeState, publicState, resetRuntimeForAgent, restoreRuntimeState, snapshotRuntimeState } from "./state/runtimeState.mjs";
@@ -315,6 +316,7 @@ const sessionManager = createSessionManager({
     capabilitySessionIntegration,
 });
 const sessionTitleStore = await createSessionTitleStore({ filePath: join(config.rootDir, "session-titles.json") });
+const projectStore = createSessionProjectStore(config.rootDir);
 // esbuild replaces this comparison with a literal and omits the archive from release bundles.
 let traceArchive;
 let traceObserver;
@@ -325,6 +327,7 @@ if (process.env.MSINSIGHT_TRACE_BUILD === "debug") {
     traceObserver = createTraceObserver(traceArchive, state, config.captureTraceContent);
 }
 const sessionService = createSessionService({
+    projectStore,
     citationService,
     traceArchive,
     titleStore: sessionTitleStore,
@@ -337,6 +340,7 @@ const sessionService = createSessionService({
     permissionService,
 });
 chatService = createChatService({
+    projectStore,
     citationCorrelation,
     citationService,
     traceObserver,

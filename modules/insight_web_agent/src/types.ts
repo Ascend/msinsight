@@ -108,6 +108,8 @@ export type SessionStatus = 'idle' | 'loading' | 'working' | 'completed' | 'erro
 
 export interface SessionItem {
     sessionId: string;
+    projectName?: string;
+    projectPath?: string;
     title?: string;
     updatedAt?: string;
     primaryAgentId?: string;

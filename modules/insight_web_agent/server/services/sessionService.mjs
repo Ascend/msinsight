@@ -23,7 +23,7 @@ import { buildSessionExport, writeSessionExport } from "./sessionExport.mjs";
 import { validSessionTitle } from "./sessionTitleStore.mjs";
 import { filterHistoryMessages } from "./historyContentFilter.mjs";
 
-export const createSessionService = ({ acpClient, config, eventBus, state, sessionManager, capabilitySessionIntegration, permissionService, titleStore, citationService, traceArchive }) => {
+export const createSessionService = ({ acpClient, config, eventBus, state, sessionManager, capabilitySessionIntegration, permissionService, titleStore, citationService, projectStore, traceArchive }) => {
     let mutationQueue = Promise.resolve();
     const configSessionIds = new Set();
 
@@ -100,6 +100,7 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
             ...remoteSessions.map((session) => ({
                 ...session,
                 title: sessionTitle(session.sessionId, session.title),
+                ...projectStore?.describe(listingOwner, session.sessionId),
                 pendingPrompt: state.sessionContexts.get(session.sessionId)?.pendingPrompt ?? false,
             })),
             ...localSessions().filter((session) => !remoteIds.has(session.sessionId)),
@@ -380,14 +381,15 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
             }
 
             console.log(`Deleting ACP session: sessionId=${targetSessionId}`);
-            const traceOwner = state.activeAgentName ?? "";
+            const owner = state.activeAgentName;
             const result = await manager.endSession(targetSessionId);
             if (result.error) return result;
+            projectStore?.remove(owner, targetSessionId);
             // Receipt snapshots are per-session; release them with the session so the store
             // does not grow forever. Failure here must not undo a successful deletion.
             await citationService?.discardSession?.(targetSessionId);
             try {
-                traceArchive?.remove(traceOwner, targetSessionId);
+                traceArchive?.remove(owner ?? "", targetSessionId);
             } catch {
                 console.warn("Session deleted but its trace archive could not be cleared");
             }
@@ -562,6 +564,7 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
             .map((context) => ({
                 sessionId: context.sessionId,
                 title: sessionTitle(context.sessionId, "New session"),
+                ...projectStore?.describe(state.activeAgentName, context.sessionId),
                 pendingPrompt: context.pendingPrompt,
                 ...(context.createdAt ? { createdAt: new Date(context.createdAt).toISOString() } : {}),
             }));

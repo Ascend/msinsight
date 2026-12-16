@@ -86,6 +86,8 @@
   "unauthorized": { "en": "The ACP capability token is missing or invalid. Reopen the Agent page.", "zh": "ACP 访问凭证缺失或无效，请重新打开 Agent 页面。" },
   "route_not_found": { "en": "API route not found.", "zh": "请求的接口不存在。" },
   "agent_busy": { "en": "The Agent is busy. Wait for the current message or permission request to finish.", "zh": "Agent 正忙，请等待当前消息或权限请求处理完成。" },
+  "project_mismatch": { "en": "This conversation belongs to {project}. Return to the original project or start a new conversation.", "zh": "此对话已绑定项目“{project}”。请切回原项目，或在当前项目新建对话。" },
+  "project_unavailable": { "en": "Unable to confirm the conversation's project. Check the session project file and try again.", "zh": "无法确认会话绑定的项目，请检查会话项目记录后重试。" },
   "agent_config_read_failed": { "en": "Agent settings could not be read. Check the local configuration files and permissions.", "zh": "无法读取 Agent 设置，请检查本地配置文件及访问权限。" },
   "validation_failed": { "en": "Invalid configuration. Check the fields and try again.", "zh": "配置无效，请检查各项设置后重试。" },
   "duplicate_agent_launch": { "en": "ACP launch command duplicates configured agent: {conflictingAgent}", "zh": "ACP 启动命令与已配置的 Agent 重复：{conflictingAgent}" },

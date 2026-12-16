@@ -17,6 +17,7 @@
  */
 import React, { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTheme } from '@emotion/react';
+import { observer } from 'mobx-react';
 import { Resizer } from '@insight/lib';
 import { ACP_MESSAGE_CHANNEL } from '@insight/lib/FrontendAgentCommand';
 import { parseAgentReportReference, REPORT_OPEN, REPORT_OPENED, type AgentReportReference } from '@insight/lib/AgentReport';
@@ -33,6 +34,7 @@ import type { ModuleConfig } from '@/moduleConfig';
 import type { Session } from '@/entity/session';
 import { agentPageUrl } from './agentPageUrl';
 import { frontendAgentCommandController } from '@/agent/frontendAgentCommandController';
+import { currentAgentProject, projectForPrompt } from '@/agent/projectGuard';
 
 export const ACP_SESSION_MIN_WIDTH = 380;
 const ACP_SESSION_DEFAULT_WIDTH = 480;
@@ -50,7 +52,9 @@ interface WebAgentSessionPanelProps {
     tabBodyRef: RefObject<HTMLDivElement>;
 }
 
-export const WebAgentSessionPanel = ({ activeModule, availableModules, moduleFrameMinWidth, onRequestClose, onOpenReport, reportSourceId, session, show, tabBodyRef }: WebAgentSessionPanelProps): JSX.Element => {
+export const WebAgentSessionPanel = observer(({
+    activeModule, availableModules, moduleFrameMinWidth, onRequestClose, onOpenReport, reportSourceId, session, show, tabBodyRef,
+}: WebAgentSessionPanelProps): JSX.Element => {
     const theme = useTheme();
     const [sessionPanelWidth, setSessionPanelWidth] = useState(ACP_SESSION_DEFAULT_WIDTH);
     const acpSessionFrameRef = useRef<HTMLIFrameElement>(null);
@@ -68,13 +72,15 @@ export const WebAgentSessionPanel = ({ activeModule, availableModules, moduleFra
         });
     };
 
+    const { name: profileId, path: projectPath } = currentAgentProject(session);
     const sendAcpSessionContext = useCallback((): void => {
         const targetWindow = acpSessionFrameRef.current?.contentWindow;
         if (!targetWindow) return;
         const contextMessage = withWindowMessageChannel(ACP_MESSAGE_CHANNEL, {
             event: 'insightWebAgent/context',
             body: {
-                profileId: session.activeDataSource.projectName ?? '',
+                profileId,
+                projectPath,
                 activeModule,
             },
         });
@@ -85,7 +91,7 @@ export const WebAgentSessionPanel = ({ activeModule, availableModules, moduleFra
             target: 'AcpSession',
         });
         targetWindow.postMessage(contextMessage, acpSessionOrigin);
-    }, [session.activeDataSource.projectName, activeModule, acpSessionOrigin]);
+    }, [profileId, projectPath, activeModule, acpSessionOrigin]);
 
     useEffect(() => {
         const frame = acpSessionFrameRef.current;
@@ -115,7 +121,12 @@ export const WebAgentSessionPanel = ({ activeModule, availableModules, moduleFra
         const handleAgentEvent = (event: MessageEvent): void => {
             if (event.source !== acpSessionFrameRef.current?.contentWindow || !matchesWindowMessageOrigin(event.origin, acpSessionOrigin)) return;
             const eventName = (event.data as { event?: string })?.event;
-            if (eventName === 'insightWebAgent/ready') {
+            if (eventName === 'insightWebAgent/getProject') {
+                const port = event.ports[0];
+                if (!port) return;
+                port.postMessage(projectForPrompt(session));
+                port.close();
+            } else if (eventName === 'insightWebAgent/ready') {
                 acpSessionReadyRef.current = true;
                 sendAcpSessionContext();
             } else if (eventName === 'insightWebAgent/close') {
@@ -131,7 +142,7 @@ export const WebAgentSessionPanel = ({ activeModule, availableModules, moduleFra
             }
         };
         return getWindowMessageRouter().subscribe(handleAgentEvent, isWindowMessageChannel(ACP_MESSAGE_CHANNEL));
-    }, [acpSessionOrigin, onRequestClose, onOpenReport, sendAcpSessionContext]);
+    }, [acpSessionOrigin, onRequestClose, onOpenReport, sendAcpSessionContext, session]);
 
     useEffect(() => {
         if (acpSessionReadyRef.current) sendAcpSessionContext();
@@ -165,4 +176,4 @@ export const WebAgentSessionPanel = ({ activeModule, availableModules, moduleFra
             title="ACP Session"
         />
     </div>;
-};
+});
