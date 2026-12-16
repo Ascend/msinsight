@@ -8,6 +8,11 @@
 - 当前文档主要覆盖 PyTorch 训练 profiler 数据导入后的 Summary 展示。
 - 页面截图用于辅助理解，关键接口、数据来源和维护注意事项以正文表格为准。
 
+### 新版概览的图表交互
+
+- `modules/summary` 在两个 Rank 图上先按各自的总耗时选取 Top N，再按用户选择的字段和方向排序。筛选、排序和横轴缩放都在前端完成，不发起额外的查询。
+- `summary/clusterBandwidth` 按链路类型从 `TransitStatistic` 汇总 `transitSize`（MB）和 `transitTime`（ms）。任一指标为负的记录不参与汇总，空值沿用 SQLite 的 `TOTAL` 聚合语义。`bandwidth`（GB/s）为传输大小总和除以传输时长总和；时长为零时返回零。前端按 RDMA、SDMA、HCCS 优先展示，悬浮提示显示三个指标。
+
 ## 2. 数据来源与预处理
 
 ### 2.1 原始集群数据

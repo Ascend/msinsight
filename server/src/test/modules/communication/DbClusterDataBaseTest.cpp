@@ -153,17 +153,54 @@ TEST_F(SummaryClusterDatabaseTest, ComputesBandwidthFromSizeAndTimeTotals) {
     ASSERT_EQ(types.size(), 4);
     EXPECT_EQ(types[0].transportType, "HCCS");
     EXPECT_DOUBLE_EQ(types[0].bandwidth, 4.0);
+    EXPECT_DOUBLE_EQ(types[0].transitSize, 200.0);
+    EXPECT_DOUBLE_EQ(types[0].transitTime, 50.0);
     EXPECT_EQ(types[1].transportType, "LOCAL");
     EXPECT_DOUBLE_EQ(types[1].bandwidth, 0.0);
+    EXPECT_DOUBLE_EQ(types[1].transitSize, 0.0);
+    EXPECT_DOUBLE_EQ(types[1].transitTime, 0.0);
     EXPECT_EQ(types[2].transportType, "PCIE");
     EXPECT_DOUBLE_EQ(types[2].bandwidth, 0.0);
+    EXPECT_DOUBLE_EQ(types[2].transitSize, 10.0);
+    EXPECT_DOUBLE_EQ(types[2].transitTime, 0.0);
     EXPECT_EQ(types[3].transportType, "RDMA");
     EXPECT_DOUBLE_EQ(types[3].bandwidth, 2.0);
+    EXPECT_DOUBLE_EQ(types[3].transitSize, 40.0);
+    EXPECT_DOUBLE_EQ(types[3].transitTime, 20.0);
     ASSERT_TRUE(database.QuerySummaryClusterBandwidth("all", types));
     ASSERT_EQ(types.size(), 4);
     EXPECT_DOUBLE_EQ(types[0].bandwidth, 5.0);
+    EXPECT_DOUBLE_EQ(types[0].transitSize, 300.0);
+    EXPECT_DOUBLE_EQ(types[0].transitTime, 60.0);
     ASSERT_TRUE(database.QuerySummaryClusterBandwidth("99", types));
     EXPECT_TRUE(types.empty());
+}
+
+TEST_F(SummaryClusterDatabaseTest, ExcludesNegativeTransferRowsFromBandwidthTotals) {
+    ASSERT_TRUE(database.ExecSql(R"(
+        CREATE TABLE TransitStatistic(step TEXT, band_type TEXT, transit_size REAL, transit_time REAL);
+        INSERT INTO TransitStatistic VALUES
+            ('step2', 'HCCS', 30, 4),
+            ('step2', 'HCCS', -5, 2),
+            ('step2', 'HCCS', 50, -1),
+            ('step2', 'RDMA', 10, -1),
+            ('step3', 'SDMA', 24, 6);
+    )"));
+
+    std::vector<Dic::Protocol::SummaryTransportBandwidth> types;
+    ASSERT_TRUE(database.QuerySummaryClusterBandwidth("2", types));
+    ASSERT_EQ(types.size(), 1);
+    EXPECT_EQ(types[0].transportType, "HCCS");
+    EXPECT_DOUBLE_EQ(types[0].transitSize, 30.0);
+    EXPECT_DOUBLE_EQ(types[0].transitTime, 4.0);
+    EXPECT_DOUBLE_EQ(types[0].bandwidth, 7.5);
+
+    ASSERT_TRUE(database.QuerySummaryClusterBandwidth("all", types));
+    ASSERT_EQ(types.size(), 2);
+    EXPECT_EQ(types[0].transportType, "HCCS");
+    EXPECT_DOUBLE_EQ(types[0].bandwidth, 7.5);
+    EXPECT_EQ(types[1].transportType, "SDMA");
+    EXPECT_DOUBLE_EQ(types[1].bandwidth, 4.0);
 }
 
 TEST_F(SummaryClusterDatabaseTest, DistinguishesAbsentTablesFromInvalidTableStructure) {

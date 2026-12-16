@@ -64,6 +64,8 @@ struct SummaryCommunicationTime {
 struct SummaryTransportBandwidth {
     std::string transportType;
     double bandwidth = 0;
+    double transitSize = 0;
+    double transitTime = 0;
 };
 
 struct SummaryClusterTimeResponse : public Response {

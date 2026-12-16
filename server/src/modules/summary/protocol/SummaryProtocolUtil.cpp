@@ -517,12 +517,16 @@ std::optional<document_t> ToResponseJson<SummaryClusterBandwidthResponse>(
     json_t body(kObjectType);
     json_t units(kObjectType);
     JsonUtil::AddMember(units, "bandwidth", "GB/s", allocator);
+    JsonUtil::AddMember(units, "transitSize", "MB", allocator);
+    JsonUtil::AddMember(units, "transitTime", "ms", allocator);
     JsonUtil::AddMember(body, "units", units, allocator);
     json_t items(kArrayType);
     for (const auto &type : response.body) {
         json_t item(kObjectType);
         JsonUtil::AddMember(item, "transportType", type.transportType, allocator);
         JsonUtil::AddMember(item, "bandwidth", type.bandwidth, allocator);
+        JsonUtil::AddMember(item, "transitSize", type.transitSize, allocator);
+        JsonUtil::AddMember(item, "transitTime", type.transitTime, allocator);
         items.PushBack(item, allocator);
     }
     JsonUtil::AddMember(body, "transportTypes", items, allocator);

@@ -82,6 +82,13 @@ const ChartHeading = styled.div<{ $alignPlot?: boolean }>`
     }
 `;
 
+const RankControls = styled.div`
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+`;
+
 const HelpButton = styled.button`
     display: inline-flex;
     align-items: center;
@@ -140,9 +147,10 @@ interface ChartPanelProps {
 
 const ChartPanel = observer(({ kind, title, session, label, help }: ChartPanelProps): JSX.Element => {
     const [order, setOrder] = useState<RankOrder>(kind === 'communicationTime' ? 'total' : 'rank');
+    const [top, setTop] = useState('all');
     const { status, data, retry } = useSummaryData(kind, { clusterPath: session.selectedClusterPath, step: session.summaryStep }, session.ready);
     const selected = kind === 'clusterTime' || kind === 'rankTime' ? session.selectedTimeField : undefined;
-    const options = useMemo(() => data && chartOptions(kind, data, label, order, selected), [kind, data, label, order, selected]);
+    const options = useMemo(() => data && chartOptions(kind, data, label, order, selected, top === 'all' ? undefined : Number(top)), [kind, data, label, order, selected, top]);
     const events = useMemo(() => kind === 'clusterTime'
         ? {
             click: (event?: { componentType?: string; seriesType?: string; dataIndex?: number }): void => {
@@ -156,18 +164,31 @@ const ChartPanel = observer(({ kind, title, session, label, help }: ChartPanelPr
     return <section aria-label={label(title)}>
         <ChartHeading $alignPlot={kind === 'communicationTime'}>
             <h3>{label(title)}{help}</h3>
-            {sortable && <FormItem label={label('Sort')}>
-                <Select
-                    aria-label={`${label(title)} ${label('Sort')}`}
-                    value={order}
-                    onChange={(value: RankOrder): void => setOrder(value)}
-                    style={{ width: 200, fontSize: 14 }}
-                    options={[
-                        { value: 'rank', label: label('Rank order') },
-                        { value: 'total', label: label('Total time descending') },
-                    ]}
-                />
-            </FormItem>}
+            {sortable && <RankControls>
+                <FormItem label={label('Sort')}>
+                    <Select
+                        aria-label={`${label(title)} ${label('Sort')}`}
+                        value={order}
+                        onChange={(value: RankOrder): void => setOrder(value)}
+                        style={{ width: 200, fontSize: 14 }}
+                        options={[
+                            { value: 'rank', label: label('Rank ascending') },
+                            { value: 'rankDesc', label: label('Rank descending') },
+                            { value: 'totalAsc', label: label('Total time ascending') },
+                            { value: 'total', label: label('Total time descending') },
+                        ]}
+                    />
+                </FormItem>
+                <FormItem label={label('Top N')}>
+                    <Select
+                        aria-label={`${label(title)} ${label('Top N')}`}
+                        value={top}
+                        onChange={setTop}
+                        style={{ width: 80, fontSize: 14 }}
+                        options={[{ value: 'all', label: label('All') }, ...['10', '20', '50', '100'].map(value => ({ value, label: value }))]}
+                    />
+                </FormItem>
+            </RankControls>}
         </ChartHeading>
         <div aria-busy={status === 'loading'}>
             {status === 'loading' && <Status role="status" aria-label={label('Loading data')}><Spin /></Status>}

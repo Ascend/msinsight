@@ -19,25 +19,41 @@
 import type { EChartsOption, SeriesOption } from 'echarts';
 import {
     communicationFields, timeFields,
-    type SummaryKind, type SummaryResponse, type SummaryResponses, type TimeField,
+    type CommunicationTime, type RankTime, type SummaryKind, type SummaryResponse, type SummaryResponses, type TimeField,
 } from './api';
 
-export type RankOrder = 'rank' | 'total';
+export type RankOrder = 'rank' | 'rankDesc' | 'total' | 'totalAsc';
 
+const TIME_COLORS = ['#0062DC', '#29B383', '#2A7BE4', '#BA43E8', '#FF5432'];
+const LEGEND_ITEM_GAP = 22;
+const VISIBLE_RANKS = 40;
+const rankIds = new Intl.Collator(undefined, { numeric: true });
 const formatValue = (value: unknown): string => typeof value === 'number' && Number.isFinite(value) ? value.toFixed(3) : '-';
 const formatPercent = (value: unknown): string => `${formatValue(value)}%`;
 
-export function sortRanks<T extends { rankId: string; time: Record<string, number> }>(ranks: T[], order: RankOrder): T[] {
+export function sortRanks<T extends { rankId: string; time: Record<string, number> }>(ranks: T[], order: RankOrder, top?: number): T[] {
     const total = (row: T): number => row.time.total ?? communicationFields.reduce((sum, key) => sum + row.time[key], 0);
-    return [...ranks].sort((a, b) => {
-        const difference = order === 'total' ? total(b) - total(a) : 0;
-        return difference || a.rankId.localeCompare(b.rankId, undefined, { numeric: true });
-    });
+    const byRank = (a: T, b: T): number => rankIds.compare(a.rankId, b.rankId);
+    const byTotal = (a: T, b: T): number => total(b) - total(a) || byRank(a, b);
+    // Top N is based on elapsed time, regardless of the display order.
+    const selected = top !== undefined && top < ranks.length ? [...ranks].sort(byTotal).slice(0, top) : [...ranks];
+    switch (order) {
+        case 'rank': return selected.sort(byRank);
+        case 'rankDesc': return selected.sort((a, b) => byRank(b, a));
+        case 'totalAsc': return selected.sort((a, b) => total(a) - total(b) || byRank(a, b));
+        case 'total': return selected.sort(byTotal);
+    }
 }
+
+const TRANSPORT_ORDER = ['RDMA', 'SDMA', 'HCCS'];
+const transportPriority = (type: string): number => {
+    const index = TRANSPORT_ORDER.indexOf(type);
+    return index < 0 ? TRANSPORT_ORDER.length : index;
+};
 
 export function chartOptions(
     kind: SummaryKind, response: SummaryResponse, label: (key: string) => string, order: RankOrder,
-    selectedTimeField?: TimeField,
+    selectedTimeField?: TimeField, top?: number,
 ): EChartsOption {
     const opacity = (field?: string): number => selectedTimeField === undefined || selectedTimeField === field ? 1 : 0.2;
     if (kind === 'clusterTime') {
@@ -45,21 +61,22 @@ export function chartOptions(
         const total = timeFields.reduce((sum, key) => sum + data.time[key], 0);
         return {
             textStyle: { fontFamily: 'sans-serif' },
-            color: ['#0062DC', '#38B5FA', '#29B383', '#BA43E8', '#FF5432'],
+            color: TIME_COLORS,
             xAxis: { show: false },
             yAxis: { show: false },
             aria: { enabled: true },
-            legend: { type: 'scroll', top: 0 },
+            legend: { type: 'plain', left: 'center', top: 0, itemGap: LEGEND_ITEM_GAP },
             tooltip: { trigger: 'item', valueFormatter: value => `${formatValue(value)} ${data.units.time}` },
             title: {
                 text: total.toLocaleString(undefined, { minimumFractionDigits: 3, maximumFractionDigits: 3 }),
                 subtext: `${label('Total')} (${data.units.time})`,
                 left: 'center',
-                top: '48%',
+                top: '52%',
             },
             series: [{
                 type: 'pie',
-                center: ['50%', '58%'],
+                top: 70,
+                center: ['50%', '50%'],
                 stillShowZeroSum: false,
                 percentPrecision: 3,
                 // Leave room for the full "100.000%" even as legend selection moves the label lines.
@@ -76,9 +93,12 @@ export function chartOptions(
             media: [
                 {
                     query: { maxWidth: 460 },
-                    option: { series: [{ type: 'pie', radius: ['38%', '52%'], label: { alignTo: 'edge', edgeDistance: 4 } }] },
+                    option: {
+                        title: { top: '57%' },
+                        series: [{ type: 'pie', top: 110, radius: ['45%', '65%'], label: { alignTo: 'edge', edgeDistance: 4 } }],
+                    },
                 },
-                { option: { series: [{ type: 'pie', radius: ['45%', '65%'], label: { alignTo: 'none' } }] } },
+                { option: { title: { top: '52%' }, series: [{ type: 'pie', top: 70, radius: ['45%', '65%'], label: { alignTo: 'none' } }] } },
             ],
         };
     }
@@ -87,27 +107,46 @@ export function chartOptions(
         textStyle: { fontFamily: 'sans-serif' },
         color: ['#0062DC', '#38B5FA', '#29B383', '#BA43E8', '#FF5432', '#0077FF', '#FF4D8D'],
         aria: { enabled: true },
-        legend: { type: 'scroll', top: 0 },
+        legend: { type: 'scroll', top: 0, itemGap: LEGEND_ITEM_GAP },
         tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, valueFormatter: formatValue },
         grid: { left: 16, right: 32, top: 70, bottom: 52, containLabel: true },
         dataZoom: [],
     };
     if (kind === 'clusterBandwidth') {
         const data = response as SummaryResponses['clusterBandwidth'];
+        const rows = [...data.transportTypes].sort((a, b) => transportPriority(a.transportType) - transportPriority(b.transportType));
         return {
             ...base,
-            xAxis: { type: 'category', data: data.transportTypes.map(row => row.transportType) },
+            xAxis: { type: 'category', data: rows.map(row => row.transportType) },
             yAxis: {
                 type: 'value',
                 name: `${label('Bandwidth')} (${data.units.bandwidth})`,
                 nameTextStyle: { align: 'left' },
                 axisLabel: { formatter: formatValue },
             },
-            series: [{ type: 'bar', name: label('Bandwidth'), barMaxWidth: 48, data: data.transportTypes.map(row => row.bandwidth) }],
+            tooltip: {
+                ...base.tooltip,
+                renderMode: 'richText',
+                confine: true,
+                formatter: params => {
+                    const point = Array.isArray(params) ? params[0] : params;
+                    const row = rows[point?.dataIndex];
+                    if (!row) return '';
+                    const { units } = data;
+                    return [
+                        row.transportType,
+                        `${label('Bandwidth')}: ${formatValue(row.bandwidth)} ${units.bandwidth}`,
+                        `${label('Transit size')}: ${formatValue(row.transitSize)} ${units.transitSize}`,
+                        `${label('Transit time')}: ${formatValue(row.transitTime)} ${units.transitTime}`,
+                    ].join('\n');
+                },
+            },
+            series: [{ type: 'bar', name: label('Bandwidth'), barMaxWidth: 48, data: rows.map(row => row.bandwidth) }],
         };
     }
-    const data = response as SummaryResponses['rankTime'];
-    const ranks = sortRanks(data.ranks, order);
+    const data = response as SummaryResponses['rankTime'] | SummaryResponses['communicationTime'];
+    const ranks = sortRanks<RankTime | CommunicationTime>(data.ranks, order, top);
+    const zoomable = ranks.length > VISIBLE_RANKS;
     const fields = kind === 'communicationTime' ? communicationFields : timeFields;
     const series: SeriesOption[] = fields.map(key => ({
         type: 'bar',
@@ -127,7 +166,7 @@ export function chartOptions(
                 type: 'line',
                 name: label(key),
                 yAxisIndex: 1,
-                data: ranks.map(row => row.ratio[key]),
+                data: ranks.map(row => 'ratio' in row ? row.ratio[key] : null),
                 lineStyle: { opacity: opacity() },
                 itemStyle: { opacity: opacity() },
                 emphasis: { lineStyle: { opacity: opacity() }, itemStyle: { opacity: opacity() } },
@@ -143,7 +182,23 @@ export function chartOptions(
     };
     return {
         ...base,
-        xAxis: { type: 'category', name: 'Rank', nameLocation: 'middle', nameGap: 32, data: ranks.map(row => row.rankId) },
+        animation: false,
+        ...(kind === 'rankTime' ? { color: [...TIME_COLORS, '#0077FF', '#FF4D8D'] } : {}),
+        grid: { ...base.grid, bottom: zoomable ? 84 : 52 },
+        dataZoom: zoomable
+            ? [
+                { type: 'slider', xAxisIndex: 0, startValue: 0, endValue: VISIBLE_RANKS - 1, bottom: 8, height: 18 },
+                { type: 'inside', xAxisIndex: 0, zoomOnMouseWheel: 'ctrl', moveOnMouseWheel: false },
+            ]
+            : [],
+        xAxis: {
+            type: 'category',
+            name: 'Rank',
+            nameLocation: 'middle',
+            nameGap: 32,
+            axisLabel: { hideOverlap: true },
+            data: ranks.map(row => row.rankId),
+        },
         yAxis: kind === 'communicationTime'
             ? timeAxis
             : [

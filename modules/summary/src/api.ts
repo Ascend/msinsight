@@ -45,8 +45,8 @@ export interface SummaryResponses {
     rankTime: { units: { time: string; ratio: 'percent' }; ranks: RankTime[] };
     communicationTime: { units: { time: string }; ranks: CommunicationTime[] };
     clusterBandwidth: {
-        units: { bandwidth: string };
-        transportTypes: Array<{ transportType: string; bandwidth: number }>;
+        units: { bandwidth: string; transitSize: string; transitTime: string };
+        transportTypes: Array<{ transportType: string; bandwidth: number; transitSize: number; transitTime: number }>;
     };
 }
 export type SummaryKind = keyof SummaryResponses;
@@ -79,7 +79,11 @@ function metrics(value: unknown, fields: readonly string[]): void {
 export function parseSummaryResponse<K extends SummaryKind>(kind: K, value: unknown): SummaryResponses[K] {
     const data = object(value);
     const units = object(data.units);
-    text(units[kind === 'clusterBandwidth' ? 'bandwidth' : 'time']);
+    if (kind === 'clusterBandwidth') {
+        ['bandwidth', 'transitSize', 'transitTime'].forEach(field => text(units[field]));
+    } else {
+        text(units.time);
+    }
     if (kind === 'clusterTime') {
         metrics(data.time, timeFields);
     } else {
@@ -97,7 +101,7 @@ export function parseSummaryResponse<K extends SummaryKind>(kind: K, value: unkn
             }
             ids.add(id as string);
             if (kind === 'clusterBandwidth') {
-                metrics(row, ['bandwidth']);
+                metrics(row, ['bandwidth', 'transitSize', 'transitTime']);
             } else if (kind === 'communicationTime') {
                 metrics(row.time, communicationFields);
             } else {

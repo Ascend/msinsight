@@ -20,6 +20,7 @@
 #include <GlobalDefs.h>
 #include "ProtocolDefs.h"
 #include "SummaryProtocol.h"
+#include "SummaryClusterStatisticsProtocol.h"
 #include "SummaryProtocolUtil.h"
 #include "SummaryProtocolRequest.h"
 #include "SummaryProtocolResponse.h"
@@ -42,6 +43,27 @@ class SummaryProtocolUtilTest : public ::testing::Test {
 
     Dic::Protocol::SummaryProtocol protocol;
 };
+
+TEST_F(SummaryProtocolUtilTest, SerializesClusterBandwidthWithTransportTotalsAndUnits) {
+    SummaryClusterBandwidthResponse response;
+    response.body.push_back({"RDMA", 7.5, 30.0, 4.0});
+    auto json = ToResponseJson(response);
+    ASSERT_TRUE(json.has_value());
+    const auto &body = (*json)["body"];
+    const auto &units = body["units"];
+    ASSERT_TRUE(units.HasMember("transitSize"));
+    ASSERT_TRUE(units.HasMember("transitTime"));
+    EXPECT_STREQ(units["bandwidth"].GetString(), "GB/s");
+    EXPECT_STREQ(units["transitSize"].GetString(), "MB");
+    EXPECT_STREQ(units["transitTime"].GetString(), "ms");
+    const auto &row = body["transportTypes"][0];
+    ASSERT_TRUE(row.HasMember("transitSize"));
+    ASSERT_TRUE(row.HasMember("transitTime"));
+    EXPECT_STREQ(row["transportType"].GetString(), "RDMA");
+    EXPECT_DOUBLE_EQ(row["bandwidth"].GetDouble(), 7.5);
+    EXPECT_DOUBLE_EQ(row["transitSize"].GetDouble(), 30.0);
+    EXPECT_DOUBLE_EQ(row["transitTime"].GetDouble(), 4.0);
+}
 
 TEST_F(SummaryProtocolUtilTest, ToTopNRequestNormalTest) {
     std::string reqJson = R"({"id": 1, "moduleName": "summary", "type": "request",

@@ -871,14 +871,14 @@ bool DbClusterDataBase::QuerySummaryClusterBandwidth(
     const auto [preferredStep, fallbackStep] = SummaryStepKeys(step, false);
     std::string sql = R"(
         SELECT t.band_type AS transportType,
-               CASE WHEN TOTAL(t.transit_time) > 0
-                    THEN TOTAL(t.transit_size) / TOTAL(t.transit_time)
-                    ELSE 0 END AS bandwidth
+               TOTAL(t.transit_size) AS transitSize,
+               TOTAL(t.transit_time) AS transitTime
         FROM TransitStatistic AS t
+        WHERE COALESCE(t.transit_size, 0) >= 0 AND COALESCE(t.transit_time, 0) >= 0
     )";
     if (!preferredStep.empty()) {
         sql += R"(
-            WHERE t.step = CASE WHEN EXISTS (
+            AND t.step = CASE WHEN EXISTS (
                 SELECT 1 FROM TransitStatistic AS s WHERE s.step = ?1
             ) THEN ?1 ELSE ?2 END
         )";
@@ -898,8 +898,11 @@ bool DbClusterDataBase::QuerySummaryClusterBandwidth(
         return false;
     }
     while (result->Next()) {
-        const double bandwidth = result->GetDouble("bandwidth");
-        types.push_back({result->GetString("transportType"), std::isfinite(bandwidth) ? bandwidth : 0.0});
+        const double transitSize = result->GetDouble("transitSize");
+        const double transitTime = result->GetDouble("transitTime");
+        const double bandwidth = transitTime > 0 ? transitSize / transitTime : 0.0;
+        types.push_back({result->GetString("transportType"), std::isfinite(bandwidth) ? bandwidth : 0.0,
+            std::isfinite(transitSize) ? transitSize : 0.0, std::isfinite(transitTime) ? transitTime : 0.0});
     }
     if (result->GetErrorCode() != SQLITE_DONE) {
         ServerLog::Error("Failed to query Summary cluster bandwidth: ", result->GetErrorMessage());

@@ -30,6 +30,10 @@ import { light } from '../../../lib/src/theme/light';
 import { dark } from '../../../lib/src/theme/dark';
 const { screen, waitFor } = testing;
 const time = { computingNotOverlapped: 2, communicationNotOverlapped: 3, computingCommunicationOverlapped: 4, free: 5, preparing: 1 };
+const bandwidthUnits = { bandwidth: 'GB/s', transitSize: 'MB', transitTime: 'ms' };
+const transport = (transportType: string, bandwidth = 12.5, transitSize = 25, transitTime = 2): {
+    transportType: string; bandwidth: number; transitSize: number; transitTime: number;
+} => ({ transportType, bandwidth, transitSize, transitTime });
 const responses: Record<string, unknown> = {
     'summary/queryTopData': {
         baseInfo: {
@@ -39,7 +43,7 @@ const responses: Record<string, unknown> = {
     'summary/clusterTime': { units: { time: 'us' }, time },
     'summary/rankTime': { units: { time: 'us', ratio: 'percent' }, ranks: [{ rankId: '0', time: { ...time, total: 15, computing: 6, communication: 7 }, ratio: { compute: 40, communication: 46 } }] },
     'summary/communicationTime': { units: { time: 'us' }, ranks: [{ rankId: '0', time: { transit: 1, wait: 2, synchronization: 3, free: 4 } }] },
-    'summary/clusterBandwidth': { units: { bandwidth: 'GB/s' }, transportTypes: [{ transportType: 'HCCS', bandwidth: 12.5 }] },
+    'summary/clusterBandwidth': { units: bandwidthUnits, transportTypes: [transport('HCCS')] },
 };
 jest.mock('@insight/lib/components', () => ({
     FormItem: jest.requireActual('../../../lib/src/components/MIFormItem').MIFormItem,
@@ -66,7 +70,8 @@ it.each(['parsed', 'durationParsed'] as const)('waits for both stages (%s first)
     await act(async () => { runInAction(() => { state.clusterList[0][first === 'parsed' ? 'durationParsed' : 'parsed'] = true; }); });
     expect(window.requestData).toHaveBeenCalledTimes(5);
     expect(screen.getAllByRole('status')).toHaveLength(4);
-    for (const value of ['2024-10-29 14:30:00', '45.38', '16', '100']) expect(screen.getByText(value)).toBeInTheDocument();
+    const info = testing.within(screen.getByRole('region', { name: 'Cluster basic information' }));
+    for (const value of ['2024-10-29 14:30:00', '45.38', '16', '100']) expect(info.getByText(value)).toBeInTheDocument();
     expect(screen.getAllByRole('definition')).toHaveLength(4);
     fireEvent.change(screen.getByRole('combobox', { name: 'Step' }), { target: { value: '2' } });
     await waitFor(() => expect(window.requestData).toHaveBeenCalledTimes(9));
@@ -99,7 +104,7 @@ it('cancels waits and ignores late metadata/chart replies on cluster change and 
 it('isolates backend and payload errors, retries one panel and distinguishes empty data from zero', async () => {
     const request = jest.fn(async command => {
         if (command === 'summary/rankTime') throw new Error('offline');
-        return command === 'summary/clusterBandwidth' ? { units: { bandwidth: 'GB/s' }, transportTypes: [] } : responses[command];
+        return command === 'summary/clusterBandwidth' ? { units: bandwidthUnits, transportTypes: [] } : responses[command];
     });
     window.requestData = request;
     render(<Summary session={session()} />);
@@ -175,13 +180,47 @@ it('keeps exclusive segments, backend ratios and unclipped axis labels without a
     expect(options.grid).toMatchObject({ bottom: 52 });
     expect(options.dataZoom).toEqual([]);
 });
-it('sorts ranks naturally or by descending total without mutating data', () => {
+it('sorts ranks by ID or by total in both directions without mutating data', () => {
     const ranks = [rank('10', 200), rank('2', 100), rank('1', 300)];
     expect(sortRanks(ranks, 'rank').map(item => item.rankId)).toEqual(['1', '2', '10']);
+    expect(sortRanks(ranks, 'rankDesc').map(item => item.rankId)).toEqual(['10', '2', '1']);
+    expect(sortRanks(ranks, 'totalAsc').map(item => item.rankId)).toEqual(['2', '10', '1']);
     expect(sortRanks(ranks, 'total').map(item => item.rankId)).toEqual(['1', '10', '2']);
     expect(ranks.map(item => item.rankId)).toEqual(['10', '2', '1']);
 });
-it('counts synchronization in communication totals and preserves bandwidth values and units', () => {
+it.each(['rankTime', 'communicationTime'] as const)('opens a bounded horizontal window for 10,000 ranks in %s', kind => {
+    const data = kind === 'rankTime'
+        ? { units, ranks: Array.from({ length: 10000 }, (_, i) => rank(String(i), i)) }
+        : {
+            units: { time: 'us' },
+            ranks: Array.from({ length: 10000 }, (_, i) => ({ rankId: String(i), time: { transit: i + 1, wait: 2, synchronization: 3, free: 4 } })),
+        };
+    const plot = chartOptions(kind, data, label, 'rank');
+    expect(plot.xAxis).toMatchObject({ data: expect.arrayContaining(['0', '9999']) });
+    expect(plot.dataZoom).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: 'slider', xAxisIndex: 0, startValue: 0, endValue: 39 }),
+        expect.objectContaining({ type: 'inside', xAxisIndex: 0 }),
+    ]));
+    const bars = (plot.series as Array<{ type: string; data: number[] }>).filter(series => series.type === 'bar');
+    expect(bars.map(series => series.data[39])).toEqual(kind === 'rankTime' ? [40, 20, 20, 10, 10] : [40, 2, 3, 4]);
+});
+it.each([
+    ['rankTime', 'Rank time analysis'],
+    ['communicationTime', 'Communication time analysis'],
+] as const)('sorts the highest-time Top 10 independently of the display order in %s', async (kind, title) => {
+    const ranks = Array.from({ length: 12 }, (_, i) => kind === 'rankTime'
+        ? rank(String(i), i)
+        : { rankId: String(i), time: { transit: 1, wait: 1, synchronization: i, free: 1 } });
+    window.requestData = jest.fn(async command => command === `summary/${kind}` ? { units, ranks } : responses[command]);
+    render(<Summary session={session()} />);
+    const panel = testing.within(screen.getByRole('region', { name: title }));
+    await waitFor(() => expect(panel.getByRole('status')).not.toHaveTextContent('loading'));
+    fireEvent.change(panel.getByRole('combobox', { name: `${title} Top N` }), { target: { value: '10' } });
+    fireEvent.change(panel.getByRole('combobox', { name: `${title} Sort` }), { target: { value: 'totalAsc' } });
+    expect(JSON.parse(panel.getByRole('status').textContent ?? '').xAxis.data).toEqual(['2', '3', '4', '5', '6', '7', '8', '9', '10', '11']);
+    expect(window.requestData).toHaveBeenCalledTimes(5);
+});
+it('counts synchronization in communication totals', () => {
     const options = chartOptions('communicationTime', {
         units,
         ranks: [
@@ -191,17 +230,22 @@ it('counts synchronization in communication totals and preserves bandwidth value
     }, label, 'total');
     expect(options.xAxis).toMatchObject({ data: ['0', '1'], nameLocation: 'middle', nameGap: 32 });
     expect((options.series as Array<{ data: number[] }>).map(item => item.data[0])).toEqual([1, 2, 100, 3]);
-    const bandwidth = chartOptions('clusterBandwidth', {
-        units: { bandwidth: 'GB/s' },
-        transportTypes: [{ transportType: 'HCCS', bandwidth: 12.5 }],
+});
+it('puts RDMA, SDMA and HCCS first and shows the selected transport totals and their units', () => {
+    const plot = chartOptions('clusterBandwidth', {
+        units: bandwidthUnits,
+        transportTypes: [transport('HCCS'), transport('PCIE'), transport('SDMA'), transport('RDMA', 7.5, 30, 4)],
     }, label, 'rank');
-    expect(bandwidth.series).toMatchObject([{ data: [12.5] }]);
-    expect(bandwidth.yAxis).toMatchObject({ name: 'Bandwidth (GB/s)' });
+    expect(plot.xAxis).toMatchObject({ data: ['RDMA', 'SDMA', 'HCCS', 'PCIE'] });
+    expect(plot.series).toMatchObject([{ data: [7.5, 12.5, 12.5, 12.5] }]);
+    expect(plot.yAxis).toMatchObject({ name: 'Bandwidth (GB/s)' });
+    const tooltip = plot.tooltip as { formatter: (params: Array<{ dataIndex: number }>) => string };
+    expect(tooltip.formatter([{ dataIndex: 0 }])).toBe('RDMA\nBandwidth: 7.500 GB/s\nTransit size: 30.000 MB\nTransit time: 4.000 ms');
 });
 it('formats pie values and percentages to three decimal places without changing data', () => {
     const time = { preparing: 1, computingNotOverlapped: 110668.08196699999, communicationNotOverlapped: 0, computingCommunicationOverlapped: 0, free: 0 };
     const options = chartOptions('clusterTime', { units: { time: 'ms' }, time }, label, 'rank');
-    expect(options).toMatchObject({ xAxis: { show: false }, yAxis: { show: false } });
+    expect(options).toMatchObject({ xAxis: { show: false }, yAxis: { show: false }, legend: { type: 'plain' } });
     expect(options.series).toMatchObject([{ label: { textBorderWidth: 0 } }]);
     const tooltip = options.tooltip as { valueFormatter: (value: number) => string };
     expect(tooltip.valueFormatter(time.computingNotOverlapped)).toBe('110668.082 ms');
@@ -219,7 +263,7 @@ it('formats all Cartesian tooltips and numeric axes but preserves rank IDs and p
     const charts = [
         chartOptions('rankTime', { units, ranks: [row] }, label, 'rank'),
         chartOptions('communicationTime', { units, ranks: [{ rankId: '2', time: { transit: 1, wait: 2, synchronization: 3, free: 4 } }] }, label, 'rank'),
-        chartOptions('clusterBandwidth', { units: { bandwidth: 'GB/s' }, transportTypes: [{ transportType: 'HCCS', bandwidth: 24.123456 }] }, label, 'rank'),
+        chartOptions('clusterBandwidth', { units: bandwidthUnits, transportTypes: [transport('HCCS', 24.123456)] }, label, 'rank'),
     ];
     for (const options of charts) {
         const tooltip = options.tooltip as { valueFormatter: (value: number) => string };
@@ -238,8 +282,14 @@ it('formats all Cartesian tooltips and numeric axes but preserves rank IDs and p
 });
 it.each([-1, NaN, Infinity, undefined])('rejects invalid bandwidth %s', bandwidth => {
     expect(() => parseSummaryResponse('clusterBandwidth', {
-        units: { bandwidth: 'GB/s' },
-        transportTypes: [{ transportType: 'HCCS', bandwidth }],
+        units: bandwidthUnits,
+        transportTypes: [{ ...transport('HCCS'), bandwidth }],
+    })).toThrow();
+});
+it.each([{ transitSize: -1 }, { transitTime: undefined }])('rejects invalid transport totals: %j', totals => {
+    expect(() => parseSummaryResponse('clusterBandwidth', {
+        units: bandwidthUnits,
+        transportTypes: [{ ...transport('HCCS'), ...totals }],
     })).toThrow();
 });
 it.each([

@@ -12,6 +12,14 @@ The **Summary** tab page provides the communication group identification, divisi
 - If data that has been imported is imported to MindStudio Insight, the parallel strategy value is remembered and the previously set parallel strategy value is displayed by default.
 - When **CP Size** is set to 1, the **DP + PP** and **DP + PP + TP** parallel dimensions are displayed, and **Context Parallel Size** is not displayed in each dimension.
 
+## New Cluster Overview
+
+After importing cluster data in DB format, open **Summary**, switch to the new overview, and select a cluster and step. Switch back to the legacy view to use parallel strategy analysis or MoE expert load balancing analysis.
+
+- **Cluster time analysis** breaks down total cluster time. Legend items wrap without pagination.
+- In **Rank time analysis** and **Communication time analysis**, sort by rank ID or total time in either direction. **Top N** always selects the N ranks with the highest total time in that chart; sorting only changes the display order. When there are more than 40 ranks, use the slider below the chart to zoom or pan the horizontal axis.
+- **Cluster bandwidth analysis** shows available transport types with RDMA, SDMA, and HCCS first, in that order. Hover over a bar for bandwidth (GB/s), transit size (MB), and transit time (ms).
+
 ## GUI Description
 
 The **Summary** tab page consists of **Base Info** (area 1), **Parallel Strategy Analysis** (area 2), and **MoE Expert Load Balancing Analysis** (area 3), as shown in [**Figure 1** Summary](summary.md#summary).
