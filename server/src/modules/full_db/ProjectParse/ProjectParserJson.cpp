@@ -1033,7 +1033,7 @@ std::string ProjectParserJson::GetDeviceIdFromCSVFile(const std::string &filePat
 }
 
 std::string ProjectParserJson::GetDeviceIdFromPath(const std::string &parseFolder) {
-    auto deviceIds = ProjectParserBase::SearchDeviceInfo(FileUtil::GetParentPath(parseFolder));
+    auto deviceIds = ProjectParserBase::SearchDeviceInfo(parseFolder);
     if (deviceIds.empty()) {
         return "";
     }

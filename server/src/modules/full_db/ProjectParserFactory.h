@@ -84,7 +84,7 @@ class ProjectParserBase {
         return FileUtil::GetFileName(str);
     }
 
-    static std::vector<std::string> SearchDeviceInfo(const std::string &searchPath);
+    static std::vector<std::string> SearchDeviceInfo(const std::string &reportPath);
     static std::vector<std::string> ParseDeviceInfo(ProjectExplorerInfo &info, const std::string &searchPath);
     static std::set<std::string> ParseDeviceIdSetFromCsv(const std::string &filePath);
     static std::set<std::string> ParseDeviceIdSetFromDb(const std::string &dbPath);

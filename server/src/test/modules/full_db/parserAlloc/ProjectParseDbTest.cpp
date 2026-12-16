@@ -23,6 +23,7 @@
 #include "DataBaseManager.h"
 #include "DbPlatformDataBase.h"
 #include "FileUtil.h"
+#include "RankLaneMergeCoordinator.h"
 #include "../../../DatabaseTestCaseMockUtil.h"
 using namespace Dic::Module;
 using namespace Dic::Module::Global;
@@ -77,6 +78,7 @@ class ProjectParserDbTest : public testing::Test {
     void TearDown() override {
         FullDb::DataBaseManager::Instance().Clear();
         Timeline::DataBaseManager::Instance().Clear();
+        Timeline::RankLaneMergeCoordinator::Instance().Reset();
         for (const auto &path : temporaryFiles_) {
             std::error_code error;
             fs::remove_all(path, error);
@@ -85,10 +87,18 @@ class ProjectParserDbTest : public testing::Test {
 
     class DbParserTestHelper : public ProjectParserDb {
       public:
-        std::map<std::string, HostInfo> GetReportFileTestHelper(std::vector<ProjectExplorerInfo> &projectInfos) {
+        std::map<std::string, HostInfo> GetReportFileTestHelper(const std::vector<ProjectExplorerInfo> &projectInfos) {
             return GetReportFiles(projectInfos);
         }
     };
+
+    void CreateDatabase(const fs::path &path, const std::string &sql) {
+        sqlite3 *database = nullptr;
+        ASSERT_EQ(sqlite3_open(path.string().c_str(), &database), SQLITE_OK);
+        const auto result = sqlite3_exec(database, sql.c_str(), nullptr, nullptr, nullptr);
+        ASSERT_EQ(sqlite3_close(database), SQLITE_OK);
+        ASSERT_EQ(result, SQLITE_OK);
+    }
 
     fs::path CreatePlatformDatabase(const std::string &name) {
         const fs::path path = fs::temp_directory_path() / name;
@@ -151,6 +161,135 @@ TEST_F(ProjectParserDbTest, SingleFileImportPreservesDatabasePath) {
     ASSERT_EQ(directories.size(), 1U);
     EXPECT_EQ(directories.front(), directory.string());
     EXPECT_EQ(parser.GetDbFilesInDirHelper(directories.front()), files);
+}
+
+TEST_F(ProjectParserDbTest, MsprofUsesDeviceIdFromItsOwnDatabase) {
+    const fs::path directory = fs::temp_directory_path() /
+        ("msinsight-msprof-devices-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    ASSERT_TRUE(fs::create_directory(directory));
+    temporaryFiles_.push_back(directory);
+    const std::map<std::string, std::string> devicesByFolder = {{"PROF_a", "7"}, {"PROF_b", "0"}};
+    for (const auto &[folder, deviceId] : devicesByFolder) {
+        const fs::path profilerDir = directory / folder;
+        ASSERT_TRUE(fs::create_directories(profilerDir / ("device_" + deviceId)));
+        const std::string sql = "CREATE TABLE NPU_INFO(id INTEGER); INSERT INTO NPU_INFO VALUES (" + deviceId + ");";
+        ASSERT_NO_FATAL_FAILURE(CreateDatabase(profilerDir / ("msprof_" + deviceId + ".db"), sql));
+    }
+
+    DbParserTestHelper parser;
+    ProjectExplorerInfo project;
+    project.fileName = directory.string();
+    project.projectType = static_cast<int64_t>(ProjectTypeEnum::DB);
+    std::string error;
+    const auto files = parser.GetParseFileByImportFile(project.fileName, error);
+    ASSERT_EQ(files.size(), 2U);
+    parser.BuildProjectExploreInfo(project, files);
+    ASSERT_EQ(project.subParseFileInfo.size(), 2U);
+    for (const auto &info : project.subParseFileInfo) {
+        const auto expected = devicesByFolder.find(FileUtil::GetFileName(info->parseFilePath));
+        ASSERT_NE(expected, devicesByFolder.end());
+        EXPECT_EQ(info->deviceId, expected->second);
+        // Simulate the device ID stored by an older version when reopening a project.
+        info->deviceId = "9";
+    }
+
+    auto &manager = Timeline::DataBaseManager::Instance();
+    const auto hosts = parser.GetReportFileTestHelper({project});
+    ASSERT_EQ(hosts.size(), 1U);
+    const auto &[host, reports] = *hosts.begin();
+    ASSERT_EQ(reports.size(), 2U);
+    for (const auto &[fileId, ranks] : reports) {
+        ASSERT_EQ(ranks.size(), 1U);
+        const auto &deviceId = ranks.front();
+        SCOPED_TRACE(deviceId);
+        const auto rankId = host + deviceId;
+        EXPECT_EQ(manager.FindDeviceIdByFileIdAndRankId(fileId, rankId), deviceId);
+        auto database = std::dynamic_pointer_cast<FullDb::DbTraceDataBase>(manager.GetTraceDatabaseByFileId(fileId));
+        ASSERT_NE(database, nullptr);
+        EXPECT_EQ(database->GetDeviceId(rankId), deviceId);
+    }
+}
+
+TEST_F(ProjectParserDbTest, MsprofSplitsMultiDeviceReportBesideSingleDeviceReport) {
+    const fs::path directory = fs::temp_directory_path() /
+        ("msinsight-msprof-mixed-devices-" +
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    ASSERT_TRUE(fs::create_directories(directory / "PROF_a"));
+    temporaryFiles_.push_back(directory);
+    ASSERT_TRUE(fs::create_directory(directory / "PROF_b"));
+    const auto folders = FileUtil::GetSubDirs(directory.string());
+    ASSERT_EQ(folders.size(), 2U);
+    const auto singleDeviceDir = directory / folders[0];
+    const auto multiDeviceDir = directory / folders[1];
+    ASSERT_TRUE(fs::create_directory(singleDeviceDir / "device_7"));
+    ASSERT_TRUE(fs::create_directory(multiDeviceDir / "device_0"));
+    ASSERT_TRUE(fs::create_directory(multiDeviceDir / "device_1"));
+    ASSERT_NO_FATAL_FAILURE(CreateDatabase(
+        singleDeviceDir / "msprof_7.db", "CREATE TABLE NPU_INFO(id INTEGER); INSERT INTO NPU_INFO VALUES (7);"));
+    ASSERT_NO_FATAL_FAILURE(CreateDatabase(
+        multiDeviceDir / "msprof_1.db", "CREATE TABLE NPU_INFO(id INTEGER); INSERT INTO NPU_INFO VALUES (0), (1);"));
+    ASSERT_NO_FATAL_FAILURE(CreateDatabase(multiDeviceDir / "analysis.db",
+        "CREATE TABLE StepTraceTime(deviceId INTEGER); INSERT INTO StepTraceTime VALUES (0), (1);"));
+
+    ProjectParserDb parser;
+    ProjectExplorerInfo project;
+    project.fileName = directory.string();
+    project.projectType = static_cast<int64_t>(ProjectTypeEnum::DB);
+    std::string error;
+    const auto files = parser.GetParseFileByImportFile(project.fileName, error);
+    ASSERT_TRUE(error.empty());
+    ASSERT_EQ(files.size(), 2U);
+    parser.BuildProjectExploreInfo(project, files);
+
+    ASSERT_EQ(project.subParseFileInfo.size(), 3U);
+    std::set<std::string> multiDeviceIds;
+    for (const auto &info : project.subParseFileInfo) {
+        const auto folder = FileUtil::GetFileName(info->parseFilePath);
+        if (folder == folders[0]) {
+            EXPECT_EQ(info->type, ParseFileType::RANK);
+            EXPECT_EQ(info->deviceId, "7");
+        } else {
+            EXPECT_EQ(folder, folders[1]);
+            EXPECT_EQ(info->type, ParseFileType::DEVICE_CHIP);
+            multiDeviceIds.insert(info->deviceId);
+        }
+    }
+    const std::set<std::string> expectedDeviceIds = {"0", "1"};
+    EXPECT_EQ(multiDeviceIds, expectedDeviceIds);
+}
+
+TEST_F(ProjectParserDbTest, SingleMsprofFileRestoresDeviceMappingAfterReset) {
+    const fs::path directory = fs::temp_directory_path() /
+        ("msinsight-single-msprof-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    ASSERT_TRUE(fs::create_directory(directory));
+    temporaryFiles_.push_back(directory);
+    const auto fileId = (directory / "msprof_1.db").string();
+    ASSERT_NO_FATAL_FAILURE(
+        CreateDatabase(fileId, "CREATE TABLE NPU_INFO(id INTEGER); INSERT INTO NPU_INFO VALUES (0), (7);"));
+
+    DbParserTestHelper parser;
+    ProjectExplorerInfo project;
+    project.fileName = fileId;
+    project.projectType = static_cast<int64_t>(ProjectTypeEnum::DB);
+    std::string error;
+    const auto files = parser.GetParseFileByImportFile(fileId, error);
+    ASSERT_TRUE(error.empty());
+    ASSERT_EQ(files, std::vector<std::string>{fileId});
+    parser.BuildProjectExploreInfo(project, files);
+    ASSERT_EQ(project.subParseFileInfo.size(), 1U);
+    ASSERT_EQ(parser.GetReportFileTestHelper({project}).size(), 1U);
+    ASSERT_FALSE(project.subParseFileInfo.front()->deviceId.empty());
+
+    auto &manager = Timeline::DataBaseManager::Instance();
+    manager.Clear();
+    Timeline::RankLaneMergeCoordinator::Instance().Reset();
+
+    const auto hosts = parser.GetReportFileTestHelper({project});
+    ASSERT_EQ(hosts.size(), 1U);
+    const auto &host = hosts.begin()->first;
+    EXPECT_EQ(manager.GetFileType(fileId), Timeline::FileType::MS_PROF);
+    EXPECT_EQ(manager.FindDeviceIdByFileIdAndRankId(fileId, host + "0"), "0");
+    EXPECT_EQ(manager.FindDeviceIdByFileIdAndRankId(fileId, host + "7"), "7");
 }
 
 TEST_F(ProjectParserDbTest, multiDeivce) {

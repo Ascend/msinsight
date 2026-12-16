@@ -851,37 +851,38 @@ std::tuple<std::string, std::string> ProjectParserBase::GetClusterInfo(const std
     return {folders.back(), folders.back()};
 }
 
-std::vector<std::string> ProjectParserBase::SearchDeviceInfo(const std::string &searchPath) {
-    // 在PROF_目录下寻找device_x
-    static std::regex profRegex("^PROF_");
-    static std::regex deviceRegex("^device_([0-9]+)$");
-    std::string profDir;
-    for (const auto &folder : FileUtil::GetSubDirs(searchPath)) {
-        std::string folderName = FileUtil::GetFileName(folder);
-        if (std::regex_search(folderName, profRegex)) {
-            profDir = folder;
-            break;
+std::vector<std::string> ProjectParserBase::SearchDeviceInfo(const std::string &reportPath) {
+    static const std::regex deviceRegex("device_([0-9]+)");
+    const auto deviceIdsFromDirs = [](const std::vector<std::string> &folders) {
+        std::vector<std::string> deviceIds;
+        std::smatch match;
+        for (const auto &folder : folders) {
+            if (std::regex_match(folder, match, deviceRegex)) {
+                deviceIds.emplace_back(match[1].str());
+            }
+        }
+        std::sort(deviceIds.begin(), deviceIds.end());
+        return deviceIds;
+    };
+
+    auto deviceIds = deviceIdsFromDirs(FileUtil::GetSubDirs(reportPath));
+    if (!deviceIds.empty() || StringUtil::StartWith(FileUtil::GetFileName(reportPath), "PROF_")) {
+        return deviceIds;
+    }
+
+    // 框架输出目录可以和 PROF_ 目录位于同一层。
+    const auto parentPath = FileUtil::GetParentPath(reportPath);
+    const auto siblings = FileUtil::GetSubDirs(parentPath);
+    for (const auto &folder : siblings) {
+        if (StringUtil::StartWith(folder, "PROF_")) {
+            return deviceIdsFromDirs(FileUtil::GetSubDirs(FileUtil::SplicePath(parentPath, folder)));
         }
     }
-    std::smatch match;
-    std::vector<std::string> res;
-    auto subDir = profDir.empty() ? FileUtil::GetSubDirs(searchPath)
-                                  : FileUtil::GetSubDirs(FileUtil::SplicePath(searchPath, profDir));
-    for (const auto &dir : subDir) {
-        std::string fileName = dir;
-        if (!std::regex_search(fileName, match, deviceRegex)) {
-            continue;
-        }
-        if (match.size() > 1) {
-            res.emplace_back(match[1].str());
-        }
-    }
-    std::sort(res.begin(), res.end());
-    return res;
+    return deviceIdsFromDirs(siblings);
 }
 
 void ProjectParserBase::AddRankDeviceParseFileInfo(ProjectExplorerInfo &info, std::shared_ptr<ParseFileInfo> rankInfo) {
-    auto deviceIdsGetFromDir = ProjectParserBase::SearchDeviceInfo(FileUtil::GetParentPath(rankInfo->parseFilePath));
+    auto deviceIdsGetFromDir = ProjectParserBase::SearchDeviceInfo(rankInfo->parseFilePath);
     auto deviceIdsFromFile = ProjectParserBase::ParseDeviceInfo(info, rankInfo->parseFilePath);
     if (deviceIdsGetFromDir.size() < 2 || deviceIdsFromFile.size() < 2) { // deviceIds size > 2, multi device
         if (!deviceIdsFromFile.empty()) {
