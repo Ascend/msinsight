@@ -37,10 +37,10 @@ const HELP_DEFINITION: CommandDefinition = {
     name: 'help',
     uiEffect: 'none',
     title: 'Help',
-    description: 'List available commands or show the full definition of one command.',
+    description: 'List current commands, show one command definition, or use args.command = all for full definitions across registered modules, including module switch requirements.',
     inputSchema: {
         type: 'object',
-        properties: { command: { type: 'string', minLength: 1 } },
+        properties: { command: { type: 'string', minLength: 1, description: 'A command name, or all to list every registered command with its full input schema.' } },
         additionalProperties: false,
     },
 };
@@ -98,6 +98,14 @@ export class CommandCatalog {
             ...[...this.builtins.values()].map(({ definition }) => definition),
             ...[...this.globals.values()].map(({ definition }) => definition),
             ...[...(this.modules.get(activeModule)?.values() ?? [])].map(({ definition }) => definition),
+        ];
+    }
+
+    listRegistered(): VisibleCommandEntry[] {
+        return [
+            ...this.builtins.values(),
+            ...this.globals.values(),
+            ...[...this.modules.values()].flatMap(commands => [...commands.values()]),
         ];
     }
 

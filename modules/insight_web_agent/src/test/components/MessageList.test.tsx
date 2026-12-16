@@ -386,18 +386,46 @@ test('marks a failed tool call with a red timeline marker', async () => {
     expect(getComputedStyle(toolItem.querySelector('.timeline-marker') as HTMLElement).backgroundColor).not.toBe('rgba(191, 191, 191, 1)');
 });
 
-test('renders a valid action from assistant XML text', () => {
-    render(<MessageList
-        messages={[{
-            id: 'assistant-actions',
-            role: 'assistant',
-            content: [{ id: 'text-1', type: 'text', text: `Found a block.\n${actionXml(123)}` }],
-        }]}
-        onPermissionDecision={noopPermissionDecision}
-        pendingPrompt={false}
-    />);
+const mockBlockValidation = (sourceId = 'source', ids = [123]) => {
+    mockExecuteFrontendCommand.mockImplementation(async (command: string) => {
+        if (command === 'help') return { command: {
+            name: 'MemScope.lifecycleGraph.selectBlock', title: 'Select memory block', uiEffect: 'workspace',
+            description: 'Select one block in the lifecycle graph.',
+            inputSchema: { type: 'object', properties: { blockId: { type: 'integer', minimum: 0 } }, required: ['blockId'] },
+        } };
+        if (command === 'observe') return { app: { reportSourceId: sourceId } };
+        if (command === 'MemScope.lifecycleGraph.queryBlocks') return { blocks: ids.map(id => ({ id })) };
+        return { accepted: true };
+    });
+};
 
-    expect(screen.getByRole('button', { name: 'Block #123' })).toBeInTheDocument();
+const renderBlock = (id: number, sourceId?: string) => render(<MessageList
+    messages={[{
+        id: 'assistant-actions', role: 'assistant', actionSourceId: sourceId,
+        content: [{ id: 'text-1', type: 'text', text: `Found a block.\n${actionXml(id)}` }],
+    }]}
+    onPermissionDecision={noopPermissionDecision}
+    pendingPrompt={false}
+/>);
+
+test.each([[-1, 'source'], [999, 'source'], [123, 'old'], [123, undefined]] as const)(
+    'rejects invalid or stale block %s from %s before offering a button', async (id, source) => {
+        mockBlockValidation();
+        renderBlock(id, source);
+        expect(await screen.findByText(/Action failed/)).toBeInTheDocument();
+        expect(document.querySelector('.action-trigger')).toBeNull();
+    },
+);
+
+test('rechecks the source after confirmation', async () => {
+    mockBlockValidation();
+    renderBlock(123, 'source');
+    await userEvent.click(await screen.findByRole('button', { name: 'Select memory block · 123' }));
+    const approve = await screen.findByRole('button', { name: 'Approve and run' });
+    mockBlockValidation('another');
+    await userEvent.click(approve);
+    expect(await screen.findByText(/Action failed/)).toBeInTheDocument();
+    expect(mockExecuteFrontendCommand.mock.calls.map(call => call[0])).not.toContain('MemScope.lifecycleGraph.selectBlock');
 });
 
 test('preserves Markdown syntax and whitespace in sent user text', () => {
@@ -473,26 +501,11 @@ test('does not turn user-authored XML into an action', () => {
 });
 
 test('preflights an action and executes it only after approval', async () => {
-    mockExecuteFrontendCommand
-        .mockResolvedValueOnce({ command: { name: 'MemScope.lifecycleGraph.selectBlock', title: 'Select memory block', description: 'Select one block in the lifecycle graph.', inputSchema: { type: 'object' } } })
-        .mockResolvedValueOnce({ accepted: true });
-    render(<MessageList
-        messages={[{
-            id: 'assistant-actions',
-            role: 'assistant',
-            content: [{ id: 'text-1', type: 'text', text: actionXml(123) }],
-        }]}
-        onPermissionDecision={noopPermissionDecision}
-        pendingPrompt={false}
-    />);
-
-    await userEvent.click(screen.getByRole('button', { name: 'Block #123' }));
-
-    expect(mockExecuteFrontendCommand).toHaveBeenCalledTimes(1);
-    expect(mockExecuteFrontendCommand.mock.calls[0][0]).toBe('help');
-    expect(mockExecuteFrontendCommand.mock.calls[0][1]).toEqual({ command: 'MemScope.lifecycleGraph.selectBlock' });
+    mockBlockValidation();
+    renderBlock(123, 'source');
+    await userEvent.click(await screen.findByRole('button', { name: 'Select memory block · 123' }));
     expect(await screen.findByText('Select memory block')).toBeInTheDocument();
-    expect(screen.getByText('Highlight block #123.')).toBeInTheDocument();
+    expect(mockExecuteFrontendCommand.mock.calls.map(call => call[0])).not.toContain('MemScope.lifecycleGraph.selectBlock');
     const details = document.querySelector('.action-approval-details') as HTMLDetailsElement;
     expect(details).not.toHaveAttribute('open');
     expect(screen.getByText(/"blockId": 123/).closest('details')).toBe(details);
@@ -501,9 +514,9 @@ test('preflights an action and executes it only after approval', async () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Approve and run' }));
 
-    expect(mockExecuteFrontendCommand).toHaveBeenCalledTimes(2);
-    expect(mockExecuteFrontendCommand.mock.calls[1][0]).toBe('MemScope.lifecycleGraph.selectBlock');
-    expect(mockExecuteFrontendCommand.mock.calls[1][1]).toEqual({ blockId: 123 });
+    const dispatched = mockExecuteFrontendCommand.mock.calls.filter(call => call[0] === 'MemScope.lifecycleGraph.selectBlock');
+    expect(dispatched).toHaveLength(1);
+    expect(dispatched[0][1]).toEqual({ blockId: 123 });
     expect(await screen.findByText('Action completed.')).toBeInTheDocument();
     expect(screen.queryByText(/accepted/)).not.toBeInTheDocument();
 });
@@ -772,11 +785,7 @@ test('does not display raw string command output in the local Action UI', async 
     mockExecuteFrontendCommand
         .mockResolvedValueOnce({ command: { name: 'observe', title: 'Observe page', description: 'Observe the current page.', inputSchema: { type: 'object' } } })
         .mockResolvedValueOnce('x'.repeat(600));
-    render(<MessageList
-        messages={[{ id: 'assistant-actions', role: 'assistant', content: [{ id: 'text-1', type: 'text', text: '<insight-action>{"label":"Observe","description":"Observe the page.","command":"observe","args":{}}</insight-action>' }] }]}
-        onPermissionDecision={noopPermissionDecision}
-        pendingPrompt={false}
-    />);
+    render(<ActionBlock action={repeatAction} />);
 
     await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
     await userEvent.click(screen.getByRole('button', { name: 'Approve and run' }));
@@ -786,41 +795,27 @@ test('does not display raw string command output in the local Action UI', async 
 });
 
 test('allows multiple action approval cards to remain open', async () => {
-    mockExecuteFrontendCommand.mockImplementation(async (_command: string, args: Record<string, unknown>) => ({
-        command: {
-            name: args.command,
-            title: String(args.command),
-            description: 'Trusted capability.',
-            inputSchema: { type: 'object' },
-        },
-    }));
+    mockBlockValidation('source', [1, 2]);
     render(<MessageList
         messages={[{
             id: 'assistant-actions',
             role: 'assistant',
+            actionSourceId: 'source',
             content: [{ id: 'text-1', type: 'text', text: `${actionXml(1)}\n${actionXml(2)}` }],
         }]}
         onPermissionDecision={noopPermissionDecision}
         pendingPrompt={false}
     />);
 
-    await userEvent.click(screen.getByRole('button', { name: 'Block #1' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Block #2' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Select memory block · 1' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Select memory block · 2' }));
 
     expect(screen.getAllByText('Confirm page action')).toHaveLength(2);
 });
 
 test('cancel closes approval without executing the target command', async () => {
     mockExecuteFrontendCommand.mockResolvedValue({ command: { name: 'observe', title: 'Observe page', description: 'Observe the current page.', inputSchema: { type: 'object' } } });
-    render(<MessageList
-        messages={[{
-            id: 'assistant-actions',
-            role: 'assistant',
-            content: [{ id: 'text-1', type: 'text', text: '<insight-action>{"label":"Observe","description":"Observe the page.","command":"observe","args":{}}</insight-action>' }],
-        }]}
-        onPermissionDecision={noopPermissionDecision}
-        pendingPrompt={false}
-    />);
+    render(<ActionBlock action={repeatAction} />);
 
     await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));

@@ -140,3 +140,12 @@ test("rejects unknown commands, malformed targets, missing data source and overs
     await assert.rejects(service.publish({ ...input, actions: [block] }), { status: 400 });
     await assert.rejects(service.publish({ ...input, sourceId }), { status: 400 });
 });
+
+test("rejects dangling and duplicate static action references before writing a report", async t => {
+    const { service } = await setup(t);
+    for (const keys of ["missing", "block-0 missing", "block-0 block-0", ""]) {
+        const html = `<button DATA-INSIGHT-ACTION='${keys}'>Go</button>`;
+        await assert.rejects(service.publish({ ...input, html, sourceId, actions: [block] }), /data-insight-action/);
+    }
+    await service.publish({ ...input, html: '<script>const example = `data-insight-action="no"`;</script>' });
+});

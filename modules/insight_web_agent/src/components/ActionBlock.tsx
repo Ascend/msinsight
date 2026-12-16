@@ -21,6 +21,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { COMMAND_ERROR_CODES, isCommandErrorShape } from '@insight/lib/FrontendAgentCommand';
 import { cancelFrontendCommand, executeFrontendCommand } from '../bridge/frontendAgentCommandTransport';
+import { validateAction } from '../actionValidation';
 import type { ActionItem } from '../types';
 import { ActionApprovalCard, type ActionCommandDefinition } from './ActionApprovalCard';
 import { actionHoverBackground, MessageActionButton } from './messageActions';
@@ -87,12 +88,72 @@ const Trigger = styled(MessageActionButton)`
     }
 `;
 
-// Content, not the streamed block ID, defines the lifetime of local approval.
-export const ActionBlock = ({ action }: { action: ActionItem }): JSX.Element => (
-    <ActionContent key={actionFingerprint(action)} action={action} />
+const readCommand = (command: string, args: Record<string, unknown>): Promise<unknown> =>
+    executeFrontendCommand(command, args, crypto.randomUUID(), Date.now() + COMMAND_TIMEOUT_MS, 'user');
+
+interface MessageActionProps {
+    action: ActionItem;
+    sourceId?: string;
+}
+
+// A streamed block may be replaced without changing its ID. Discard any pending validation or approval.
+export const MessageAction = ({ action, sourceId }: MessageActionProps): JSX.Element => (
+    <CheckedAction key={JSON.stringify([sourceId, actionFingerprint(action)])} action={action} sourceId={sourceId} />
 );
 
-const ActionContent = ({ action }: { action: ActionItem }): JSX.Element => {
+const CheckedAction = ({ action: candidate, sourceId }: MessageActionProps): JSX.Element => {
+    const [action] = useState(candidate);
+    const { t } = useTranslation('insightWebAgent');
+    const [verified, setVerified] = useState<ActionItem>();
+    const [failure, setFailure] = useState<string>();
+    const check = React.useCallback(async (approved?: ActionCommandDefinition): Promise<ActionItem> => {
+        if (!sourceId && action.command !== 'framework.switchModule') throw new Error(t('actionSourceUnavailable'));
+        const result = await validateAction(action, async (command, args) => {
+            let response: unknown;
+            try {
+                response = await readCommand(command, args);
+            } catch (error) {
+                const target = command === 'help' && !approved && inactiveTargetModule(error, action.command);
+                if (!target || !isCommandErrorShape(error)) throw error;
+                const definition = objectValue(error.details?.commandDefinition, 'command definition');
+                return { command: { ...definition, moduleId: target, requiresModuleSwitch: true } };
+            }
+            if (approved && command === 'help') {
+                const current = commandDefinitionFromHelp(response, action.command);
+                if (JSON.stringify(current) !== JSON.stringify(approved)) throw new Error(t('actionChanged'));
+            }
+            return response;
+        }, sourceId ?? null);
+        if (!result.valid) throw new Error(result.message);
+        const { blockId, moduleId } = action.args;
+        const target = blockId ?? moduleId;
+        const label = target === undefined ? result.action.label : `${result.action.label} · ${target}`;
+        return { ...result.action, label, actionId: action.actionId };
+    }, [action, sourceId, t]);
+    useEffect(() => {
+        let active = true;
+        check().then(value => {
+            if (active) setVerified(value);
+        }, error => {
+            if (active) setFailure(errorMessage(error));
+        });
+        return () => { active = false; };
+    }, [check]);
+    if (failure) return <span>{t('actionFailed', { error: failure })}</span>;
+    if (!verified) return <span>{t('actionLoading')}</span>;
+    return <ActionBlock action={verified} revalidate={check} />;
+};
+
+interface ActionProps {
+    action: ActionItem;
+    revalidate?: (definition: ActionCommandDefinition) => Promise<ActionItem>;
+}
+
+export const ActionBlock = (props: ActionProps): JSX.Element => (
+    <ActionContent key={actionFingerprint(props.action)} {...props} />
+);
+
+const ActionContent = ({ action, revalidate }: ActionProps): JSX.Element => {
     const { t } = useTranslation('insightWebAgent');
     const busy = useRef(false);
     const mounted = useRef(true);
@@ -147,6 +208,11 @@ const ActionContent = ({ action }: { action: ActionItem }): JSX.Element => {
                     return;
                 }
             }
+            if (revalidate) {
+                const checked = await revalidate(definition);
+                if (!mounted.current) return;
+                if (actionFingerprint(checked) !== actionFingerprint(snapshot)) throw new Error(t('actionChanged'));
+            }
             const commandResult = await executeFrontendCommand(
                 snapshot.command,
                 snapshot.args,
@@ -190,7 +256,7 @@ const ActionContent = ({ action }: { action: ActionItem }): JSX.Element => {
             }
             // A replaced/unmounted action must never dispatch a delayed preflight result.
             if (!mounted.current) return;
-            if (approvedDefinition.current === JSON.stringify(approval.definition)) {
+            if (!revalidate && approvedDefinition.current === JSON.stringify(approval.definition)) {
                 await execute(approval);
             } else {
                 showApproval(approval);

@@ -274,6 +274,17 @@ export class FrontendAgentCommandController {
         if (commandName !== undefined && (typeof commandName !== 'string' || !commandName.trim())) {
             throw invalid('help.command must be a non-empty string.');
         }
+        if (commandName === 'all') {
+            return {
+                activeModule: this.activeModule || null,
+                commands: this.catalog.listRegistered().map(entry => ({
+                    ...toJsonObject(entry.definition),
+                    source: entry.source,
+                    moduleId: entry.source === 'module' ? entry.moduleId : null,
+                    requiresModuleSwitch: entry.source === 'module' && entry.moduleId !== this.activeModule,
+                })),
+            };
+        }
         if (typeof commandName === 'string') {
             const entry = this.catalog.getVisible(commandName, this.activeModule);
             if (!entry) {

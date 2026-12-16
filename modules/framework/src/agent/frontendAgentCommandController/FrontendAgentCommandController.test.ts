@@ -254,6 +254,41 @@ describe('workspace interference', () => {
 });
 
 describe('FrontendAgentCommandController command diagnostics', () => {
+    test('help all exposes live schemas across modules without changing the active page', async () => {
+        const controller = new FrontendAgentCommandController();
+        const switchModule = jest.fn();
+        controller.registerGlobalCommand(SWITCH_MODULE_DEFINITION, switchModule);
+        registerCommands(controller, 'Timeline', ['Timeline.zoom']);
+        registerCommands(controller, 'Compute', ['Compute.query']);
+        controller.setActiveModule('Compute');
+
+        try {
+            await expect(execute(controller, 'help', { command: 'all' })).resolves.toMatchObject({
+                result: { activeModule: 'Compute', commands: expect.arrayContaining([
+                    expect.objectContaining({ name: 'observe', source: 'builtin', moduleId: null, requiresModuleSwitch: false }),
+                    expect.objectContaining({ ...SWITCH_MODULE_DEFINITION, source: 'global', moduleId: null, requiresModuleSwitch: false }),
+                    expect.objectContaining({
+                        name: 'Timeline.zoom', source: 'module', moduleId: 'Timeline', requiresModuleSwitch: true,
+                        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+                    }),
+                    expect.objectContaining({ name: 'Compute.query', moduleId: 'Compute', requiresModuleSwitch: false }),
+                ]) },
+            });
+            expect(switchModule).not.toHaveBeenCalled();
+            await expect(execute(controller, 'help')).resolves.toMatchObject({
+                result: { commands: expect.not.arrayContaining([expect.objectContaining({ name: 'Timeline.zoom' })]) },
+            });
+            registerCommands(controller, 'Timeline', []);
+            await expect(execute(controller, 'help', { command: 'all' })).resolves.toMatchObject({
+                result: { commands: expect.not.arrayContaining([expect.objectContaining({ name: 'Timeline.zoom' })]) },
+            });
+            await expect(execute(controller, 'help', { command: 'all', unknown: true }))
+                .rejects.toMatchObject({ code: COMMAND_ERROR_CODES.INVALID });
+        } finally {
+            controller.dispose();
+        }
+    });
+
     test('help preserves the inactive module diagnostic without switching or executing its command', async () => {
         const controller = new FrontendAgentCommandController();
         const transportExecute = jest.fn();

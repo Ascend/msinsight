@@ -27,7 +27,7 @@ import { getUserPromptText } from '../userPromptText';
 import { ReportCard } from './ReportWorkspace';
 import arrowDownIcon from '../icons/arrow-down.svg';
 import { CommandChip, findLeadingCompletion, type CompletionItem } from './CommandChip';
-import { ActionBlock } from './ActionBlock';
+import { MessageAction } from './ActionBlock';
 import { ConfirmationActions, ConfirmationCard } from './messageActions';
 import { parseActionMarkup } from './actionMarkup';
 import { MarkdownRenderer } from './markdown/MarkdownRenderer';
@@ -991,7 +991,7 @@ const UserPromptCard = ({ message, completions }: { message: ChatMessage; comple
     );
 };
 
-const ContentBlock = memo(function ContentBlock({ block, streaming }: { block: MessageContentBlock; streaming: boolean }): JSX.Element | null {
+const ContentBlock = memo(function ContentBlock({ block, streaming, sourceId }: { block: MessageContentBlock; streaming: boolean; sourceId?: string }): JSX.Element | null {
     const segments = useMemo(
         () => (block.type === 'text'
             ? parseActionMarkup(block.text, { streaming, keyPrefix: block.id })
@@ -1019,7 +1019,7 @@ const ContentBlock = memo(function ContentBlock({ block, streaming }: { block: M
     }
     if (block.type === 'text') {
         return <>{segments.map((segment) => {
-            if (segment.type === 'action') return <ActionBlock action={segment.action} key={segment.key} />;
+            if (segment.type === 'action') return <MessageAction action={segment.action} sourceId={sourceId} key={segment.key} />;
             if (segment.type === 'literal') return <pre className="action-literal" key={segment.key}>{segment.text}</pre>;
             return <div className="rich-text" key={segment.key}><MarkdownRenderer streaming={streaming} text={segment.text} /></div>;
         })}</>;
@@ -1067,6 +1067,7 @@ const AssistantContent = ({
         {answerBlocks.map((block) => <ContentBlock
             block={block}
             key={block.id}
+            sourceId={message.actionSourceId}
             streaming={streaming}
         />)}
     </CitationContext.Provider>;

@@ -27,6 +27,7 @@ interface CatalogProps {
 
 const descriptions = new Map([
     ['msinsight', 'capabilityPage'],
+    ['validate_action', 'capabilityValidateAction'],
     ['rag_retrieve', 'capabilityRetrieve'],
     ['publish_report', 'capabilityReport'],
     ['pt_snap', 'capabilitySnapshot'],

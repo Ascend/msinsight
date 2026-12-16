@@ -9,7 +9,7 @@ export const currentAgentProject = (session: Session): { name: string; path: str
 };
 
 export const projectForPrompt = (session: Session): { name: string; path: string } | undefined => {
-    if (pendingChanges || session.toBeActivedProject || session.loading) return undefined;
+    if (pendingChanges > 0 || session.toBeActivedProject !== undefined || session.loading) return undefined;
     return currentAgentProject(session);
 };
 

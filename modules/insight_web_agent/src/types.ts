@@ -83,6 +83,7 @@ export interface CitationSource {
 }
 
 export interface ChatMessage {
+    actionSourceId?: string;
     id: string;
     role: MessageRole;
     content: MessageContentBlock[];

@@ -24,7 +24,7 @@ export const CAPABILITY_MCP_SERVER_INFO = Object.freeze({ name: "msinsight-capab
 // 模型只看到一个稳定的 msinsight Tool；页面中的动态 Command 继续由 help/observe 发现。
 export const MSINSIGHT_CAPABILITY = Object.freeze({
     name: "msinsight",
-    description: "Discover, observe, and operate the current MindStudio Insight page through structured commands. Use command 'help' to discover available commands.",
+    description: "Discover, observe, and operate the current MindStudio Insight page. Call with {command:'help', args:{command:'all'}} before composing final insight-actions to get all registered page commands, their input schemas, and module switch requirements. Use 'help' for the current module or one command.",
     inputSchema: Object.freeze({
         type: "object",
         properties: {

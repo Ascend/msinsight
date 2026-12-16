@@ -8,6 +8,7 @@
  */
 
 interface BlockQuery {
+    blockId?: number;
     sortBy: 'size' | 'lifetime';
     limit: number;
     address?: string;

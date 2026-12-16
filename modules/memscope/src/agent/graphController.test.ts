@@ -65,7 +65,13 @@ test.each([0, -1, Number.NaN])('rejects an invalid viewport width %s', async wid
 test.each([-1, 1.5, 'bad'])('validates selected block IDs: %s', async blockId => {
     await expect(invoke('selectBlock', { blockId })).rejects.toMatchObject({ code: COMMAND_ERROR_CODES.INVALID });
 });
+test('does not dispatch a missing memory block to the UI', async () => {
+    const previous = session.pendingBlockLocateId;
+    await expect(invoke('selectBlock', { blockId: 17 })).rejects.toMatchObject({ code: COMMAND_ERROR_CODES.UNAVAILABLE });
+    expect(session.pendingBlockLocateId).toBe(previous);
+});
 test('selects a block through the real UI pending location state', async () => {
+    (workerQueryBlocks as jest.Mock).mockResolvedValue({ blocks: [{ id: 17 }] });
     expect(await invoke('selectBlock', { blockId: 17 })).toEqual({ accepted: true, blockId: 17 });
     expect(session.pendingBlockLocateId).toBe(17);
 });

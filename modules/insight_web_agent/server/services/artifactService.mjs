@@ -18,6 +18,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { parse } from "parse5";
 import { isReportBinding } from "../../../lib/src/AgentReport/actions.js";
 
 const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -25,6 +26,23 @@ const MAX_HTML_BYTES = 512 * 1024;
 const fail = (message, status = 400) => Object.assign(new Error(message), {
     status, code: status === 404 ? "CAPABILITY_NOT_FOUND" : status === 409 ? "COMMAND_BUSY" : "CAPABILITY_INVALID_ARGUMENT",
 });
+
+const validateReferences = (html, actions = []) => {
+    if (!/data-insight-action/i.test(html)) return;
+    const ids = new Set(actions.map(action => action.id));
+    const nodes = [parse(html)];
+    while (nodes.length) {
+        const node = nodes.pop();
+        for (const child of node.childNodes ?? []) nodes.push(child);
+        if (node.content) nodes.push(node.content);
+        const attribute = node.attrs?.find(attr => attr.name === "data-insight-action");
+        if (!attribute) continue;
+        const keys = attribute.value.trim().split(/\s+/);
+        if (attribute.value.length > 520 || keys.length > 8 || new Set(keys).size !== keys.length || keys.some(key => !ids.has(key))) {
+            throw fail(`Invalid data-insight-action '${attribute.value.slice(0, 120)}'. Reference 1–8 distinct action IDs in this revision.`);
+        }
+    }
+};
 
 // Store one immutable snapshot per revision. The manifest is the atomic commit point.
 export const createArtifactService = ({ storeDir }) => {
@@ -64,6 +82,7 @@ export const createArtifactService = ({ storeDir }) => {
         if (typeof input.title !== "string" || !input.title.trim() || input.title.length > 120) throw fail("title must contain 1–120 characters.");
         if (input.description != null && (typeof input.description !== "string" || input.description.length > 500)) throw fail("description must not exceed 500 characters.");
         if (typeof input.html !== "string" || !input.html.trim() || Buffer.byteLength(input.html, "utf8") > MAX_HTML_BYTES) throw fail("html must contain 1–524288 UTF-8 bytes.");
+        validateReferences(input.html, binding?.actions);
         if (input.artifactId == null && input.baseVersion != null) throw fail("For a new report, set both artifactId and baseVersion to null.");
         if (input.artifactId != null && !ID_PATTERN.test(input.artifactId)) throw fail("For a new report, set artifactId and baseVersion to null. For updates, use the exact ID/version from the previous publish_report result.");
         const id = input.artifactId ?? randomUUID();

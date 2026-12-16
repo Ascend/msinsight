@@ -237,12 +237,18 @@ importers:
       ai:
         specifier: 6.0.220
         version: 6.0.220(zod@3.25.76)
+      ajv:
+        specifier: 8.17.1
+        version: 8.17.1
       onnxruntime-common:
         specifier: 1.22.0
         version: 1.22.0
       onnxruntime-node:
         specifier: 1.22.0
         version: 1.22.0
+      parse5:
+        specifier: 8.1.1
+        version: 8.1.1
       pend:
         specifier: 1.2.0
         version: 1.2.0

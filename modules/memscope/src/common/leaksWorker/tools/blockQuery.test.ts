@@ -17,6 +17,11 @@ const block = (id: number, size: number, start: number, end: number, addr: strin
     path: [],
 });
 
+test('finds a requested ID before applying the ranking limit', () => {
+    const result = queryBlockSummaries([block(1, 10, 0, 50), block(2, 500, 0, 50)], { blockId: 1, sortBy: 'size', limit: 1 });
+    expect(result.blocks.map(item => item.id)).toEqual([1]);
+});
+
 test('returns bounded block summaries ranked without paths', () => {
     const result = queryBlockSummaries([
         block(1, 100, 0, 50),

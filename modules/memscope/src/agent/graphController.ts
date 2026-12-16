@@ -57,6 +57,7 @@ export const registerMemScopeGraphCommands = (client: ModuleAgentCommandClient):
             title: 'Query lifecycle block candidates',
             description: 'Scans lifecycle metadata inside the graph worker and returns at most 20 block summaries ranked by size or lifetime. Block paths are never returned.',
             inputSchema: objectSchema({
+                blockId: { type: 'integer', minimum: 0 },
                 sortBy: { type: 'string', enum: ['size', 'lifetime'] },
                 limit: { type: 'integer', minimum: 1, maximum: 20, default: 10 },
                 address: { type: 'string' },
@@ -137,9 +138,15 @@ const lifecycleSummary = (): JsonObject => {
     };
 };
 
-const selectBlock = (args: JsonObject): JsonObject => {
+const selectBlock = async (args: JsonObject): Promise<JsonObject> => {
     const session = requireSession();
     const blockId = integerArg(args.blockId, 'blockId');
+    requireLifecycleGraphReady(session);
+    const isCurrentContext = captureSessionContext(session);
+    const result = await workerQueryBlocks({ blockId, sortBy: 'size', limit: 1 }, session);
+    requireCurrentContext(isCurrentContext);
+    requireLifecycleGraphReady(session);
+    if (result.blocks[0]?.id !== blockId) throw unavailable('The selected memory block is no longer available.');
     runInAction(() => { session.pendingBlockLocateId = blockId; });
     return { accepted: true, blockId };
 };
@@ -147,6 +154,7 @@ const selectBlock = (args: JsonObject): JsonObject => {
 const queryBlocks = async (args: JsonObject): Promise<JsonObject> => {
     const session = requireSession();
     requireLifecycleGraphReady(session);
+    const blockId = args.blockId === undefined ? undefined : integerArg(args.blockId, 'blockId');
     const sortBy = args.sortBy;
     if (sortBy !== 'size' && sortBy !== 'lifetime') throw invalid('sortBy must be size or lifetime.');
     const limit = optionalIntegerArg(args.limit, 'limit', 10, 1, 20);
@@ -156,7 +164,7 @@ const queryBlocks = async (args: JsonObject): Promise<JsonObject> => {
     const isCurrentContext = captureSessionContext(session);
     let result: BlockQueryResult;
     try {
-        result = await workerQueryBlocks({ sortBy, limit, address, minSize, minLifetime }, session);
+        result = await workerQueryBlocks({ blockId, sortBy, limit, address, minSize, minLifetime }, session);
     } finally {
         requireCurrentContext(isCurrentContext);
         requireLifecycleGraphReady(session);

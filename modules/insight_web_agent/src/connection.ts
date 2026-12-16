@@ -46,7 +46,7 @@ export interface HostContext {
     [key: string]: any;
 }
 
-export interface ActiveProject { name: string; path: string }
+export interface ActiveProject { name: string; path: string; sourceId?: string | null }
 
 export const getProject = (busyMessage: string): Promise<ActiveProject> => {
     return new Promise<ActiveProject>((resolve, reject) => {

@@ -175,7 +175,10 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
                 setLocalTitle(state, sessionId, displayText);
             }
 
-            const assistant = { id: crypto.randomUUID(), role: "assistant", content: [], startedAt: Date.now() };
+            const assistant = {
+                id: crypto.randomUUID(), role: "assistant", content: [], startedAt: Date.now(),
+                ...(project.sourceId ? { actionSourceId: project.sourceId } : {}),
+            };
             const userMessage = {
                 id: crypto.randomUUID(),
                 role: "user",

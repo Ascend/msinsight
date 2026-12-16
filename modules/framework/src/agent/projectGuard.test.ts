@@ -8,8 +8,10 @@ const session = {
 
 test('prompt requests read the current project without reserving it', () => {
     expect(projectForPrompt(session)).toEqual({ name: 'A', path: '/a' });
-    expect(projectForPrompt({ ...session, loading: true } as Session)).toBeUndefined();
-    expect(projectForPrompt({ ...session, toBeActivedProject: session.activeDataSource } as Session)).toBeUndefined();
+    const loading = Object.assign({}, session, { loading: true });
+    const switching = Object.assign({}, session, { toBeActivedProject: session.activeDataSource });
+    expect(projectForPrompt(loading)).toBeUndefined();
+    expect(projectForPrompt(switching)).toBeUndefined();
     expect(projectForPrompt(session)).toEqual({ name: 'A', path: '/a' });
 });
 

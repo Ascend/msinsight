@@ -17,6 +17,7 @@ export const queryBlockSummaries = (
     let matched = 0;
     for (const block of blocks) {
         scanned++;
+        if (query.blockId !== undefined && block.id !== query.blockId) continue;
         const item = summarize(block);
         if (address && !item.address.toLowerCase().includes(address)) continue;
         if (item.sizeBytes < (query.minSize ?? 0) || item.lifetime < (query.minLifetime ?? 0)) continue;

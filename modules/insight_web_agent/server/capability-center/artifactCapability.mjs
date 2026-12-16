@@ -15,6 +15,7 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import { capabilityError } from "./registry.mjs";
 import { REPORT_COMMANDS } from "../../../lib/src/AgentReport/actions.js";
 
 export const PUBLISH_REPORT_CAPABILITY = Object.freeze({
@@ -57,7 +58,17 @@ export const PUBLISH_REPORT_CAPABILITY = Object.freeze({
     },
 });
 
-export const createArtifactCapability = ({ artifactService }) => ({
+export const createArtifactCapability = ({ artifactService, frontendCommandService }) => ({
     ...PUBLISH_REPORT_CAPABILITY,
-    execute: (input, context) => artifactService.publish(input, context),
+    async execute(input, context) {
+        if (input.actions != null) {
+            const { app } = await frontendCommandService.request({
+                command: "observe", args: {}, signal: context.signal, sessionId: context.sessionId,
+            });
+            if (!app?.reportSourceId || app.reportSourceId !== input.sourceId) {
+                throw capabilityError("CAPABILITY_INVALID_ARGUMENT", "Data source changed. Query the targets again before publishing actions.");
+            }
+        }
+        return artifactService.publish(input, context);
+    },
 });

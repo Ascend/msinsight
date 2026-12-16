@@ -88,7 +88,7 @@ test("HTTP MCP adapter exposes and invokes global capability center tools", asyn
     const result = await client.callTool({ name: "msinsight", arguments: { command: "observe", args: {} } });
     const ragResult = await client.callTool({ name: "rag_retrieve", arguments: { query: "如何导入数据" } });
 
-    assert.deepEqual(listed.tools.map(({ name }) => name), ["msinsight", "rag_retrieve", "pt_snap"]);
+    assert.deepEqual(listed.tools.map(({ name }) => name), ["msinsight", "validate_action", "rag_retrieve", "pt_snap"]);
     assert.equal(result.isError, undefined);
     assert.deepEqual(result.structuredContent, { activeModule: "Timeline", command: "observe" });
     assert.equal(ragResult.isError, undefined);

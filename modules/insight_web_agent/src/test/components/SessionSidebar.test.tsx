@@ -66,6 +66,7 @@ test('the read-only catalog distinguishes Host tools from CLI tools and bundled 
     renderSidebar({ availableCapabilities: [
         { kind: 'cli', name: 'pt_snap', description: 'Snapshot analysis' },
         { kind: 'tool', name: 'msinsight' },
+        { kind: 'tool', name: 'validate_action', description: 'Model instructions' },
         { kind: 'tool', name: 'rag_retrieve' },
         { kind: 'tool', name: 'publish_report' },
         { kind: 'mcp', name: 'msprof-mcp' },
@@ -75,6 +76,8 @@ test('the read-only catalog distinguishes Host tools from CLI tools and bundled 
     const group = (name: string): HTMLElement => within(dialog).getByRole('region', { name });
     const tools = group('MSInsight built-in tools');
     expect(tools).toHaveTextContent('msinsight');
+    expect(tools).toHaveTextContent('Check page actions and their parameters.');
+    expect(tools).not.toHaveTextContent('Model instructions');
     expect(tools).toHaveTextContent('rag_retrieve');
     expect(tools).toHaveTextContent('publish_report');
     expect(group('CLI tools')).toHaveTextContent('pt_snap');

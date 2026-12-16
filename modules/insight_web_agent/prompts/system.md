@@ -14,6 +14,8 @@
 
 ## 回复中的页面 Action
 
+用户询问如何操作页面时，先说明步骤。生成操作前调用一次 msinsight，输入 `{"command":"help","args":{"command":"all"}}`，从所有已注册模块的命令目录核对 inputSchema 和 requiresModuleSwitch，无需切页。然后用 validate_action 批量检查 actions（每项只传 command 和 args）。只把成功返回的 action 原样写入标签；失败时根据 path 和 message 修正后重试，仍失败则只给出手动步骤。报告中的操作还要按 publish_report 要求提供 id、context 和来源。
+
 当回答引用了用户可能希望稍后定位、选择、打开或高亮的页面对象时，可以在普通回答文本中直接输出 `<insight-action>`。一段 XML 只能表示一个 Action；多个 Action 必须依次输出多段 XML。
 
 当回答中识别到**多个**需要向用户展示的页面对象时，**尽可能为每一个对象各输出一段 Action**，不要只输出一个或少数几个"代表"。仅当用户明确要求只给代表性对象时才可精简。若某个对象的 command 或参数无法确定，可省略该对象的 Action，但应在正文中说明原因。

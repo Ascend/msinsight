@@ -18,6 +18,7 @@
 import { randomUUID } from "node:crypto";
 import { MSINSIGHT_CAPABILITY } from "./definitions.mjs";
 import { createRagCapability } from "./ragCapability.mjs";
+import { createActionCapability } from "./actionCapability.mjs";
 import { createArtifactCapability } from "./artifactCapability.mjs";
 import { capabilityError, createCapabilityRegistry } from "./registry.mjs";
 import { createToolError, inheritToolErrorContext, isToolDiagnosticId, normalizeToolError } from "../utils/toolError.mjs";
@@ -56,8 +57,9 @@ export const createCapabilityCenter = ({ frontendCommandService, ragService, art
             });
         },
     });
+    registry.register(createActionCapability(frontendCommandService));
     registry.register(createRagCapability({ ragService, citationService, citationCorrelation, logger }));
-    if (artifactService) registry.register(createArtifactCapability({ artifactService }));
+    if (artifactService) registry.register(createArtifactCapability({ artifactService, frontendCommandService }));
 
     // MCP 调用当前没有可信 ACP Session ID，因此 sessionId/agentInstanceId 只是可选上下文，不能作为安全边界。
     const invoke = async ({ invocationId = randomUUID(), name, input, sessionId, agentInstanceId, signal, trustedSession = false } = {}) => {
