@@ -62,6 +62,8 @@ MindStudio Insight 围绕昇腾 AI 性能分析主路径提供多维可视化调
 
 MindStudio Insight支持在Windows、Linux和macOS系统上安装使用，同时也提供 JupyterLab 插件和 Docker 镜像两种便捷的使用方式。具体环境依赖、软件包获取和安装方法，请参见《[MindStudio Insight 安装指南](./docs/zh/install_guide/mindstudio_insight_install_guide.md)》。
 
+如需在 Insight 中使用 OpenCode、Codex、TRAE 或 Claude Code，请参见[第三方 Agent 接入指南](./docs/zh/install_guide/agents/README.md)。可选择手动安装，或复制一条指令交给本地 AI 助手。
+
 ## 📘 使用指南
 
 工具的详细使用方法和功能说明，请参见以下文档：<br>

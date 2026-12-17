@@ -39,7 +39,7 @@ const Grid = styled.div`
         background: ${(props): string => props.theme.bgColor};
         color: ${(props): string => props.theme.textColorPrimary};
         cursor: pointer;
-        transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+        transition: border-color 0.15s ease, background 0.15s ease;
     }
 
     .agent-card:hover,
@@ -49,7 +49,16 @@ const Grid = styled.div`
 
     .agent-card.selected {
         border-color: ${(props): string => props.theme.primaryColor};
-        box-shadow: inset 0 0 0 1px ${(props): string => props.theme.primaryColor};
+    }
+
+    .agent-card.selected::after {
+        content: '';
+        position: absolute;
+        inset: -1px;
+        z-index: 1;
+        border: 2px solid ${(props): string => props.theme.primaryColor};
+        border-radius: inherit;
+        pointer-events: none;
     }
 
     .agent-card-badge {

@@ -63,6 +63,8 @@ To quickly experience the core tuning capabilities of MindStudio Insight, see:<b
 
 For the environment dependencies, software package acquisition, and installation methods of MindStudio Insight, see *[MindStudio Insight Installation Guide](./docs/en/install_guide/mindstudio_insight_install_guide.md)*.
 
+To use OpenCode, Codex, Claude Code, or TRAE in Insight, see [Connect a third-party agent](./docs/en/install_guide/agents/README.md). Follow the manual steps or send the installation prompt to a local AI assistant.
+
 ## 📘 User Guide
 
 For detailed usage and feature descriptions of the tool, see the following documents:<br>

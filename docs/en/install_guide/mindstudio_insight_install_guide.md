@@ -8,6 +8,8 @@ MindStudio Insight is a visual tuning tool for developers. It presents profile d
 
 MindStudio Insight supports installation and use on Windows, Linux, and macOS systems, and also supports installation and use as a JupyterLab plugin.
 
+After installation, see [Connect a third-party agent](./agents/README.md) to use OpenCode, Codex, Claude Code, or TRAE in the Agent panel.
+
 ## Preparing Software Packages
 
 ### Package Download

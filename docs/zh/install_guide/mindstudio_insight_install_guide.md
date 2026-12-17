@@ -10,6 +10,8 @@ MindStudio Insight可在如下场景使用：
 - 支持通过安装 JupyterLab 插件方式使用；<br>
 - 支持通过部署 Docker 镜像直接访问使用。
 
+安装完成后，如需在 Agent 面板中使用 OpenCode、Codex、Claude Code 或 TRAE，请参见[接入第三方 Agent](./agents/README.md)。
+
 ## 准备软件包
 
 ### 软件包下载

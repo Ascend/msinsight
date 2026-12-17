@@ -25,6 +25,8 @@ import type { TFunction } from 'i18next';
 import { Alert, Button, Checkbox, Input, InputNumber, PasswordInput, Tooltip } from '@insight/lib/components';
 import { copyToClipboard } from '@insight/lib/utils';
 import { AgentCardGrid } from './AgentCardGrid';
+import { AgentInstallHint } from './AgentInstallHint';
+import { resolveAgentInstallGuide } from '../agentInstallGuide';
 import { ConfirmDialog } from './feedback/ConfirmDialog';
 import { AgentSelect } from './AgentSelect';
 import { uniqueCopiedAgentName } from '../copiedAgentName';
@@ -601,6 +603,11 @@ const Container = styled.div`
         box-shadow: ${(props): string => props.theme.boxShadowLighter};
     }
 
+    .agent-install-prompt.ant-btn,
+    .settings-footer-actions .ant-btn {
+        border-radius: ${(props): string => props.theme.borderRadiusBase};
+    }
+
     .settings-footer-actions {
         display: flex;
         align-items: center;
@@ -753,7 +760,7 @@ const mergeAfterRemoval = (initial: AgentConfigSnapshot, local: AgentConfigSnaps
 };
 
 export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpen = false, onOpenChange }: AgentSettingsDialogProps): JSX.Element => {
-    const { t } = useTranslation('insightWebAgent');
+    const { t, i18n } = useTranslation('insightWebAgent');
     const { applyAgentConfigSnapshot, pendingPrompt } = useChatState();
     const [internalOpen, setInternalOpen] = useState(false);
     const open = controlledOpen ?? internalOpen;
@@ -1416,6 +1423,21 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
         }
     };
 
+    const renderAgentHint = (): JSX.Element | null => {
+        if (isBuiltinSelected) return <Alert message={t('builtinAgentHint')} />;
+        if (!catalogAgent || draftAgent) return null;
+        const guide = isCatalogAvailable ? undefined : resolveAgentInstallGuide(catalogAgent.name, i18n.language);
+        if (guide) return <AgentInstallHint guide={guide} />;
+        return (
+            <>
+                <Alert message={isCatalogAvailable ? t('discoveredAgentHint') : t('discoveredAgentUnavailableHint')} />
+                <button className="copy-agent-button" onClick={() => requestNavigation({ type: 'copy' })} type="button">
+                    {t('copyAgentConfig')}
+                </button>
+            </>
+        );
+    };
+
     return (
         <Container>
             {trigger ? <span className="settings-trigger" onClick={() => setOpen(true)}>{trigger}</span> : null}
@@ -1513,13 +1535,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                     removeDisabled={pendingPrompt || fetchingModels}
                                     selectedName={selectedAgentName}
                                 />
-                                {isBuiltinSelected ? <Alert message={t('builtinAgentHint')} /> : null}
-                                {isCatalogSelected ? <Alert message={isCatalogAvailable ? t('discoveredAgentHint') : t('discoveredAgentUnavailableHint')} /> : null}
-                                {isCatalogSelected ? (
-                                    <button className="copy-agent-button" onClick={() => requestNavigation({ type: 'copy' })} type="button">
-                                        {t('copyAgentConfig')}
-                                    </button>
-                                ) : null}
+                                {renderAgentHint()}
                                 <div aria-label={t('configMode')} className="config-tabs" role="tablist">
                                     <button
                                         aria-selected={configMode === 'form'}

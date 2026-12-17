@@ -75,6 +75,7 @@ It is recommended to read the developer documentation in the following order:
 | Adding a frontend/backend module | 3.1 New Module Development in this document |
 | Adding or maintaining a Timeline unit | 3.2 Adding a Unit in DB Scenarios in this document, [TrackRender](./design/TrackRender.md), [Timeline](./design/Timeline.md) |
 | Maintaining the overview and communication modules | [Summary](./design/Summary.md), [Communication](./design/Communication.md) |
+| Publishing or updating third-party agent guides | [Release checks and acceptance scenarios](./agent_installation_checks.md) |
 | Maintaining the memory module | [Memory](./design/Memory.md), [Device Memory Analysis](./design/support_device_memory_analysis.md), [Snapshot Analysis](./design/support_snapshot_analysis.md) |
 | Maintaining the operator and operator tuning modules | [Operator](./design/Operator.md), [Compute](./design/Compute.md) |
 

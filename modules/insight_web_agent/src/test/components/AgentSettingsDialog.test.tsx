@@ -15,6 +15,7 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { message } from 'antd';
 import '@testing-library/jest-dom';
@@ -1029,7 +1030,83 @@ test('adds and removes multiple extra path rows before save', async () => {
     ]);
 });
 
-test('shows auto-detected agents as read-only and copies them into a custom draft', async () => {
+test('copies only the selected unavailable agent installation prompt without creating a draft', async () => {
+    const guides = [
+        ['Claude Code', 'claude-code.md'],
+        ['Codex', 'codex.md'],
+        ['Trae', 'trae.md'],
+        ['OpenCode', 'opencode.md'],
+    ];
+    mockFetchAgentConfig.mockResolvedValueOnce({
+        ...snapshot,
+        activeAgentName: 'msinsight-native',
+        agentServers: [],
+        catalogAgents: guides.map(([name]) => ({ name, command: 'private-command', args: [], env: { BASE_URL: 'private-url' }, available: false })),
+    });
+    const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+        render(<AgentSettingsDialog open />);
+        await screen.findByText('Agent Configuration');
+        expect(screen.queryByText('Copy AI installation prompt')).not.toBeInTheDocument();
+        for (const [name, file] of guides) {
+            const card = await screen.findByRole('button', { name: `${name} Not detected` });
+            expect(within(card).getByText('Not detected')).toBeVisible();
+            expect(card).toHaveAttribute('title', 'This agent was not detected. Check that it is installed and the launch command is correct.');
+            fireEvent.click(card);
+            const path = `msinsight2.0/docs/en/install_guide/agents/${file}`;
+            expect(screen.getByRole('alert')).toHaveTextContent(`${name} was not detected. Click the button below to copy the installation prompt`);
+            expect(screen.getByRole('link', { name: /View installation guide/ })).toHaveAttribute('href', `https://gitcode.com/Ascend/msinsight/blob/${path}`);
+            expect(screen.queryByText('Copy as custom agent')).not.toBeInTheDocument();
+            expect(screen.getByLabelText('Command')).toHaveProperty('readOnly', true);
+            expect(screen.getByLabelText('Save and switch to selected agent')).toBeDisabled();
+            fireEvent.click(screen.getByRole('button', { name: /Copy AI installation prompt/ }));
+            const prompt = writeText.mock.calls[writeText.mock.calls.length - 1][0];
+            const url = `https://raw.gitcode.com/Ascend/msinsight/raw/${path}`;
+            const expected = name === 'Claude Code' || name === 'Codex'
+                ? `Follow ${url} to install and verify the standalone CLI and ACP adapter for ${name}.`
+                : `Follow ${url} to install the ${name} CLI and verify its built-in ACP support.`;
+            expect(prompt).toBe(expected);
+            expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+        }
+        await act(async () => { await i18n.changeLanguage('zhCN'); });
+        expect(screen.getByRole('alert')).toHaveTextContent('当前环境未检测到 OpenCode。请点击下方按钮复制安装提示词');
+        for (const [name, file] of guides) {
+            fireEvent.click(screen.getByRole('button', { name: new RegExp(name) }));
+            const path = `msinsight2.0/docs/zh/install_guide/agents/${file}`;
+            expect(screen.getByRole('link', { name: /查看安装指南/ })).toHaveAttribute('href', `https://gitcode.com/Ascend/msinsight/blob/${path}`);
+            fireEvent.click(screen.getByRole('button', { name: /复制安装提示词/ }));
+            const url = `https://raw.gitcode.com/Ascend/msinsight/raw/${path}`;
+            const target = name === 'Claude Code' || name === 'Codex' ? '独立 CLI 和 ACP 适配器' : ' CLI 和内置 ACP 功能';
+            expect(writeText).toHaveBeenLastCalledWith(`请参考 ${url} 为 ${name} 安装并验证${target}。`);
+        }
+        writeText.mockRejectedValueOnce(new Error('Clipboard access denied'));
+        fireEvent.click(screen.getByRole('button', { name: /复制安装提示词/ }));
+        expect(await screen.findByText(/复制失败.*Clipboard access denied/)).toBeVisible();
+        expect(screen.getByRole('link', { name: /查看安装指南/ })).toBeVisible();
+        expect(mockSaveAgentServersConfig).not.toHaveBeenCalled();
+    } finally {
+        if (original) Object.defineProperty(navigator, 'clipboard', original);
+        else Reflect.deleteProperty(navigator, 'clipboard');
+        await act(async () => { await i18n.changeLanguage('enUS'); });
+    }
+});
+
+test('keeps the generic unavailable hint for catalog entries without a guide', async () => {
+    mockFetchAgentConfig.mockResolvedValueOnce({
+        ...snapshot,
+        catalogAgents: [{ name: 'Other', command: 'other', args: [], env: {}, available: false }],
+    });
+    await openSettings();
+    expect(screen.queryByText('Copy AI installation prompt')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Other Not detected' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('This agent was not detected');
+    expect(screen.getByRole('button', { name: 'Copy as custom agent' })).toBeVisible();
+    expect(screen.queryByRole('link', { name: /View installation guide/ })).not.toBeInTheDocument();
+});
+
+test('shows available auto-detected agents as read-only and copies them into a custom draft', async () => {
     mockFetchAgentConfig.mockResolvedValue({
         ...snapshot,
         catalogAgents: [
@@ -1038,7 +1115,7 @@ test('shows auto-detected agents as read-only and copies them into a custom draf
                 command: 'claude-agent-acp',
                 args: [],
                 env: { API_TOKEN: '******', BASE_URL: 'https://example.test' },
-                available: false,
+                available: true,
             },
         ],
     });
@@ -1047,17 +1124,14 @@ test('shows auto-detected agents as read-only and copies them into a custom draf
     fireEvent.click(screen.getByRole('button', { name: 'Open settings' }));
     await screen.findByText('Agent Configuration');
 
-    const card = await screen.findByRole('button', { name: 'Claude Code Not detected' });
-    expect(within(card).getByText('Claude Code')).toBeVisible();
-    expect(within(card).getByText('Not detected')).toBeVisible();
-    expect(card).toHaveAttribute('title', 'This agent was not detected. Check that it is installed and the launch command is correct.');
-    expect(screen.getAllByText('Not detected')).toHaveLength(1);
+    const card = await screen.findByRole('button', { name: 'Claude Code' });
     fireEvent.click(card);
-    expect(screen.getByRole('alert')).toHaveTextContent('This agent was not detected, so it cannot be switched to or edited.');
+    expect(screen.getByRole('alert')).toHaveTextContent('This agent has been automatically detected');
+    expect(screen.queryByText('Copy AI installation prompt')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Command')).toHaveValue('claude-agent-acp');
     expect(screen.getByLabelText('Command')).toHaveProperty('readOnly', true);
     expect(screen.queryByRole('button', { name: 'Add arg' })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Save and switch to selected agent')).toBeDisabled();
+    expect(screen.getByLabelText('Save and switch to selected agent')).toBeEnabled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy as custom agent' }));
     expect(screen.getByLabelText('Agent name')).toHaveValue('Claude Code Copy');
