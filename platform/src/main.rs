@@ -37,6 +37,9 @@ mod resource;
 #[cfg(any(all(not(debug_assertions), feature = "default"), test))]
 #[path = "webview/asset.rs"]
 mod frontend_asset;
+#[cfg(any(all(not(debug_assertions), feature = "default", target_os = "macos"), test))]
+#[path = "webview/citation.rs"]
+mod citation;
 #[cfg(all(not(debug_assertions), feature = "default"))]
 mod default;
 #[cfg(all(not(debug_assertions), feature = "default"))]

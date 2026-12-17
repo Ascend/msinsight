@@ -101,6 +101,30 @@ export const requestHostClose = (): void => {
     window.parent?.postMessage(withWindowMessageChannel(ACP_MESSAGE_CHANNEL, { event: 'insightWebAgent/close' }), parentWindowMessageOrigin());
 };
 
+// Desktop IPC belongs to the top-level Framework window, not the Agent iframe.
+export const requestHostOpenLink = (url: string, kind: 'citation' | 'web'): Promise<boolean> | undefined => {
+    if (window.parent === window || new URLSearchParams(window.location.search).get('hostOpensLinks') !== 'true') return undefined;
+    if (typeof MessageChannel === 'undefined') return Promise.resolve(false);
+    return new Promise<boolean>(resolve => {
+        const channel = new MessageChannel();
+        const finish = (accepted: boolean): void => {
+            clearTimeout(timer);
+            channel.port1.close();
+            resolve(accepted);
+        };
+        const timer = setTimeout(() => finish(false), 3000);
+        channel.port1.onmessage = event => finish(event.data === true);
+        try {
+            window.parent.postMessage(withWindowMessageChannel(ACP_MESSAGE_CHANNEL, {
+                event: 'insightWebAgent/openLink', body: { url, kind },
+            }), parentWindowMessageOrigin(), [channel.port2]);
+        } catch {
+            channel.port2.close();
+            finish(false);
+        }
+    });
+};
+
 export const requestHostOpenReport = (report: AgentReportReference): Promise<boolean> => {
     const reference = parseAgentReportReference(report);
     if (window.parent === window || !reference) return Promise.resolve(false);

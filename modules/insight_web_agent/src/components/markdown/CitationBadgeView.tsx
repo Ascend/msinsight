@@ -3,8 +3,9 @@
  * Copyright (c) 2026 Huawei Technologies Co.,Ltd.
  * MindStudio is licensed under Mulan PSL v2.
  */
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { LinkContextMenu } from './LinkContextMenu';
 
 export function CitationBadgeView({ url, number, title, docName }: {
     url: string; number: number; title: string; docName: string;
@@ -12,6 +13,7 @@ export function CitationBadgeView({ url, number, title, docName }: {
     const anchor = useRef<HTMLSpanElement>(null);
     const badge = useRef<HTMLAnchorElement>(null);
     const popup = useRef<HTMLDivElement>(null);
+    const menuOpen = useRef(false);
     const timer = useRef<ReturnType<typeof setTimeout>>();
     const id = useId();
     const [point, setPoint] = useState<{ x: number; y: number }>();
@@ -19,9 +21,15 @@ export function CitationBadgeView({ url, number, title, docName }: {
     const close = (): void => { cancelClose(); setPoint(undefined); };
     const scheduleClose = (): void => {
         cancelClose();
+        if (menuOpen.current) return;
         timer.current = setTimeout(() => {
             if (!popup.current?.contains(document.activeElement) && document.activeElement !== badge.current) close();
         }, 300);
+    };
+    const onMenuOpenChange = (visible: boolean): void => {
+        menuOpen.current = visible;
+        if (visible) cancelClose();
+        else if (!badge.current?.matches(':hover') && !popup.current?.matches(':hover')) scheduleClose();
     };
     const open = (x?: number, y?: number): void => {
         cancelClose();
@@ -71,6 +79,8 @@ export function CitationBadgeView({ url, number, title, docName }: {
         const dismiss = (): void => setPoint(undefined);
         const key = (event: KeyboardEvent): void => { if (event.key === 'Escape') dismiss(); };
         const outside = (event: PointerEvent): void => {
+            // The dropdown lives in a separate portal and handles its own outside clicks.
+            if (menuOpen.current) return;
             if (event.target instanceof Node && !anchor.current?.contains(event.target) && !popup.current?.contains(event.target)) dismiss();
         };
         window.addEventListener('scroll', dismiss, true);
@@ -86,9 +96,9 @@ export function CitationBadgeView({ url, number, title, docName }: {
     }, [point]);
     useEffect(() => () => clearTimeout(timer.current), []);
 
-    const external = { href: url, target: '_blank', rel: 'noopener noreferrer' };
-    return <span className="rag-citation-anchor" ref={anchor}>
-        <a {...external} ref={badge} className={`rag-citation-badge${point ? ' is-open' : ''}`}
+    const link = { href: url, target: '_blank', rel: 'noopener noreferrer' };
+    const citation = <span className="rag-citation-anchor" ref={anchor}>
+        <a {...link} ref={badge} className={`rag-citation-badge${point ? ' is-open' : ''}`}
             aria-label={`${number}: ${docName}`} aria-describedby={point ? id : undefined}
             onMouseEnter={(event) => open(event.clientX, event.clientY)} onMouseLeave={scheduleClose}
             onFocus={() => open()} onBlur={scheduleClose}
@@ -101,13 +111,16 @@ export function CitationBadgeView({ url, number, title, docName }: {
             onClick={(event) => { event.preventDefault(); open(); }}>{number}</a>
         {point && createPortal(<div ref={popup} id={id} role="tooltip" className="rag-citation-popup"
             onMouseEnter={cancelClose} onMouseLeave={scheduleClose} onFocus={cancelClose} onBlur={scheduleClose}>
-            <a {...external} className="rag-citation-title" title={title}>{title}</a>
-            <a {...external} className="rag-citation-url" title={url}>
-                <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true">
-                    <circle cx="10" cy="10" r="8" /><ellipse cx="10" cy="10" rx="3.5" ry="8" />
-                    <path d="M2 10h16M4 5.5h12M4 14.5h12" />
-                </svg><span>{url}</span>
+            <a {...link} className="rag-citation-card" aria-label={title}>
+                <span className="rag-citation-title" title={title}>{title}</span>
+                <span className="rag-citation-url" title={url}>
+                    <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true">
+                        <circle cx="10" cy="10" r="8" /><ellipse cx="10" cy="10" rx="3.5" ry="8" />
+                        <path d="M2 10h16M4 5.5h12M4 14.5h12" />
+                    </svg><span>{url}</span>
+                </span>
             </a>
         </div>, document.body)}
     </span>;
+    return <LinkContextMenu url={url} kind="citation" onOpenChange={onMenuOpenChange}>{citation}</LinkContextMenu>;
 }

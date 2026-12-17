@@ -15,7 +15,7 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
-import { createContext, useContext, useMemo } from 'react';
+import React, { createContext, useContext, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ComponentPropsWithoutRef } from 'react';
 import ReactMarkdown from 'react-markdown';
@@ -26,6 +26,7 @@ import 'katex/dist/katex.min.css';
 import './markdown.css';
 import { CodeBlock } from './CodeBlock';
 import { CitationBadge, CitationContext, renderCitationMarkers } from './Citations';
+import { LinkContextMenu } from './LinkContextMenu';
 import { markdownRemarkPlugins, normalizeMath } from './math';
 
 const KATEX_OPTIONS = {
@@ -82,7 +83,8 @@ const MarkdownLink: NonNullable<Components['a']> = ({ node: _node, href, ...prop
         return <span>{props.children}</span>;
     }
     if (href?.startsWith('#')) return <a {...props} href={href} />;
-    return <a {...props} href={href} rel="noopener noreferrer" target="_blank" />;
+    const link = <a {...props} href={href} rel="noopener noreferrer" target="_blank" />;
+    return href && /^https?:\/\//i.test(href) ? <LinkContextMenu url={href} kind="web">{link}</LinkContextMenu> : link;
 };
 
 const MARKDOWN_COMPONENTS: Components = {

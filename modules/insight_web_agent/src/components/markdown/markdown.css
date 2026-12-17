@@ -79,8 +79,13 @@
     z-index: 1070;
     box-sizing: border-box;
     width: min(328px, calc(100vw - 24px));
+}
+
+.rag-citation-popup .rag-citation-card {
+    display: block;
     padding: 14px 16px;
-    border: 0;
+    cursor: pointer;
+    text-decoration: none;
     border-radius: 16px;
     background: #fff;
     box-shadow: 0 8px 32px #263c5420;
@@ -118,4 +123,5 @@
     text-overflow: ellipsis;
 }
 
-.rag-citation-popup a:hover { color: #526dd1; }
+.rag-citation-card:is(:hover, :focus-visible) .rag-citation-title,
+.rag-citation-card:is(:hover, :focus-visible) .rag-citation-url { color: #526dd1; }

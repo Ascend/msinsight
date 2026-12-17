@@ -46,6 +46,8 @@ pub use crate::updater::AppEvent;
 #[cfg(not(feature = "desktop-updater"))]
 pub enum AppEvent {
     FileDrop(PathBuf),
+    #[cfg(target_os = "macos")]
+    OpenCitation(String),
 }
 
 fn create_webview(
@@ -63,6 +65,8 @@ fn create_webview(
     // Wry only borrows Window in newer versions; run_event_loop owns it later.
     #[cfg(feature = "desktop-updater")]
     let ipc_proxy = proxy.clone();
+    #[cfg(target_os = "macos")]
+    let citation_proxy = proxy.clone();
     let builder = WebViewBuilder::new(&window)
         .with_initialization_script({
             #[cfg(feature = "desktop-updater")]
@@ -210,6 +214,16 @@ fn create_webview(
                 return;
             }
         });
+    #[cfg(target_os = "macos")]
+    let builder = builder.with_new_window_req_handler(move |url| {
+        if !crate::citation::is_document_url(&url) {
+            return true;
+        }
+        if citation_proxy.send_event(AppEvent::OpenCitation(url)).is_err() {
+            tracing::warn!(target: "msinsight_platform", event = "citation_window_request_failed");
+        }
+        false
+    });
     builder.build()
 }
 
@@ -258,9 +272,26 @@ pub fn run_event_loop(
             let _ = proxy.send_event(AppEvent::UpdateWorker(event));
         })
     };
-    event_loop.run(move |event, _, control_flow| {
+    #[cfg(target_os = "macos")]
+    let mut documents = std::collections::HashMap::new();
+    event_loop.run(move |event, _target, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
+            #[cfg(target_os = "macos")]
+            Event::UserEvent(AppEvent::OpenCitation(url)) => {
+                match create_document_window(_target, url) {
+                    Ok((view, document)) => {
+                        documents.insert(document.id(), (view, document));
+                    }
+                    Err(_) => tracing::warn!(target: "msinsight_platform", event = "citation_window_failed"),
+                }
+            }
+            #[cfg(target_os = "macos")]
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::CloseRequested | WindowEvent::Destroyed,
+                ..
+            } if crate::citation::handle_document_close(&mut documents, window.id(), window_id) => {}
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
@@ -301,6 +332,25 @@ pub fn run_event_loop(
             _ => (),
         }
     });
+}
+
+#[cfg(target_os = "macos")]
+fn create_document_window(
+    target: &tao::event_loop::EventLoopWindowTarget<AppEvent>,
+    url: String,
+) -> wry::Result<(WebView, Window)> {
+    let window = WindowBuilder::new()
+        .with_title("MindStudio Insight - Documentation")
+        .with_visible(false)
+        .build(target)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
+    // Remote documents must not inherit the main window's IPC or local resource protocol.
+    let view = WebViewBuilder::new(&window)
+        .with_url(url)
+        .with_navigation_handler(|url| url.starts_with("https://"))
+        .build()?;
+    window.set_visible(true);
+    Ok((view, window))
 }
 
 #[cfg(feature = "desktop-updater")]

@@ -10,3 +10,4 @@ export * from './types';
 export * from './errors';
 export * from './protocol';
 export * from './async';
+export * from './citation';

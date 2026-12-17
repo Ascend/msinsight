@@ -19,7 +19,7 @@ import React, { type RefObject, useCallback, useEffect, useMemo, useRef, useStat
 import { useTheme } from '@emotion/react';
 import { observer } from 'mobx-react';
 import { Resizer } from '@insight/lib';
-import { ACP_MESSAGE_CHANNEL } from '@insight/lib/FrontendAgentCommand';
+import { ACP_MESSAGE_CHANNEL, isCitationUrl } from '@insight/lib/FrontendAgentCommand';
 import { parseAgentReportReference, REPORT_OPEN, REPORT_OPENED, type AgentReportReference } from '@insight/lib/AgentReport';
 import {
     frameWindowMessageOrigin,
@@ -39,6 +39,19 @@ import { currentAgentProject, projectForPrompt } from '@/agent/projectGuard';
 export const ACP_SESSION_MIN_WIDTH = 380;
 const ACP_SESSION_DEFAULT_WIDTH = 480;
 export const ACP_SESSION_GAP = 16;
+
+const openAgentLink = (url: unknown, kind: unknown): boolean => {
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url) || typeof window.ipc?.postMessage !== 'function') return false;
+    if (kind !== 'web' && !(kind === 'citation' && isCitationUrl(url))) return false;
+    try {
+        const parsed = new URL(url);
+        if (parsed.username || parsed.password) return false;
+        window.ipc.postMessage(`openUrl|${parsed.href}`);
+        return true;
+    } catch {
+        return false;
+    }
+};
 
 interface WebAgentSessionPanelProps {
     activeModule: string;
@@ -132,6 +145,11 @@ export const WebAgentSessionPanel = observer(({
                 sendAcpSessionContext();
             } else if (eventName === 'insightWebAgent/close') {
                 onRequestClose();
+            } else if (eventName === 'insightWebAgent/openLink') {
+                const accepted = openAgentLink(event.data?.body?.url, event.data?.body?.kind);
+                const port = event.ports[0];
+                port?.postMessage(accepted);
+                port?.close();
             } else if (eventName === REPORT_OPEN) {
                 const report = parseAgentReportReference(event.data?.body?.report);
                 const requestId = event.data?.requestId;

@@ -1,0 +1,53 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co.,Ltd.
+ * MindStudio is licensed under Mulan PSL v2.
+ */
+
+/* Match the WebView editing menu without changing other Insight dropdowns. */
+.ant-dropdown.bot-link-menu {
+    --menu-bg: #fff;
+    --menu-text: #242424;
+    --menu-hover: #f0f0f0;
+    z-index: 1080;
+    background: transparent;
+    box-shadow: none;
+}
+
+.ant-dropdown.bot-link-menu-dark {
+    --menu-bg: #292929;
+    --menu-text: #fff;
+    --menu-hover: #414141;
+}
+
+.bot-link-menu .ant-dropdown-menu {
+    min-width: min(168px, calc(100vw - 16px));
+    padding: 4px;
+    border-radius: 8px;
+    background: var(--menu-bg);
+    box-shadow: 0 0 0 1px #00000012, 0 4px 14px #00000024;
+    user-select: none;
+}
+
+.bot-link-menu .ant-dropdown-menu-item {
+    padding: 6px 12px;
+    border-radius: 4px;
+    color: var(--menu-text);
+    font: 14px/20px 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+    cursor: default;
+    transition: none;
+}
+
+.bot-link-menu .ant-dropdown-menu-item:is(:hover, .ant-dropdown-menu-item-active) {
+    background: var(--menu-hover);
+}
+
+.bot-link-menu-mac .ant-dropdown-menu-item {
+    padding: 2px 10px;
+    font: 13px/18px -apple-system, sans-serif;
+}
+
+.bot-link-menu-mac .ant-dropdown-menu-item:is(:hover, .ant-dropdown-menu-item-active),
+.bot-link-menu .ant-dropdown-menu-item:focus-visible {
+    background: Highlight;
+    color: HighlightText;
+}

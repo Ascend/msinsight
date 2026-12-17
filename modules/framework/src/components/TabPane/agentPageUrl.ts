@@ -28,6 +28,7 @@ export const agentPageUrl = (report?: AgentReportReference): string => {
     if (ACP_NODE_VERSION) params.set('acpNodeVersion', ACP_NODE_VERSION);
     if (ACP_STARTUP_STATUS_URL) params.set('acpStartupStatusUrl', ACP_STARTUP_STATUS_URL);
     if (JUPYTERLABPROXY) params.set('jupyterlabProxy', 'true');
+    if (!report && typeof window.ipc?.postMessage === 'function') params.set('hostOpensLinks', 'true');
     if (report) {
         params.set('view', 'report');
         params.set('reportId', report.artifactId);

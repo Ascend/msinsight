@@ -4,7 +4,8 @@
  * MindStudio is licensed under Mulan PSL v2.
  */
 
-import { createContext } from 'react';
+import React, { createContext } from 'react';
+import { isCitationUrl } from '@insight/lib/FrontendAgentCommand';
 import { CitationBadgeView } from './CitationBadgeView';
 import type { CitationSource } from '../../types';
 
@@ -42,14 +43,8 @@ export const citationView = (text: string, sources: Record<string, CitationSourc
     return { sources, numbers, references };
 };
 
-export const citationUrl = (source: CitationSource): string | undefined => {
-    if (!source.sourceUrl) return undefined;
-    try {
-        const url = new URL(source.sourceUrl);
-        if (url.protocol === 'https:' && !url.username && !url.password && !/[\s()<>]/.test(source.sourceUrl)) return source.sourceUrl;
-    } catch { /* An invalid receipt is displayed without a link. */ }
-    return undefined;
-};
+export const citationUrl = (source: CitationSource): string | undefined =>
+    isCitationUrl(source.sourceUrl) ? source.sourceUrl : undefined;
 
 export const renderCitationMarkers = (text: string, view: CitationView, streaming: boolean, unverified = '引用未验证'): string => plainParts(text).map((part, index) => {
     if (index % 2) return part;
