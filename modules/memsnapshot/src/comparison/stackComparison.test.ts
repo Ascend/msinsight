@@ -12,13 +12,13 @@ const sample = (groups: StackGroup[]): StackSample => ({
     groups,
 });
 
-it('matches Mosaic peak stacks by ordered original filenames and line numbers', () => {
+it('matches full stacks by ordered paths, line numbers and symbols', () => {
     const baseline = sample([
-        group('/app/train.py:10 step\n/app/net.py:4 before', '100', 1),
+        group('/app/train.py:10 step\n/app/net.py:4 alloc', '100', 1),
         group('/app/train.py:8 init', '20', 2),
     ]);
     const candidate = sample([
-        group('/app/train.py:10 run\n/app/net.py:4 after', '160', 3),
+        group('/app/train.py:10 step\n/app/net.py:4 alloc', '160', 3),
         group('/new/train.py:10 run\n/app/net.py:4 after', '5', 5),
         group('/app/net.py:4 after\n/app/train.py:10 run', '10', 4),
     ]);
@@ -26,10 +26,10 @@ it('matches Mosaic peak stacks by ordered original filenames and line numbers', 
     expect(mosaicPeakDifference(candidate, candidate)).toEqual([]);
 });
 
-it('sums bytes and blocks for equal Mosaic keys and preserves sample IDs', () => {
+it('sums bytes and blocks for equal normalized keys and preserves sample IDs', () => {
     const candidate = sample([
-        group('net.py:20 before', '9007199254740992', 1),
-        group('net.py:20 after', '1', 2),
+        group('net.py:20 alloc', '9007199254740992', 1),
+        group('net.py:20  alloc', '1', 2),
         group('net.py:21 after', '2', 3),
     ]);
     expect(mosaicPeakDifference(sample([]), candidate)).toMatchObject([
@@ -63,7 +63,7 @@ it('distinguishes native symbols in the same library when the source line is unk
 });
 it('reconciles shared, removed and new stacks to the total peak change', () => {
     const a = sample([group('shared:1 op', '400', 1), group('removed:2 op', '100', 2)]);
-    const b = sample([group('shared:1 renamed', '100', 3), group('new:3 op', '200', 4)]);
+    const b = sample([group('shared:1 op', '100', 3), group('new:3 op', '200', 4)]);
     const rows = peakContributions(a, b);
     expect(rows.map(row => row.delta)).toEqual([-300n, 200n, -100n]);
     expect(rows[0].baseline?.samples).toEqual([1]);
@@ -100,16 +100,19 @@ describe('peak stack pagination', () => {
     it.each([true, false])('locates all 17 blocks across merged raw stacks (peak=%s)', async mosaicPeak => {
         const ids = Array.from({ length: 17 }, (_, i) => i);
         const raw = [
-            { stack: 'file.py:10 first', bytes: '120', blockCount: 12, samples: ids.slice(0, 5), blockGroupIndex: 3 },
-            { stack: 'file.py:10 renamed', bytes: '50', blockCount: 5, samples: ids.slice(12) },
+            { stack: 'file.py:10 alloc', bytes: '120', blockCount: 12, samples: ids.slice(0, 5), blockGroupIndex: 3 },
+            { stack: 'file.py:10  alloc', bytes: '50', blockCount: 5, samples: ids.slice(12) },
         ];
         const [site] = mosaicPeakDifference(sample([]), sample(raw));
         const request = jest.fn().mockResolvedValueOnce({ blockIds: ids.slice(5, 10), blockTotal: 12 })
             .mockResolvedValueOnce({ blockIds: ids.slice(10, 12), blockTotal: 12 });
         window.request = request;
         expect(request).not.toHaveBeenCalled();
-        const first = await loadBlockPage(site, source, '2', 90, 4, mosaicPeak, firstBlockCursor(site)!);
-        const second = await loadBlockPage(site, source, '2', 90, 4, mosaicPeak, first.next!);
+        const cursor = firstBlockCursor(site);
+        if (!cursor) throw new Error('Expected a remaining block page');
+        const first = await loadBlockPage(site, source, '2', 90, 4, mosaicPeak, cursor);
+        if (!first.next) throw new Error('Expected a second block page');
+        const second = await loadBlockPage(site, source, '2', 90, 4, mosaicPeak, first.next);
         expect(second.next).toBeUndefined();
         expect([...site.samples, ...first.ids, ...second.ids].sort((a, b) => a - b)).toEqual(ids);
         expect(request.mock.calls.map(([arg]) => arg.params.blockOffset)).toEqual([5, 10]);

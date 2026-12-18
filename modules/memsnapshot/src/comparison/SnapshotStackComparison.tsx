@@ -12,7 +12,7 @@ import styled from '@emotion/styled';
 import { useTranslation } from 'react-i18next';
 import { formatBytes } from '../common/utils/utils';
 import { CallStackViewer } from '../components/CallStackViewer';
-import { groupAllocationSites, percentOf, stackShare, peakContributions, peakErrorDetails, type SiteGroup, queryStackPages, type PeakContribution, type StackSample } from './stackComparison';
+import { groupAllocationSites, percentOf, stackShare, peakContributions, peakErrorDetails, matchesStackContribution, type SiteGroup, queryStackPages, type PeakContribution, type StackSample } from './stackComparison';
 import type { ComparisonEvent } from './useComparisonEvent';
 import type { SnapshotComparisonSide } from './useSnapshotComparisonSide';
 
@@ -520,7 +520,7 @@ function EventComparison({ a, b, locate, result, retry, custom }: EventCompariso
     const siteLabels = useMemo(() => allocationSiteLabels(group.rows), [group.rows]);
     const filtered = useMemo(() => {
         const query = search.trim().toLowerCase();
-        return query ? group.rows.filter(row => row.stack.toLowerCase().includes(query)) : group.rows;
+        return query ? group.rows.filter(row => matchesStackContribution(row, query)) : group.rows;
     }, [group, search]);
     const incomplete = [left, right].some(sample => sample && !sample.coverageComplete);
     const label = (key: string): string => t(`snapshotComparison.${key}`);

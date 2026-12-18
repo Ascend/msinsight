@@ -1,4 +1,5 @@
 import type { ComparisonSource } from './queries';
+import { allocationAttributionKeys } from './allocationAttribution';
 
 export interface StackGroup {
     stack: string;
@@ -23,6 +24,7 @@ export interface PeakStack {
     stack: string;
     samples: number[];
     blockGroups: StackGroup[];
+    stackTexts?: string[];
 }
 
 export function peakErrorDetails(reason: unknown): string {
@@ -122,23 +124,27 @@ export const queryStackPages = async (source: ComparisonSource, deviceId: string
     return { eventId, peakSliceIndex, allocatedBytes, coverageComplete, groups };
 };
 
-// Stored display frames are root-first. Mosaic builds its key in snapshot frame order.
-const mosaicStackKey = (stack: string): string => stack === ''
-    ? ''
-    : JSON.stringify(stack.split(/\r?\n/).reverse().map(line => {
-        const frame = /^(.*?):(-?\d+) /.exec(line);
-        return frame && Number(frame[2]) > 0 ? [frame[1], frame[2]] : [line];
-    }));
+// Display frames are root-first. Keep path, line AND symbol: neither a common
+// basename nor a shared source line proves that two allocation sites are equal.
+const stackKey = (stack: string): string => {
+    const frames = stack.split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
+        const match = /^(.*?):(-?\d+)\s+(.+)$/.exec(line);
+        return match ? [match[1].replace(/\\/g, '/'), match[2], match[3]] : [line];
+    });
+    if (!frames.length) return '';
+    return JSON.stringify(frames);
+};
 
 const groupPeak = (sample: StackSample): Map<string, PeakStack> => {
     const rows = new Map<string, PeakStack>();
     for (const group of sample.groups) {
-        const key = mosaicStackKey(group.stack);
-        const row = rows.get(key) ?? { key, stack: group.stack, bytes: 0n, count: 0, samples: [], blockGroups: [] };
+        const key = stackKey(group.stack);
+        const row = rows.get(key) ?? { key, stack: key ? group.stack : '', bytes: 0n, count: 0, samples: [], blockGroups: [], stackTexts: [] };
         row.bytes += BigInt(group.bytes);
         row.count += group.blockCount;
         for (const id of group.samples) row.samples.push(id);
         if (group.blockGroupIndex !== undefined) row.blockGroups.push(group);
+        row.stackTexts?.push(group.stack);
         rows.set(key, row);
     }
     return rows;
@@ -189,16 +195,59 @@ export interface PeakContribution {
     magnitude: bigint;
 }
 
+// A function bucket may contain different call paths from either snapshot.
+// Keep the existing search behavior for every original stack, not only the
+// representative stack displayed in the row. Text is referenced, not copied.
+export const matchesStackContribution = (row: PeakContribution, search: string): boolean => {
+    const query = search.trim().toLowerCase();
+    if (!query || row.stack.toLowerCase().includes(query)) return true;
+    return [row.baseline, row.candidate].some(site =>
+        (site?.stackTexts ?? (site ? [site.stack] : [])).some(stack => stack.toLowerCase().includes(query)));
+};
+
+// Each original stack belongs to exactly one attribution bucket. Merge only
+// the local PeakStack accumulators; raw API groups and their block cursors stay intact.
+const alignStacks = (before: Map<string, PeakStack>, after: Map<string, PeakStack>): PeakContribution[] => {
+    const entries = [...new Set([...before.keys(), ...after.keys()])].map(key => ({
+        key, baseline: before.get(key), candidate: after.get(key),
+    }));
+    const keys = allocationAttributionKeys(entries.map(entry => ({
+        key: entry.key, baseline: entry.baseline !== undefined, candidate: entry.candidate !== undefined,
+    })));
+    const merged = new Map<string, { representative: typeof entries[number]; baseline?: PeakStack; candidate?: PeakStack }>();
+    const append = (target: PeakStack | undefined, source: PeakStack | undefined): PeakStack | undefined => {
+        if (!target) return source;
+        if (!source) return target;
+        target.bytes += source.bytes;
+        target.count += source.count;
+        for (const id of source.samples) target.samples.push(id);
+        for (const group of source.blockGroups) target.blockGroups.push(group);
+        if (target.stackTexts && source.stackTexts) {
+            for (const stack of source.stackTexts) target.stackTexts.push(stack);
+        }
+        return target;
+    };
+    entries.forEach((entry, index) => {
+        const key = keys[index];
+        const group = merged.get(key) ?? { representative: entry, baseline: undefined, candidate: undefined };
+        if (entry.key < group.representative.key) group.representative = entry;
+        group.baseline = append(group.baseline, entry.baseline);
+        group.candidate = append(group.candidate, entry.candidate);
+        merged.set(key, group);
+    });
+    return [...merged].map(([key, { representative, baseline, candidate }]) => {
+        const stack = representative.candidate?.stack ?? representative.baseline?.stack ?? '';
+        if (baseline) baseline.key = key;
+        if (candidate) candidate.key = key;
+        const delta = (candidate?.bytes ?? 0n) - (baseline?.bytes ?? 0n);
+        return { key, stack, baseline, candidate, delta, magnitude: delta < 0n ? -delta : delta };
+    });
+};
+
 export const peakContributions = (baseline: StackSample, candidate: StackSample): PeakContribution[] => {
     if (!baseline.coverageComplete || !candidate.coverageComplete) return [];
-    const before = groupPeak(baseline);
-    const after = groupPeak(candidate);
-    return [...new Set([...before.keys(), ...after.keys()])].map(key => {
-        const a = before.get(key);
-        const b = after.get(key);
-        const delta = (b?.bytes ?? 0n) - (a?.bytes ?? 0n);
-        return { key, stack: b?.stack ?? a?.stack ?? '', baseline: a, candidate: b, delta, magnitude: delta < 0n ? -delta : delta };
-    }).sort((a, b) => a.magnitude === b.magnitude ? a.key.localeCompare(b.key) : a.magnitude > b.magnitude ? -1 : 1);
+    return alignStacks(groupPeak(baseline), groupPeak(candidate))
+        .sort((a, b) => a.magnitude === b.magnitude ? a.key.localeCompare(b.key) : a.magnitude > b.magnitude ? -1 : 1);
 };
 
 export const mosaicPeakDifference = (baseline: StackSample, candidate: StackSample): PeakStack[] =>

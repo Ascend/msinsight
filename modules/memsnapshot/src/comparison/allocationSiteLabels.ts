@@ -1,22 +1,25 @@
+import { isAllocationWrapper } from './allocationAttribution';
+
 interface Frame {
     text: string;
     location: string;
     rank: number;
 }
 
-function parseFrame(line: string): Frame {
+const parseFrame = (line: string): Frame => {
     const match = /^(.*?):(-?\d+)\s+(.+)$/.exec(line);
     const [, file, number, symbol] = match ?? ['', '', '', line];
     const basename = file.split(/[\\/]/).pop();
     const location = file ? file + ':' + number : '';
     const name = symbol.replace(/\(.*$/, '()');
     const text = basename ? name + ' · ' + basename + (Number(number) > 0 ? ':' + number : '') : name;
-    const plumbing = /(?:^|::)(?:unwind::unwind|CapturedTraceback::gather)\(|^(?:decorated|decorate_context|\?\?|start_thread|__clone.*)$/.test(symbol);
+    const plumbing = isAllocationWrapper(file, symbol) ||
+        /(?:^|::)(?:unwind::unwind|CapturedTraceback::gather)\(|^(?:\?\?|start_thread|__clone.*)$/.test(symbol);
     let rank = 2;
     if (plumbing) rank = 3;
     else if (Number(number) > 0) rank = /\.py$/i.test(file) ? 0 : 1;
     return { text, location, rank };
-}
+};
 
 interface SiteLabel {
     title: string;
