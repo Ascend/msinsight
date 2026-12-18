@@ -156,7 +156,7 @@ it.each(['matrix', 'session'])('ends invalidated slow-rank loading after a %s ch
     if (change === 'matrix') {
         testingLibrary.fireEvent.click(testingLibrary.screen.getByDisplayValue(AnalysisType.COMMUNICATION_MATRIX));
     } else {
-        // 新数据的筛选归一化失败，没有新请求接手旧 loading。
+        // Filter normalization fails for the replacement; no request takes over the old loading state.
         (queryIterations as jest.Mock).mockRejectedValueOnce(new Error('options unavailable'));
         const replacement = new Session({ id: '2' });
         runInAction(() => {
@@ -237,8 +237,7 @@ it('only reloads operator data when changing the alignment', async() => {
     expect(testingLibrary.screen.getByTestId('operator-loading')).toHaveTextContent('true');
     await testingLibrary.waitFor(() => expect(queryCommunicationOperatorLists).toHaveBeenCalledTimes(2));
     expect(queryCommunicationOperatorLists).toHaveBeenLastCalledWith(
-        expect.objectContaining({ targetOperatorName: 'AllReduce' }),
-        expect.any(Function),
+        expect.objectContaining({ targetOperatorName: 'AllReduce' }), expect.any(Function),
     );
     expect(queryCommunication).toHaveBeenCalledTimes(1);
     expect(queryIterations).toHaveBeenCalledTimes(optionRequestCounts.iterations);
@@ -258,8 +257,7 @@ it('only reloads operator data when changing the alignment', async() => {
     testingLibrary.fireEvent.click(testingLibrary.screen.getByTestId('restore-alignment'));
     await testingLibrary.waitFor(() => expect(queryCommunicationOperatorLists).toHaveBeenCalledTimes(3));
     expect(queryCommunicationOperatorLists).toHaveBeenLastCalledWith(
-        expect.objectContaining({ targetOperatorName: '' }),
-        expect.any(Function),
+        expect.objectContaining({ targetOperatorName: '' }), expect.any(Function),
     );
     expect(queryCommunication).toHaveBeenCalledTimes(1);
 });

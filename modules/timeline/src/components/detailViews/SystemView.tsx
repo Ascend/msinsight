@@ -18,6 +18,7 @@
 import { observer } from 'mobx-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { message } from 'antd';
 import styled from '@emotion/styled';
 import { Button, Select, FormItem, Tooltip } from '@insight/lib/components';
 import {
@@ -182,6 +183,10 @@ export const SystemView = observer((props: any) => {
         return contentList[viewOption][key];
     }, [key, viewOption]);
     const [conditions, setConditions] = useState<SelectedCardInfo>(DEFAULT_CARD_VALUE);
+    // RankFilter reports the new selection after the expert view's first render.
+    const contentCard = viewOption === 1 && isRequestCardTypeMismatch(props.session, conditions, false)
+        ? DEFAULT_CARD_VALUE
+        : conditions;
     const handleChange = (card: SelectedCardInfo): void => {
         setConditions(card);
     };
@@ -201,6 +206,7 @@ export const SystemView = observer((props: any) => {
             <ViewSelect viewOption={viewOption} handleViewChange={handleViewChange}/>
             {viewOption !== 2 && (
                 <RankFilter
+                    key={isFtraceStatsItem ? 'ftrace' : 'profiling'}
                     session={props.session}
                     viewOption={viewOption}
                     handleChange={handleChange}
@@ -215,7 +221,7 @@ export const SystemView = observer((props: any) => {
                 {viewOption === 0 && key >= statsSystemViewItems.length
                     ? <TableDataView key={key - statsSystemViewItems.length} selectKey={key - statsSystemViewItems.length} card={conditions} session={props.session}
                         bottomHeight={props.bottomHeight}></TableDataView>
-                    : SelectContent && (<SelectContent key={key} card={conditions} session={props.session}
+                    : SelectContent && (<SelectContent key={key} card={contentCard} session={props.session}
                         bottomHeight={props.bottomHeight}></SelectContent>)}
             </SelectContentContainer>
         </ChartErrorBoundary>
@@ -617,11 +623,20 @@ export const BaseSummary = observer((props: BaseSummaryProps) => {
                 startTime: Math.floor(startTime + timestampOffset),
                 endTime: Math.ceil(endTime + timestampOffset),
             });
-            if (res.filePath.length === 0) {
-                console.error('Export failed: empty filePath');
+            if (res?.count === 0 && res.filePath === '') {
+                message.info(t('No Export Data', { keyPrefix: '' }));
+                return;
             }
+            if (typeof res?.filePath !== 'string' || res.filePath.length === 0) {
+                message.error(t('Export Failed', { keyPrefix: '' }));
+                return;
+            }
+            // 直接展示返回路径；导出文案位于timeline根级，跳过表头前缀即可复用现有翻译方法。
+            const limitTip = res.exceedingFileLimit === true ? ` ${t('Export File Exceeds Limit', { keyPrefix: '' })}` : '';
+            message.success({ content: `${t('Export Success', { keyPrefix: '', filePath: res.filePath })}${limitTip}` });
         } catch (err) {
             console.error('Export failed:', err);
+            message.error(t('Export Failed', { keyPrefix: '' }));
         } finally {
             setExporting(false);
         }
@@ -645,7 +660,7 @@ export const BaseSummary = observer((props: BaseSummaryProps) => {
                 {props.exportRequest && (
                     <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 4 }}>
                         <Button size="small" loading={exporting} onClick={handleExport}>
-                            Export All
+                            {t('Export', { keyPrefix: '' })}
                         </Button>
                     </div>
                 )}

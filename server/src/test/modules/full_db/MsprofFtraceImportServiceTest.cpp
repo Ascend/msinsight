@@ -259,8 +259,7 @@ INSERT INTO GENERIC_EVENT_DATA VALUES
 
     static bool WriteTo(const std::string &path, const std::string &sql) {
         sqlite3 *db = nullptr;
-        const std::string utfPath = StringUtil::ToUtf8Str(path);
-        const int opened = sqlite3_open(utfPath.c_str(), &db);
+        const int opened = sqlite3_open(path.c_str(), &db);
         if (opened != SQLITE_OK) {
             if (db != nullptr) {
                 sqlite3_close(db);
@@ -294,8 +293,7 @@ INSERT INTO GENERIC_EVENT_DATA VALUES
 
     static int64_t Scalar(const std::string &path, const std::string &sql) {
         sqlite3 *db = nullptr;
-        const std::string utfPath = StringUtil::ToUtf8Str(path);
-        EXPECT_EQ(sqlite3_open_v2(utfPath.c_str(), &db, SQLITE_OPEN_READONLY, nullptr), SQLITE_OK);
+        EXPECT_EQ(sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READONLY, nullptr), SQLITE_OK);
         if (db == nullptr) {
             return -1;
         }
@@ -1058,11 +1056,13 @@ TEST_F(MsprofFtraceImportServiceTest, RemovingBaselineAliasKeepsMainResourceAndP
 
 #ifdef _WIN32
 TEST_F(MsprofFtraceImportServiceTest, ChineseTemporaryDirectorySupportsCacheReuseFailureAndBaselineCleanup) {
-    const auto temporary = directory / fs::path(L"\u4e2d\u6587\u4e34\u65f6\u76ee\u5f55");
-    if (StringUtil::String2WString(BackendPath(temporary)) != temporary.native()) {
-        GTEST_SKIP() << "The current Windows code page cannot represent this Chinese path.";
-    }
+    const auto temporary = directory / fs::path(L"\u4e2d\u6587\u4e34\u65f6\u76ee\u5f55 \U0001F600");
+    ASSERT_EQ(BackendPath(temporary), temporary.u8string());
+    ASSERT_EQ(NativePath(temporary.u8string()), temporary);
     ASSERT_TRUE(fs::create_directory(temporary));
+    const auto unicodeSource = temporary / fs::path(L"\u91c7\u96c6 \U0001F600.db");
+    fs::rename(source, unicodeSource);
+    source = unicodeSource;
     ScopedUnicodeTemporaryDirectory environment(temporary);
     ASSERT_TRUE(environment.IsApplied());
     ResetBeforeTemporaryDirectoryRestore reset;

@@ -57,7 +57,7 @@ export interface IMindStudio extends IDisposable {
 }
 
 /**
- * The options for intializing a mindstudio object.
+ * The options for initializing a mindstudio object.
  */
 export interface IOptions {
   /**
@@ -116,9 +116,10 @@ export function shutdownAll(
 }
 
 export async function startIframeUrl(
-  settings?: ServerConnection.ISettings
+  settings?: ServerConnection.ISettings,
+  signal?: AbortSignal
 ): Promise<string> {
-  return staticMindStudio.startIframeUrl(settings);
+  return staticMindStudio.startIframeUrl(settings, signal);
 }
 
 export async function terminateIframe(

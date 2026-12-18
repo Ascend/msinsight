@@ -15,23 +15,24 @@ MindStudio Insight 支持导入 [msOpProf](https://gitcode.com/Ascend/msopprof) 
 3. 根据热点行为定位可能导致性能瓶颈的用户代码位置。
 
 > [!NOTE]
-> 本文使用已准备好的样例数据演示分析路径，不展开 msOpProf 数据采集命令。若需要采集真实算子数据，请参考 [MindStudio Insight 算子调优](../user_guide/operator_tuning.md) 中的数据说明和 msOpProf 工具文档。
+>
+> 本文使用已准备好的样例数据演示分析路径，不展开 msOpProf 数据采集命令。若需要采集真实算子数据，请参考 [MindStudio Insight 算子调优](../user_guide/operator_tuning/operator_tuning_overview.md) 中的数据说明和 msOpProf 工具文档。
 
 ### 1.2 开始前检查
 
 | 检查项 | 要求 |
 | --- | --- |
-| 工具安装 | 已完成 MindStudio Insight 安装，安装方法请参见 [MindStudio Insight 安装指南](../install_guide/mindstudio_insight_install_guide.md)。 |
-| 版本配套 | MindStudio Insight、CANN 与采集工具版本需匹配，版本关系请参见 [版本发布说明](../release_notes/release_notes.md)。 |
+| 工具安装 | 已完成 MindStudio Insight 安装，安装方法请参见 [MindStudio Insight 安装指南](../install_guide/mindstudio_insight_install_overview.md)。 |
+| 版本配套 | MindStudio Insight、CANN 与采集工具版本需匹配，版本关系请参见 [版本发布说明](https://gitcode.com/Ascend/msinsight/releases)。 |
 | 样例数据 | 已下载本文提供的算子样例数据，并能在本地访问。 |
 | 数据来源 | 样例数据由 [msOpProf](https://gitcode.com/Ascend/msopprof) 采集，包含上板数据和仿真数据。 |
 | 适用场景 | 适用于 Ascend 算子性能分析入门，尤其适合学习 Details、Timeline、Source 页签之间的定位关系。 |
 
 ### 1.3 样例数据
 
-算子数据：[点击下载](https://gitcode.com/zhangruoyu2/msinsight-quick-start-demo/blob/main/operator)
+算子数据：[下载算子样例数据](https://gitcode.com/zhangruoyu2/msinsight-quick-start-demo/blob/main/operator)
 
-下载后请确认目录中包含以下两类数据：
+下载并解压 `operator.zip` 后，请确认目录中包含以下两类数据：
 
 ```text
 ├─msprof-op                  # 上板数据，用于查看真实硬件执行耗时和基础性能指标
@@ -78,6 +79,7 @@ MindStudio Insight 支持导入 [msOpProf](https://gitcode.com/Ascend/msopprof) 
 根据该样例的先验基准，在 Ascend 910 上计算 FP16 的小矩阵（`1024 × 1024 × 1024`），`matmul_leakyrelu` 算子的预期用时通常在 **16~30 μs** 范围内。当前样例约 **90+ μs**，明显高于预期，因此可以初步判断该算子存在优化空间。
 
 > [!NOTE]
+>
 > 预期耗时会受硬件型号、CANN / msOpProf 版本、算子实现和输入规模影响。本文中的数值用于说明分析方法，真实业务中应以同环境基线或优化目标作为判断依据。
 
 **下一步：** 继续查看流水占比，判断耗时是否集中在不符合预期的计算单元上。
@@ -115,6 +117,7 @@ MindStudio Insight 支持导入 [msOpProf](https://gitcode.com/Ascend/msopprof) 
 ```
 
 > [!NOTE]
+>
 > 实际路径会随样例代码存放位置不同而变化。分析时请优先关注路径中的用户源码文件和行号，而不是工具链内部文件路径。
 
 **操作：** 切换到 Source（源码）页签，打开之前找到的用户代码。
@@ -135,12 +138,12 @@ MindStudio Insight 支持导入 [msOpProf](https://gitcode.com/Ascend/msopprof) 
 | --- | --- |
 | 导入 `visualize_data.bin` 后无数据显示 | 先确认导入的是上板或仿真数据中正确的 `visualize_data.bin` 文件，再参考 [FAQ](../support/faq.md) 中的数据导入相关问题。 |
 | 页面显示与本文截图不完全一致 | 不同 MindStudio Insight、CANN 或 msOpProf 版本的界面字段可能略有差异，请以 Details、Timeline、Source 页签中的关键指标和源码定位信息为准。 |
-| 无法定位到源码 | 检查 msOpProf 采集时是否包含源码信息，或参考 [MindStudio Insight 算子调优](../user_guide/operator_tuning.md) 的数据说明。 |
+| 无法定位到源码 | 检查 msOpProf 采集时是否包含源码信息，或参考 [MindStudio Insight 算子调优](../user_guide/operator_tuning/operator_tuning_overview.md) 的数据说明。 |
 | 想了解 Timeline 泳道含义 | 参考 [Timeline 泳道介绍](../best_practices/Timeline_Common_Lanes_and_Interface.md)。 |
 
 ## 4. 下一步阅读
 
 - 了解数据导入、打开视图和基础操作：参考 [MindStudio Insight 基础操作](../user_guide/basic_operations.md)。
-- 深入学习算子调优能力：参考 [MindStudio Insight 算子调优](../user_guide/operator_tuning.md)。
+- 深入学习算子调优能力：参考 [MindStudio Insight 算子调优](../user_guide/operator_tuning/operator_tuning_overview.md)。
 - 了解 Timeline 常见泳道和交互：参考 [Timeline 泳道介绍](../best_practices/Timeline_Common_Lanes_and_Interface.md)。
 - 遇到导入或界面异常：参考 [FAQ](../support/faq.md)。

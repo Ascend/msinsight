@@ -48,7 +48,7 @@ import KeyInfoTooltip from './KeyInfoTooltip';
 import FloatingToolbar from './FloatingToolbar';
 import { isMac } from '../../utils/is';
 
-const DEFAULT_LANE_INFO_WIDTH = 250;
+const DEFAULT_LANE_INFO_WIDTH = 275;
 const DEFAULT_LANE_CHART_WIDTH = 100;
 export const TIME_LINE_AXIS_HEIGHT_PX = 30;
 const LANE_INFO_WIDTH_PX = observable({ value: DEFAULT_LANE_INFO_WIDTH });
@@ -181,7 +181,9 @@ export const ChartContainer = observer((props: Props) => {
         (e: React.KeyboardEvent<HTMLDivElement>) => actionManager.handleKeyDown(e, interactorMouseState, chartInteractorRef.current?.xScale), 16, 50),
     [session]);
     const setPanModifierState = (pressed: boolean): void => {
-        session.panModePressed = pressed;
+        runInAction(() => {
+            session.panModePressed = pressed;
+        });
     };
     const handleKeyDownEvent = (e: KeyboardEvent): void => {
         if (isPanModifierPressed(e)) {
@@ -224,6 +226,10 @@ export const ChartContainer = observer((props: Props) => {
         }}
         tabIndex={-1}
         id={'main-container'}
+        data-domain-start={session.domainRange.domainStart}
+        data-domain-end={session.domainRange.domainEnd}
+        data-selection-start={session.selectedRange?.[0]}
+        data-selection-end={session.selectedRange?.[1]}
     >
         <RenderEngineContext.Provider value={renderEngine}>
             <ChartHeader

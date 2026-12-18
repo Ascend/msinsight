@@ -26,6 +26,7 @@
 #include "FtraceIrqStatisticsParseUnit.h"
 #include "FtraceIrqAggregationParseUnit.h"
 #include "RenderEngineInterface.h"
+#include "ThreadPool.h"
 #define private public
 #include "RenderEngine.h"
 #undef private
@@ -36,6 +37,19 @@ namespace {
 using namespace Timeline;
 using Dic::Global::PROFILER::MockUtil::DatabaseTestCaseMockUtil;
 using ThreadInfoMap = std::unordered_map<uint64_t, std::pair<std::string, std::string>>;
+
+#ifdef _WIN32
+class ThreadPoolTestEnvironment : public testing::Environment {
+  public:
+    void TearDown() override {
+        // Join singleton workers before Windows enters DLL static destruction under the loader lock.
+        Dic::ThreadPool::Instance().ShutDown();
+    }
+};
+
+testing::Environment *const threadPoolTestEnvironment =
+    testing::AddGlobalTestEnvironment(new ThreadPoolTestEnvironment());
+#endif
 
 class StatisticsDataEngine : public DataEngine {
   public:

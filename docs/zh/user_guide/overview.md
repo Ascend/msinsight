@@ -2,7 +2,7 @@
 
 ## 概述
 
-MindStudio Insight是面向昇腾AI开发者的可视化调优工具，支持系统调优、算子调优、服务化调优和内存调优的能力，帮助开发者在训练、推理以及算子开发场景快速完成性能优化。
+MindStudio Insight是面向昇腾AI开发者的可视化调优工具，具备系统调优、算子调优、服务化调优和内存调优的能力，帮助开发者在训练、推理以及算子开发场景快速完成性能优化。
 
 MindStudio Insight提供了丰富的调优分析手段，能够可视化呈现真实软硬件运行数据，多维度分析性能瓶颈点，支持百卡、千卡及以上规模的可视化集群性能分析，助力开发者提升性能调优效率。
 
@@ -10,7 +10,7 @@ MindStudio Insight提供了丰富的调优分析手段，能够可视化呈现�
 
 使用 MindStudio Insight 进行性能分析时，通常按以下流程操作：
 
-1. **安装工具**：按照[MindStudio Insight安装指南](../install_guide/mindstudio_insight_install_guide.md)完成安装。
+1. **安装工具**：按照[MindStudio Insight安装指南](../install_guide/mindstudio_insight_install_overview.md)完成安装。
 2. **采集数据**：使用 msProf、msOpProf、msMemScope 或服务化 Profiling 工具采集性能数据。
 3. **导入数据**：在 MindStudio Insight 中导入对应文件或目录，基础操作请参见[MindStudio Insight基础操作](./basic_operations.md)。
 4. **选择场景**：根据问题类型进入系统调优、算子调优、服务化调优或内存调优界面。
@@ -21,17 +21,17 @@ MindStudio Insight提供了丰富的调优分析手段，能够可视化呈现�
 
 | 问题现象 | 推荐入口 | 数据采集工具 | 重点查看内容 |
 | --- | --- | --- | --- |
-| 模型整体运行慢、卡间不均衡、通信耗时异常 | [系统调优](./system_tuning.md) | msProf | Summary、Communication、Timeline、Host Bound 分析 |
-| 单个算子耗时高、流水并行度不足、源码热点明显 | [算子调优](./operator_tuning.md) | msOpProf | Timeline、Source、Details、Cache |
+| 模型整体运行慢、卡间不均衡、通信耗时异常 | [系统调优](./system_tuning/system_tuning_overview.md) | msProf | Summary、Communication、Timeline、Host Bound 分析 |
+| 单个算子耗时高、流水并行度不足、源码热点明显 | [算子调优](./operator_tuning/operator_tuning_overview.md) | msOpProf | Timeline、Source、Details、Cache |
 | 推理服务请求时延高、首 Token 慢、KV Cache 使用异常 | [服务化调优](./service_optimization.md) | 服务化 Profiling | Timeline、Curve、request_data、batch_info、forward_info |
-| 显存持续增长、OOM、内存未释放或内存池异常 | [内存调优](./memory_tuning.md) | msMemScope | MemScope 内存详情、PyTorch Snapshot、调用栈火焰图 |
+| 显存持续增长、OOM、内存未释放或内存池异常 | [内存调优](./memory_tuning/memscope_memory_tuning.md) | msMemScope | MemScope 内存详情、PyTorch Snapshot、调用栈火焰图 |
 
 ## 相关资源
 
 | 资源 | 说明 |
 | --- | --- |
-| [MindStudio Insight安装指南](../install_guide/mindstudio_insight_install_guide.md) | 安装、升级、卸载和完整性校验。 |
-| [版本发布说明](../release_notes/release_notes.md) | MindStudio Insight 与 CANN 等组件的版本配套关系。 |
+| [MindStudio Insight安装指南](../install_guide/mindstudio_insight_install_overview.md) | 安装、升级、卸载和完整性校验。 |
+| [版本发布说明](https://gitcode.com/Ascend/msinsight/releases) | MindStudio Insight 与 CANN 等组件的版本配套关系。 |
 | [FAQ](../support/faq.md) | 导入、显示、依赖、网络磁盘、JupyterLab 等常见问题。 |
 | [快速入门](../quick_start/system_tuning_quick_start.md) | 通过样例数据快速体验系统调优分析路径。 |
 
@@ -39,7 +39,7 @@ MindStudio Insight提供了丰富的调优分析手段，能够可视化呈现�
 
 - MindStudio Insight支持在时间线（Timeline）查看集群场景下的Profiling数据，并以单卡维度进行展示，且可以自动遍历输入路径下的db文件，或者所有的trace_view.json文件（PyTorch场景和MindSpore场景）和msprof*.json文件（TensorFlow场景和离线推理场景），无需手动合并文件，操作简单。
 
-- MindStudio Insight借助于数据库支持超大性能数据处理，可以支持20GB的集群性能数据分析，并且能够支持大模型场景下的性能调优。
+- MindStudio Insight借助于数据库支持超大规模性能数据处理，可以支持20GB的集群性能数据分析，并且能够支持大模型场景下的性能调优。
 
 ## 特性介绍
 
@@ -65,9 +65,9 @@ MindStudio Insight工具支持系统调优、算子调优、服务化调优和�
   | 功能界面           | 介绍                                                         | 备注                                     |
     | ------------------ | ------------------------------------------------------------ | ---------------------------------------- |
     | 时间线（Timeline） | 以时间线视图方式为用户提供指令在昇腾处理器上的运行情况，并按照调度流程来呈现整体的运行状况，支持查看指令详情、搜索指令等功能。 | -                                        |
-    | 源码（Source）     | 展示算子指令热点图，支持查看算子源码与指令集的映射关系和耗时情况。 | 支持msprof采集的算子Profiling的bin文件。 |
-    | 详情（Details）    | 展示算子基础信息、计算负载分析和内存负载分析，并以图形和数据窗格呈现方式展示分析结果。 | 支持msprof采集的算子Profiling的bin文件。 |
-    | 缓存（Cache）      | 展示用户程序Kernel函数内的L2 Cache访问情况，以便用户优化Cache命中率。 | 支持msprof采集的算子Profiling的bin文件。 |
+    | 源码（Source）     | 展示算子指令热点图，支持查看算子源码与指令集的映射关系和耗时情况。 | 支持msOpProf采集的算子Profiling的bin文件。 |
+    | 详情（Details）    | 展示算子基础信息、计算负载分析和内存负载分析，并以图形和数据窗格呈现方式展示分析结果。 | 支持msOpProf采集的算子Profiling的bin文件。 |
+    | 缓存（Cache）      | 展示用户程序Kernel函数内的L2 Cache访问情况，以便用户优化Cache命中率。 | 支持msOpProf采集的算子Profiling的bin文件。 |
 
 - 服务化调优
 
@@ -80,7 +80,7 @@ MindStudio Insight工具支持系统调优、算子调优、服务化调优和�
 
 - 内存调优
 
-  MindStudio Insight工具以图形化形式呈现device侧内存详细分配情况，并结合Python调用栈及自定义打点标签标记各种内存申请使用详情，进行内存问题的详细定位及调优。
+  MindStudio Insight工具以图形化形式呈现Device侧内存详细分配情况，并结合Python调用栈及自定义打点标签标记各种内存申请使用详情，进行内存问题的详细定位及调优。
 
   | 功能界面          | 介绍                                                         | 场景说明                                      |
   | ----------------- | ------------------------------------------------------------ | --------------------------------------------- |
@@ -88,11 +88,27 @@ MindStudio Insight工具支持系统调优、算子调优、服务化调优和�
 
 ## 使用约束
 
+### 导入数据规格
+
 MindStudio Insight工具支持导入并展示多种格式的性能数据文件，并对文件规格给出了指导性建议和限制要求。
+
+导入时，文件和目录的绝对路径长度按 UTF-8 字节数计算。Windows 下须少于 **4096 字节**，Linux 下须少于系统的 `PATH_MAX`（通常为 **4096 字节**）。
 
 | 文件类型 | 指导建议                                            | 规格限制               |
 | ----------- | --------------------------------------------- | ---------------------- |
-| json文件 | 建议单文件大小不超过1GB，多个文件总大小不超过20GB。          | 单文件大小不超过10GB。 |
-| bin文件  | 建议单文件大小不超过500MB。                                 | 单文件大小不超过10GB。 |
-| db文件   | &#8226; 系统调优：建议单文件大小不超过1GB。<br> &#8226; 服务化调优：建议单文件大小不超过1GB。 | &#8226; 系统调优：单文件大小不超过20GB。<br> &#8226; 服务化调优：单文件大小不超过10GB。 |
-| csv文件  | csv格式的文件存在于text数据中，建议单文件大小不超过500MB。     | 单文件大小不超过2GB。  |
+| json文件 | 建议单文件大小不超过10GB。超过10GB需手动确认方可继续。          | 单文件大小不超过20GB。 |
+| bin文件  | 建议单文件大小不超过10GB。超过10GB需手动确认方可继续。                                 | 单文件大小不超过20GB。 |
+| db文件   | 建议单文件大小不超过10GB。超过10GB需手动确认方可继续。 | 单文件大小不超过20GB。 |
+| csv文件  | csv格式的文件存在于text数据中，建议单文件大小不超过2GB。超过2GB需手动确认方可继续。     | 单文件大小不超过20GB。  |
+
+#### 目录导入约束
+
+- **目录深度最多为 8 层**，所选导入目录按第 0 层计。第 8 层目录中的文件可通过深度检查。导入时，只要发现第 9 层或更深的子目录，无论该子目录是否包含有效数据，工具都会提示“目录嵌套过深”。即使较浅层存在有效数据，工具也会阻止整次导入。
+- **单次导入最多检查 1,000,000 个路径项**，包括所选根目录、子目录和文件。超限时会提示“文件和文件夹数量超限”并阻止导入。
+
+### 导出数据规格
+
+| 导出功能 | 文件格式 | 单文件大小阈值 |
+| --- | --- | --- |
+| 算子统计与详情 | CSV | 2 GB |
+| 时间线专家建议中的亲和 API | CSV | 2 GB |

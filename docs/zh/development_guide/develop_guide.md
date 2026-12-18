@@ -69,11 +69,7 @@
 | --- | --- |
 | 首次参与开发 | 本文 `2. Linux 环境快速搭建与运行`、`4. 测试指南` |
 | 新增前端/后端模块 | 本文 `3.1 新增模块开发` |
-| 新增前端 Agent Command | [Frontend Agent Command 实践指南](./frontend_agent_command_implementation.md)、[Frontend Agent Command 架构](./design/FrontendAgentCommandArchitecture.md) |
 | 发布或更新第三方 Agent 接入指南 | [发布检查与验收场景](./agent_installation_checks.md) |
-| 在 Agent 回复中展示可确认的页面操作 | [Agent 回复 Action 设计](./design/AgentReplyAction.md)、[Frontend Agent Command 架构](./design/FrontendAgentCommandArchitecture.md) |
-| 新增 Native 分析助手或安装包 Skill | [为 Native Agent 添加分析助手](./native_primary_agent_implementation.md)、[Native Primary Agent 与 Skill 架构设计](./design/NativePrimaryAgentAndSkill.md)、[安装包 Skill 的 Runtime 原生发现集成](./design/PackagedSkillIntegration.md) |
-| 为业务表格接入 Agent 能力 | [表格 Command 接入指南](./agent_table_command_implementation.md)、[AgentTable Command 设计](./design/AgentTableCommand.md)、[Frontend Agent Command 架构](./design/FrontendAgentCommandArchitecture.md) |
 | 新增或维护 Timeline 泳道 | 本文 `3.2 DB 场景新增泳道`、[TrackRender](./design/TrackRender.md)、[Timeline](./design/Timeline.md) |
 | 维护概览和通信模块 | [Summary](./design/Summary.md)、[Communication](./design/Communication.md) |
 | 维护内存模块 | [Memory](./design/Memory.md)、[Device 内存分析](./design/support_device_memory_analysis.md)、[Snapshot 分析](./design/support_snapshot_analysis.md) |
@@ -81,11 +77,29 @@
 
 阅读设计文档时，请优先确认文档中的代码路径、接口命令和数据结构是否仍与源码一致。若修改接口、数据字段或页面交互，应同步更新对应设计文档。
 
+### 1.4 后端文本与 Windows 边界编码
+
+后端业务文本、路径字符串以及前后端 JSON 消息统一使用 UTF-8，通常使用 `std::string`。
+Windows 文件、插件、命令行和环境变量接口在适配边界显式转换为 UTF-16；宽字符名称和路径返回业务层时转换回 UTF-8。
+`StringUtil::String2WString`、`WString2String` 在 Windows 下分别执行 UTF-8 → UTF-16 和 UTF-16 → UTF-8，
+使用严格转换，空输入返回空串，非法输入或转换失败也返回空串。
+
+- SQLite 文件名、文本绑定和查询结果使用其 UTF-8 接口，不按 Windows 本地代码页转换。
+- JSON 文件和二进制格式中的 JSON 片段按 UTF-8 字节处理；宽字符路径只影响文件打开方式，普通文件流和二进制数据不转码。
+- 文件流统一通过 `FileUtil::OpenRead`、`FileUtil::OpenWrite` 打开，C 标准库文件接口使用
+  `FileUtil::OpenCFile`，调用方继续显式调用 `fclose()`。路径参数统一为 UTF-8；保留调用方的打开模式，文件内容不转码。
+  基础打开接口不执行安全检查、不调用日志系统；业务代码保留已有路径校验，需要安全读取时继续使用
+  `OpenReadFileSafely`。业务层不重复编写 `ConvertToLongPathW` 配合文件流 `open()` 或 `_wfopen()` 的平台分支。
+  少数直接调用 Win32 API 的位置继续使用 `ConvertToLongPathW`；现有长路径前缀规则保持不变。
+- 请求按 UTF-8 直接解析，普通响应、基础错误响应和事件直接序列化为 UTF-8。
+  WebSocket 发送层直接发送序列化结果，依照业务层的 UTF-8 约定，不再扫描消息编码。
+- 日志及 CSV 导出保留 UTF-8 业务文本；子进程重定向输出保持原始字节，其编码应依据具体程序约定单独处理。
+  Snapshot 进度日志由 `scripts/MemSnapDump/util/logger.py` 明确使用 UTF-8 写入；集群分析的重定向日志不做通用转码。
+- 不依赖修改系统代码页或全局 locale；Windows 边界通过已有的严格 UTF-8/UTF-16 转换接口处理转换失败。
+
 ## 2. Linux 环境快速搭建与运行
 
 MindStudio Insight 是跨平台工具，本文默认以 **Linux 开发环境** 为主线说明本地开发、调试和提交流程。Windows、macOS、CLion 工具链配置以及各平台出包环境准备请参见[开发环境搭建](./environment_setup.md)。
-
-macOS 包内资源定位、内置 Python 构建门禁与快照解析失败状态约定，见[macOS 资源布局与解析运行时校验](./macos_runtime_layout.md)。
 
 ### 2.1 准备基础依赖
 
@@ -94,7 +108,7 @@ Linux 本地开发建议准备如下工具：
 | 软件名 | 版本要求 | 用途 |
 | --- | --- | --- |
 | git | 无特殊要求 | 代码拉取与提交 |
-| Node.js | v22.14.0+ | 前端开发、构建与 ACP Agent 运行时 |
+| Node.js | v18.20.8+ | 前端开发与构建 |
 | pnpm | 建议使用与 lockfile 兼容的版本 | 前端包管理 |
 | Python | 3.11+ | 工具脚本、pre-commit、第三方依赖预处理 |
 | CMake | 3.16~3.20 | 后端项目构建与编译 |
@@ -114,7 +128,7 @@ openEuler / CentOS / RHEL 类系统可参考：
 sudo yum install -y git python3 python3-pip cmake ninja-build gcc gcc-c++
 ```
 
-Node.js 建议通过官方安装包、系统包管理器或版本管理工具安装，并确保版本满足 v22.14.0+（Native Agent 运行时的最低要求）。
+Node.js 建议通过官方安装包、系统包管理器或版本管理工具安装，并确保版本满足 v18.20.8+。
 
 完成安装后可执行如下命令验证：
 
@@ -232,255 +246,11 @@ python3 build.py
 
 产物位于项目根目录 `out` 目录下。Windows 和 macOS 出包需要额外准备 Rust、平台运行时、打包工具和集成 Python 解释器，详见[开发环境搭建](./environment_setup.md#5-本地出包环境)。
 
-如果本次出包需要展示“新版本特性”，按[发版模板](../../../modules/framework/src/onboarding/whatsNew/templates/release.template.yml)中的步骤创建发布配置和素材目录，并在出包前校验。
-
-“新版本特性”的展示状态通过现有 `global` 请求通道读写，命令为 `whatsNew/state/get` 和 `whatsNew/state/merge`。后端将 `schemaVersion` 与 `highestShownVersion` 保存到运行账户主目录下的 `.mindstudio_insight/onboarding/whats-new.json`，不使用浏览器存储、安装目录或当前选中的业务项目目录。Windows 提权但未切换账户时不追加 `admin` 子目录。
-
-前端按内容版本的三个数字段比较，忽略 V/v 前缀和 `.beta` 展示身份差异，标题仍显示 YAML 原文。启动先读取状态再决定是否自动展示，自动与手动正文渲染后均更新最高值。旧浏览器记录只在文件不存在时取最高有效值迁移，不删除旧键、不再作为正常写入位置。读取失败沿用本次最多展示一次的兜底，持久化失败不阻塞主界面。
-
-文件写入在跨进程锁内重新读取并取最大值，再通过同目录临时文件原子替换；权限、未知 schema 等错误不得覆盖原文件。文件不能加入安装包或更新受管资源，普通卸载和升级应保留，明确清理全部产品用户数据时才重置。浏览器与 JupyterLab 以产品后端进程的系统账户为保存主体，不应将其描述为访问者电脑的配置或 Web 账户隔离。
-
-本次不新增 VS Code 扩展或其通信协议，保留已有前端适配代码。版本、迁移和界面测试在 `modules/framework/src/onboarding/`；文件及协议测试在 `server/src/test/modules/global/`，版本比较用例共用 `server/src/test/test_data/whats_new/versions.json`。本地文件测试必须注入临时用户目录，不能清空开发者真实配置来测试首启。
-
-联调文件持久化时必须同时使用包含这两个新请求的后端产物。仅热更新前端并连接旧后端，只能触发读取失败的展示兜底，不能据此验证本地文件已保存。
-
-#### 2.7.1 构建预激活 RAG 软件包
-
-RAG 软件包通过环境变量提供知识包和 ONNX 模型输入，构建命令不再显式传递这些路径。路径变量全部设置时构建预激活 RAG；全部未设置时执行 code-only 构建；只设置部分变量会在清理和编译前直接报错。
-
-RAG 前端构建优先复用工作区依赖。即使传入 `modules/build/build.py --no-install`，若 workspace 或模块的 `node_modules` 缺失，或缺少 `cross-env`、`craco`、`react-scripts`、`esbuild`，也会在 `modules` 目录兜底执行 `pnpm install --force --prod=false --frozen-lockfile`。兜底安装需要可访问依赖源；安装失败或检查仍不完整时停止构建，不启动并行模块编译。完全离线的构建服务器必须提前准备完整依赖。
-
-| 环境变量 | 含义 | 输入要求 |
-| --- | --- | --- |
-| `MSINSIGHT_RAG_MODE` | RAG 构建模式 | 可选。`development`（默认）或 `product-bundled` |
-| `MSINSIGHT_RAG_BUILD_MODE` | RAG 依赖构建策略 | 可选。`1` 使用 online 构建；未设置、空值或 `0` 保持现有 offline 路径 |
-| `MSINSIGHT_RAG_PACKAGE` | RAG Knowledge Package v4 路径 | 指向 `knowledge-pack-v4.zip` 普通文件 |
-| `MSINSIGHT_RAG_PACKAGE_SHA256` | 知识包 SHA256 sidecar 路径 | 指向与知识包匹配的 `knowledge-pack-v4.zip.sha256` 普通文件 |
-| `MSINSIGHT_RAG_MODEL_DIR` | 已解压的 ONNX Embedding 模型目录 | 包含 `model-manifest.json`、`onnx/model.onnx` 和 Tokenizer 配置文件 |
-
-设置 `MSINSIGHT_RAG_BUILD_MODE=1` 时仍须提供完整、有效的知识包、SHA256 sidecar 和模型目录；输入预检失败会在清理和编译前终止。online 模式允许前端 pnpm 安装依赖、后端预处理下载缺失源码，并取消 Cargo 的 `--offline`。知识包与 ONNX 模型仍从上述本地目录读取，不在线下载；RAG 顺序编译、预激活、元数据与 smoke 校验保持不变。此变量独立于 `MSINSIGHT_RAG_MODE`，开发模式和产品模式均支持。
-
-```powershell
-$env:MSINSIGHT_RAG_BUILD_MODE = "1"
-```
-
-Package schemaVersion 仍为 `4.0`，但知识包必须包含 `bm25-domain-dict.txt`，并满足以下约束：
-
-- `manifest.json.retrieval.keyword.domainDictionarySha256` 等于词典文件 SHA256；
-- `checksums.json.files` 包含 `bm25-domain-dict.txt`；
-- ZIP member closure 和顺序包含该词典文件；
-- 词典使用 UTF-8、LF 结尾，每行一个非空领域词，忽略大小写后不得重复；
-- BM25 索引生产和消费端 query 分词必须使用同一份词典。
-
-旧的 v4 知识包不包含该 member，不能继续使用，必须由知识库生产仓按新契约重新构建。领域词由知识库维护，`msinsight` 的生产 runtime 不再内置产品或工具关键词。
-
-Windows PowerShell 示例：
-
-```powershell
-$env:MSINSIGHT_RAG_PACKAGE = "D:\rag\knowledge-pack-v4.zip"
-$env:MSINSIGHT_RAG_PACKAGE_SHA256 = "D:\rag\knowledge-pack-v4.zip.sha256"
-$env:MSINSIGHT_RAG_MODEL_DIR = "D:\models\bge-small-zh-v1.5"
-$env:MSINSIGHT_RAG_MODE = "development"
-
-Set-Location build
-python build.py --build_version 26.1.1-rag-dev.1
-```
-
-Linux 或 macOS 示例：
-
-```bash
-export MSINSIGHT_RAG_PACKAGE=/opt/rag/knowledge-pack-v4.zip
-export MSINSIGHT_RAG_PACKAGE_SHA256=/opt/rag/knowledge-pack-v4.zip.sha256
-export MSINSIGHT_RAG_MODEL_DIR=/opt/models/bge-small-zh-v1.5
-export MSINSIGHT_RAG_MODE=development
-
-cd build
-python3 build.py --build_version 26.1.1-rag-dev.1
-```
-
-development RAG 包版本必须使用 `MAJOR.MINOR.PATCH-rag-dev.SERIAL` 格式，例如 `26.1.1-rag-dev.1`。正式产品构建设置 `MSINSIGHT_RAG_MODE=product-bundled`，并使用普通 `MAJOR.MINOR.PATCH` 产品版本。构建脚本会在产生输出前校验知识包摘要、Package manifest、模型目录和目标平台原生运行时；正式模式任一输入缺失都会失败。
-
-Agent Server 根据根构建的产品目标自动选择 Windows x64、Linux x86_64/aarch64 或 macOS x86_64/arm64 原生依赖。各平台统一使用 `onnxruntime-node/onnxruntime-common 1.22.0`、`@node-rs/jieba 2.0.1` 和 N-API v6；一个安装包只包含当前目标的原生文件。
-
-RAG 构建输入仅支持 `MSINSIGHT_RAG_*` 环境变量，不再接受任何 RAG 命令行参数（如已删除的 `--rag-mode`、`--rag-dev-pack`、`--rag-dev-sidecar`、`--rag-model-dir`）；传入未知或残留的 RAG 参数时构建直接报错退出。非 RAG 参数（`--revision`、`--build_version`、`--whl_version`、`clean`）保持不变。
-
 ## 3. 开发流程
 
 ### 3.1 新增模块开发
 
 #### 3.1.1 前端部分
-
-**Step 4. 执行出包脚本**
-
-进入项目根目录下 `build` 目录，执行 `python build.py`，产物位于项目根目录 `out` 目录下。
-
-### 3.6 Insight Web Agent (ACP server) 单独拉起与调试
-
-Insight Web Agent 是一个独立 Node ESM runtime，承载 ACP（Agent Control Protocol）chat panel 与 agent server 之间的桥接服务，入口文件为 `modules/insight_web_agent/server/index.mjs`，构建产物为 `modules/insight_web_agent/dist-server/index.mjs`。
-
-在对 ACP adapter / session manager / agent config save-reload 逻辑进行修改时，常常只需要让这一个进程生效即可，无需触发 C++ server、前端、Rust 底座、`.dmg` 的全量重出包。本节描述在不改出 `.app/.dmg` 的前提下独立拉起、调试和更新它的几种方式。
-
-#### 3.6.1 目录与产物关系
-
-| 资源 | 路径 | 说明 |
-| --- | --- | --- |
-| 源码入口 | `modules/insight_web_agent/server/index.mjs` | 启动时按目录推断 `--path` |
-| 构建脚本 | `modules/insight_web_agent/scripts/build-server.mjs` | esbuild bundle + 拷贝 configs / prompts / agents / skills / docs |
-| 构建入口 | `pnpm --filter insight-web-agent server:build` 或 `cd modules/insight_web_agent && pnpm server:build` | 产物位于 `dist-server/` |
-| 构建产物 | `modules/insight_web_agent/dist-server/` | `index.mjs`、`native-agent/index.mjs`、配置文件以及 `prompts/`、`agents/`、`skills/`、`docs/` |
-| App 内位置 | `<MindStudioInsight.app>/Contents/MacOS/resources/profiler/server/insight_web_agent/` | App 启动时由 `profiler_server` 通过 `node .../index.mjs --path ... --port <port>` 拉起 |
-| 一键更新脚本 | `build/patch-acp-server.py` | 见 [§ 3.6.5](#365-一键更新到已安装-appbuildpatch-acp-serverpy) |
-
-> 注意：因为 `.gitignore` 里有 `**/build`，`build/patch-acp-server.py` 默认被忽略。如要随代码一同提交，需要 `git add -f build/patch-acp-server.py build/test_patch_acp_server.py`。
-
-#### 3.6.2 直接拉起源文件（源码级调试）
-
-适合改 `server/**/*.mjs` 后立刻看效果，不依赖 esbuild。
-
-同时调试 Web Agent 前端和服务端时，可分别在两个终端执行以下命令。开发脚本会使用仅供本机调试的共享 token，并将服务端限制在默认 loopback 地址；无需额外设置环境变量。
-
-```bash
-cd modules/insight_web_agent
-pnpm run server
-```
-
-```bash
-cd modules/insight_web_agent
-pnpm start
-```
-
-浏览器访问 `http://127.0.0.1:3011`。Agent 前端使用 `3011` 端口，`3010` 端口用于 NUMA 模块。开发前端和服务端均仅监听 loopback，前端直接请求 `127.0.0.1:9090`，不通过开发服务器代理。直接执行 Node 入口时仍必须显式提供 token：
-
-```bash
-cd modules/insight_web_agent
-ACP_CAPABILITY_TOKEN=<development-token> node server/index.mjs --path . --port 9002
-```
-
-行为说明：
-
-- `--path` 指定运行时工作目录，等价于 App 内 `--path <app>/Contents/MacOS/resources/profiler/server/insight_web_agent`。该目录必须包含 `agent-servers.json` 与（可选）`acp-session-conf.json`、`prompts/`、`docs/`。
-- `--port` 默认 `9090`；常用本地调试推荐显式指定 `9002`、`9004` 等与 App 错开的端口。
-- `ACP_CAPABILITY_TOKEN` 必须显式设置（包括仅监听 loopback 的开发环境），所有 API（包括 `/api/events` 事件流）均通过 `Authorization: Bearer <token>` 请求头传入；token 不通过进程参数传递。
-- 启动后会在 stdout 打印类似 `ACP web extracted API: http://127.0.0.1:9002/` 与 `Agent: <activeAgentName> (<command> <args>)`。
-
-源代码模式支持 Node 原生调试器：
-
-```bash
-cd modules/insight_web_agent
-ACP_CAPABILITY_TOKEN=<development-token> node --inspect server/index.mjs --path . --port 9002
-# 或启动即断点
-ACP_CAPABILITY_TOKEN=<development-token> node --inspect-brk server/index.mjs --path . --port 9002
-```
-
-随后在 Chrome DevTools 的 `chrome://inspect` 或者 VS Code 的 "Attach to Node Process" 中挂载即可步入 `server/services/*`、`server/controllers/*`、`server/infrastructure/*` 等模块。
-
-#### 3.6.3 跑构建后 bundle（贴近 App 内行为）
-
-App 内执行的 `node .../index.mjs` 就是 esbuild 打包后的 bundle。要复现 App 内行为，先构建再起服务：
-
-```bash
-cd modules/insight_web_agent
-pnpm server:build
-ACP_CAPABILITY_TOKEN=<development-token> node dist-server/index.mjs --path dist-server --port 9002
-```
-
-要点：
-
-- `dist-server/index.mjs` 是单一 bundle，源码 `server/index.mjs` 之外不再被解析；调试时直接断点到 `dist-server` 也不再友好，因此建议源码级调试用 [§ 3.6.2](#362-直接拉起源文件源码级调试)。
-- 构建过程会自动复制 `agent-servers.json`、`acp-session-conf.json`、`prompts/`、`agents/`、`skills/`、`docs/` 到 `dist-server/`；不要在 `dist-server/` 里手动改这些文件。
-
-#### 3.6.4 与 App / profiler_server 共存时的注意事项
-
-- **同一时刻只能有一份 web agent 监听同一端口**。App 启动后 `profiler_server` 会自己 spawn 一个 `node .../insight_web_agent/index.mjs --port <port>`；该实例退出前，你单独起的实例会因为端口冲突报 `EADDRINUSE`。
-- 推荐先停 App，再独立调试：
-
-  ```bash
-  # 1. 退出 MindStudioInsight.app
-  # 2. 兜底清理遗留的 web agent 与 profiler_server
-  pkill -f 'insight_web_agent/index.mjs'
-  pkill -f 'profiler_server --wsPort'
-
-  # 3. 单独拉起
-  cd modules/insight_web_agent
-  ACP_CAPABILITY_TOKEN=<development-token> node server/index.mjs --path . --port 9002
-  ```
-
-- 如果只是要验证 reload-bug / config save / switch agent 这类纯后端逻辑，可以连接本地 `127.0.0.1:9002` + `curl` / 前端本地代理，不需要起 framework。
-
-#### 3.6.5 一键更新到已安装 App：build/patch-acp-server.py
-
-新增的 `build/patch-acp-server.py` 提供"构建并覆盖到 MindStudioInsight.app"或"仅根据现有产物覆盖"两种模式，用于在不改出 `.dmg` 的前提下把当前分支的 ACP server 替换到本机 App。
-
-```bash
-# 仅根据现有 dist-server 覆盖（需要先 pnpm server:build）
-python3 build/patch-acp-server.py
-
-# 等价于：
-python3 build/patch-acp-server.py --app /Applications/MindStudioInsight.app
-```
-
-```bash
-# 重新构建（pnpm server:build）再覆盖
-python3 build/patch-acp-server.py --build
-```
-
-行为：
-
-1. 默认覆盖目标：`/Applications/MindStudioInsight.app/Contents/MacOS/resources/profiler/server/insight_web_agent`，可通过 `--app <path>` 指定自定义 App。
-2. 启用 `--build` 时会在 `modules/insight_web_agent/` 执行 `pnpm server:build`，再覆盖。
-3. 覆盖前校验 `dist-server` 至少包含 `index.mjs`、`agent-servers.json`、`acp-session-conf.json`、`prompts/`，否则不会触碰目标 App。
-4. 采用"临时目录 + 备份"原子替换：替换期间出现异常会回滚到旧目录。
-
-#### 3.6.6 单独拉起后的快速验证
-
-服务起来后可以先做一轮接口探活，再接入前端：
-
-```bash
-PORT=9002
-BASE=http://127.0.0.1:${PORT}
-TOKEN=<development-token>
-
-curl -s -H "Authorization: Bearer ${TOKEN}" ${BASE}/api/agents -w '\nstatus: %{http_code}\n'
-curl -s -H "Authorization: Bearer ${TOKEN}" ${BASE}/api/agent-config -w '\nstatus: %{http_code}\n'
-curl -s -H "Authorization: Bearer ${TOKEN}" ${BASE}/api/sessions -w '\nstatus: %{http_code}\n'
-```
-
-对应的响应字段与错误码参见 `docs/zh/development_guide/design/InsightAgentBridge.md`。
-
-#### 3.6.7 node:test 单测
-
-后端逻辑改动建议同时补充 `server/**/*.test.mjs`，并通过 Node 自带 test runner 跑：
-
-```bash
-cd modules/insight_web_agent
-node --test \
-  server/test/services/agentConfigService.test.mjs \
-  server/test/controllers/agentConfigController.test.mjs \
-  server/test/services/permissionService.test.mjs \
-  server/test/state/runtimeState.test.mjs \
-  server/test/integration/indexReloadLifecycle.test.mjs
-```
-
-`indexReloadLifecycle.test.mjs` 是端到端 reload 生命周期测试，会启动真正的 Node 进程并验证：
-
-- reload 失败时回滚到旧 runtime，旧 adapter 仍可用；
-- 失败的 settings reload 不会让旧会话的状态丢失。
-
-#### 3.6.8 常见错误与排查
-
-| 现象 | 原因 | 处理 |
-| --- | --- | --- |
-| `EADDRINUSE 9002` | App 内已有一个 `insight_web_agent` 监听该端口 | `pkill -f 'insight_web_agent/index.mjs'`，或换一个端口 |
-| `/api/agent-config` 返回 `Not found` | App 内的 web agent 进程跑的是旧 bundle | 用 `python3 build/patch-acp-server.py --build` 替换并退出再重开 App |
-| `No ACP agent servers configured` | `--path` 指向目录里没有 `agent-servers.json` | 显式 `--path` 指向 `dist-server/` 或仓库根目录 |
-| 启动后立即报错 `ACP agent initialization failed` | 当前 `--path` 下的 agent command / args / env 在本机不可达 | 编辑 `--path/agent-servers.json` 或 `acp-session-conf.json` |
-| `--inspect-brk` 后访问 `127.0.0.1:9229` 无响应 | 防火墙或端口冲突 | 改用 `--inspect=0.0.0.0:9229` 或单独 IDE Attach |
-
-## 4. 开发流程
-
-### 4.1 新增模块开发
-
-#### 4.1.1 前端部分
 
 **1. 添加新模块目录**
 
@@ -790,7 +560,7 @@ server
 
 JSON 的协议处理、Response 的传递在这里编写：
 
-```c++
+```cpp
 struct JsonResponse : public Response {
     explicit JsonResponse(const std::string &command) : Response(command) {}
     [[nodiscard]] virtual std::optional<document_t> ToJson() const = 0;
@@ -1313,8 +1083,11 @@ bash cpp_coverage.sh
   3. 执行 `insight_test` 生成 `.gcda` 覆盖率数据
   4. 使用 lcov 过滤 include/test/third_party 目录后生成覆盖率信息
   5. 使用 genhtml 生成 HTML 报告
+  6. 按 `server/src/modules/<module>` 汇总各模块覆盖率
+  7. 默认把报告提交到 `msinsight-org/qa-test-assets`，并把汇总回帖到 MR 评论（缺令牌时跳过；`COVERAGE_ASSET=off` / `COVERAGE_COMMENT=off` 可分别关闭）
 - 覆盖率报告路径：`build_llt/output/cpp_coverage/result/index.html`
-- 注意：当前 lcov/genhtml 报告生成功能暂时屏蔽，覆盖率数据文件（.gcda）仍正常生成
+- 模块汇总：`build_llt/output/cpp_coverage/coverage_summary.md`
+- 归档路径：`server/cpp-ut/coverage-reports/<YYYY-MM-DD>_pr<MR>_<短提交>/`
 
 ### 4.2 GUI 开发者测试
 
@@ -1456,7 +1229,7 @@ bash build/mindstudio_insight_gui_run.sh
 
 ##### Windows 环境
 
-- 安装依赖参考 [GUI 指导文档](https://gitcode.com/Ascend/msinsight/blob/26.2.0/e2e/README.md)
+- 安装依赖参考 [GUI 指导文档](../../../e2e/README.md)
 
 ```bash
 cd e2e
@@ -1471,47 +1244,6 @@ npm run test:smoke
 4. **避免硬等**：不使用 `page.waitForTimeout()`，应通过 WS 事件或元素可见性进行同步
 5. **缩小快照范围**：快照断言时尽量缩小到功能影响区域，截图前将鼠标移出区域（`page.mouse.move(0, 0)`）
 6. **串行执行**：默认测试并行执行，需要串行时在 `test.describe` 内设置 `test.describe.configure({ mode: 'serial' })`
-
-### 4.3 桌面在线更新测试
-
-原生更新状态由 `platform/src/updater.rs` 管理，下载、续传和包校验位于
-`platform/src/update_download.rs`，平台安装适配器位于 `install_windows.rs` 和
-`install_unix.rs`。前端入口是 `modules/framework/src/components/ToolBox/Version.tsx`，
-时间轴和详情布局位于 `modules/framework/src/update/AboutUpdateContent.tsx`。
-
-#### 测试入口
-
-| 工作目录 | 命令 | 验证范围 |
-| --- | --- | --- |
-| 仓库根目录 | `npm run test:update:native` | 当前 OS/架构上的原生更新测试 |
-| `modules/framework` | `pnpm test:update` | 前端更新组件、状态和交互 |
-| `modules/framework` | `pnpm test:update:coverage` | 更新模块定向覆盖率，输出至 `coverage/update/` |
-| 仓库根目录 | `python -m pytest build/test_online_update_packaging.py build/test_windows_update_worker.py -q` | 出包接线和 Windows worker 夹具 |
-| 仓库根目录 | `npm run test:update:installer` | 安装器接线、准备回执及当前平台支持的执行夹具 |
-| Linux/WSL 的 `platform` 目录 | `python3 -m unittest tests.test_unix_installer` | Unix 准备、锁、文件替换及失败清理 |
-| `e2e` | `npm run test:update` | 浏览器中的真实 Framework 页面与模拟原生 IPC |
-
-Framework 全模块测试仍由 `modules/package.json` 的 `testFramework` 入口收集。
-定向覆盖率与全模块报告使用不同输出目录。平台专属跳过项须在验证记录中注明。
-真实安装、UAC、桌面提权、macOS 签名和重启结果需要对应平台的安装包验证。
-
-#### 元数据与安装接线
-
-更新源支持直接 HTTPS 清单和 GitCode Latest Release API。默认来源及开发覆盖条件
-由 `updater.rs` 中的 `DEFAULT_MANIFEST_URL`、`configured_source` 定义。
-出包前应核对该构建实际使用的发行源。
-
-公共清单按 OS/架构选择 `windows-x64`、`linux-x64`、`linux-arm64`、
-`macos-x64` 或 `macos-arm64` 整包，安装协议为 `installerProtocol=2`。
-发行元数据和安装包通过 HTTPS 获取，安装包使用 SHA-256 与大小校验。
-macOS 还执行平台签名与系统安全检查。
-
-应用、普通用户 relay 和安装执行器通过准备回执、commit/abort 标记交接。
-用户应在重启安装前保存工作并结束运行任务。安装完成后的重启由 relay 协调。
-
-出包布局、协议字段、平台条件及已知限制见
-[在线更新接线与出包说明](online_update_packaging.md)。
-用例分层及复现方法见 [在线更新测试说明](../../../e2e/ONLINE_UPDATE_TESTING.md)。
 
 ## 5. Pull Request 提交流程
 
@@ -1548,7 +1280,7 @@ macOS 还执行平台签名与系统安全检查。
 
 ### 5.3 PR 模板
 
-请遵循 [Pull Request 模板](https://gitcode.com/Ascend/msinsight/blob/26.2.0/.gitcode/PULL_REQUEST_TEMPLATE.md) 填写以下内容：
+请遵循 [Pull Request 模板](https://gitcode.com/Ascend/msinsight/blob/26.3.0/.gitcode/PULL_REQUEST_TEMPLATE.md) 填写以下内容：
 
 - **PR 描述**：说明变更内容和变更原因，关联 issue 号（如有）
 - **面向用户的变更**：是否包含 API、UI 或其他行为变更

@@ -41,7 +41,7 @@ class JsonUtil {
     constexpr static size_t MAX_JSON_LEAF_NUMBER =
         500ull * 1000ull * 1000ull; // 限制最大叶节点数50000w，以int32为例，50000w节点占用内存2G
     static inline bool IsJsonKeyValid(const json_t &json, std::string_view key) {
-        return json.HasMember(key.data()) && !json[key.data()].IsNull();
+        return json.IsObject() && json.HasMember(key.data()) && !json[key.data()].IsNull();
     }
 
     template <typename T> static inline void SetByJsonKeyValue(T &src, const json_t &json, std::string_view key) {
@@ -390,11 +390,7 @@ class JsonUtil {
             Server::ServerLog::Error("Invalid path, can't read json from file, path=", filePath);
             return document;
         }
-#ifdef _WIN32
-        FILE *file = _wfopen(FileUtil::ConvertToLongPathW(filePath).c_str(), L"r");
-#else
-        FILE *file = std::fopen(filePath.c_str(), "r");
-#endif
+        FILE *file = FileUtil::OpenCFile(filePath, "r");
         if (!file) {
             Server::ServerLog::Error("open json file failed, path=", filePath);
             return document;

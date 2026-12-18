@@ -10,9 +10,7 @@ import { getMetricDescription } from '@/entities/numa/metricDescriptions';
 import type { Metric } from '@/entities/numa/types';
 
 const i18n = createInstance();
-beforeAll(async () => {
-    await i18n.init({ lng: 'enUS', resources: { enUS: en, zhCN: zh } });
-});
+void i18n.init({ initImmediate: false, lng: 'enUS', resources: { enUS: en, zhCN: zh } });
 
 const metric: Metric = {
     key: 'crossSocketRead', label: 'Cross Socket Read Traffic', description: 'Database description.', unit: 'GOps', value: 1,
@@ -53,9 +51,10 @@ describe('NUMA formatters', () => {
     });
 
     it('uses database descriptions, localization, and fallback text', () => {
+        const zh = i18n.getFixedT('zhCN', 'numa');
         expect(description(metric, 'enUS')).toBe('Database description.');
-        expect(description(metric, 'zhCN')).toBe(zh.numa.metricDescriptions.crossSocketRead);
+        expect(description(metric, 'zhCN')).toBe(zh('metricDescriptions.crossSocketRead'));
         expect(description({ ...metric, key: 'vendorMetric', description: '' }, 'zhCN'))
-            .toBe(zh.numa.metricDescriptions.noDescription);
+            .toBe(zh('metricDescriptions.noDescription'));
     });
 });

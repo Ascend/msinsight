@@ -17,6 +17,9 @@
  */
 
 #include "pch.h"
+#include <cerrno>
+#include <cmath>
+#include <cstdlib>
 #include "ParserStatusManager.h"
 #include "TextClusterDatabase.h"
 #include "CommunicationMatrixRapidHandler.h"
@@ -25,6 +28,25 @@ namespace Dic {
 namespace Module {
 namespace Timeline {
 using namespace Dic::Server;
+namespace {
+double ReadMatrixMetric(const rapidjson::Document &json, const char *key) {
+    if (!json.HasMember(key)) {
+        return -1;
+    }
+    const auto &value = json[key];
+    if (value.IsNumber()) {
+        return std::isfinite(value.GetDouble()) ? value.GetDouble() : -1;
+    }
+    if (!value.IsString() || value.GetStringLength() == 0) {
+        return -1;
+    }
+    char *end = nullptr;
+    errno = 0;
+    const double metric = std::strtod(value.GetString(), &end);
+    return errno == 0 && end == value.GetString() + value.GetStringLength() && std::isfinite(metric) ? metric : -1;
+}
+}
+
 CommunicationMatrixRapidHandler::CommunicationMatrixRapidHandler(
     std::shared_ptr<TextClusterDatabase> database, const std::string &uniqueKey)
     : uniqueKey(uniqueKey) {
@@ -107,29 +129,6 @@ bool CommunicationMatrixRapidHandler::Key(const char *str, rapidjson::SizeType l
     return true;
 }
 
-std::string CommunicationMatrixRapidHandler::GenerateMatrixKey(const CommunicationMatrixInfo &matrixInfo) const {
-    return StringUtil::FormatString("{}_{}_{}_{}_{}", matrixInfo.iterationId, std::to_string(matrixInfo.srcRank),
-        std::to_string(matrixInfo.dstRank), matrixInfo.transportType, matrixInfo.groupName);
-}
-
-void CommunicationMatrixRapidHandler::StatTotalOpInfo(const CommunicationMatrixInfo &matrixInfo) {
-    if (matrixInfo.groupName == "" || matrixInfo.sortOp == "Total Op Info" ||
-        !StringUtil::Contains(matrixInfo.sortOp, "total")) {
-        return;
-    }
-    std::string key = GenerateMatrixKey(matrixInfo);
-    if (matrixTotalOpInfoMap.find(key) != matrixTotalOpInfoMap.end()) {
-        matrixTotalOpInfoMap[key].transitSize += matrixInfo.transitSize;
-        matrixTotalOpInfoMap[key].transitTime += matrixInfo.transitTime;
-        matrixTotalOpInfoMap[key].bandwidth = NumberUtil::DoubleReservedNDigits(
-            matrixTotalOpInfoMap[key].transitSize / matrixTotalOpInfoMap[key].transitTime, 4);
-    } else {
-        matrixTotalOpInfoMap[key] = {matrixInfo.groupId, matrixInfo.iterationId, "Total Op Info", "",
-            matrixInfo.groupName, matrixInfo.srcRank, matrixInfo.dstRank, matrixInfo.transportType,
-            matrixInfo.transitSize, matrixInfo.transitTime, matrixInfo.bandwidth};
-    }
-}
-
 bool CommunicationMatrixRapidHandler::EndObject(rapidjson::SizeType memberCount) {
     if (ParserStatusManager::Instance().IsClusterParserFinalState(uniqueKey)) {
         return false;
@@ -144,23 +143,11 @@ bool CommunicationMatrixRapidHandler::EndObject(rapidjson::SizeType memberCount)
     currentDepth--;
     if (currentDepth == ranksDepth) {
         CommunicationMatrixInfo matrix = MapToMatrixInfo(currentObject);
-        if (matrix.groupName != "") {
-            database->InsertCommunicationMatrix(matrix);
-        } else {
-            isOldData = true;
-        }
-        StatTotalOpInfo(matrix);
+        database->InsertCommunicationMatrix(matrix);
         currentObject.RemoveAllMembers();
     }
-    if (currentDepth == 0) {
-        if (isOldData) {
-            for (auto &item : matrixTotalOpInfoMap) {
-                database->InsertCommunicationMatrix(item.second);
-            }
-        }
-        if (!SaveGroupInfoMap()) {
-            ServerLog::Error("Fail to insert duplicate update group info when parse communication matrix data.");
-        }
+    if (currentDepth == 0 && !SaveGroupInfoMap()) {
+        ServerLog::Error("Fail to insert duplicate update group info when parse communication matrix data.");
     }
     return true;
 }
@@ -191,9 +178,9 @@ CommunicationMatrixInfo CommunicationMatrixRapidHandler::MapToMatrixInfo(const r
         matrixInfo.srcRank = NumberUtil::StringToInt(tempRank);
     }
     matrixInfo.transportType = JsonUtil::GetDumpString(json, "Transport Type");
-    matrixInfo.transitTime = JsonUtil::GetDouble(json, "Transit Time(ms)");
-    matrixInfo.transitSize = JsonUtil::GetDouble(json, "Transit Size(MB)");
-    matrixInfo.bandwidth = JsonUtil::GetDouble(json, "Bandwidth(GB/s)");
+    matrixInfo.transitTime = ReadMatrixMetric(json, "Transit Time(ms)");
+    matrixInfo.transitSize = ReadMatrixMetric(json, "Transit Size(MB)");
+    matrixInfo.bandwidth = ReadMatrixMetric(json, "Bandwidth(GB/s)");
     matrixInfo.opName = JsonUtil::GetString(json, "Op Name");
     matrixInfo.groupId = GenerateAndGetGroupInfoId(groupId, matrixInfo.groupName);
     return matrixInfo;

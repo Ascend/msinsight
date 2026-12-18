@@ -135,6 +135,7 @@ class BuildContext:
 
     @property
     def offline(self):
+        """Local-dependency policy for selected stages, not a whole-build network ban."""
         return self.rag is not None and not self.rag_build_online
 
 
@@ -218,7 +219,11 @@ def traverse_folder_and_chmod(path, dir_mode, file_mode):
         os.chmod(root, dir_mode)
 
 
-def build_server(offline=False):
+def build_server(jobs=None):
+    logging.info(
+        'Server dependency policy follows 26.3.0: Windows SQLite uses local source/cache with download fallback; '
+        'packaged Python dependencies may be installed. This is not a strictly offline build.'
+    )
     output_path = os.path.join(PROJECT_PATH, Const.SERVER_DIR, 'output')
     if os.path.exists(output_path):
         shutil.rmtree(output_path)
@@ -227,15 +232,13 @@ def build_server(offline=False):
     build_path = os.path.join(PROJECT_PATH, Const.SERVER_DIR, Const.BUILD_DIR)
     # 开源软件预处理，只要是生成sqlite的源码
     preprocess_command = [Const.PYTHON, 'preprocess_third_party.py']
-    if offline:
-        preprocess_command.append('--offline')
     result = exec_command(preprocess_command, build_path, Const.SERVER_DIR)
     if result != 0:
         return 1
     # 编译代码
     server_command = [Const.PYTHON, 'build.py', 'build']
-    if offline:
-        server_command.extend(['--jobs', '2'])
+    if jobs is not None:
+        server_command.extend(['--jobs', str(jobs)])
     result = exec_command(server_command, build_path, Const.SERVER_DIR)
     if result != 0:
         return 1
@@ -284,8 +287,8 @@ def build_frontend(allow_dependency_install=True, *, debug=False):
     return 0
 
 
-def build_server_offline():
-    return build_server(offline=True)
+def build_server_low_memory():
+    return build_server(jobs=2)
 
 
 def build_frontend_offline():
@@ -1304,7 +1307,12 @@ def clean_build_cache():
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description='Build for Insight')
+    parser = argparse.ArgumentParser(
+        description='Build for Insight',
+        epilog='MSINSIGHT_RAG_BUILD_MODE=0 reuses local dependencies in selected RAG build stages. '
+        'Server SQLite preparation and packaged Python dependency installation may still access the network; '
+        'this is not a strictly offline build.',
+    )
     parser.add_argument(
         '--debug', action='store_true', help='Build a developer package with Agent tracing in out/debug'
     )
@@ -1438,7 +1446,7 @@ def build_core_artifacts(context: BuildContext):
     frontend_builder = build_frontend_offline if context.offline else build_frontend
     if context.debug:
         frontend_builder = partial(build_frontend, allow_dependency_install=not context.offline, debug=True)
-    server_builder = build_server_offline if context.offline else build_server
+    server_builder = build_server_low_memory if context.offline else build_server
     if context.rag is not None:
         # Native MinGW compilation is memory-bound; development builds avoid competing frontends.
         for name, builder in [('server', server_builder), ('frontend', frontend_builder)]:
@@ -1480,8 +1488,11 @@ def versioned_source_paths():
         Path(PROJECT_PATH) / Const.MODULES_DIR / Const.FRAMEWORK_DIR / Const.SRC_DIR / 'version_info.json',
         Path(PROJECT_PATH) / Const.PLATFORM_DIR / 'bundle' / 'main.rc',
         Path(PROJECT_PATH) / Const.PLATFORM_DIR / 'bundle' / 'installer.nsi',
+        # Cargo can rewrite the local package version in each lockfile during packaging.
         Path(PROJECT_PATH) / Const.PLATFORM_DIR / 'Cargo.toml',
+        Path(PROJECT_PATH) / Const.PLATFORM_DIR / 'Cargo.lock',
         Path(PROJECT_PATH) / Const.PLATFORM_DIR / 'linux' / 'Cargo.toml',
+        Path(PROJECT_PATH) / Const.PLATFORM_DIR / 'linux' / 'Cargo.lock',
     )
 
 
@@ -1620,8 +1631,10 @@ def main():
     context = build_context_from_args(args)
     if context.rag is not None:
         logging.info(
-            'RAG dependency build mode: %s; knowledge package and model use configured local inputs.',
-            'offline' if context.offline else 'online',
+            'RAG dependency policy for frontend/Node/Cargo/JupyterLab: %s; '
+            'server SQLite/Python preparation may access the network in either mode. '
+            'Knowledge package and model use configured local inputs.',
+            'reuse pre-provisioned dependencies' if context.offline else 'allow dependency installation',
         )
         context.source_snapshot = capture_source_snapshot(Path(PROJECT_PATH))
         context.rag_facts = preflight_rag_inputs(

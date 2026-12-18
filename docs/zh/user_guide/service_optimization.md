@@ -8,7 +8,7 @@ MindStudio Insight工具以时间线（Timeline）的呈现方式，将请求端
 
 **环境准备**
 
-请先安装MindStudio Insight工具，具体安装步骤请参见[MindStudio Insight安装指南](../install_guide/mindstudio_insight_install_guide.md)。
+请先安装MindStudio Insight工具，具体安装步骤请参见[MindStudio Insight安装指南](../install_guide/mindstudio_insight_install_overview.md)。
 
 **数据准备**
 
@@ -81,7 +81,7 @@ MindStudio Insight支持导入性能数据文件，并以图形化形式呈现�
 |preprocessBatch|IBIS数据下发中给batch添加参数的时间，单位ns。|
 |SerializeExecuteMessage|IBIS数据下发中序列化时间，单位ns。|
 |setInferBuffer|IBIS数据下发中设置buffer时间，单位ns。|
-|grpcWriteToSlave|IBIS数据下发中gRPC读，单位ns。|
+|grpcWriteToSlave|IBIS数据下发中gRPC写，单位ns。|
 |deserializeExecuteRequestsForInfer|IBIS数据下发中反序列化时间，单位ns。|
 |convertTensorBatchToBackend|IBIS数据下发中request转化时间，单位ns。|
 |getInputMetadata|IBIS数据下发中获取metadata时间，单位ns。|
@@ -108,7 +108,7 @@ MindStudio Insight支持导入性能数据文件，并以图形化形式呈现�
 
 ### 使用说明
 
-服务化调优场景下，时间线（Timeline）界面的使用说明可参见《MindStudio Insight系统调优》的“[使用说明](./system_tuning.md#使用说明)”。
+服务化调优场景下，时间线（Timeline）界面的使用说明可参见《MindStudio Insight系统调优》的“[使用说明](./system_tuning/timeline.md#使用说明)”。
 
 **选中详情**
 
@@ -166,7 +166,7 @@ MindStudio Insight支持导入性能数据文件，并以图形化形式呈现�
 |reply_token_size|reply_token_size|请求的输出长度。|
 |execution_time_ms|execution_time_ms|请求端到端耗时，单位ms。|
 |queue_wait_time_ms|queue_wait_time_ms|请求在整个推理过程中在队列中等待的时间，这里包括waiting状态和pending状态的时间，单位ms。|
-|first_token_latency|first_token_latency|首Token时延，单位ms。|
+|first_token_latency|first_token_latency|首Token延迟，单位ms。|
 |**forward_info**|**forward_info**|服务化推理模型前向执行过程的详细数据。|
 |name|name|标注forward事件，代表模型前向执行过程。|
 |relative_start_time(ms)|relative_start_time(ms)|每台机器上forward与第一个forward之间的时间。|
@@ -203,7 +203,7 @@ MindStudio Insight支持导入性能数据文件，并以图形化形式呈现�
 
 ### 界面介绍
 
-折线图（Curve）界面包含参数配置栏（区域一）、折线数据（区域二）和表格数据详情（区域三）三个部分组成，如[**图 6**  折线图界面](#折线图界面)所示。
+折线图（Curve）界面由参数配置栏（区域一）、折线数据（区域二）和表格数据详情（区域三）三个部分组成，如[**图 6**  折线图界面](#折线图界面)所示。
 
 **图 6**  折线图界面<a id="折线图界面"> </a>
 ![](./figures/service_optimization/line_chart_interface_1.png "折线图界面")

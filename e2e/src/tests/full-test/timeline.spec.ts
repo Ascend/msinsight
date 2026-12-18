@@ -18,8 +18,11 @@
 
 import { test as baseTest, expect, WebSocket } from '@playwright/test';
 import { TimelinePage, SystemView, CommunicationPage } from '@/page-object';
-import { clearAllData, dragSelect, importData, setupWebSocketListener, waitForWebSocketEvent } from '@/utils';
+import { clearAllData, dragSelect, importData, observeWebSocketRequests, setupWebSocketListener, waitForWebSocketEvent } from '@/utils';
 import { InputHelpers, SelectHelpers } from '@/components';
+
+// 视窗变化后固定预留数据返回和 Canvas 重绘的时间，再进行截图比较。
+const TIMELINE_SCREENSHOT_DELAY_MS = 3000;
 
 interface TestFixtures {
     timelinePage: TimelinePage;
@@ -82,12 +85,19 @@ test.describe('Timeline', () => {
 
     // 树状图 - 偏移量设置
     test('test_offsetConfig', async ({ page, timelinePage }) => {
-        const { timelineFrame } = timelinePage;
-        const secondUnitInfo = timelineFrame.locator('.unit-info').nth(1);
-        await secondUnitInfo.click();
-        // 这里需要优化，改为当图表渲染完成后再继续执行
-        await page.waitForTimeout(1500);
-        const offsetBtn = timelineFrame.getByTestId('offset-btn').first();
+        await allPagesSuccessRes;
+        const { timelineFrame, unitWrapperScroller } = timelinePage;
+        const pythonUnitInfo = unitWrapperScroller.locator('.unit-info').filter({
+            has: timelineFrame.getByText('Python (3430895)', { exact: true }),
+        });
+        await pythonUnitInfo.click();
+        // Host/Device 偏移入口已移到 Card 层，悬停后才显示配置按钮。
+        const cardUnitInfo = unitWrapperScroller.locator('.unit-info').filter({
+            has: timelineFrame.getByText('0', { exact: true }),
+        });
+        await page.mouse.move(0, 0);
+        await cardUnitInfo.hover();
+        const offsetBtn = cardUnitInfo.getByTestId('offset-btn');
         await offsetBtn.click();
         const tooltip = timelineFrame.getByRole('tooltip');
         const hostInput = tooltip.getByRole('textbox', { name: 'Host Offset' });
@@ -97,10 +107,15 @@ test.describe('Timeline', () => {
         const deviceOffset = await deviceInput.inputValue();
         await hostInput.fill('300000000');
         await hostInput.press('Enter');
+        await expect(hostInput).toHaveValue('300000000');
         await expect(deviceInput).toHaveValue(deviceOffset);
         await offsetBtn.click();
+        await expect(hostInput).toBeHidden();
+        // 点击 Offset 会选中 Card；取消选中后验证非悬停状态的偏移指示点。
+        await cardUnitInfo.getByRole('checkbox').uncheck();
         await page.mouse.move(0, 0);
-        await expect(secondUnitInfo.getByTestId('offset-btn')).toHaveCount(0);
+        await expect(pythonUnitInfo.getByTestId('offset-btn')).toHaveCount(0);
+        await expect(cardUnitInfo.getByTitle('Offset set')).toBeVisible();
         await expect(timelineFrame.locator('#main-container')).toHaveScreenshot('unit-offset.png', { maxDiffPixels: 100 });
     });
 
@@ -311,6 +326,7 @@ test.describe('Timeline', () => {
             }
         }
         await page.mouse.move(0, 0);
+        await page.waitForTimeout(TIMELINE_SCREENSHOT_DELAY_MS);
         await expect(mainContainer).toHaveScreenshot('zoom-out-unit.png', { maxDiffPixels: 100 });
 
         for (let i = 0; i < 3; i++) {
@@ -320,10 +336,12 @@ test.describe('Timeline', () => {
             }
         }
         await page.mouse.move(0, 0);
+        await page.waitForTimeout(TIMELINE_SCREENSHOT_DELAY_MS);
         await expect(mainContainer).toHaveScreenshot('zoom-in-unit.png', { maxDiffPixels: 100 });
 
         await resetBtn.click();
         await page.mouse.move(0, 0);
+        await page.waitForTimeout(TIMELINE_SCREENSHOT_DELAY_MS);
         await expect(mainContainer).toHaveScreenshot('reset-unit.png', { maxDiffPixels: 100 });
     });
 
@@ -331,19 +349,10 @@ test.describe('Timeline', () => {
     test('test_markerListData_when_insertTwoFlags', async ({ page, timelinePage }) => {
         const { markerBtn, timelineFrame } = timelinePage;
         const mainContainer = timelineFrame.locator('#main-container');
-
-        await timelineFrame.locator('canvas').nth(4).click({
-            position: {
-                x: 233,
-                y: 4,
-            },
-        });
-        await timelineFrame.locator('canvas').nth(4).click({
-            position: {
-                x: 449,
-                y: 8,
-            },
-        });
+        // 标记轴紧邻的光标画布位于上层，接收插旗点击；不依赖页面 canvas 序号。
+        const flagCanvas = timelineFrame.locator('#timelineFlagCnvas + canvas');
+        await flagCanvas.click({ position: { x: 233, y: 4 } });
+        await flagCanvas.click({ position: { x: 449, y: 8 } });
 
         await markerBtn.click();
         await timelineFrame.getByText('default-0').click();
@@ -545,37 +554,49 @@ test.describe('Timeline', () => {
 
     // 快捷键 - 键盘 W、S、A、D、方向键
     test('test_keyword', async ({ timelinePage, page }) => {
+        // 多次截图的固定等待最多增加 30 秒，为原有操作保留超时预算。
+        test.setTimeout(90_000);
         const { timelineFrame, zoomOutBtn, resetBtn } = timelinePage;
         const secondUnitInfo = timelineFrame.locator('.unit-info').nth(1);
         await secondUnitInfo.click();
         await page.mouse.move(0, 0);
         await page.keyboard.press('w');
+        await page.waitForTimeout(TIMELINE_SCREENSHOT_DELAY_MS);
         await expect(timelineFrame.locator('#main-container')).toHaveScreenshot('test-keyword-w.png', { maxDiffPixels: 100 });
         await page.keyboard.press('d');
+        await page.waitForTimeout(TIMELINE_SCREENSHOT_DELAY_MS);
         await expect(timelineFrame.locator('#main-container')).toHaveScreenshot('test-keyword-d.png', { maxDiffPixels: 100 });
         await page.keyboard.press('a');
+        await page.waitForTimeout(TIMELINE_SCREENSHOT_DELAY_MS);
         await expect(timelineFrame.locator('#main-container')).toHaveScreenshot('test-keyword-a.png', { maxDiffPixels: 100 });
         await page.keyboard.press('s');
+        await page.waitForTimeout(TIMELINE_SCREENSHOT_DELAY_MS);
         await expect(timelineFrame.locator('#main-container')).toHaveScreenshot('test-keyword-s.png', { maxDiffPixels: 100 });
         await page.keyboard.press('ArrowDown');
+        await page.waitForTimeout(TIMELINE_SCREENSHOT_DELAY_MS);
         await expect(timelineFrame.locator('#main-container')).toHaveScreenshot('test-keyword-ArrowDown.png', { maxDiffPixels: 100 });
         await page.keyboard.press('ArrowUp');
+        await page.waitForTimeout(TIMELINE_SCREENSHOT_DELAY_MS);
         await expect(timelineFrame.locator('#main-container')).toHaveScreenshot('test-keyword-ArrowUp.png', { maxDiffPixels: 100 });
         await resetBtn.click();
         await zoomOutBtn.click();
         await page.mouse.move(0, 0);
         await page.keyboard.press('ArrowRight');
         try {
+            await page.waitForTimeout(TIMELINE_SCREENSHOT_DELAY_MS);
             await expect(timelineFrame.locator('#main-container')).toHaveScreenshot('test-keyword-ArrowRight.png', { maxDiffPixels: 100 });
         } catch (e) {
             await page.keyboard.press('ArrowRight');
+            await page.waitForTimeout(TIMELINE_SCREENSHOT_DELAY_MS);
             await expect(timelineFrame.locator('#main-container')).toHaveScreenshot('test-keyword-ArrowRight.png', { maxDiffPixels: 100 });
         }
         await page.keyboard.press('ArrowLeft');
         try {
+            await page.waitForTimeout(TIMELINE_SCREENSHOT_DELAY_MS);
             await expect(timelineFrame.locator('#main-container')).toHaveScreenshot('test-keyword-ArrowLeft.png', { maxDiffPixels: 100 });
         } catch (e) {
             await page.keyboard.press('ArrowLeft');
+            await page.waitForTimeout(TIMELINE_SCREENSHOT_DELAY_MS);
             await expect(timelineFrame.locator('#main-container')).toHaveScreenshot('test-keyword-ArrowLeft.png', { maxDiffPixels: 100 });
         }
     });
@@ -600,7 +621,8 @@ test.describe('Timeline', () => {
         const boundingBox = await chart.boundingBox();
         const { x: startX, y: startY } = boundingBox;
         await page.mouse.move(startX + 50, startY + 50);
-        await expect(timelineFrame.locator('#main-container > div > div > div > p > kbd')).toHaveText('K');
+        const createFlagShortcut = timelineFrame.locator('#main-container kbd').filter({ hasText: /^K$/ });
+        await expect(createFlagShortcut).toBeVisible();
         await page.keyboard.press('k');
         await page.waitForTimeout(1000);
         await expect(timelineFrame.locator('#main-container')).toHaveScreenshot('test-keyword-k-flag.png', { maxDiffPixels:100 });
@@ -630,11 +652,12 @@ test.describe('Timeline', () => {
         await page.waitForTimeout(1000);
         const chart = timelineFrame.locator('.ant-spin-container > .drawCanvas').first();
         const chartInfo = await chart.boundingBox();
+        if (chartInfo === null) { throw new Error('Timeline canvas is missing'); }
         const { x: startX, y: startY } = chartInfo;
 
         await page.mouse.move(startX + 50, startY + 50);
         await page.mouse.down();
-        await page.mouse.move(startX + 200, startX - 200);
+        await page.mouse.move(startX + 200, startY + 50);
         await page.mouse.up();
         await page.keyboard.press('Shift+z');
         await page.mouse.move(0,0);
@@ -644,16 +667,30 @@ test.describe('Timeline', () => {
 
     // 快捷键 - Alt 放大、撤销缩放（Backspace）、重置缩放（ctrl + 0）
     test('test_Alt_Backspace_and_Ctrl+0', async ({ timelinePage, page }) => {
+        await allPagesSuccessRes;
         const { timelineFrame, mainContainer } = timelinePage;
         const secondUnitInfo = timelineFrame.locator('.unit-info').nth(1);
         await secondUnitInfo.click();
         await page.waitForTimeout(500);
         const chart = timelineFrame.locator('.ant-spin-container > .drawCanvas').first();
         const chartInfo = await chart.boundingBox();
-        if (!chartInfo) {
-            return;
-        }
+        if (chartInfo === null) { throw new Error('Timeline canvas is missing'); }
         const { x: startX, y: startY } = chartInfo;
+
+        const selectedThreadInfo = timelineFrame.locator('.unit-info').filter({
+            has: timelineFrame.getByText('Thread 3430895', { exact: true }),
+        });
+        const waitForZoomHistory = async (count: number): Promise<void> => {
+            // 缩放历史有防抖写入；确认每次缩放分别入栈，再进行下一步操作。
+            await selectedThreadInfo.click({ button: 'right' });
+            const undoZoom = timelineFrame.locator('.menu-item').filter({
+                has: timelineFrame.getByText(`Undo Zoom(${count})`, { exact: true }),
+            });
+            await expect(undoZoom).toBeVisible();
+            await mainContainer.focus();
+            await expect(undoZoom).toBeHidden();
+            await page.mouse.move(0, 0);
+        };
 
         type TestKeyboardEventOptions = {
             altKey?: boolean;
@@ -690,33 +727,31 @@ test.describe('Timeline', () => {
         await page.keyboard.down('Alt');
         await page.mouse.move(startX + 50, startY + 50);
         await page.mouse.down();
-        await page.mouse.move(startX + 200, startX - 200);
+        await page.mouse.move(startX + 200, startY + 50);
         await page.mouse.up();
         await page.keyboard.up('Alt');
 
-        await page.waitForTimeout(200);
+        await waitForZoomHistory(1);
 
         await page.keyboard.down('Alt');
         await page.mouse.move(startX + 50, startY + 50);
         await page.mouse.down();
-        await page.mouse.move(startX + 200, startX - 200);
+        await page.mouse.move(startX + 200, startY + 50);
         await page.mouse.up();
         await page.keyboard.up('Alt');
 
-        await page.mouse.move(0,0);
-        await page.waitForTimeout(200);
+        await waitForZoomHistory(2);
+        await page.waitForTimeout(TIMELINE_SCREENSHOT_DELAY_MS);
         await expect(mainContainer).toHaveScreenshot('test-zoom-Alt.png', { maxDiffPixels: 100 });
 
         await pressTimelineKeyOnce('Backspace', 'Backspace');
-        await page.waitForTimeout(200);
-        try {
-            await expect(mainContainer).toHaveScreenshot('test-zoom-Backspace.png', { maxDiffPixels: 100 });
-        } catch (e) {
-            await expect(mainContainer).toHaveScreenshot('test-zoom-Ctrl_0_reset.png', { maxDiffPixels: 100 });
-        }
+        await waitForZoomHistory(1);
+        await page.waitForTimeout(TIMELINE_SCREENSHOT_DELAY_MS);
+        await expect(mainContainer).toHaveScreenshot('test-zoom-Backspace.png', { maxDiffPixels: 100 });
 
         await page.keyboard.press('Control+0');
-        await page.waitForTimeout(200);
+        await waitForZoomHistory(0);
+        await page.waitForTimeout(TIMELINE_SCREENSHOT_DELAY_MS);
         await expect(mainContainer).toHaveScreenshot('test-zoom-Ctrl_0_reset.png', { maxDiffPixels: 100 });
     });
 
@@ -730,6 +765,79 @@ test.describe('Timeline', () => {
         await npuMemLayerUnit.click({ force:true });
         await page.mouse.wheel(0, 250);
         await expect(mainContainer).toHaveScreenshot('test-npu-mem.png', { maxDiffPixels:100 });
+    });
+
+    // 图形化窗格 - 锁定区域后，全量连线仅保留与搜索区域内算子关联的连线
+    test('test_lock_selected_area_filters_all_flow_lines', async ({ timelinePage, page, ws }) => {
+        await allPagesSuccessRes;
+        const { timelineFrame, flowBtn } = timelinePage;
+        type Endpoint = { pid: string; tid: string; timestamp: number };
+        type Flow = { category: string; from: Endpoint; to: Endpoint };
+        type FlowParams = {
+            rankId: string;
+            category: string;
+            metadataList: Array<{ pid: string; tid: string }>;
+            lockStartTime: number;
+            lockEndTime: number;
+        };
+        const flows = observeWebSocketRequests<FlowParams, { flowDetailList: Flow[] }>(await ws, 'flow/categoryEvents');
+        try {
+            await timelineFrame.getByText('Communication (3513236960)', { exact: true }).click();
+            const chart = timelineFrame.locator('.ant-spin-container > .drawCanvas').first();
+            await expect(chart).toBeVisible();
+            await flowBtn.click();
+            const category = timelineFrame.getByLabel('HostToDevice', { exact: true });
+            await category.check();
+            await expect(category).toBeChecked();
+            await flowBtn.click();
+            const unlocked = await flows.waitFor(params => params.category === 'HostToDevice' &&
+                params.rankId === '0' && params.metadataList.length === 0);
+            expect(unlocked.response.result).toBe(true);
+            const allLines = unlocked.response.body.flowDetailList;
+            expect(allLines.length).toBeGreaterThan(1);
+
+            const box = await chart.boundingBox();
+            expect(box, '通信泳道必须存在，不能跳过过滤断言').not.toBeNull();
+            if (box === null) { throw new Error('Communication chart is missing'); }
+            // 默认 TEXT 数据首条通信泳道在全图约 7% 处有一条 HostToDevice 连线。
+            await dragSelect(page, { x: box.x + box.width * 0.05, y: box.y + 5 },
+                { x: box.x + box.width * 0.10, y: box.y + 15 });
+            await chart.click({ button: 'right', position: { x: box.width * 0.075, y: 10 } });
+            const beforeLock = flows.cursor;
+            await timelineFrame.getByText('Lock selection area', { exact: true }).click();
+            const locked = await flows.waitFor(params => params.category === 'HostToDevice' &&
+                params.rankId === unlocked.params.rankId && params.metadataList.length > 0, beforeLock);
+            const { lockStartTime, lockEndTime, metadataList } = locked.params;
+            expect(lockEndTime).toBeGreaterThan(lockStartTime);
+            expect(metadataList).toEqual(expect.arrayContaining([expect.objectContaining({ pid: '3513236960', tid: '0' })]));
+            expect(locked.response.result).toBe(true);
+            const lockedLines = locked.response.body.flowDetailList;
+            const endpointInRange = (endpoint: Endpoint): boolean => endpoint.timestamp >= lockStartTime &&
+                endpoint.timestamp <= lockEndTime && metadataList.some(meta => meta.pid === endpoint.pid && meta.tid === endpoint.tid);
+            const expectedLines = allLines.filter(line => endpointInRange(line.from) || endpointInRange(line.to));
+            expect(expectedLines.length).toBeGreaterThan(0);
+            expect(expectedLines.length).toBeLessThan(allLines.length);
+            expect(lockedLines).toHaveLength(expectedLines.length);
+            expect(lockedLines).toEqual(expect.arrayContaining(expectedLines));
+            await page.mouse.move(0, 0);
+            await expect(timelinePage.mainContainer).toHaveScreenshot('test-locked-area-flow-lines.png', { maxDiffPixels: 100 });
+
+            await chart.click({ button: 'right', position: { x: box.width * 0.075, y: 10 } });
+            await expect(timelineFrame.getByText('Lock selection area', { exact: true })).toBeHidden();
+            const beforeUnlock = flows.cursor;
+            await timelineFrame.getByText('Unlock selection area', { exact: true }).click();
+            const restored = await flows.waitFor(params => params.category === 'HostToDevice' &&
+                params.rankId === unlocked.params.rankId && params.metadataList.length === 0, beforeUnlock);
+            expect(restored.params.lockStartTime).toBe(0);
+            expect(restored.params.lockEndTime).toBe(0);
+            expect(restored.response.result).toBe(true);
+            expect(restored.response.body.flowDetailList).toHaveLength(allLines.length);
+            expect(restored.response.body.flowDetailList).toEqual(expect.arrayContaining(allLines));
+            await page.mouse.move(0, 0);
+            await expect(timelinePage.mainContainer).toHaveScreenshot('test-unlocked-area-flow-lines.png', { maxDiffPixels: 100 });
+        } finally {
+            flows.dispose();
+        }
     });
 
     // 图形化窗格 - 锁定选中区间后，点击算子跳转显示选中详情

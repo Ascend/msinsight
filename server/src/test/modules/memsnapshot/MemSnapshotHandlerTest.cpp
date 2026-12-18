@@ -25,6 +25,8 @@
 #include "QueryMemSnapshotAllocationHandler.h"
 #include "QueryMemSnapshotAllocationLinesHandler.h"
 #include "QueryMemSnapshotDetailHandler.h"
+#include "QueryMemSnapshotStateHandler.h"
+#include "MemSnapshotService.h"
 #include "QueryMemSnapshotLeakStatsHandler.h"
 #include "DataBaseManager.h"
 #include "TestSuit.h"
@@ -216,6 +218,17 @@ TEST_F(MemSnapshotHandlerTest, QueryAllocationsWithValidParams) {
     EXPECT_TRUE(result);
 }
 
+TEST_F(MemSnapshotHandlerTest, QueryAllocationsRejectsDeviceIdWithTrailingSpaceInLegacyDatabase) {
+    QueryMemSnapshotAllocationHandler handler;
+    auto request = std::make_unique<MemSnapshotAllocationsRequest>();
+    request->moduleName = MODULE_MEM_SCOPE;
+    request->projectName = testDbPath;
+    request->params.deviceId = "0 ";
+    request->params.eventType = "BLOCK";
+
+    EXPECT_FALSE(handler.HandleRequest(std::move(request)));
+}
+
 TEST_F(MemSnapshotHandlerTest, QueryAllocationsWithPagination) {
     QueryMemSnapshotAllocationHandler handler;
     std::unique_ptr<MemSnapshotAllocationsRequest> requestPtr = std::make_unique<MemSnapshotAllocationsRequest>();
@@ -318,6 +331,26 @@ TEST_F(MemSnapshotHandlerTest, QueryLeakStatsWhileManifestMissingReturnsEmptySuc
     EXPECT_TRUE(result);
 }
 
+TEST_F(MemSnapshotHandlerTest, QueryLeakStatsValidatesDeviceIdBeforeReturningPendingResult) {
+    QueryMemSnapshotLeakStatsHandler handler;
+    const std::vector<std::pair<std::string, bool>> cases = {
+        {"12", true},
+        {std::string(20, '1'), true},
+        {std::string(21, '1'), false},
+        {"", false},
+        {"01", false},
+        {"0 1", false},
+        {"abc", false},
+    };
+    for (const auto &[deviceId, expectedSuccess] : cases) {
+        auto request = std::make_unique<MemSnapshotLeakStatsRequest>();
+        request->moduleName = MODULE_MEM_SCOPE;
+        request->fileId = testDbPath + ".missing";
+        request->params.deviceId = deviceId;
+        EXPECT_EQ(handler.HandleRequest(std::move(request)), expectedSuccess) << "deviceId=[" << deviceId << "]";
+    }
+}
+
 TEST_F(MemSnapshotHandlerTest, QueryDetailWhileManifestMissingReturnsEmptySuccess) {
     QueryMemSnapshotDetailHandler handler;
     std::unique_ptr<MemSnapshotDetailRequest> requestPtr = std::make_unique<MemSnapshotDetailRequest>();
@@ -356,6 +389,67 @@ TEST_F(MemSnapshotHandlerTest, QueryEventDetailWithValidParams) {
     requestPtr->params.deviceId = "0";
     bool result = handler.HandleRequest(std::move(requestPtr));
     EXPECT_TRUE(result);
+}
+
+TEST_F(MemSnapshotHandlerTest, QueryStateValidAndInvalidRequests) {
+    QueryMemSnapshotStateHandler handler;
+    auto valid = std::make_unique<MemSnapshotStateRequest>();
+    valid->moduleName = MODULE_MEM_SCOPE;
+    valid->projectName = testDbPath;
+    valid->params.deviceId = "0";
+    valid->params.eventId = 1;
+    EXPECT_TRUE(handler.HandleRequest(std::move(valid)));
+
+    auto invalid = std::make_unique<MemSnapshotStateRequest>();
+    invalid->moduleName = MODULE_MEM_SCOPE;
+    invalid->projectName = testDbPath;
+    invalid->params.deviceId = "";
+    EXPECT_FALSE(handler.HandleRequest(std::move(invalid)));
+
+    auto missing = std::make_unique<MemSnapshotStateRequest>();
+    missing->moduleName = MODULE_MEM_SCOPE;
+    missing->projectName = testDbPath + ".missing";
+    missing->params.deviceId = "0";
+    EXPECT_FALSE(handler.HandleRequest(std::move(missing)));
+}
+
+TEST_F(MemSnapshotHandlerTest, QuerySegmentDetailRejectsMalformedAndMissingAddress) {
+    QueryMemSnapshotDetailHandler handler;
+    for (const std::string &address : {"invalid", "0xffffffffffffffff"}) {
+        auto request = std::make_unique<MemSnapshotDetailRequest>();
+        request->moduleName = MODULE_MEM_SCOPE;
+        request->projectName = testDbPath;
+        request->params.deviceId = "0";
+        request->params.type = "segment";
+        request->params.eventId = 1;
+        request->params.segmentAddress = address;
+        request->params.hasEventId = true;
+        request->params.hasSegmentAddress = true;
+        request->params.hasStream = true;
+        EXPECT_FALSE(handler.HandleRequest(std::move(request)));
+    }
+}
+
+TEST_F(MemSnapshotHandlerTest, QuerySegmentDetailUsesComputedAndCachedState) {
+    auto database = DataBaseManager::Instance().GetMemSnapshotDatabase(testDbPath);
+    ASSERT_NE(database, nullptr);
+    const auto segments = MemSnapshotService::GetSegmentsByEventId(1, "0", database);
+    ASSERT_FALSE(segments.empty());
+    QueryMemSnapshotDetailHandler handler;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        auto request = std::make_unique<MemSnapshotDetailRequest>();
+        request->moduleName = MODULE_MEM_SCOPE;
+        request->projectName = testDbPath;
+        request->params.deviceId = "0";
+        request->params.type = "segment";
+        request->params.eventId = 1;
+        request->params.segmentAddress = std::to_string(segments.front().address);
+        request->params.stream = segments.front().stream;
+        request->params.hasEventId = true;
+        request->params.hasSegmentAddress = true;
+        request->params.hasStream = true;
+        EXPECT_TRUE(handler.HandleRequest(std::move(request)));
+    }
 }
 
 TEST_F(MemSnapshotHandlerTest, QueryDetailWithInvalidType) {

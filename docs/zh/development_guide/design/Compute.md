@@ -1205,8 +1205,8 @@ struct CacheRecord {
 | 接口命令 | 作用 | 类型 | 备注 |
 | --- | --- | --- | --- |
 | source/code/file | 获取算子源代码文本 | WebSocket request | 根据 sourceName 查询 |
-| source/api/line | 获取源代码行关联的指令信息 | WebSocket request | 根据源码文件和 core 查询 |
-| source/api/instructions | 获取指令信息 | WebSocket request | 示例请求中 params 为空，具体参数以源码为准 |
+| source/api/line/dynamic | 获取源代码行关联的指令信息 | WebSocket request | 根据源码文件和 core 查询 |
+| source/api/instructions/dynamic | 获取指令信息 | WebSocket request | 根据 coreName 查询动态指令列 |
 
 ### 接口详细定义
 
@@ -1242,7 +1242,7 @@ struct CacheRecord {
 }
 ```
 
-#### source/api/line
+#### source/api/line/dynamic
 
 ##### 请求
 
@@ -1251,7 +1251,7 @@ struct CacheRecord {
   "id": 4776,
   "moduleName": "source",
   "type": "request",
-  "command": "source/api/line",
+  "command": "source/api/line/dynamic",
   "params": {
     "sourceName": "xxx.cpp",
     "coreName": "core0.cubecore0"
@@ -1265,12 +1265,13 @@ struct CacheRecord {
 {
   "type": "response",
   "id": 11929,
-  "requestId": 4773,
+  "requestId": 4776,
   "result": true,
-  "command": "source/api/line",
+  "command": "source/api/line/dynamic",
   "moduleName": "source",
   "body": {
-    "lines": [
+    "Files Dtype": { "Lines": {} },
+    "Lines": [
       {
         "Line": 0,
         "Instructions Executed": 15,
@@ -1287,7 +1288,7 @@ struct CacheRecord {
 }
 ```
 
-#### source/api/instructions
+#### source/api/instructions/dynamic
 
 ##### 请求
 
@@ -1296,8 +1297,9 @@ struct CacheRecord {
   "id": 4777,
   "moduleName": "source",
   "type": "request",
-  "command": "source/api/instructions",
+  "command": "source/api/instructions/dynamic",
   "params": {
+    "coreName": "core0.cubecore0"
   }
 }
 ```
@@ -1308,12 +1310,14 @@ struct CacheRecord {
 {
   "type": "response",
   "id": 11927,
-  "requestId": 4771,
+  "requestId": 4777,
   "result": true,
-  "command": "source/api/instructions",
+  "command": "source/api/instructions/dynamic",
   "moduleName": "source",
   "body": {
-    "instructions": "{\"Cores\":[\"core0.cubecore0\",\"core0.veccore0\"...]}"
+    "Core": "core0.cubecore0",
+    "Instructions Dtype": { "Instructions": {} },
+    "Instructions": []
   }
 }
 ```

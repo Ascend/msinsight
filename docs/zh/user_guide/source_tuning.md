@@ -1,12 +1,12 @@
 # 整体界面介绍
 
-![](./figures/source_tuning/timeline.png "timline")
+![](./figures/source_tuning/timeline.png "timeline")
 
-算子执行过程是一个多核并发的过程，所以在流水图中一级泳道按照AiCore进行分类，泳道名格式：core_id.coreTypeCoreId. coreType有两类：cube和vec。
+算子执行过程是一个多核并发的过程，所以在流水图中一级泳道按照AiCore进行分类，泳道名格式：core_id.coreTypeCoreId（例如：core0.veccore0、core0.cubecore0）。coreType有两类：cube和vec。
 
 ## 泳道介绍
 
-泳道可以分类3类：数据搬运类、控制流、计算流、统计事件
+泳道可以分为4类：数据搬运类、控制流、计算流、统计事件
 
 **数据搬运流**
 
@@ -14,17 +14,17 @@
 
 MTE1泳道：L1 --> L0A/ L0B
 
-MTE2泳道：GM --> L1、 GM--> L0A/L
+MTE2泳道：GM --> L1、 GM--> L0A/L0B
 
 MTE3泳道：UB--> GM
 
 FixPipe泳道：L0->GM/L1
 
-> 存储单元介绍可以参考：[存储单元-搬运单元介绍](https://gitcode.com/cann/asc-devkit/blob/9.2.0/docs/zh/guide/programming_guide/advanced_programming/hardware_implementation/basic_architecture.md#%E5%AD%98%E5%82%A8%E5%8D%95%E5%85%83%E5%92%8C%E6%90%AC%E8%BF%90%E5%8D%95%E5%85%83)
+> 存储单元介绍可以参考：[存储单元-搬运单元介绍](https://gitcode.com/cann/asc-devkit/blob/9.3.0/docs/zh/guide/programming_guide/advanced_programming/hardware_implementation/basic_architecture.md#%E5%AD%98%E5%82%A8%E5%8D%95%E5%85%83%E5%92%8C%E6%90%AC%E8%BF%90%E5%8D%95%E5%85%83)
 
 **控制流**
 
-控制单元为整个计算过程提供了指令控制，负责整个Ai Core的运行控制，控制流泳道反映了计算过程中分支、循环等情况
+控制单元为整个计算过程提供了指令控制，负责整个AI Core的运行控制，控制流泳道反映了计算过程中分支、循环等情况
 
 FLOWCTRL泳道：控制流指令流水
 
@@ -86,7 +86,7 @@ MTE3 主要负责UB --> GM，FIXP负责L0C --> GM/L1 这些长说明输出写回
 - 输出写回保持连续和对齐，避免按列、小 stride、碎片化写。
 - 减少中间结果写回 GM，能在 UB/L1/L0C 内完成就不要落外存。
 - Matmul split-K 会增加 partial sum 写回和归约，只有 M/N 并行不足时再考虑。
-- 如果 MTE3 长但 Vector/Cube 很短，说明算子 memory-bound，继续优化计算指令意义不大，应先减写流量。
+- 如果 MTE3 长但 Vector/Cube 很短，说明算子 memory-bound，继续优化计算指令意义不大，应先减少写流量。
 
 **计算流很长且搬运流被完全掩盖**
 
@@ -100,7 +100,7 @@ Vector 算子保证数据对齐、mask 合理、单次处理长度足够大。
 
 检查是否存在大量 scalar 计算、地址计算、动态分支拖慢主循环。
 
-**pip之间有较大的空洞：同步/队列/流水编排问题**
+**pipe之间有较大的空洞：同步/队列/流水编排问题**
 
 ```mermaid
 sequenceDiagram
@@ -118,7 +118,7 @@ sequenceDiagram
 
 如果说MTE2搬完很久才开始计算或者计算结束后很久才开始搬运，常见原因有队列同步、buffer数量、stage排布或循环结构不合理
 
-**. 串行 CopyIn / Compute / CopyOut**
+**1. 串行 CopyIn / Compute / CopyOut**
 
 问题代码：每个 tile 三段串行，MTE2 搬完后 Vector 才开始，Vector 算完后 MTE3 才写。
 
@@ -638,7 +638,7 @@ if (tilingKey == SMALL_M) {
 
 问题版：
 
-```C++
+```c++
 for (int i = 0; i < tileNum; ++i) {
     if (IsTail(i)) {
         PrepareTail();

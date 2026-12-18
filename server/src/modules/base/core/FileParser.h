@@ -82,12 +82,19 @@ class FileParser {
     void AddParsedSizeAndNotify(const std::string &rankId, uint64_t bytes);
     void InvokeEndCallback(const std::string &rankId, const std::string &fileId, bool result,
         const std::string &message);
+    std::shared_ptr<std::mutex> GetFileParseMutex(const std::string &fileId);
+    // Call only after all parser workers have stopped using the file locks.
+    void ClearFileParseMutexes();
 
     std::string error;
     mutable std::mutex callbackMutex;
     std::function<void(const std::string, const std::string, bool result, const std::string)> parseEndCallback;
     std::function<void(const std::string, uint64_t parsedSize, uint64_t totalSize, int progress)> parseProgressCallback;
     std::map<std::string, std::unique_ptr<FileProgress>> fileProgressMap;
+
+  private:
+    std::mutex fileParseMutexesMutex;
+    std::map<std::string, std::shared_ptr<std::mutex>> fileParseMutexes;
 };
 } // end of namespace Module
 } // end of namespace Dic

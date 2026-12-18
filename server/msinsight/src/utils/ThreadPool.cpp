@@ -22,7 +22,7 @@
 namespace Dic {
 using namespace Dic::Server;
 void ThreadPool::ThreadFunc(ThreadPool &threadPool, int index) {
-    while (threadPool.running) {
+    while (true) {
         std::function<void()> func;
         {
             std::unique_lock<std::mutex> lock(threadPool.taskMutex);
@@ -47,7 +47,7 @@ void ThreadPool::ThreadFunc(ThreadPool &threadPool, int index) {
         {
             std::unique_lock<std::mutex> lock(threadPool.taskMutex);
             threadPool.runningTasks--;
-            if (threadPool.waiting && threadPool.runningTasks == 0 && threadPool.taskQueue.Empty()) {
+            if (threadPool.runningTasks == 0 && threadPool.taskQueue.Empty()) {
                 threadPool.taskDoneCv.notify_all();
             }
         }
@@ -66,17 +66,26 @@ ThreadPool::~ThreadPool() { ShutDown(); }
 
 void ThreadPool::Reset() {
     ServerLog::Info("[Thread pool] Reset.");
-    taskQueue.Clear();
-    WaitForAllTasks();
+    {
+        std::unique_lock<std::mutex> lock(taskMutex);
+        taskQueue.Clear();
+        if (runningTasks == 0) {
+            taskDoneCv.notify_all();
+        }
+        WaitUntilIdle(lock);
+    }
     ServerLog::Info("[Thread pool] Reset end.");
 }
 
 void ThreadPool::ShutDown() {
     ServerLog::Info("[Thread pool] Shut down.");
-    if (running) {
-        WaitForAllTasks();
-        taskQueue.Clear();
-        running = false;
+    std::call_once(shutdownOnce, [this]() {
+        {
+            std::unique_lock<std::mutex> lock(taskMutex);
+            // Close admission at the same idle boundary observed by workers and submitters.
+            WaitUntilIdle(lock);
+            running = false;
+        }
         taskCv.notify_all();
         for (auto &thread : threads) {
             if (thread.joinable()) {
@@ -84,18 +93,21 @@ void ThreadPool::ShutDown() {
             }
         }
         threads.clear();
-    }
+    });
     ServerLog::Info("[Thread pool] Shut down end.");
+}
+
+void ThreadPool::WaitUntilIdle(std::unique_lock<std::mutex> &lock) {
+    taskDoneCv.wait(lock, [this]() { return runningTasks == 0 && taskQueue.Empty(); });
 }
 
 void ThreadPool::WaitForAllTasks() {
     ServerLog::Info("[Thread pool] Wait for all tasks to complete.");
     std::unique_lock<std::mutex> lock(taskMutex);
-    waiting = true;
-    taskDoneCv.wait(lock, [this]() { return runningTasks == 0 && taskQueue.Empty(); });
-    waiting = false;
+    WaitUntilIdle(lock);
     ServerLog::Info("[Thread pool] All tasks completed.");
 }
+
 ThreadPool &ThreadPool::Instance() {
     auto maxThreadCount = std::thread::hardware_concurrency();
     static ThreadPool pool(maxThreadCount);

@@ -172,12 +172,19 @@ export function shutdownAll(
  * According mindstudio's name to get mindstudio's url.
  */
 export function startIframeUrl(
-    settings?: ServerConnection.ISettings
+    settings?: ServerConnection.ISettings,
+    signal?: AbortSignal
 ): Promise<string> {
     const localSettings = settings || ServerConnection.makeSettings();
     const iframConfigUrl = Private.getIFrameConfigUrl(localSettings.baseUrl);
-    return ServerConnection.makeRequest(iframConfigUrl, {}, localSettings)
+    const requestController = new AbortController();
+    const abort = (): void => requestController.abort();
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) { abort(); }
+    return ServerConnection.makeRequest(iframConfigUrl, { signal: requestController.signal }, localSettings)
         .then((response: Response) => {
+            // Once a response exists, read its ID so a disposed widget can reclaim it.
+            signal?.removeEventListener('abort', abort);
             if (response.status !== 200) {
                 throw new ServerConnection.ResponseError(response);
             }
@@ -194,7 +201,7 @@ export function startIframeUrl(
                 data.acpStatus,
                 data.acpNodeVersion
             );
-        });
+        }).finally(() => signal?.removeEventListener('abort', abort));
 }
 
 /**

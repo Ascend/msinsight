@@ -29,7 +29,7 @@ module.exports = (request, options) => {
     if (viewerEnabled && request.endsWith('traceViewerPort') && resolve(options.basedir, request) === viewerPort) {
         return panelViewer;
     }
-    if (options.basedir === viewerDir && (request === 'react' || request === 'react/jsx-runtime')) {
+    if (options.basedir === viewerDir && ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime'].includes(request)) {
         return require.resolve(request);
     }
     try {

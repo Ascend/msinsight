@@ -277,7 +277,7 @@ bool FileUtil::CheckPathComm(const std::string &path, CheckResult &result) {
 void FileUtil::SetStrictMode(bool strictModeValue) { strictMode = strictModeValue; }
 
 bool FileUtil::CheckFilePathExist(const std::string &filePath) {
-    if (access(filePath.c_str(), R_OK) == -1) {
+    if (!CheckDirAccess(filePath, R_OK)) {
         Server::ServerLog::Error("Check file path exist cannot read file path");
         return false;
     }
@@ -507,8 +507,7 @@ int FileUtil::FindDbOrJsonType(
     const std::string &path, int depth, const std::regex &jsonRegex, const std::regex &dbRegex) {
     int jsonFound = 1;
     int dbFound = 2;
-    int maxDepth = 5;
-    if (depth > maxDepth) {
+    if (depth > MAX_DIRECTORY_SCAN_DEPTH) {
         return jsonFound;
     }
     std::vector<std::string> folders;
@@ -549,8 +548,7 @@ int FileUtil::FindDbOrJsonType(
 // 递归查找函数
 std::vector<std::string> FileUtil::FindFirstByRegex(const std::string &path, int depth, const std::regex &fileRegex) {
     std::vector<std::string> matchedFiles;
-    int maxDepth = 5;
-    if (depth > maxDepth) {
+    if (depth > MAX_DIRECTORY_SCAN_DEPTH) {
         return matchedFiles;
     }
     std::vector<std::string> folders;

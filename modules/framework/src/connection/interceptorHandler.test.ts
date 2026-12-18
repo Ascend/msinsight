@@ -97,6 +97,16 @@ describe('framework memsnapshot interceptors', () => {
         expect(mockedUpdateSession).not.toHaveBeenCalled();
     });
 
+    it('accepts legacy fileId and ignores conflicting or absent identifiers before broadcasting state', () => {
+        const fileId = 'C:/data/snapshot.pickle';
+        parseFailHandler({ rankId: fileId, fileId: 'D:/other.pkl', error: 'conflict' });
+        parseFailHandler({ rankId: 'D:/other.pkl', fileId, error: 'conflict' });
+        parseFailHandler({ error: 'no source' });
+        expect(mockedUpdateSession).not.toHaveBeenCalled();
+        parseFailHandler({ fileId, error: 'legacy' });
+        expect(store.sessionStore.activeSession.memSnapshotParseFailure).toEqual({ fileId, error: 'legacy' });
+    });
+
     it('prioritizes a pending ADD_FILE target over the previous snapshot', () => {
         const session = store.sessionStore.activeSession;
         session.memSnapshotSourcePaths = ['/new/snapshot.pkl'];

@@ -19,7 +19,8 @@ const modules = [
     ['cluster', 'Cluster'],
     ['compute', 'Compute'],
     ['insight_web_agent', 'InsightWebAgent'],
-    ['leaks', 'Leaks'],
+    ['memscope', 'MemScope'],
+    ['memsnapshot', 'MemSnapshot'],
     ['memory', 'Memory'],
     ['operator', 'Operator'],
     ['statistic', 'Statistic'],
@@ -100,11 +101,11 @@ async function readPlugin(fixture, targetName) {
     return fs.readFile(path.join(fixture, 'framework', 'public', 'plugins', targetName, 'index.html'), 'utf8');
 }
 
-test('complete builds synchronize NUMA and Agent exactly once with correct contents', async (t) => {
+test('complete builds synchronize each plugin exactly once with correct contents', async (t) => {
     const fixture = await makeFixture(t);
     const result = await runSync(fixture);
     assert.equal(result.status, 0, result.stderr);
-    for (const [folder, targetName] of [['numa', 'NUMA'], ['insight_web_agent', 'InsightWebAgent']]) {
+    for (const [folder, targetName] of modules) {
         const lines = result.stdout.split('\n').filter((line) => line.includes(`已同步: ${folder} -> ${targetName}`));
         assert.equal(lines.length, 1, `${folder} must synchronize exactly once`);
         assert.equal(await readPlugin(fixture, targetName), `fixture:${folder}`);

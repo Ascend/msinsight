@@ -17,6 +17,9 @@
  */
 
 #include "pch.h"
+#include <cmath>
+#include <cerrno>
+#include <cstdlib>
 #include "ParserStatusManager.h"
 #include "TextClusterDatabase.h"
 #include "CommunicationRapidSaxHandler.h"
@@ -57,48 +60,63 @@ bool CommunicationRapidSaxHandler::RawNumber(const char *str, SizeType len, bool
         bandwidth.sizeDistribution += s + ",";
         return true;
     }
+    char *end = nullptr;
+    errno = 0;
+    const double value = std::strtod(s.c_str(), &end);
+    if (errno != 0 || end == s.c_str() || end != s.c_str() + s.size() || !std::isfinite(value)) {
+        return true;
+    }
     if (currentDepth == tableFlagDepth + 1 && tableFlag == "Communication Time Info") {
         if (currentKey == "Start Timestamp(us)") {
             int64_t tempStartTime = NumberUtil::TimestampUsToNsStable(s);
-            timeInfo.startTime = NumberUtil::Int64ToUint64(tempStartTime);
+            timeInfo.startTime = tempStartTime < 0 ? -1 : tempStartTime;
         }
         if (currentKey == "Elapse Time(ms)") {
-            timeInfo.elapseTime = NumberUtil::StringToDouble(s);
+            timeInfo.elapseTime = value;
         }
         if (currentKey == "Idle Time(ms)") {
-            timeInfo.idleTime = NumberUtil::StringToDouble(s);
+            timeInfo.idleTime = value;
         }
         if (currentKey == "Synchronization Time Ratio") {
-            timeInfo.synchronizationTimeRatio = NumberUtil::StringToDouble(s);
+            timeInfo.synchronizationTimeRatio = value;
         }
         if (currentKey == "Synchronization Time(ms)") {
-            timeInfo.synchronizationTime = NumberUtil::StringToDouble(s);
+            timeInfo.synchronizationTime = value;
         }
         if (currentKey == "Transit Time(ms)") {
-            timeInfo.transitTime = NumberUtil::StringToDouble(s);
+            timeInfo.transitTime = value;
         }
         if (currentKey == "Wait Time Ratio") {
-            timeInfo.waitTimeRatio = NumberUtil::StringToDouble(s);
+            timeInfo.waitTimeRatio = value;
         }
         if (currentKey == "Wait Time(ms)") {
-            timeInfo.waitTime = NumberUtil::StringToDouble(s);
+            timeInfo.waitTime = value;
         }
     }
     if (currentDepth == infoDepth + 1 && tableFlag == "Communication Bandwidth Info") {
+        if (currentKey == "Large Packet Ratio") {
+            bandwidth.largePackageRatio = value;
+        }
         if (currentKey == "Bandwidth(GB/s)") {
-            bandwidth.bandwidthSize = NumberUtil::StringToDouble(s);
+            bandwidth.bandwidthSize = value;
         }
         if (currentKey == "Transit Size(MB)") {
-            bandwidth.transitSize = NumberUtil::StringToDouble(s);
+            bandwidth.transitSize = value;
         }
         if (currentKey == "Transit Time(ms)") {
-            bandwidth.transitTime = NumberUtil::StringToDouble(s);
+            bandwidth.transitTime = value;
         }
     }
     return true;
 }
 
-bool CommunicationRapidSaxHandler::String(const char *str, rapidjson::SizeType length, bool copy) { return true; }
+bool CommunicationRapidSaxHandler::String(const char *str, rapidjson::SizeType length, bool copy) {
+    if ((currentDepth == tableFlagDepth + 1 && tableFlag == "Communication Time Info") ||
+        (currentDepth == infoDepth + 1 && tableFlag == "Communication Bandwidth Info")) {
+        return RawNumber(str, length, copy);
+    }
+    return true;
+}
 
 bool CommunicationRapidSaxHandler::StartObject() {
     currentDepth++;
@@ -139,104 +157,6 @@ bool CommunicationRapidSaxHandler::Key(const char *str, rapidjson::SizeType leng
     return true;
 }
 
-std::string CommunicationRapidSaxHandler::GenerateTimeInfoKey(const CommunicationTimeInfo &info) const {
-    return StringUtil::FormatString("{}_{}_{}", info.iterationId, info.opSuffix, info.rankId);
-}
-
-void CommunicationRapidSaxHandler::StatTimeTotalOpInfo(const CommunicationTimeInfo &info) {
-    if (info.opSuffix == "" || info.opName == "Total Op Info") {
-        return;
-    }
-    std::string key = GenerateTimeInfoKey(info);
-    if (timeOpTotalInfoMap.find(key) != timeOpTotalInfoMap.end()) {
-        timeOpTotalInfoMap[key].elapseTime += info.elapseTime;
-        timeOpTotalInfoMap[key].synchronizationTime += info.synchronizationTime;
-        timeOpTotalInfoMap[key].transitTime += info.transitTime;
-        timeOpTotalInfoMap[key].waitTime += info.waitTime;
-        timeOpTotalInfoMap[key].idleTime += info.idleTime;
-        timeOpTotalInfoMap[key].synchronizationTimeRatio =
-            NumberUtil::DoubleReservedNDigits(timeOpTotalInfoMap[key].synchronizationTime /
-                    (timeOpTotalInfoMap[key].synchronizationTime + timeOpTotalInfoMap[key].transitTime),
-                4);
-        timeOpTotalInfoMap[key].waitTimeRatio = NumberUtil::DoubleReservedNDigits(
-            timeOpTotalInfoMap[key].waitTime / (timeOpTotalInfoMap[key].waitTime + timeOpTotalInfoMap[key].transitTime),
-            4);
-    } else {
-        timeOpTotalInfoMap[key] = info;
-        timeOpTotalInfoMap[key].opName = "Total Op Info";
-        timeOpTotalInfoMap[key].startTime = 0;
-    }
-}
-
-std::string CommunicationRapidSaxHandler::GenerateBandwidthInfoKey(const CommunicationBandWidth &info) const {
-    return StringUtil::FormatString("{}_{}_{}_{}", info.iterationId, info.rankId, info.opSuffix, info.transportType);
-}
-
-void CommunicationRapidSaxHandler::StatBandwidthTotalOpInfo(const CommunicationBandWidth &info) {
-    if (info.opSuffix == "" || info.opName == "Total Op Info") {
-        return;
-    }
-    std::string key = GenerateBandwidthInfoKey(info);
-    if (bandwidthOpTotalInfoMap.find(key) != bandwidthOpTotalInfoMap.end()) {
-        bandwidthOpTotalInfoMap[key].transitSize += info.transitSize;
-        bandwidthOpTotalInfoMap[key].transitTime += info.transitTime;
-        if (bandwidthOpTotalInfoMap[key].transitTime != 0) {
-            bandwidthOpTotalInfoMap[key].bandwidthSize = NumberUtil::DoubleReservedNDigits(
-                bandwidthOpTotalInfoMap[key].transitSize / bandwidthOpTotalInfoMap[key].transitTime, 4);
-        }
-        for (const auto &item : info.packageMap) {
-            if (bandwidthOpTotalInfoMap[key].packageMap.find(item.first) !=
-                bandwidthOpTotalInfoMap[key].packageMap.end()) {
-                bandwidthOpTotalInfoMap[key].packageMap[item.first].packageNumber += item.second.packageNumber;
-                bandwidthOpTotalInfoMap[key].packageMap[item.first].packageTime += item.second.packageTime;
-            } else {
-                bandwidthOpTotalInfoMap[key].packageMap[item.first] = item.second;
-            }
-        }
-    } else {
-        bandwidthOpTotalInfoMap[key] = info;
-        bandwidthOpTotalInfoMap[key].opName = "Total Op Info";
-    }
-}
-
-std::unordered_map<std::string, PackageInfo> CommunicationRapidSaxHandler::TransStrToPackageMap(
-    const std::string &str) {
-    std::string error;
-    auto data = JsonUtil::TryParse<kParseNumbersAsStringsFlag>(str, error);
-    if (!data.has_value() || !data->IsObject()) {
-        ServerLog::Error("Failed to transfer size distribution data to package map.");
-        return {};
-    }
-    std::unordered_map<std::string, PackageInfo> res;
-    for (const auto &item : data->GetObj()) {
-        if (!item.name.IsString() || !item.value.IsArray()) {
-            continue;
-        }
-        std::string packageSizeStr = item.name.GetString();
-        std::vector<double> valueList;
-        for (const auto &num : item.value.GetArray()) {
-            double temp = num.IsString() ? NumberUtil::StringToDouble(num.GetString()) : 0;
-            valueList.push_back(temp);
-        }
-        if (valueList.size() != 2) {
-            continue;
-        }
-        res[packageSizeStr] = {valueList[0], valueList[1]};
-    }
-    return res;
-}
-
-std::string CommunicationRapidSaxHandler::TransPackageMapToStr(
-    std::unordered_map<std::string, PackageInfo> &packageMap) {
-    std::vector<std::string> packageStrList;
-    for (const auto &item : packageMap) {
-        std::string itemStr = StringUtil::FormatString("\"{}\":[{},{}]", item.first,
-            std::to_string(item.second.packageNumber), std::to_string(item.second.packageTime));
-        packageStrList.push_back(itemStr);
-    }
-    return "{" + StringUtil::join(packageStrList, ",") + "}";
-}
-
 bool CommunicationRapidSaxHandler::EndObject(rapidjson::SizeType memberCount) {
     if (ParserStatusManager::Instance().IsClusterParserFinalState(uniqueKey)) {
         return false;
@@ -255,29 +175,22 @@ bool CommunicationRapidSaxHandler::EndObject(rapidjson::SizeType memberCount) {
     }
     currentDepth--;
     DealData();
+    if (currentDepth == 0 && !SaveGroupInfoMap()) {
+        ServerLog::Error("Fail to insert duplicate update group info when parse communication data.");
+    }
     return true;
 }
 
 void CommunicationRapidSaxHandler::DealData() {
     if (currentDepth == infoDepth && std::strcmp(tableFlag.c_str(), "Communication Bandwidth Info") == 0) {
         GetBandwidth();
-        if (bandwidth.opSuffix != "") {
-            database->InsertBandwidth(bandwidth);
-        } else {
-            isOldData = true;
-        }
-        StatBandwidthTotalOpInfo(bandwidth);
+        database->InsertBandwidth(bandwidth);
         bandwidth = CommunicationBandWidth{};
     }
 
     if (currentDepth == tableFlagDepth && std::strcmp(tableFlag.c_str(), "Communication Time Info") == 0) {
         GetTimeInfo();
-        if (timeInfo.opSuffix != "") {
-            database->InsertTimeInfo(timeInfo);
-        } else {
-            isOldData = true;
-        }
-        StatTimeTotalOpInfo(timeInfo);
+        database->InsertTimeInfo(timeInfo);
         timeInfo = CommunicationTimeInfo{};
     }
     if (currentDepth == infoDepthSeven) {
@@ -285,21 +198,6 @@ void CommunicationRapidSaxHandler::DealData() {
             bandwidth.sizeDistribution.resize(bandwidth.sizeDistribution.size() - 1);
         }
         bandwidth.sizeDistribution += "}";
-        bandwidth.packageMap = TransStrToPackageMap(bandwidth.sizeDistribution);
-    }
-    if (currentDepth == 0) {
-        if (isOldData) {
-            for (auto &item : timeOpTotalInfoMap) {
-                database->InsertTimeInfo(item.second);
-            }
-            for (auto &item : bandwidthOpTotalInfoMap) {
-                item.second.sizeDistribution = TransPackageMapToStr(item.second.packageMap);
-                database->InsertBandwidth(item.second);
-            }
-        }
-        if (!SaveGroupInfoMap()) {
-            ServerLog::Error("Fail to insert duplicate update group info when parse communication data.");
-        }
     }
 }
 

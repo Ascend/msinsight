@@ -6,7 +6,7 @@ MindStudio Insight工具为可视化调优工具，首先需完成工具基础�
 
 ## 安装说明
 
-请先安装MindStudio Insight工具，具体安装步骤请参见[MindStudio Insight安装指南](../install_guide/mindstudio_insight_install_guide.md)。
+请先安装MindStudio Insight工具，具体安装步骤请参见[MindStudio Insight安装指南](../install_guide/mindstudio_insight_install_overview.md)。
 
 ## 设置主题与语言
 
@@ -26,9 +26,9 @@ MindStudio Insight工具支持三种数据导入方式，本节主要介绍数�
 
 | 调优场景 | 常见导入数据 | 详细说明 |
 | --- | --- | --- |
-| 系统调优 | `json`、`db`、`csv`、集群分析目录 | 参见[系统调优数据说明](./system_tuning.md#数据说明)。 |
-| 算子调优 | `trace.json`、`visualize_data.bin` | 参见[算子调优数据说明](./operator_tuning.md#数据说明)。 |
-| 内存调优 | `memscope_dump_*.db`、`pickle` | 参见[内存调优数据说明](./memory_tuning.md#数据说明)。 |
+| 系统调优 | `json`、`db`、`csv`、集群分析目录 | 参见[系统调优数据说明](./system_tuning/system_tuning_overview.md#数据说明)。 |
+| 算子调优 | `trace.json`、`visualize_data.bin` | 参见[算子调优数据说明](./operator_tuning/operator_tuning_overview.md#数据说明)。 |
+| 内存调优 | `memscope_dump_*.db`、`pickle` | 参见[内存调优数据说明](./memory_tuning/memscope_memory_tuning.md#数据说明)。 |
 | 服务化调优 | `profiler.db`、`chrome_tracing.json`、`ms_service_*.db` | 参见[服务化调优数据说明](./service_optimization.md#数据说明)。 |
 
 **操作步骤**
@@ -63,6 +63,7 @@ MindStudio Insight工具支持三种数据导入方式，本节主要介绍数�
 | --- | --- | --- |
 | 导入后没有展示目标页签 | 导入数据中缺少该页签所需文件或采集开关未开启 | 对照对应调优指南的数据说明，确认数据文件是否完整。 |
 | 导入目录后页面为空 | 选择了错误层级目录，或目录中没有可解析文件 | 重新选择包含性能数据文件的根目录或指定文件。 |
+| 导入时提示目录嵌套过深 | 从所选目录按第 0 层计数，存在深度超过 8 的子目录 | 选择更靠近目标数据的子目录后重新导入。 |
 | 拖拽文件无效 | 网络磁盘、系统权限或拖拽能力受限 | 使用“选择性能数据路径”或“输入性能数据路径”方式导入。 |
 | 导入大文件耗时较长 | 数据量较大或需要预处理 | 等待解析完成；集群大数据建议先使用对应工具预处理后再导入。 |
 | 仍无法定位原因 | 需要查看日志或 FAQ | 日志路径参见[管理日志](#管理日志)，常见问题参见[FAQ](../support/faq.md)。 |
@@ -117,7 +118,7 @@ MindStudio Insight工具支持单卡数据间的性能对比，也支持集群�
     3. 基线数据和对比数据设置成功后，可前往时间线（Timeline）、内存（Memory）以及算子（Operator）界面查看数据对比详情。
 
 - 设置集群对比
-    1. 选定一个对比数据，当前选中显示的数据即为对比数据。
+    1. 选定一个对比数据，当前选中的数据即为对比数据。
     2. 选择基线数据。
 
         选择需要设置为基线的集群目录，单击鼠标右键，选择“设置为基线数据”，如[**图 3**  设置基线数据](#设置基线数据2)所示。
@@ -137,7 +138,7 @@ MindStudio Insight工具支持单卡数据间的性能对比，也支持集群�
 
 **查看日志存放路径**
 
-查看日志文件存放路径有两种方式，一种是直接查看路径，另一种是可在界面操作。
+查看日志文件存放路径有两种方式，一种是直接查看路径，另一种是在界面操作。
 
 - 日志文件存放路径
 

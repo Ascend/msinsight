@@ -45,7 +45,7 @@ class ThreadPool {
      *
      * @param f: the task function
      * @param args: the task argument
-     * @return the future of the result, future.get() throw exception of the task.
+     * @return The task result, or a broken promise if the pool has already stopped.
      */
     template <class F, class... Args>
     auto AddTask(F &&f, const std::string &parentTraceId, Args &&...args) -> std::future<decltype(f(args...))> {
@@ -58,8 +58,10 @@ class ThreadPool {
             (*task)();
         };
         std::unique_lock lock(taskMutex);
-        taskQueue.Push(wrapperFunc);
-        taskCv.notify_one();
+        if (running) {
+            taskQueue.Push(wrapperFunc);
+            taskCv.notify_one();
+        }
         return task->get_future();
     }
 
@@ -80,7 +82,7 @@ class ThreadPool {
 
   private:
     bool running = true;
-    bool waiting = false;
+    std::once_flag shutdownOnce;
     std::atomic<int> runningTasks{0};
     Dic::SafeQueue<std::function<void()>> taskQueue;
     std::vector<std::thread> threads;
@@ -88,6 +90,7 @@ class ThreadPool {
     std::condition_variable taskCv;
     std::condition_variable taskDoneCv;
 
+    void WaitUntilIdle(std::unique_lock<std::mutex> &lock);
     static void ThreadFunc(ThreadPool &threadPool, int index);
 };
 } // namespace Dic

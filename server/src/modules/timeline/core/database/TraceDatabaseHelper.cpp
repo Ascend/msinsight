@@ -296,7 +296,7 @@ std::string TraceDatabaseHelper::GetQueryThreadSameOperatorsDetailsHeadSql(
 {
     // 已经在DbTraceDataBase::QueryThreadSameOperatorsDetails中检查过tid sql注入风险
     const std::string tidListStr = StringUtil::Join4SqlGroup(params.tidList);
-    // pid 从内部数据中获取，无sql注入风险
+    // DbTraceDataBase::QueryThreadSameOperatorsDetails 已对 pid 中的单引号做转义
     const std::string pidListStr = StringUtil::Join4SqlGroup(params.pidList);
     switch (type) {
         case PROCESS_TYPE::ASCEND_HARDWARE:

@@ -16,6 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import { runInAction } from 'mobx';
+import { resolveSnapshotFailure, type SnapshotFailureEvent } from '@insight/lib/connection';
 import { getIndexByRankNameAndDeviceId, getRankInfoKey } from '@insight/lib/utils';
 import type { NotificationInterceptor } from './defs';
 import { type DataSource } from '@/centralServer/websocket/defs';
@@ -115,15 +116,14 @@ const hasSnapshotFailure = (filePath: string): boolean => {
     return Boolean(failure && normalizeFilePath(failure.fileId) === normalizeFilePath(filePath));
 };
 
-export const parseFailHandler: NotificationInterceptor<{ rankId?: string; error?: string }> = (data): void => {
-    const fileId = data.rankId ?? '';
-    if (!/\.(pickle|pkl)$/i.test(fileId) || !isActiveDataSourceFile(fileId)) {
+export const parseFailHandler: NotificationInterceptor<SnapshotFailureEvent> = (data): void => {
+    const failure = resolveSnapshotFailure(data, normalizeFilePath);
+    if (!failure || !isActiveDataSourceFile(failure.fileId)) {
         return;
     }
-    const error = data.error?.trim() ?? '';
     updateSession({
-        memSnapshotParseFailure: { fileId, error: error.length > 0 ? error : 'Failed to parse snapshot data.' },
-        memSnapshotParseFileId: fileId,
+        memSnapshotParseFailure: failure,
+        memSnapshotParseFileId: failure.fileId,
         memSnapshotParseLoading: false,
         memSnapshotParseProgress: 0,
         fileHash: '',

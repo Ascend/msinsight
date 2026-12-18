@@ -25,6 +25,8 @@
 #include <algorithm>
 #include <sys/stat.h>
 #include <fstream>
+#include <cstdio>
+#include <cerrno>
 #include <numeric>
 #include "regex"
 #include "ServerLog.h"
@@ -89,6 +91,59 @@ class CheckResult {
 
 class FileUtil {
   public:
+    static constexpr int MAX_DIRECTORY_SCAN_DEPTH = 8;
+
+    // Paths are UTF-8. These helpers only adapt file opening; callers retain their security checks and error handling.
+    // Keep these definitions in the header so callers can create file objects in their own module.
+    static inline std::ifstream OpenRead(const std::string &path, std::ios::openmode mode = std::ios::in) {
+        std::ifstream stream;
+#ifdef _WIN32
+        const std::wstring nativePath = ConvertToLongPathW(path);
+        if (nativePath.empty()) {
+            stream.setstate(std::ios::failbit);
+            return stream;
+        }
+        stream.open(nativePath.c_str(), mode);
+#else
+        stream.open(path, mode);
+#endif
+        return stream;
+    }
+
+    static inline std::ofstream OpenWrite(const std::string &path, std::ios::openmode mode = std::ios::out) {
+        std::ofstream stream;
+#ifdef _WIN32
+        const std::wstring nativePath = ConvertToLongPathW(path);
+        if (nativePath.empty()) {
+            stream.setstate(std::ios::failbit);
+            return stream;
+        }
+        stream.open(nativePath.c_str(), mode);
+#else
+        stream.open(path, mode);
+#endif
+        return stream;
+    }
+
+    // The caller owns the returned handle and must close it with fclose().
+    static inline FILE *OpenCFile(const std::string &path, const char *mode) {
+        if (path.empty() || mode == nullptr || mode[0] == '\0') {
+            errno = EINVAL;
+            return nullptr;
+        }
+#ifdef _WIN32
+        const std::wstring nativePath = ConvertToLongPathW(path);
+        const std::wstring nativeMode = StringUtil::String2WString(mode);
+        if (nativePath.empty() || nativeMode.empty()) {
+            errno = EINVAL;
+            return nullptr;
+        }
+        return _wfopen(nativePath.c_str(), nativeMode.c_str());
+#else
+        return std::fopen(path.c_str(), mode);
+#endif
+    }
+
     static inline bool CheckDirAccess(const std::string &path, const int &mode = 0) {
 #ifdef _WIN32
         std::string normalizedPath = path;
@@ -134,6 +189,9 @@ class FileUtil {
 #ifdef _WIN32
         // Use dynamic allocation for long path support (up to 32767 characters)
         std::wstring wPath = StringUtil::String2WString(path);
+        if (!path.empty() && wPath.empty()) {
+            return "";
+        }
         wchar_t *wResolvedPath = _wfullpath(nullptr, wPath.c_str(), 0);
         if (wResolvedPath == nullptr) {
             return "";
@@ -173,10 +231,13 @@ class FileUtil {
         std::vector<std::string> &files, bool strict = true) {
         // Use wide character version for long path support
         intptr_t hFile = 0;
-        const uint64_t fileCountLimit = 100000;
+        const uint64_t fileCountLimit = 1000000;
         struct _wfinddata_t fileInfo {};
         std::string currentPath = PathPreprocess(path);
         std::wstring searchPath = ConvertToLongPathW(path);
+        if (searchPath.empty()) {
+            return false;
+        }
         if (searchPath.back() != L'\\' && searchPath.back() != L'/') {
             searchPath += L"\\*";
         } else {
@@ -204,8 +265,6 @@ class FileUtil {
             }
             if (folders.size() + files.size() > fileCountLimit) {
                 Server::ServerLog::Warn("There are too many sub files in the folder");
-                folders.clear();
-                files.clear();
                 break;
             }
         } while (_wfindnext(hFile, &fileInfo) == 0);
@@ -230,7 +289,7 @@ class FileUtil {
             Dic::Common::SetCommonError(Dic::Common::ErrorCode::OPEN_DIR_FAILED);
             return false;
         }
-        const uint64_t fileCountLimit = 100000;
+        const uint64_t fileCountLimit = 1000000;
         while ((pDirent = readdir(pDir)) != nullptr) {
             if (std::string(pDirent->d_name) == ".." || std::string(pDirent->d_name) == ".") {
                 continue;
@@ -254,8 +313,6 @@ class FileUtil {
             }
             if (folders.size() + files.size() > fileCountLimit) {
                 Server::ServerLog::Warn("There are too many sub files in the folder");
-                folders.clear();
-                files.clear();
                 break;
             }
         }
@@ -281,7 +338,14 @@ class FileUtil {
 #endif
     }
 
-    static inline bool RemoveFile(const std::string &path) { return std::remove(path.c_str()) == 0; }
+    static inline bool RemoveFile(const std::string &path) {
+#ifdef _WIN32
+        const std::wstring widePath = ConvertToLongPathW(path);
+        return _wremove(widePath.c_str()) == 0;
+#else
+        return std::remove(path.c_str()) == 0;
+#endif
+    }
 
     /**
      * 根据文件路径复制文件。
@@ -425,16 +489,16 @@ class FileUtil {
         std::vector<std::string> &result, const std::string &path, int depth, const std::regex &fileRegex);
     static std::vector<std::string> FindAllFilesByRegex(const std::string &path, const std::regex &fileRegex);
 
-    // 遍历目录，最大不超过5层，优先遍历ASCEND_PROFILER_OUTPUT/mindstudio_profiler_output目录，其存在则跳过其他文件夹
+    // 按 MAX_DIRECTORY_SCAN_DEPTH 限制遍历深度，优先遍历 ASCEND_PROFILER_OUTPUT 或 mindstudio_profiler_output 目录。
+    // 存在上述目录时跳过其他文件夹。
     static std::vector<std::string> FindFilesWithFilter(const std::string &path, const std::regex &fileRegex);
 
     static void CollectMatchdFiles(const std::regex &fileRegex, std::vector<std::string> &matchedFiles,
         const std::string &path, std::vector<std::string> &files);
 
     static inline bool IsWithinRecursionLimit(const std::vector<std::string> &files, int depth, std::string &error) {
-        const int depthLimit = 8;
-        const size_t fileSizeLimit = 100000;
-        if (depth > depthLimit) {
+        const size_t fileSizeLimit = 1000000;
+        if (depth > MAX_DIRECTORY_SCAN_DEPTH) {
             error = "Too many levels of file nesting";
             Dic::Common::SetCommonError(Dic::Common::ErrorCode::FILE_TOO_DEEP);
             return false;

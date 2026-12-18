@@ -6,7 +6,7 @@
 :hidden:
 
 简介 <zh/user_guide/overview>
-安装指南 <zh/install_guide/mindstudio_insight_install_guide>
+安装指南 <zh/install_guide/mindstudio_insight_install_overview>
 常见问题 <zh/support/faq>
 安全声明 <zh/legal/security_statement>
 ```
@@ -26,9 +26,10 @@
 :hidden:
 
 基础操作 <zh/user_guide/basic_operations>
-系统调优 <zh/user_guide/system_tuning>
-算子调优 <zh/user_guide/operator_tuning>
-内存调优 <zh/user_guide/memory_tuning>
+系统调优 <zh/user_guide/system_tuning/system_tuning_overview>
+算子调优 <zh/user_guide/operator_tuning/operator_tuning_overview>
+内存调优（MemScope） <zh/user_guide/memory_tuning/memscope_memory_tuning>
+内存调优（PyTorch Snapshot） <zh/user_guide/memory_tuning/pytorch_snapshot_memory_tuning>
 NUMA分析 <zh/user_guide/numa_analysis>
 服务化调优 <zh/user_guide/service_optimization>
 ```

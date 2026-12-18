@@ -44,6 +44,14 @@ torch_npu.npu.memory._dump_snapshot("memory_snapshot.pickle")
 
 采集完成后，将 `memory_snapshot.pickle` 导入 MindStudio Insight，在内存详情（PyTorch Snapshot）界面进行分析。
 
+### 解析缓存校验的限制
+
+再次导入相同 Snapshot 时，解析脚本会校验已有产物以判断能否复用。带基础数据逻辑摘要的
+产物可以检查基础解析数据是否发生变化；调用方增加派生表或索引不会改变该摘要。
+没有历史摘要的旧产物只能进行结构、事件范围、字典引用和 SQLite 物理完整性检查，
+不能追溯证明所有字段未被修改或内存块记录未被删除。摘要不是安全签名，请仅导入可信数据。
+大文件的全量校验需要读取数据库，耗时随数据量增长，不代表正在重新回放解析。
+
 ## 案例一：定位训练过程中的内存泄漏
 
 ### 问题现象
@@ -123,5 +131,5 @@ Snapshot 数据适合在内存问题已经初步定界后做深入分析。定�
 
 ## 参考信息
 
-- [MindStudio Insight 内存调优](../user_guide/memory_tuning.md)
+- [MindStudio Insight 内存调优](../user_guide/memory_tuning/pytorch_snapshot_memory_tuning.md)
 - [Issue #324：添加案例专项文档](https://gitcode.com/Ascend/msinsight/issues/324)

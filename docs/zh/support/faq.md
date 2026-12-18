@@ -16,7 +16,7 @@
 
 **解决方案**
 
-1. 单击[链接](https://developer.microsoft.com/en-US/microsoft-edge/webview2/#download-section)，进入 Microsoft 官网。
+1. 单击[WebView2 下载页面](https://developer.microsoft.com/en-US/microsoft-edge/webview2/#download-section)，进入 Microsoft 官网。
 2. 下载 “Evergreen Standalone Installer” 中的 x64 安装包，如[**图 1**  WebView2 安装包](#WebView2 安装包)所示。
 
     **图 1**  WebView2 安装包<a id="WebView2 安装包"></a>
@@ -63,7 +63,7 @@
 
 **问题现象**
 
-在 Linux 系统中，通过 X11 转发方式运行 MindStudio Insight 时，在输入框已存在信息情况下，重新粘贴所需信息时会出现错误。
+在 Linux 系统中，通过 X11 转发方式运行 MindStudio Insight 时，在输入框已存在信息的情况下，重新粘贴所需信息时会出现错误。
 
 **原因分析**
 
@@ -132,13 +132,18 @@ MindStudio Insight 仅支持导入本地磁盘目录，而网络磁盘未映射�
 
 **问题现象**
 
-在 Windows 系统上安装 MindStudio Insight 时，选择勾选“Run MindStudio Insight“自动打开MindStudio Insight的情况下，拖入文件显示禁用。
+在 Windows 系统上安装 MindStudio Insight 时，勾选“Run MindStudio Insight“自动打开MindStudio Insight的情况下，拖入文件显示禁用。
+
+**原因分析**
+
+如果工具以管理员权限启动（例如安装程序勾选“Run MindStudio Insight”后直接启动，或手动以管理员身份运行），Windows 的用户界面特权隔离（UIPI）机制会阻止普通权限的资源管理器向管理员权限窗口拖拽文件，因此拖入文件时显示禁用符。关闭后从快捷方式重新打开，工具以当前用户权限运行，拖拽即可恢复正常。
 
 **解决方案**
 
 1. 关闭当前已打开的 MindStudio Insight。
 2. 双击桌面的“MindStudio Insight”快捷方式图标，或安装目录下的“MindStudio-Insight.exe”，重新打开 MindStudio Insight。
 3. 拖入文件，即可正常显示。
+4. 如果重新打开后仍显示禁用，请右键单击快捷方式并选择“属性 > 兼容性”，确认未勾选“以管理员身份运行此程序”，然后再次打开工具。
 
 ## 8. Linux 启动时出现 swrast_dri.so 缺失报错怎么办？
 
@@ -167,7 +172,7 @@ MindStudio Insight 仅支持导入本地磁盘目录，而网络磁盘未映射�
 
 **问题现象**
 
-在 Linux 系统上，使用“VNC 方式”启动 MindStudio Insight 时，启动VNC，出现“Oh no! Something has gone wrong.”报错弹窗，如[**图 1**  报错信息](#报错信息)所示。
+在 Linux 系统上，使用“VNC 方式”启动 MindStudio Insight 时，出现“Oh no! Something has gone wrong.”报错弹窗，如[**图 1**  报错信息](#报错信息)所示。
 
 **图 1**  报错信息<a id="报错信息"></a>
 ![](./figures/FAQ/error_message_1.png "报错信息")
@@ -238,7 +243,7 @@ VNC在某些情况下需要通过SSH通道来实现连接，而TCP转发正是�
 
 在Linux的TencentOS Server 4.4\_x86操作系统中，启动 MindStudio Insight，启动失败，报错信息如下：
 
-```tex
+```text
 ** (MindStudio-Insight:302256): WARNING **: 08:07:35.531: webkit_settings_set_enable_offline_web_application_cache is deprecated and does nothing.
 JIT session error: Missing definitions in module fs789_variant0_6-jitted-objectbuffer: [ fs_variant_whole ]
 Failed to materialize symbols: { (fs789_variant0_6, { fs_variant_partial, fs_variant_whole }) }
@@ -259,22 +264,18 @@ unset HTTPS_PROXY
 unset HTTP_PROXY
 ```
 
-## 14. 导入文件时提示路径过长或嵌套层数过深怎么办？
+## 14. 导入文件时提示找不到可解析文件怎么办？
 
 **问题现象**
 
-The nesting depth of the imported sub-file exceeds 5 or the sub-file path length exceeds
+No parsable files found
 
-![image.png](./figures/FAQ/Import_Path_Too_Long/path-too-long-error.png)
+![image.png](figures/FAQ/No_Parsable_Files_Found/no-parsable-files-found-error.png)
 
 **解决方案**
 
-1. 首先排查是否文件路径过长，如果**文件路径长度超过260**则可以修改文件路径名称；
-2. 然后排查是否文件嵌套过深，如以**导入目录到trace_view.json文件的嵌套层数**是否超过5层来判断，如果超过5层则可以修改嵌套深度；
-
-   ![image.png](./figures/FAQ/Import_Path_Too_Long/nesting-depth-check.png)
-3. 检查导入文件是否为有效数据，文件是否有损坏或不完整
-4. 如果以上方法均无法解决问题，请联系 MindStudio Insight 工具接口人进一步定位。
+1. 检查导入文件是否为有效数据，文件是否有损坏或不完整；
+2. 如果以上方法均无法解决问题，请联系 MindStudio Insight 工具接口人进一步定位。
 
 ## 15. System view 和 Operator 页签没有内容怎么办？
 
@@ -322,39 +323,13 @@ WebSocket is already in CLOSING or CLOSED state! You are advised to restart Mind
 2. 点击编辑进行查看；
 
    ![alt text](./figures/FAQ/MindStudio_Insight_Disconnect/proxy-edit-interface.png)
-3. 查看上图代理白名单中是否有**<-loopback>**关键字，如果有的话删除后保存；
+3. 查看上图代理允许列表中是否有**<-loopback>**关键字，如果有的话删除后保存；
 
    ![alt text](./figures/FAQ/MindStudio_Insight_Disconnect/proxy-whitelist.png)
-4. 若去掉该白名单后影响本地 Web 的一些访问，可以增加关键字![image.png](./figures/FAQ/MindStudio_Insight_Disconnect/localhost-keyword.png)，然后重新打开 MindStudio Insight 使用；
+4. 若去掉该允许列表后影响本地 Web 的一些访问，可以增加关键字![image.png](./figures/FAQ/MindStudio_Insight_Disconnect/localhost-keyword.png)，然后重新打开 MindStudio Insight 使用；
 5. 若不存在该关键字且修改后无效，请联系 MindStudio Insight 工具接口人进一步定位。
 
-## 17. 同一文件夹下多个 JSON 文件的 Timeline 显示异常怎么办？
-
-**问题现象**
-
-当在同一文件夹下放置多个 JSON 文件时，多开 MindStudio Insight 并同时查看多个 JSON 文件对应的 Timeline 页面时，会出现只有一个页面能显示正确的情况，其它页面会出现无显示或者显示错误的情况，举例如下：
-
-无显示
-
-![](./figures/FAQ/Multiple_JSON_Timeline_Display_Error/no-display.png)
-
-显示错误
-
-![](./figures/FAQ/Multiple_JSON_Timeline_Display_Error/display-error.png)
-
-示例版本号
-
-![](./figures/FAQ/Multiple_JSON_Timeline_Display_Error/version-example.png)
-
-**原因分析**
-
-MindStudio Insight 解析 JSON 文件后会生成 DB 文件，方便后续查询，如果一个目录下有多个 JSON 文件，仍然只会生成一个 DB 文件，所以后解析的文件内容会覆盖先解析的文件内容，导致先打开的文件内容不对。
-
-**解决方案**
-
-删除 DB 文件后，将多个 JSON 文件分开在不同文件夹下，重新导入。
-
-## 18. Profiling DB 与 text 数据混合时如何只查看 text 数据？
+## 17. Profiling DB 与 text 数据混合时如何只查看 text 数据？
 
 **问题现象**
 
@@ -394,7 +369,7 @@ DB 数据的优点是磁盘占用小，文件解析加载更快。但部分用�
 
 <a id="faq-timeline-host-device-reverse-flow"></a>
 
-## 19. Timeline 中 Host 侧与 Device 侧的连线为什么会从后往前？
+## 18. Timeline 中 Host 侧与 Device 侧的连线为什么会从后往前？
 
 **问题现象**
 
@@ -418,7 +393,7 @@ Host 侧事件和 Device 侧事件分别采集，并换算到同一时间轴。�
 
 <a id="faq-communication-cluster-data-type"></a>
 
-## 20. Communication 页面导入集群时如何判断数据类型，正常数据目录是什么样的？
+## 19. Communication 页面导入集群时如何判断数据类型，正常数据目录是什么样的？
 
 **判断规则**
 
@@ -428,7 +403,7 @@ MindStudio Insight 在导入集群数据时确定数据类型，Communication �
 2. 未找到主 Profiler DB，但找到 `trace_view.json`、`communication.json` 等 JSON/CSV 交付件时，将数据识别为 TEXT 格式。
 3. `analysis.db` 保存通信细节信息，不是主 Profiler DB。MindStudio Insight 不会仅根据 `analysis.db` 将整个 Profiling 数据识别为 DB 格式。
 
-若同一目录同时包含 TEXT 和 DB 交付件，MindStudio Insight 优先按 DB 格式导入。若需要按纯 TEXT 格式导入，请参考 FAQ 18。
+若同一目录同时包含 TEXT 和 DB 交付件，MindStudio Insight 优先按 DB 格式导入。若需要按纯 TEXT 格式导入，请参考 FAQ 17。
 
 **正常数据目录（适用于 msprof 26.1.0）**
 
@@ -475,7 +450,7 @@ TEXT JSON/CSV 文件 + analysis.db + 缺少 ascend_pytorch_profiler_<rank_id>.db
 
 <a id="faq-no-available-port"></a>
 
-## 21. 启动后无窗口、无提示即退出怎么办？
+## 20. 启动后无窗口、无提示即退出怎么办？
 
 **问题现象**
 

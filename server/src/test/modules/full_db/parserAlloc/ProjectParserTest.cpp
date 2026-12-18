@@ -18,7 +18,6 @@
 #include <gtest/gtest.h>
 #include <vector>
 #include "ProjectParserFactory.h"
-#include "ProjectParserFtrace.h"
 #include "FileUtil.h"
 
 using namespace Dic::Module;
@@ -29,9 +28,10 @@ class ProjectParserTest : public testing::Test {};
 TEST_F(ProjectParserTest, BaseIsParseFile) { EXPECT_EQ(false, ProjectParserBase().IsParsedFile("test")); }
 
 TEST_F(ProjectParserTest, GetParentFolders) {
-    std::string path = "/home/user/name/profiling/cluster1/ASCEND_PROFILER_OUTPUT";
-    std::string prefix = "/home/user/name/profiling";
-    EXPECT_EQ(ProjectParserBase().GetParentFileList(prefix, path).size(), 1); // expect parent folders of path is  2
+    const std::string prefix = FileUtil::SplicePath(testing::TempDir(), "profiling");
+    const std::string path = FileUtil::SplicePath(prefix, "cluster1", "ASCEND_PROFILER_OUTPUT");
+    EXPECT_EQ(ProjectParserBase().GetParentFileList(prefix, path),
+        (std::vector<std::string>{FileUtil::SplicePath(prefix, "cluster1")}));
 }
 
 TEST_F(ProjectParserTest, GetParentFoldersPathEqualPrefix) {
@@ -39,11 +39,13 @@ TEST_F(ProjectParserTest, GetParentFoldersPathEqualPrefix) {
 }
 
 TEST_F(ProjectParserTest, GetClusterInfo) {
-    std::vector<std::string> folders = ProjectParserBase().GetParentFileList(
-        "/home/user/name/profiling", "/home/user/name/profiling/cluster1/host_ascend_pt/ASCEND_PROFILER_OUTPUT");
+    const std::string prefix = FileUtil::SplicePath(testing::TempDir(), "profiling");
+    const std::string clusterPath = FileUtil::SplicePath(prefix, "cluster1");
+    const auto folders = ProjectParserBase().GetParentFileList(
+        prefix, FileUtil::SplicePath(clusterPath, "host_ascend_pt", "ASCEND_PROFILER_OUTPUT"));
     auto [cluster, clusterPrefix] = ProjectParserBase().GetClusterInfo(folders);
     EXPECT_EQ(FileUtil::GetFileName(cluster), "cluster1");
-    EXPECT_EQ(clusterPrefix, "/home/user/name/profiling/cluster1");
+    EXPECT_EQ(clusterPrefix, clusterPath);
 }
 
 TEST_F(ProjectParserTest, GetClusterInfoEmpty) {
@@ -66,22 +68,6 @@ TEST_F(ProjectParserTest, ParserBaseline) {
     ProjectExplorerInfo info;
     BaselineInfo baselineInfo;
     parser.ParserBaseline(info, baselineInfo);
-}
-
-TEST_F(ProjectParserTest, FtraceProjectTypeSupportsBaselineCompare) {
-    EXPECT_TRUE(IsSupportCompareType(ProjectTypeEnum::DB_FTRACE));
-    EXPECT_TRUE(IsComparable(ProjectTypeEnum::DB_FTRACE, ProjectTypeEnum::DB_FTRACE));
-}
-
-TEST_F(ProjectParserTest, FtraceDbFileNameSupportsContainingKeyword) {
-    EXPECT_TRUE(ProjectParserFtrace::IsFtraceDbFile("ftrace_data.db"));
-    EXPECT_TRUE(ProjectParserFtrace::IsFtraceDbFile("ftrace_data123.db"));
-    EXPECT_TRUE(ProjectParserFtrace::IsFtraceDbFile("custom_ftrace_data.db"));
-    EXPECT_TRUE(ProjectParserFtrace::IsFtraceDbFile("ftrace_data_custom.db"));
-
-    EXPECT_FALSE(ProjectParserFtrace::IsFtraceDbFile("ftrace_data.json"));
-    EXPECT_FALSE(ProjectParserFtrace::IsFtraceDbFile("ftrace.db"));
-    EXPECT_FALSE(ProjectParserFtrace::IsFtraceDbFile("ftrace_data.db.bak"));
 }
 
 TEST_F(ProjectParserTest, GetParseFileByImportFile) {

@@ -299,8 +299,8 @@ TABLE_CONNECTION_LOST
 - Module：`MemScope`；
 - 表格：Block View、Event View；
 - `tableKey`：`memscope.system.blocks`、`memscope.system.events`；
-- Module Registry 与 Client：`modules/leaks/src/agent/runtime.ts`；
-- 领域适配器：`modules/leaks/src/agent/systemTableController.ts`；
+- Module Registry 与 Client：`modules/memscope/src/agent/runtime.ts`；
+- 领域适配器：`modules/memscope/src/agent/systemTableController.ts`；
 - 组件接入：`BlocksTable.tsx`、`EventsTable.tsx`。
 
 两张表只声明真实支持的查询、筛选、排序、分页、刷新、展示数据读取和复制能力，不声明选择、展开或单元格 Command。

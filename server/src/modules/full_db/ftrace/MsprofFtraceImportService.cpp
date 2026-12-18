@@ -94,7 +94,7 @@ class ContentHash {
 bool Open(const std::string &path, Sqlite &db, bool write, std::string &error) {
     sqlite3 *handle = nullptr;
 #ifdef _WIN32
-    const std::string utfPath = StringUtil::ToUtf8Str(FileUtil::ConvertToLongPath(path));
+    const std::string utfPath = FileUtil::ConvertToLongPath(path);
 #else
     const std::string &utfPath = path;
 #endif

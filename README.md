@@ -10,7 +10,7 @@
   [![精确搜索](https://badgen.net/badge/精确搜索/ReadTheDocs/blue)](https://msinsight.readthedocs.io/zh-cn/latest/)
   [![昇腾社区](https://badgen.net/badge/昇腾社区/Community/blue)](https://www.hiascend.com/cn/developer/software/mindstudio)
   [![报告问题](https://badgen.net/badge/报告问题/Issues/blue)](https://gitcode.com/Ascend/msinsight/issues)
-  [![Version](https://badgen.net/badge/Version/26.1.0/blue)](https://gitcode.com/Ascend/msinsight/releases)
+  [![Version](https://badgen.net/badge/Version/26.2.0/blue)](https://gitcode.com/Ascend/msinsight/releases)
 </div>
 
 简体中文 | [English](./README_EN.md)
@@ -18,6 +18,8 @@
 ## ✨ 最新消息
 
 <span style="font-size:14px;">
+
+🔹 **[2026.10.19]**：MindStudio Insight 26.2.0版本上线， 围绕原生 PyTorch Trace 导入、内存快照分析、Timeline 硬件指标和算子调优体验持续增强。
 
 🔹 **[2026.07.25]**：MindStudio Insight 26.1.0 版本上线，围绕 Host 侧性能分析、内存快照分析、容器化部署、Web 访问和 Timeline 交互体验持续增强，主要面向昇腾 AI 性能调优场景的开发者。
 
@@ -47,10 +49,10 @@ MindStudio Insight 围绕昇腾 AI 性能分析主路径提供多维可视化调
 
 | 功能名称 | 功能描述 | 详细说明 |
 | --- | --- | --- |
-| **系统调优** | 分析 Timeline、通信、内存、算子耗时等系统性能瓶颈。 | 《[系统调优](./docs/zh/user_guide/system_tuning.md)》 |
-| **算子调优** | 展示指令流水、源码映射、负载分析和 Cache 等算子性能信息。 | 《[算子调优](./docs/zh/user_guide/operator_tuning.md)》 |
+| **系统调优** | 分析 Timeline、通信、内存、算子耗时等系统性能瓶颈。 | 《[系统调优](./docs/zh/user_guide/system_tuning/system_tuning_overview.md)》 |
+| **算子调优** | 展示指令流水、源码映射、负载分析和 Cache 等算子性能信息。 | 《[算子调优](./docs/zh/user_guide/operator_tuning/operator_tuning_overview.md)》 |
 | **服务化调优** | 通过请求端到端 Timeline 和性能曲线定位推理服务化瓶颈。 | 《[服务化调优](./docs/zh/user_guide/service_optimization.md)》 |
-| **内存调优** | 展示 device 侧内存分配、调用栈和标签信息，辅助定位内存问题。 | 《[内存调优](./docs/zh/user_guide/memory_tuning.md)》 |
+| **内存调优** | 展示 Device 侧内存分配、调用栈和标签信息，辅助定位内存问题。 | 《[内存调优](./docs/zh/user_guide/memory_tuning/memscope_memory_tuning.md)》 |
 
 ## 🚀 快速入门
 
@@ -60,7 +62,7 @@ MindStudio Insight 围绕昇腾 AI 性能分析主路径提供多维可视化调
 
 ## 📦 安装指南
 
-MindStudio Insight支持在Windows、Linux和macOS系统上安装使用，同时也提供 JupyterLab 插件和 Docker 镜像两种便捷的使用方式。具体环境依赖、软件包获取和安装方法，请参见《[MindStudio Insight 安装指南](./docs/zh/install_guide/mindstudio_insight_install_guide.md)》。
+MindStudio Insight支持在Windows、Linux和macOS系统上安装使用，同时也提供 JupyterLab 插件和 Docker 镜像两种便捷的使用方式。具体环境依赖、软件包获取和安装方法，请参见《[MindStudio Insight 安装指南](./docs/zh/install_guide/mindstudio_insight_install_overview.md)》。
 
 如需在 Insight 中使用 OpenCode、Codex、TRAE 或 Claude Code，请参见[第三方 Agent 接入指南](./docs/zh/install_guide/agents/README.md)。可选择手动安装，或复制一条指令交给本地 AI 助手。
 
@@ -69,10 +71,10 @@ MindStudio Insight支持在Windows、Linux和macOS系统上安装使用，同时
 工具的详细使用方法和功能说明，请参见以下文档：<br>
 🔹 《[产品概览](./docs/zh/user_guide/overview.md)》<br>
 🔹 《[基础操作](./docs/zh/user_guide/basic_operations.md)》<br>
-🔹 《[系统调优](./docs/zh/user_guide/system_tuning.md)》<br>
-🔹 《[算子调优](./docs/zh/user_guide/operator_tuning.md)》<br>
+🔹 《[系统调优](./docs/zh/user_guide/system_tuning/system_tuning_overview.md)》<br>
+🔹 《[算子调优](./docs/zh/user_guide/operator_tuning/operator_tuning_overview.md)》<br>
 🔹 《[服务化调优](./docs/zh/user_guide/service_optimization.md)》<br>
-🔹 《[内存调优](./docs/zh/user_guide/memory_tuning.md)》
+🔹 《[内存调优](./docs/zh/user_guide/memory_tuning/memscope_memory_tuning.md)》
 
 ## 💡 典型案例
 
@@ -114,10 +116,5 @@ MindStudio Insight支持在Windows、Linux和macOS系统上安装使用，同时
 
 ## 🙏 致谢
 
-MindStudio Insight 由华为公司的下列部门联合贡献：<br>
-🔹 计算产品线 <br>
-🔹 2012 实验室
-
-感谢来自社区的每一个 PR，欢迎贡献 MindStudio Insight！
-
-华为 MindStudio 全流程开发工具链团队致力于提供端到端的昇腾 AI 应用开发解决方案，使能开发者高效完成训练开发、推理开发和算子开发。
+本工具由华为技术有限公司与开发者联合贡献。
+感谢来自社区的每一个PR，欢迎贡献。

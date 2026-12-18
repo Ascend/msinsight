@@ -50,6 +50,8 @@
     "None": "全部取消",
     "Card Filter": "卡过滤",
     "Units Filter": "泳道过滤",
+    "Expand all lanes": "展开所有泳道",
+    "Collapse all lanes": "收起所有泳道",
     "Select filter type": "选择过滤类型",
     "Please select card": "请选择卡",
     "Please select unit": "请选择泳道",
@@ -144,6 +146,15 @@
     },
     "sliceList": {
       "Slice List": "选中列表",
+      "Name filter": "名称过滤",
+      "Include name keyword": "包含",
+      "Include keyword placeholder": "关键词由回车或逗号分隔",
+      "Exclude name keywords": "不包含",
+      "Exclude keywords placeholder": "关键词由回车或逗号分隔",
+      "Include mode help": "显示名称包含任意关键词的算子，忽略大小写。",
+      "Exclude mode help": "隐藏名称包含任意关键词的算子，忽略大小写。",
+      "Keyword limit exceeded": "每个输入框最多20个关键词，关键词合计最多200个字符。",
+      "Duplicate keyword ignored": "该关键词已存在，已忽略重复输入。",
       "Name": "名称",
       "Occurrences": "发生次数",
       "Wall Duration": "持续时间（ms）",
@@ -351,7 +362,6 @@
       "FileFormatError": "仅支持上传Trace Event类型的文件",
       "FileIsProcessingWarning": "文件正在上传，请稍候",
       "OneFileOnlyWarning": "仅支持拖拽单文件",
-      "FileSizeLimitWarning": "请选择小于10GB的文件",
       "Error": "错误",
       "Warn": "警告"
     },
@@ -363,6 +373,7 @@
       "Click To AI Core Frequency": "点击跳转AI Core Frequency"
     },
     "RenderError": "渲染失败，请检查数据是否正确",
+    "DepthLimitWarning": "泳道层数超出画布上限，最深的 {{hidden}} 层未显示，原始数据不受影响",
     "floatingToolbar": {
       "expand": "展开鼠标功能选项",
       "collapse": "收起",
@@ -381,6 +392,8 @@
     "autoMerge": {
       "restore": "恢复自动合并泳道",
       "unmerge": "取消自动合并泳道",
+      "disabledWhileParsing": "仍有卡正在解析，暂时无法操作自动合并泳道，请等待解析完成。",
+      "disabledUntilReady": "时间线尚未就绪，暂时无法操作自动合并泳道，请稍后重试。",
       "restoreFailed": "恢复自动合并泳道失败：{{reason}}",
       "restoreBlockedByMerged": "组内存在已参与其他合并的泳道",
       "restoreBlockedByHidden": "组内存在已隐藏的泳道",
@@ -483,6 +496,11 @@
         "aivCoreGroup": "展示AIV搬运类、标量类、向量类指令cycle数及占比。",
         "starsChipTrans": "展示PA链路收发流量等级和PCIe读写带宽的粗粒度统计数据。"
       }
-    }
+    },
+    "Export": "导出",
+    "Export Success": "导出成功，文件已保存至：{{filePath}}",
+    "Export Failed": "导出失败，请重试。",
+    "No Export Data": "暂无可导出的数据。",
+    "Export File Exceeds Limit": "导出文件已超出大小限制。"
   }
 }

@@ -157,7 +157,7 @@ Handler 接收经过通用 envelope 校验的 `args`，但仍必须在能力边�
 
 ## 4. Module Command：与 MemScope 一致的推荐实践
 
-普通业务能力通常按本节接入。当前参考实现是 `modules/leaks/src/agent/runtime.ts`：每个 Module 在 `agent/runtime.ts` 中创建一个模块级单例 Client，在模块加载时完成静态 Command 或领域适配器注册，再暴露幂等的 `start/stop` 函数。
+普通业务能力通常按本节接入。当前参考实现是 `modules/memscope/src/agent/runtime.ts`：每个 Module 在 `agent/runtime.ts` 中创建一个模块级单例 Client，在模块加载时完成静态 Command 或领域适配器注册，再暴露幂等的 `start/stop` 函数。
 
 不要为每次 React mount 创建新的 Client，也不要用 runtime factory 隐藏 Client 后又让组件直接引用它。
 
@@ -825,7 +825,7 @@ msinsight_refreshTable
 | Framework 统一门面 | `modules/framework/src/agent/frontendAgentCommandController/FrontendAgentCommandController.ts` |
 | 可见目录和命名校验 | `modules/framework/src/agent/frontendAgentCommandController/CommandCatalog.ts` |
 | Timeline 可见算子分页与观察摘要 | `modules/timeline/src/agent/visibleSlices.ts`、`timelineController.ts` |
-| MemScope Module runtime | `modules/leaks/src/agent/runtime.ts` |
+| MemScope Module runtime | `modules/memscope/src/agent/runtime.ts` |
 | 表格领域适配器 | `modules/lib/src/AgentTable/registerTableCommands.ts` |
 | Agent iframe relay | `modules/insight_web_agent/src/bridge/frontendAgentCommandTransport.ts` |
 | Native Capability Adapter | `modules/insight_web_agent/server/native-agent/tools/capabilityTools.mjs` |

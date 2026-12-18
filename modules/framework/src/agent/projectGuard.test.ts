@@ -1,17 +1,17 @@
-import type { Session } from '../entity/session';
 import { beginProjectChange, endProjectChange, projectForPrompt } from './projectGuard';
 
-const session = {
-    activeDataSource: { projectName: 'A', projectPath: ['/a/selection'] },
-    dataSources: [{ projectName: 'A', projectPath: ['/a'] }],
-} as Session;
+const source = { remote: 'localhost', port: 9000, projectName: 'A', projectPath: ['/a'], children: [] };
+const session: Parameters<typeof projectForPrompt>[0] = {
+    activeDataSource: { ...source, projectPath: ['/a/selection'], selectedFileType: 'PROJECT', selectedFilePath: '/a/selection' },
+    dataSources: [source],
+    loading: false,
+    toBeActivedProject: undefined,
+};
 
 test('prompt requests read the current project without reserving it', () => {
     expect(projectForPrompt(session)).toEqual({ name: 'A', path: '/a' });
-    const loading = Object.assign({}, session, { loading: true });
-    const switching = Object.assign({}, session, { toBeActivedProject: session.activeDataSource });
-    expect(projectForPrompt(loading)).toBeUndefined();
-    expect(projectForPrompt(switching)).toBeUndefined();
+    expect(projectForPrompt({ ...session, loading: true })).toBeUndefined();
+    expect(projectForPrompt({ ...session, toBeActivedProject: session.activeDataSource })).toBeUndefined();
     expect(projectForPrompt(session)).toEqual({ name: 'A', path: '/a' });
 });
 

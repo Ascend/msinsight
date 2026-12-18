@@ -18,6 +18,12 @@ const TabPane = ({ session }: { session: Session }): JSX.Element => React.create
     session, onCloseSessionPanel: () => undefined, onOpenSessionPanel: () => undefined, showSessionPanel: false,
 });
 
+// The observer export is a memo object. Keep the real panel behind a spyable function.
+jest.mock('../../components/TabPane/WebAgentSessionPanel', () => {
+    const actual = jest.requireActual('../../components/TabPane/WebAgentSessionPanel');
+    const react = jest.requireActual('react');
+    return { __esModule: true, ...actual, WebAgentSessionPanel: (props: object) => react.createElement(actual.WebAgentSessionPanel, props) };
+});
 jest.mock('@/moduleConfig', () => jest.requireActual('../../moduleConfig'), { virtual: true });
 jest.mock('@/utils/enum', () => ({ SessionAction: { SWITCH_ACTIVE_MODULE: 'switch active module' } }), { virtual: true });
 jest.mock('@/utils/Request', () => ({ getModuleConfig: jest.fn() }), { virtual: true });
@@ -75,7 +81,7 @@ describe('independent memory entry availability', () => {
 it('mounts, activates and initializes the matching registered entry on dataset switching', async () => {
     const makeSession = (selectedFilePath: string): Session => ({
         scene: 'Leaks', isLeaks: true, isBinary: false, isCluster: false,
-        actionListener: {}, activeDataSource: { selectedFilePath, selectedFileType: 'file', projectName: 'fixture' },
+        actionListener: {}, dataSources: [], activeDataSource: { projectPath: [], selectedFilePath, selectedFileType: 'file', projectName: 'fixture' },
     } as unknown as Session);
     const view = render(React.createElement(TabPane, { session: makeSession('/fixture/scope.db') }));
     const scope = view.container.querySelector('iframe[name="MemScope"]');
@@ -98,7 +104,7 @@ it('mounts, activates and initializes the matching registered entry on dataset s
 it('mounts the first snapshot before isLeaks becomes available', async () => {
     const session = {
         scene: 'Default', isLeaks: false, isBinary: false, isCluster: false, actionListener: {},
-        activeDataSource: { selectedFilePath: '/first.pickle', selectedFileType: 'file', projectName: 'first' },
+        dataSources: [], activeDataSource: { projectPath: [], selectedFilePath: '/first.pickle', selectedFileType: 'file', projectName: 'first' },
     } as unknown as Session;
     const view = render(React.createElement(TabPane, { session }));
     expect(view.container.querySelector('iframe[name="MemSnapshot"]')).not.toBeNull();
@@ -113,7 +119,7 @@ it.each([
 ])('keeps %s -> %s on %s despite a Timeline activation request', async (first, second, application) => {
     const makeSession = (file: string, actionListener: object = {}): Session => ({
         scene: 'Leaks', isLeaks: true, isBinary: false, isCluster: false,
-        actionListener, activeDataSource: { selectedFilePath: file, selectedFileType: 'file', projectName: file },
+        actionListener, dataSources: [], activeDataSource: { projectPath: [], selectedFilePath: file, selectedFileType: 'file', projectName: file },
     } as unknown as Session);
     const view = render(React.createElement(TabPane, { session: makeSession(first) }));
     expect((view.container.querySelector(`iframe[name="${application}"]`) as HTMLIFrameElement).style.display).toBe('block');
@@ -129,7 +135,7 @@ it('allows Timeline again after switching memory data to ordinary profiling', as
     const makeSession = (memory: boolean): Session => ({
         scene: memory ? 'Leaks' : 'Default', isLeaks: memory, isBinary: false, isCluster: false,
         actionListener: { type: 'switch active module', value: 'Timeline' },
-        activeDataSource: { selectedFilePath: memory ? '/scope.db' : '/profiling', selectedFileType: 'file', projectName: 'fixture' },
+        dataSources: [], activeDataSource: { projectPath: [], selectedFilePath: memory ? '/scope.db' : '/profiling', selectedFileType: 'file', projectName: 'fixture' },
     } as unknown as Session);
     const view = render(React.createElement(TabPane, { session: makeSession(true) }));
     view.rerender(React.createElement(TabPane, { session: makeSession(false) }));
@@ -141,7 +147,7 @@ it('allows Timeline again after switching memory data to ordinary profiling', as
 it('keeps MemScope visible after returning from Snapshot and receiving a late Timeline activation', async () => {
     const makeSession = (selectedFilePath: string, actionListener: object = {}): Session => ({
         scene: 'Leaks', isLeaks: true, isBinary: false, isCluster: false, actionListener,
-        activeDataSource: { selectedFilePath, selectedFileType: 'file', projectName: 'fixture' },
+        dataSources: [], activeDataSource: { projectPath: [], selectedFilePath, selectedFileType: 'file', projectName: 'fixture' },
     } as unknown as Session);
     const view = render(React.createElement(TabPane, { session: makeSession('/snapshot.pickle') }));
     const snapshot = view.container.querySelector('iframe[name="MemSnapshot"]');
@@ -166,7 +172,7 @@ it.each(['/scope.db', '/snapshot.pickle'])('keeps Agent reports selectable with 
     try {
         const session = {
             scene: 'Leaks', isLeaks: true, isBinary: false, isCluster: false, actionListener: {},
-            activeDataSource: { selectedFilePath: file, selectedFileType: 'file', projectName: 'fixture' },
+            dataSources: [], activeDataSource: { projectPath: [], selectedFilePath: file, selectedFileType: 'file', projectName: 'fixture' },
         } as unknown as Session;
         const view = render(React.createElement(TabPane, { session }));
         fireEvent.click(view.getByText('Open report fixture'));
@@ -187,7 +193,7 @@ describe('other module impact audit', () => {
     const sessionFor = (scene: string, value: string, hasNumaData = false): Session => ({
         scene, isLeaks: false, isBinary: scene === 'Compute', isCluster: scene === 'Cluster', isIE: scene === 'IE',
         hasNumaData, actionListener: { type: 'switch active module', value },
-        activeDataSource: { selectedFilePath: '/profiling', selectedFileType: 'file', projectName: 'fixture' },
+        dataSources: [], activeDataSource: { projectPath: [], selectedFilePath: '/profiling', selectedFileType: 'file', projectName: 'fixture' },
     } as unknown as Session);
     it.each([
         ['Default', 'Memory'], ['Default', 'Operator'], ['Default', 'Timeline'],

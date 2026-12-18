@@ -126,12 +126,21 @@ test('cargo failures and missing cargo preserve failure status', () => {
 test('msinsight2.0 frontend and coverage entries include Framework without replacing prior modules', () => {
     const root = path.resolve(__dirname, '../..');
     const modules = JSON.parse(fs.readFileSync(path.join(root, 'modules/package.json'), 'utf8'));
-    for (const name of ['testMemory', 'testTimeline', 'testFramework']) {
-        assert.ok(modules.scripts.test.includes(`pnpm ${name}`));
+    const { discoverWorkspace } = require('../../modules/testing/workspace.cjs');
+    const workspace = discoverWorkspace();
+    const config = require('../../modules/testing/jest.config.cjs');
+    assert.equal(modules.scripts.test, 'node testing/run.cjs');
+    assert.match(modules.scripts['test:ci'], /node testing\/run\.cjs --ci --coverage/);
+    for (const [script, name] of [['testMemory', 'memory'], ['testTimeline', 'timeline'], ['testFramework', 'framework']]) {
+        assert.equal(modules.scripts[script], `node testing/run.cjs --module ${name}`);
+        assert.ok(workspace.find(module => module.name === name)?.tests.length > 0, name);
+        assert.ok(config.projects.some(project => project.displayName === name), name);
+        assert.ok(config.collectCoverageFrom.includes(`${name}/src/**/*.{ts,tsx}`), name);
     }
-    assert.match(modules.scripts.testFramework, /--coverage/);
+    assert.ok(workspace.find(module => module.name === 'framework').tests.some(file => file.startsWith('src/update/')));
+    assert.ok(config.coverageReporters.includes('json-summary'));
     const aggregate = fs.readFileSync(path.join(root, 'build/test_unite.py'), 'utf8');
-    assert.match(aggregate, /r"modules\/framework"/);
+    assert.match(aggregate, /module-summary\.json/);
     const ci = fs.readFileSync(path.join(root, 'build/llt_test.sh'), 'utf8');
     assert.match(ci, /MINGW\*\|MSYS\*\|CYGWIN\*/);
     assert.match(ci, /npm run test:update:native/);

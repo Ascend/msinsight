@@ -50,6 +50,8 @@
     "None": "None",
     "Card Filter": "Card Filter",
     "Units Filter": "Units Filter",
+    "Expand all lanes": "Expand all lanes",
+    "Collapse all lanes": "Collapse all lanes",
     "Select filter type": "Select filter type",
     "Please select card": "Please select card",
     "Please select unit": "Please select unit",
@@ -144,6 +146,15 @@
     },
     "sliceList": {
       "Slice List": "Slice List",
+      "Name filter": "Name filter",
+      "Include name keyword": "Include",
+      "Include keyword placeholder": "Separate keywords with Enter or commas",
+      "Exclude name keywords": "Exclude",
+      "Exclude keywords placeholder": "Separate keywords with Enter or commas",
+      "Include mode help": "Show operators whose names contain any keyword, ignoring case.",
+      "Exclude mode help": "Hide operators whose names contain any keyword, ignoring case.",
+      "Keyword limit exceeded": "Each field supports up to 20 keywords and 200 characters in total.",
+      "Duplicate keyword ignored": "This keyword already exists. Duplicate input ignored.",
       "Name": "Name",
       "Occurrences": "Occurrences",
       "Wall Duration": "Wall Duration(ms)",
@@ -351,7 +362,6 @@
       "FileFormatError": "File format error: Only Trace Event Format is supported",
       "FileIsProcessingWarning": "Files are processing, Please wait for a while",
       "OneFileOnlyWarning": "Only Allow one File",
-      "FileSizeLimitWarning": "Please select a file smaller than 10GB",
       "Error": "Error",
       "Warn": "Warn"
     },
@@ -363,6 +373,7 @@
       "Click To AI Core Frequency": "Click To AI Core Frequency"
     },
     "RenderError": "Rendering failed. Please check if the data is correct",
+    "DepthLimitWarning": "This lane exceeds the canvas depth limit; the deepest {{hidden}} layers are not displayed. Original data is unaffected.",
     "floatingToolbar": {
       "expand": "Expand mouse tools",
       "collapse": "Collapse",
@@ -381,6 +392,8 @@
     "autoMerge": {
       "restore": "Restore automatically merged lanes",
       "unmerge": "Unmerge automatically merged lanes",
+      "disabledWhileParsing": "Cards are still being parsed. Please wait until parsing finishes to merge or unmerge automatic lane groups.",
+      "disabledUntilReady": "The timeline is not ready. Please try merging or unmerging automatic lane groups again later.",
       "restoreFailed": "Failed to restore automatically merged lanes: {{reason}}",
       "restoreBlockedByMerged": "one or more lanes are part of another merged group",
       "restoreBlockedByHidden": "one or more lanes are hidden",
@@ -483,6 +496,11 @@
         "aivCoreGroup": "Displays AIV data movement, scalar, and vector instruction cycle counts and ratios.",
         "starsChipTrans": "Displays coarse-grained statistics for PA link receive/transmit traffic levels and PCIe read/write bandwidth."
       }
-    }
+    },
+    "Export": "Export",
+    "Export Success": "Export succeeded. File saved to: {{filePath}}",
+    "Export Failed": "Export failed. Please try again.",
+    "No Export Data": "No data to export.",
+    "Export File Exceeds Limit": "The exported file exceeds the size limit."
   }
 }

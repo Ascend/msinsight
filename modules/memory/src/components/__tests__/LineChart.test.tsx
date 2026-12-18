@@ -16,7 +16,8 @@
  * -------------------------------------------------------------------------
  */
 import React from 'react';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import * as testingLibrary from '@testing-library/react';
+import ResizeObserver from 'resize-observer-polyfill';
 import { ThemeProvider } from '@emotion/react';
 import { I18nextProvider } from 'react-i18next';
 import i18n from 'i18next';
@@ -26,8 +27,11 @@ import { binarySearch, useResizeEventDependency } from '../../utils/memoryUtils'
 import * as CommonUtils from '../Common';
 import '@testing-library/jest-dom';
 
+const { act, render, screen, waitFor } = testingLibrary;
+
 // Mock 依赖模块
 jest.mock('echarts');
+jest.mock('resize-observer-polyfill', () => jest.fn());
 jest.mock('../../utils/memoryUtils');
 jest.mock('../Common');
 jest.mock('react-i18next', () => ({
@@ -51,7 +55,15 @@ const mockEChartsInstance = {
     dispose: jest.fn(),
     resize: jest.fn(),
 };
+let notifyResize: () => void;
+const disconnect = jest.fn();
 beforeEach(() => {
+    jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+    jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400);
+    (ResizeObserver as jest.Mock).mockImplementation((callback) => {
+        notifyResize = callback;
+        return { observe: jest.fn(), disconnect };
+    });
     // Mock echarts.init
     (echarts.init as jest.Mock).mockReturnValue(mockEChartsInstance);
     (echarts.getInstanceByDom as jest.Mock).mockReturnValue(mockEChartsInstance);
@@ -60,6 +72,7 @@ beforeEach(() => {
     (useResizeEventDependency as jest.Mock).mockReturnValue([0]);
     (CommonUtils.useChartCharacter as jest.Mock).mockReturnValue('testCharacter');
 });
+afterEach(() => jest.restoreAllMocks());
 
 // Mock 主题
 const mockTheme = {
@@ -111,8 +124,79 @@ const TestWrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 );
 
 describe('LineCharts', () => {
+    it('adds range navigation to the toolbox with a localized hover tip', async () => {
+        const onLocateRange = jest.fn();
+        render(<LineChart {...defaultProps} onLocateRange={onLocateRange} canLocateRange onZoomBack={jest.fn()} />);
+        await waitFor(() => expect(mockEChartsInstance.setOption).toHaveBeenCalled());
+        const option = mockEChartsInstance.setOption.mock.calls.find(([value]) => value.toolbox?.feature?.myLocateRange?.icon)?.[0];
+        const feature = option.toolbox.feature.myLocateRange;
+        expect(feature.title).toBe('Go to Timeline');
+        expect(feature.icon).toMatch(/^path:\/\//);
+        expect(Object.keys(option.toolbox.feature)).toEqual(['dataZoom', 'myZoomBack', 'restore', 'myLocateRange']);
+        expect(option.toolbox.right).toBe(50);
+        expect(feature.iconStyle).toEqual({ opacity: 1 });
+        expect(feature.emphasis).toEqual(option.toolbox.feature.restore.emphasis);
+        feature.onclick();
+        expect(onLocateRange).toHaveBeenCalledTimes(1);
+    });
+
+    it('disables navigation while loading and uses the latest callback without rebuilding the chart', async () => {
+        const previous = jest.fn();
+        const current = jest.fn();
+        const { rerender } = render(<LineChart {...defaultProps} onLocateRange={previous} canLocateRange />);
+        await waitFor(() => expect(mockEChartsInstance.setOption).toHaveBeenCalled());
+        // ECharts 5.5.1 保留首次创建工具时的回调，不会使用后续 setOption 中的 onclick。
+        const feature = mockEChartsInstance.setOption.mock.calls.find(([value]) => value.toolbox?.feature?.myLocateRange?.icon)?.[0]
+            .toolbox.feature.myLocateRange;
+        rerender(<LineChart {...defaultProps} onLocateRange={current} canLocateRange={false} />);
+        await waitFor(() => expect(mockEChartsInstance.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
+            toolbox: { feature: { myLocateRange: { iconStyle: { opacity: 0.3 } } } },
+        })));
+        feature.onclick();
+        expect(previous).not.toHaveBeenCalled();
+        expect(current).not.toHaveBeenCalled();
+        rerender(<LineChart {...defaultProps} onLocateRange={current} canLocateRange />);
+        await waitFor(() => expect(mockEChartsInstance.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
+            toolbox: { feature: { myLocateRange: { iconStyle: { opacity: 1 } } } },
+        })));
+        feature.onclick();
+        expect(current).toHaveBeenCalledTimes(1);
+        expect(previous).not.toHaveBeenCalled();
+        expect(echarts.init).toHaveBeenCalledTimes(1);
+    });
+
+    it('enables the original click handler when a chart created during loading becomes ready', async () => {
+        const onLocateRange = jest.fn();
+        const { rerender } = render(<LineChart {...defaultProps} onLocateRange={onLocateRange} canLocateRange={false} />);
+        await waitFor(() => expect(mockEChartsInstance.setOption).toHaveBeenCalled());
+        const feature = mockEChartsInstance.setOption.mock.calls.find(([value]) => value.toolbox?.feature?.myLocateRange?.icon)?.[0]
+            .toolbox.feature.myLocateRange;
+        feature.onclick();
+        expect(onLocateRange).not.toHaveBeenCalled();
+        rerender(<LineChart {...defaultProps} onLocateRange={onLocateRange} canLocateRange />);
+        await waitFor(() => expect(mockEChartsInstance.setOption).toHaveBeenLastCalledWith(expect.objectContaining({
+            toolbox: { feature: { myLocateRange: { iconStyle: { opacity: 1 } } } },
+        })));
+        feature.onclick();
+        expect(onLocateRange).toHaveBeenCalledTimes(1);
+        expect(echarts.init).toHaveBeenCalledTimes(1);
+    });
+
+    it('uses the translated range navigation tip', async () => {
+        mockT.mockImplementation(key => key === 'Go to Timeline' ? '跳转到 Timeline' : key);
+        render(<LineChart {...defaultProps} onLocateRange={jest.fn()} canLocateRange />);
+        await waitFor(() => expect(mockEChartsInstance.setOption).toHaveBeenCalledWith(expect.objectContaining({
+            toolbox: expect.objectContaining({
+                feature: expect.objectContaining({
+                    myLocateRange: expect.objectContaining({ title: '跳转到 Timeline' }),
+                }),
+            }),
+        }), expect.anything()));
+    });
+
     beforeEach(() => {
         jest.clearAllMocks();
+        mockT.mockImplementation(key => key);
         mockUseTranslation.mockReturnValue({
             t: mockT,
             i18n: mockI18n,
@@ -235,6 +319,7 @@ describe('LineCharts', () => {
         expect(setOptionCall.toolbox.feature.dataZoom).toBeDefined();
         expect(setOptionCall.toolbox.feature.dataZoom.icon?.back).not.toBe('none');
         expect(setOptionCall.toolbox.feature.myZoomBack).toBeUndefined();
+        expect(setOptionCall.toolbox.feature.myLocateRange).toBeUndefined();
     });
 
     it('should show custom zoom-back toolbox button that calls onZoomBack', async () => {
@@ -408,7 +493,7 @@ describe('LineCharts', () => {
         await waitFor(() => {
             expect(mockEChartsInstance.dispatchAction).toHaveBeenCalledWith({
                 type: 'highlight',
-                seriesName: undefined,
+                seriesName: 'Operators Allocated',
                 dataIndex: [1, 2],
             });
         });
@@ -424,7 +509,7 @@ describe('LineCharts', () => {
         await waitFor(() => {
             expect(mockEChartsInstance.dispatchAction).toHaveBeenCalledWith({
                 type: 'downplay',
-                seriesName: undefined,
+                seriesName: 'Operators Allocated',
                 dataIndex: [],
             });
         });
@@ -440,7 +525,6 @@ describe('LineCharts', () => {
             </TestWrapper>,
         );
 
-        expect(echarts.getInstanceByDom).toHaveBeenCalled();
         expect(mockEChartsInstance.resize).toHaveBeenCalled();
     });
 
@@ -479,7 +563,7 @@ describe('LineCharts', () => {
             // 应该只调用 downplay，不调用 highlight
             expect(mockEChartsInstance.dispatchAction).toHaveBeenCalledWith({
                 type: 'downplay',
-                seriesName: undefined,
+                seriesName: 'Operators Allocated',
                 dataIndex: [],
             });
         });
@@ -495,6 +579,39 @@ describe('LineCharts', () => {
         unmount();
 
         expect(mockEChartsInstance.dispose).toHaveBeenCalled();
+    });
+
+    it('waits for a visible container before initializing', () => {
+        jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(0);
+        const { unmount } = render(<TestWrapper><LineChart {...defaultProps} /></TestWrapper>);
+        expect(echarts.init).not.toHaveBeenCalled();
+        jest.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+        act(() => notifyResize());
+        expect(echarts.init).toHaveBeenCalledTimes(1);
+        act(() => notifyResize());
+        expect(echarts.init).toHaveBeenCalledTimes(1);
+        unmount();
+        expect(disconnect).toHaveBeenCalled();
+    });
+
+    it('cancels pending drawing before disposing on update and unmount', () => {
+        jest.useFakeTimers();
+        const oldChart = { ...mockEChartsInstance, setOption: jest.fn(), dispatchAction: jest.fn(), dispose: jest.fn() };
+        const nextChart = { ...mockEChartsInstance, setOption: jest.fn(), dispatchAction: jest.fn(), dispose: jest.fn() };
+        (echarts.init as jest.Mock).mockReturnValueOnce(oldChart).mockReturnValueOnce(nextChart);
+        const { rerender, unmount } = render(<TestWrapper><LineChart {...defaultProps} /></TestWrapper>);
+        oldChart.dispatchAction.mockClear();
+        rerender(<TestWrapper><LineChart {...defaultProps} graph={{ ...mockGraph, title: 'Updated' }} /></TestWrapper>);
+        expect(oldChart.dispose).toHaveBeenCalledTimes(1);
+        act(() => jest.runOnlyPendingTimers());
+        expect(oldChart.setOption).not.toHaveBeenCalled();
+        expect(oldChart.dispatchAction).not.toHaveBeenCalled();
+        expect(nextChart.setOption).toHaveBeenCalledTimes(1);
+        unmount();
+        nextChart.dispatchAction.mockClear();
+        act(() => jest.runOnlyPendingTimers());
+        expect(nextChart.dispatchAction).not.toHaveBeenCalled();
+        jest.useRealTimers();
     });
 
     it('should handle different languages', () => {

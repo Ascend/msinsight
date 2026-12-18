@@ -649,8 +649,6 @@ void ProjectParserBase::ProcessMetadata(std::vector<std::unique_ptr<UnitTrack>> 
             if (thread->metaData.groupNameValue.empty()) {
                 continue;
             }
-            thread->metaData.groupNameValue = StringUtil::FixGbkMojibakeStr(thread->metaData.groupNameValue);
-            thread->metaData.threadName = StringUtil::FixGbkMojibakeStr(thread->metaData.threadName);
             // 判断是否为group内容，此处进行了一个拆分判断，是由于数据中可能存在将一个通信甬道拆分成两个的情况（mc2算子）
             // 这个场景会在真正的通信域后加上“Aicpu”进行区分，需要将该字段去掉才能与metadata中通信域的数据相匹配
             std::vector<std::string> groupNameSplit = StringUtil::Split(thread->metaData.groupNameValue, " ");
@@ -659,7 +657,7 @@ void ProjectParserBase::ProcessMetadata(std::vector<std::unique_ptr<UnitTrack>> 
             if (!groupInfoOpt.has_value()) {
                 continue;
             }
-            std::string groupName = StringUtil::FixGbkMojibakeStr(groupInfoOpt.value().groupName);
+            std::string groupName = groupInfoOpt.value().groupName;
             thread->metaData.threadName = groupName + ":" + thread->metaData.threadName;
             thread->metaData.rankList = groupInfoOpt.value().globalRanks;
         }
@@ -853,37 +851,38 @@ std::tuple<std::string, std::string> ProjectParserBase::GetClusterInfo(const std
     return {folders.back(), folders.back()};
 }
 
-std::vector<std::string> ProjectParserBase::SearchDeviceInfo(const std::string &searchPath) {
-    // 在PROF_目录下寻找device_x
-    static std::regex profRegex("^PROF_");
-    static std::regex deviceRegex("^device_([0-9]+)$");
-    std::string profDir;
-    for (const auto &folder : FileUtil::GetSubDirs(searchPath)) {
-        std::string folderName = FileUtil::GetFileName(folder);
-        if (std::regex_search(folderName, profRegex)) {
-            profDir = folder;
-            break;
+std::vector<std::string> ProjectParserBase::SearchDeviceInfo(const std::string &reportPath) {
+    static const std::regex deviceRegex("device_([0-9]+)");
+    const auto deviceIdsFromDirs = [](const std::vector<std::string> &folders) {
+        std::vector<std::string> deviceIds;
+        std::smatch match;
+        for (const auto &folder : folders) {
+            if (std::regex_match(folder, match, deviceRegex)) {
+                deviceIds.emplace_back(match[1].str());
+            }
+        }
+        std::sort(deviceIds.begin(), deviceIds.end());
+        return deviceIds;
+    };
+
+    auto deviceIds = deviceIdsFromDirs(FileUtil::GetSubDirs(reportPath));
+    if (!deviceIds.empty() || StringUtil::StartWith(FileUtil::GetFileName(reportPath), "PROF_")) {
+        return deviceIds;
+    }
+
+    // 框架输出目录可以和 PROF_ 目录位于同一层。
+    const auto parentPath = FileUtil::GetParentPath(reportPath);
+    const auto siblings = FileUtil::GetSubDirs(parentPath);
+    for (const auto &folder : siblings) {
+        if (StringUtil::StartWith(folder, "PROF_")) {
+            return deviceIdsFromDirs(FileUtil::GetSubDirs(FileUtil::SplicePath(parentPath, folder)));
         }
     }
-    std::smatch match;
-    std::vector<std::string> res;
-    auto subDir = profDir.empty() ? FileUtil::GetSubDirs(searchPath)
-                                  : FileUtil::GetSubDirs(FileUtil::SplicePath(searchPath, profDir));
-    for (const auto &dir : subDir) {
-        std::string fileName = dir;
-        if (!std::regex_search(fileName, match, deviceRegex)) {
-            continue;
-        }
-        if (match.size() > 1) {
-            res.emplace_back(match[1].str());
-        }
-    }
-    std::sort(res.begin(), res.end());
-    return res;
+    return deviceIdsFromDirs(siblings);
 }
 
 void ProjectParserBase::AddRankDeviceParseFileInfo(ProjectExplorerInfo &info, std::shared_ptr<ParseFileInfo> rankInfo) {
-    auto deviceIdsGetFromDir = ProjectParserBase::SearchDeviceInfo(FileUtil::GetParentPath(rankInfo->parseFilePath));
+    auto deviceIdsGetFromDir = ProjectParserBase::SearchDeviceInfo(rankInfo->parseFilePath);
     auto deviceIdsFromFile = ProjectParserBase::ParseDeviceInfo(info, rankInfo->parseFilePath);
     if (deviceIdsGetFromDir.size() < 2 || deviceIdsFromFile.size() < 2) { // deviceIds size > 2, multi device
         if (!deviceIdsFromFile.empty()) {

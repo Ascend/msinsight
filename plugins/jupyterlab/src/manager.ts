@@ -83,11 +83,11 @@ export class MindStudioManager implements MindStudio.IManager {
 
   /**
    * Start profiler server and show mindstudio iframe
-   * 
+   *
    * @returns A new mindstudio url.
    */
-  async startIframeUrl(): Promise<string> {
-    return await MindStudio.startIframeUrl();
+  async startIframeUrl(signal?: AbortSignal): Promise<string> {
+    return await MindStudio.startIframeUrl(undefined, signal);
   }
 
   /**

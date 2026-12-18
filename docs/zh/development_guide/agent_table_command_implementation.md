@@ -357,10 +357,10 @@ Registry 统一处理 not-ready、busy、stale revision、deadline、队列取�
 
 | 职责 | 文件 |
 | --- | --- |
-| Module Registry、Client、表格适配注册 | `modules/leaks/src/agent/runtime.ts` |
-| MemScope 表格领域适配器 | `modules/leaks/src/agent/systemTableController.ts` |
-| Block View | `modules/leaks/src/components/BlocksTable.tsx` |
-| Event View | `modules/leaks/src/components/EventsTable.tsx` |
+| Module Registry、Client、表格适配注册 | `modules/memscope/src/agent/runtime.ts` |
+| MemScope 表格领域适配器 | `modules/memscope/src/agent/systemTableController.ts` |
+| Block View | `modules/memscope/src/components/BlocksTable.tsx` |
+| Event View | `modules/memscope/src/components/EventsTable.tsx` |
 | Registry | `modules/lib/src/AgentTable/TableControllerRegistry.ts` |
 | Command 定义与校验 | `modules/lib/src/AgentTable/commands.ts` |
 | Command 适配器 | `modules/lib/src/AgentTable/registerTableCommands.ts` |

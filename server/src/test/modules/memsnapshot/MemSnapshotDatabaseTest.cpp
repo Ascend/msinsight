@@ -108,6 +108,151 @@ TEST_F(MemSnapshotDatabaseTest, OpenAndCloseDb) {
 // 测试表存在性检查
 TEST_F(MemSnapshotDatabaseTest, CheckAllTableExist) { EXPECT_TRUE(snapshotDb->CheckAllTableExist()); }
 
+TEST_F(MemSnapshotDatabaseTest, MissingDeviceQueriesReportFailureWithoutAppendingData) {
+    const std::string device = "999";
+    std::vector<Block> blocks;
+    EXPECT_FALSE(snapshotDb->QueryAllBlocks(blocks, device));
+    PaginationParam page;
+    page.currentPage = 1;
+    page.pageSize = 10;
+    EXPECT_EQ(snapshotDb->QueryBlocksByPage(page, device, blocks), -1);
+    EXPECT_FALSE(snapshotDb->QueryBlockById(0, device).has_value());
+    EXPECT_FALSE(snapshotDb->QueryActiveBlocksByEventId(0, device, blocks));
+    std::vector<TraceEntry> events;
+    EXPECT_FALSE(snapshotDb->QuerySegmentEventsUntil(0, device, events));
+    EXPECT_FALSE(snapshotDb->QueryTraceEntryById(0, device).has_value());
+    Block block;
+    EXPECT_FALSE(snapshotDb->QueryFreeRequestedTraceEntryByBlock(block, device).has_value());
+    std::vector<AllocationRecord> records;
+    snapshotDb->QueryMemoryAllocations(device, records);
+    EXPECT_TRUE(records.empty());
+    std::vector<AllocationRecordDTO> overview;
+    std::vector<ReservedRecordDTO> lines;
+    EXPECT_FALSE(snapshotDb->QueryMemoryAllocationCache(device, overview, lines));
+    EXPECT_FALSE(snapshotDb->QueryMemoryAllocationOverviewCache(device, overview));
+    EXPECT_FALSE(snapshotDb->QueryMemoryAllocationLineCache(device, lines));
+    uint64_t maxSize = 123;
+    EXPECT_FALSE(snapshotDb->QueryMemoryAllocationCacheMaxSize(device, maxSize));
+    EXPECT_EQ(maxSize, 123U);
+    MemSnapshotBlockParams blockParams;
+    blockParams.deviceId = device;
+    std::vector<BlockTableItemDTO> blockTable;
+    EXPECT_EQ(snapshotDb->QueryBlocksTable(blockParams, blockTable), -1);
+    MemSnapshotEventParams eventParams;
+    eventParams.deviceId = device;
+    std::vector<TraceEntryTableItemDTO> eventTable;
+    EXPECT_EQ(snapshotDb->QueryTraceEntriesTable(eventParams, eventTable), -1);
+    std::vector<TraceEntryListItemDTO> eventList;
+    EXPECT_EQ(snapshotDb->QueryTraceEntriesList(page, device, eventList), -1);
+    EXPECT_TRUE(blocks.empty());
+    EXPECT_TRUE(events.empty());
+    EXPECT_TRUE(overview.empty());
+    EXPECT_TRUE(lines.empty());
+    EXPECT_EQ(snapshotDb->GetDeviceMaxEntryId(device), -1);
+    int64_t minId = 123;
+    int64_t maxId = 456;
+    snapshotDb->QueryBlockIdRangeByDeviceIdLazy(device, minId, maxId);
+    EXPECT_EQ(minId, 123);
+    EXPECT_EQ(maxId, 456);
+    EXPECT_EQ(snapshotDb->GetKeyInTableDictionaryMap("missing", "action", "alloc"), -1);
+    EXPECT_EQ(snapshotDb->GetKeyInTableDictionaryMap("trace_entry_", "action", "missing-action"), -1);
+    EXPECT_EQ(snapshotDb->GetRealValueInTableDictionaryMap("missing", "action", 123), "123");
+    MemSnapshotAllocationParams allocationParams;
+    allocationParams.deviceId = device;
+    std::vector<MemoryRecord> memoryRecords;
+    snapshotDb->QueryMemoryRecords(allocationParams, memoryRecords);
+    EXPECT_TRUE(memoryRecords.empty());
+    MemSnapshotLeakStatsParams leakParams;
+    leakParams.deviceId = device;
+    MemSnapshotLeakStatsDTO leakStats;
+    EXPECT_FALSE(snapshotDb->QueryPotentialLeakStats(leakParams, leakStats));
+}
+
+TEST_F(MemSnapshotDatabaseTest, DetailedQueriesReportReadDeniedAfterSuccessfulCount) {
+    std::recursive_mutex mutex;
+    FaultInjectableMemSnapshotDatabase database(mutex);
+    ASSERT_TRUE(database.OpenDbReadOnly(testDbPath));
+    const auto denyAddressRead = [](void *, int action, const char *, const char *column, const char *, const char *) {
+        return action == SQLITE_READ && column != nullptr && std::strcmp(column, "address") == 0 ? SQLITE_DENY
+                                                                                                 : SQLITE_OK;
+    };
+    ASSERT_EQ(sqlite3_set_authorizer(database.GetRawDb(), denyAddressRead, nullptr), SQLITE_OK);
+    MemSnapshotBlockParams blockParams;
+    blockParams.deviceId = "0";
+    blockParams.currentPage = 1;
+    blockParams.pageSize = 10;
+    std::vector<BlockTableItemDTO> blocks;
+    EXPECT_EQ(database.QueryBlocksTable(blockParams, blocks), -1);
+    EXPECT_TRUE(blocks.empty());
+    MemSnapshotEventParams eventParams;
+    eventParams.deviceId = "0";
+    eventParams.currentPage = 1;
+    eventParams.pageSize = 10;
+    std::vector<TraceEntryTableItemDTO> events;
+    EXPECT_EQ(database.QueryTraceEntriesTable(eventParams, events), -1);
+    EXPECT_TRUE(events.empty());
+    EXPECT_EQ(sqlite3_set_authorizer(database.GetRawDb(), nullptr, nullptr), SQLITE_OK);
+    database.CloseDb();
+}
+
+TEST_F(MemSnapshotDatabaseTest, AllocationCacheRejectsInvalidPathAndMissingSourceRecords) {
+    EXPECT_FALSE(MemSnapshotDatabase::BuildMemoryAllocationCache("", "0"));
+    EXPECT_FALSE(MemSnapshotDatabase::HasMemoryAllocationCache("", "0"));
+    const auto emptyDbPath = FileUtil::SplicePath(::testing::TempDir(), "snapshot_empty_cache_coverage.db");
+    FileUtil::RemoveFile(emptyDbPath);
+    EXPECT_FALSE(MemSnapshotDatabase::BuildMemoryAllocationCache(emptyDbPath, "0"));
+    EXPECT_FALSE(MemSnapshotDatabase::HasMemoryAllocationCache(emptyDbPath, "0"));
+    FileUtil::RemoveFile(emptyDbPath);
+}
+
+TEST_F(MemSnapshotDatabaseTest, RejectsMalformedTraceSchemaAndUnpairedDeviceTables) {
+    const auto dbPath = FileUtil::SplicePath(::testing::TempDir(), "snapshot_invalid_schema_coverage.db");
+    FileUtil::RemoveFile(dbPath);
+    sqlite3 *raw = nullptr;
+    ASSERT_EQ(sqlite3_open(dbPath.c_str(), &raw), SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(raw,
+                  "CREATE TABLE dictionary (`table` TEXT, `column` TEXT, `key` TEXT, `value` TEXT);"
+                  "CREATE TABLE block_0 (id INTEGER);"
+                  "CREATE TABLE trace_entry_0 (invalid_column INTEGER);",
+                  nullptr, nullptr, nullptr),
+        SQLITE_OK);
+    ASSERT_EQ(sqlite3_close(raw), SQLITE_OK);
+    std::recursive_mutex mutex;
+    MemSnapshotDatabase database(mutex);
+    EXPECT_FALSE(database.OpenDbReadOnly(dbPath));
+    EXPECT_FALSE(database.IsOpen());
+    ASSERT_EQ(sqlite3_open(dbPath.c_str(), &raw), SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(raw, "DROP TABLE trace_entry_0", nullptr, nullptr, nullptr), SQLITE_OK);
+    ASSERT_EQ(sqlite3_close(raw), SQLITE_OK);
+    EXPECT_FALSE(database.OpenDbReadOnly(dbPath));
+    EXPECT_FALSE(database.IsOpen());
+    ASSERT_EQ(sqlite3_open(dbPath.c_str(), &raw), SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(raw, "CREATE TABLE trace_entry_0 (id INTEGER);CREATE TABLE block_1 (id INTEGER);", nullptr,
+                  nullptr, nullptr),
+        SQLITE_OK);
+    ASSERT_EQ(sqlite3_close(raw), SQLITE_OK);
+    EXPECT_FALSE(database.OpenDbReadOnly(dbPath));
+    EXPECT_FALSE(database.IsOpen());
+    FileUtil::RemoveFile(dbPath);
+}
+
+TEST_F(MemSnapshotDatabaseTest, LazyBlockRangeMatchesRowsAndIsStableOnReuse) {
+    std::vector<Block> blocks;
+    ASSERT_TRUE(snapshotDb->QueryAllBlocks(blocks, "0"));
+    ASSERT_FALSE(blocks.empty());
+    const auto range = std::minmax_element(
+        blocks.begin(), blocks.end(), [](const Block &left, const Block &right) { return left.id < right.id; });
+    int64_t minId = 0;
+    int64_t maxId = 0;
+    snapshotDb->QueryBlockIdRangeByDeviceIdLazy("0", minId, maxId);
+    EXPECT_EQ(minId, range.first->id);
+    EXPECT_EQ(maxId, range.second->id);
+    minId = maxId = 0;
+    snapshotDb->QueryBlockIdRangeByDeviceIdLazy("0", minId, maxId);
+    EXPECT_EQ(minId, range.first->id);
+    EXPECT_EQ(maxId, range.second->id);
+}
+
 TEST_F(MemSnapshotDatabaseTest, CloseDbWhenRequiredTablesAreMissing) {
     const std::string invalidDbPath = testDbPath + ".invalid_tables.db";
     sqlite3 *invalidDb = nullptr;
@@ -931,6 +1076,60 @@ TEST_F(MemSnapshotDatabaseTest, QueryFreeRequestedTraceEntryByBlock) {
         }
     }
     EXPECT_TRUE(foundBlockWithFree || !blocks.empty());
+}
+
+TEST_F(MemSnapshotDatabaseTest, QueryFreeRequestedTraceEntryRespectsLifecycleAndReturnsEarliestEvent) {
+    const std::string eventDbPath = testDbPath + ".free_requested.db";
+    sqlite3 *eventDb = nullptr;
+    ASSERT_EQ(sqlite3_open(eventDbPath.c_str(), &eventDb), SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(eventDb,
+                  "CREATE TABLE dictionary (`table` TEXT, `column` TEXT, `key` TEXT, `value` TEXT);"
+                  "CREATE TABLE block_0 (`id` INTEGER PRIMARY KEY, `address` INTEGER, `size` INTEGER, "
+                  "`requestedSize` INTEGER, `state` INTEGER, `allocEventId` INTEGER, `freeEventId` INTEGER);"
+                  "CREATE TABLE trace_entry_0 (`id` INTEGER PRIMARY KEY, `action` INTEGER, `address` INTEGER, "
+                  "`size` INTEGER, `stream` INTEGER, `allocated` INTEGER, `active` INTEGER, `reserved` INTEGER, "
+                  "`callstack` TEXT);"
+                  "INSERT INTO dictionary VALUES ('trace_entry_0', 'action', '4', 'free_requested');"
+                  "INSERT INTO trace_entry_0 VALUES (30, 4, 4096, 0, 3, 0, 0, 0, 'later');"
+                  "INSERT INTO trace_entry_0 VALUES (20, 4, 4096, 0, 2, 0, 0, 0, 'earliest');"
+                  "INSERT INTO trace_entry_0 VALUES (110, 4, 4096, 0, 4, 0, 0, 0, 'reused_address');",
+                  nullptr, nullptr, nullptr),
+        SQLITE_OK);
+    sqlite3_close(eventDb);
+
+    auto eventSnapshotDb = DataBaseManager::Instance().GetMemSnapshotDatabase(eventDbPath);
+    ASSERT_NE(eventSnapshotDb, nullptr);
+    ASSERT_TRUE(eventSnapshotDb->OpenDbReadOnly(eventDbPath));
+
+    Block releasedBlock;
+    releasedBlock.address = 4096;
+    releasedBlock.allocEventId = 10;
+    releasedBlock.freeEventId = 100;
+    const auto boundedEntry = eventSnapshotDb->QueryFreeRequestedTraceEntryByBlock(releasedBlock, "0");
+    ASSERT_TRUE(boundedEntry.has_value());
+    EXPECT_EQ(boundedEntry->id, 20);
+    EXPECT_EQ(boundedEntry->callstack, "earliest");
+
+    Block unreleasedBlock;
+    unreleasedBlock.address = 4096;
+    unreleasedBlock.allocEventId = 100;
+    unreleasedBlock.freeEventId = -1;
+    const auto unboundedEntry = eventSnapshotDb->QueryFreeRequestedTraceEntryByBlock(unreleasedBlock, "0");
+    ASSERT_TRUE(unboundedEntry.has_value());
+    EXPECT_EQ(unboundedEntry->id, 110);
+
+    Block addressReuseOnly;
+    addressReuseOnly.address = 4096;
+    addressReuseOnly.allocEventId = 40;
+    addressReuseOnly.freeEventId = 100;
+    EXPECT_FALSE(eventSnapshotDb->QueryFreeRequestedTraceEntryByBlock(addressReuseOnly, "0").has_value());
+
+    eventSnapshotDb->CloseDb();
+    DataBaseManager::Instance().Clear(DatabaseType::MEM_SNAPSHOT);
+    std::remove(eventDbPath.c_str());
+    snapshotDb = DataBaseManager::Instance().GetMemSnapshotDatabase(testDbPath);
+    ASSERT_NE(snapshotDb, nullptr);
+    ASSERT_TRUE(snapshotDb->OpenDbReadOnly(testDbPath));
 }
 
 // 测试查询blocks表带Size范围过滤

@@ -1,4 +1,3 @@
-import { errorCenter, ErrorCode, WsError } from '@insight/lib';
 /*
  * -------------------------------------------------------------------------
  * This file is part of the MindStudio project.
@@ -16,6 +15,8 @@ import { errorCenter, ErrorCode, WsError } from '@insight/lib';
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import { errorCenter, ErrorCode, WsError } from '@insight/lib';
+import { resolveSnapshotFailure, type SnapshotFailureEvent } from '@insight/lib/connection';
 import type { MemSnapshotContext } from '../state/MemSnapshotContext';
 import { restoreMemoryCommon } from '../common/shared/state/reset';
 import { runInAction } from 'mobx';
@@ -338,43 +339,49 @@ const replayPendingMemSnapshotCompletion = (session: MemSnapshotContext): void =
     applyMemSnapshotParseCompleted(session, data);
 };
 
-export const importRemoteHandler = (session: MemSnapshotContext, data: any): void => {
-    if (!data || !syncMemSnapshotAttempt(session, data)) {
+export const importRemoteHandler = (session: MemSnapshotContext, data: RemoteImportData): void => {
+    // Ordinary responses can arrive while a newer import still owns the snapshot state.
+    if (!session || !data || typeof data !== 'object' || data.memSnapshotImportPending === true ||
+        (session.memSnapshotImportPending && data.memSnapshotParseAttempt === undefined) || !syncMemSnapshotAttempt(session, data)) {
         return;
     }
-    if (session.memSnapshotParseFailure && isCurrentMemSnapshotParse(session, session.memSnapshotParseFailure.fileId) &&
-        isMemSnapshotSourceFile(session, session.memSnapshotParseFailure.fileId)) {
-        return;
-    }
-    if (!session || typeof data !== 'object') {
-        return;
-    }
-    const fileId = getImportedMemSnapshotFile(data as RemoteImportData);
+    const fileId = getImportedMemSnapshotFile(data);
     if (!fileId) {
+        // Framework omits the attempt only for ordinary imports. An early directory
+        // failure can carry a generation even when there is no resolved child yet.
+        const hasImportTarget = [data.selectedFilePath, data.projectPath, data.dataSource?.selectedFilePath, data.dataSource?.projectPath]
+            .some(path => Array.isArray(path) ? path.length > 0 : Boolean(path));
+        if (data.memSnapshotParseAttempt !== undefined || data.memSnapshotParseFailure != null ||
+            (!data.importResult && !hasImportTarget)) {
+            return;
+        }
         runInAction(() => {
-            clearMemSnapshotState(session);
+            session.memSnapshotSourcePaths = [];
+            session.memSnapshotParseFailure = null;
+            session.dbPath = '';
+            session.fileHash = '';
+            clearMemSnapshot(session);
         });
         return;
     }
     runInAction(() => {
+        session.memSnapshotSourcePaths = [fileId];
         beginMemSnapshotParse(session, fileId, true);
         replayPendingMemSnapshotCompletion(session);
     });
 };
 
-export const switchDirectoryHandler = (session: MemSnapshotContext, data: any): void => {
-    if (!data || !syncMemSnapshotAttempt(session, data)) {
+export const switchDirectoryHandler = (session: MemSnapshotContext, data: RemoteImportData): void => {
+    if (!session || !data || typeof data !== 'object' || data.memSnapshotImportPending === true ||
+        (session.memSnapshotImportPending && data.memSnapshotImportPending !== false) || !syncMemSnapshotAttempt(session, data)) {
         return;
     }
-    if (session.memSnapshotParseFailure && isCurrentMemSnapshotParse(session, session.memSnapshotParseFailure.fileId) &&
-        isMemSnapshotSourceFile(session, session.memSnapshotParseFailure.fileId)) {
+    const fileId = getImportedMemSnapshotFile(data);
+    if (fileId && data.memSnapshotSourcePaths?.length && !isMemSnapshotSourceFile(session, fileId)) {
         return;
     }
-    if (!session || typeof data !== 'object') {
-        return;
-    }
-    const fileId = getImportedMemSnapshotFile(data as RemoteImportData);
     runInAction(() => {
+        session.memSnapshotSourcePaths = fileId ? [fileId] : [];
         if (!fileId) {
             clearMemSnapshotState(session);
             return;
@@ -385,7 +392,7 @@ export const switchDirectoryHandler = (session: MemSnapshotContext, data: any): 
 };
 
 export const frameLoadedHandler = (session: MemSnapshotContext, data: any): void => {
-    if (!data || !syncMemSnapshotAttempt(session, data)) {
+    if (!data || !syncMemSnapshotAttempt(session, data) || session.memSnapshotImportPending) {
         return;
     }
     if (session.memSnapshotParseFailure && isCurrentMemSnapshotParse(session, session.memSnapshotParseFailure.fileId) &&
@@ -598,12 +605,12 @@ const syncMemSnapshotAttempt = (session: MemSnapshotContext, data: RemoteImportD
     return true;
 };
 
-export const parseFailedHandler = (session: MemSnapshotContext, data: { fileId?: string; error?: unknown }): void => {
-    const fileId = data.fileId ?? session.memSnapshotParseFileId;
-    if (!isMemSnapshotSourceFile(session, fileId)) {
+export const parseFailedHandler = (session: MemSnapshotContext, data: SnapshotFailureEvent): void => {
+    const failure = resolveSnapshotFailure(data, normalizeFilePath);
+    if (!failure || !isMemSnapshotSourceFile(session, failure.fileId)) {
         return;
     }
-    applyMemSnapshotFailure(session, { fileId, error: getSnapshotError(data.error) });
+    applyMemSnapshotFailure(session, failure);
 };
 
 export const updateSessionHandler = (session: MemSnapshotContext, data: Record<string, unknown>): void => {

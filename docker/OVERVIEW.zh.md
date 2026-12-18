@@ -8,7 +8,7 @@
 
   - [AscendHub镜像仓库](https://www.hiascend.com/developer/ascendhub)
   - [MindStudio Insight 代码仓](https://gitcode.com/Ascend/msinsight)
-  - [MindStudio Insight 昇腾社区](https://www.hiascend.com/document/detail/zh/mindstudio/2600/GUI_baseddevelopmenttool/MindStudioInsight/docs/zh/user_guide/overview.md)
+  - [MindStudio Insight 昇腾社区](https://www.hiascend.com/document/detail/zh/mindstudio/latest/GUI_baseddevelopmenttool/MindStudioInsight/docs/zh/user_guide/overview.md)
   - [问题反馈](https://gitcode.com/Ascend/msinsight/issues)
 
 ---
@@ -37,10 +37,14 @@ Tag 遵循以下格式：
 
 默认镜像以多架构 manifest 形式发布，同一 Tag 支持 `x86_64` 和 `aarch64`，Docker 会根据运行环境自动拉取匹配架构的镜像。
 
+### 最新版本 MindStudio Insight 26.2.0
+
+如下所示是 MindStudio Insight 最新发布的 26.2.0 版本的所有镜像，历史版本所有的 Tag 请参考 [Supported Tags](https://gitcode.com/Ascend/msinsight/blob/master/docker/supported_tags.md)
+
 | Tag | 操作系统 | 内置Python版本 | Dockerfile |
 | ------ | ------ | ------ | ------ |
-| `26.2.0-ubuntu22.04-py3.10` | Ubuntu 22.04 | 3.10 | [Dockerfile.ubuntu](https://gitcode.com/Ascend/msinsight/blob/26.2.0/docker/Dockerfile.ubuntu) |
-| `26.2.0-openeuler24.03-py3.11` | openEuler 24.03 LTS | 3.11 | [Dockerfile.openEuler](https://gitcode.com/Ascend/msinsight/blob/26.2.0/docker/Dockerfile.openEuler) |
+| `26.2.0-ubuntu22.04-py3.10` | Ubuntu 22.04 | 3.10 | [Dockerfile.ubuntu](https://gitcode.com/Ascend/msinsight/blob/master/docker/Dockerfile.ubuntu) |
+| `26.2.0-openeuler24.03-py3.11` | openEuler 24.03 LTS | 3.11 | [Dockerfile.openEuler](https://gitcode.com/Ascend/msinsight/blob/master/docker/Dockerfile.openEuler) |
 
 ### 目录结构
 
@@ -49,6 +53,7 @@ docker/
 ├── Dockerfile.ubuntu           # Ubuntu 22.04 镜像 Dockerfile
 ├── Dockerfile.openEuler        # openEuler 24.03 LTS 镜像 Dockerfile
 ├── entrypoint.sh               # 容器启动脚本
+├── nginx-main.conf              # 共用的 nginx 主配置
 ├── nginx.conf                  # HTTPS + mTLS nginx 配置
 ├── nginx-http.conf             # HTTP nginx 配置
 ├── ws-map.conf                 # WebSocket Upgrade 请求检测配置
@@ -85,6 +90,8 @@ https://gitcode.com/Ascend/msinsight/releases/download/tag_MindStudio_${TAG}/Min
 
 ### 运行
 
+建议使用有 Docker 操作权限的宿主机普通用户执行以下 `docker run` 命令，避免以 root 用户或通过 `sudo` 执行。`--user` 将当前用户的 UID 和 GID 传给容器，该用户需有权访问挂载的数据和 mTLS 证书。
+
 #### 推荐：HTTPS + mTLS 模式运行
 
 **强烈建议在生产环境下使用 HTTPS + mTLS 模式。**
@@ -106,6 +113,7 @@ ca.crt
 ```bash
 # 示例中将容器 443 端口映射到宿主机 9443 端口，可按需替换宿主机端口
 docker run -d \
+  --user "$(id -u):$(id -g)" \
   -p <host_https_port>:443 \
   -v /path/to/profile_data:/opt/insight/data \
   -v /path/to/certs:/etc/nginx/certs:ro \
@@ -126,6 +134,7 @@ HTTPS + mTLS 模式下，浏览器还会通过客户端证书完成双向认证�
 ```bash
 # 示例中将容器 80 端口映射到宿主机 9880 端口，可按需替换宿主机端口
 docker run -d \
+  --user "$(id -u):$(id -g)" \
   -p <host_http_port>:80 \
   -v /path/to/profile_data:/opt/insight/data \
   --name msinsight \
@@ -145,8 +154,6 @@ http://<host_ip>:9880
 上述示例中的 `<host_ip>` 为容器所在宿主机 IP 地址，需确保对应宿主机端口可从客户端网络连通。
 
 容器会将根路径 `/` 重定向到 `/?proxy=true`，前端会连接当前浏览器端口，nginx 将 WebSocket 流量代理到容器内后端服务。
-
-> **已知限制：** 当前 Docker 单服务镜像不启动 Insight Web Agent 的 ACP/Node 运行时，也未配置对应的 nginx API/SSE 代理和 capability token。界面中可能显示 Agent 入口，但该功能在 Docker 形态下暂不可用。请勿直接对外暴露容器内的 ACP 管理端口作为替代方案。
 
 ### 本地构建
 

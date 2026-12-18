@@ -434,6 +434,7 @@ void ProjectParserDb::GetReportFilesOneFile(const Dic::Module::Global::ProjectEx
         hostMap[host][file];
     }
     auto rankList = database->QueryRankId();
+    const bool isMsprof = DataBaseManager::Instance().GetFileType(file) == FileType::MS_PROF;
     const bool hasPlatformData = FullDb::HasPlatformTimelineData(database);
     bool platformSourceRegistered = false;
     for (auto rank : rankList) {
@@ -452,8 +453,12 @@ void ProjectParserDb::GetReportFilesOneFile(const Dic::Module::Global::ProjectEx
         parsefileInfo->host = host;
         parsefileInfo->rankId = host + rank;
         auto rankIdDeviceMap = database->QueryRankIdAndDeviceMap();
-        auto deviceIdInMem = database->GetDeviceIdFromMemoryTable();
-        SetRankDeviceMap(parsefileInfo, rankIdDeviceMap, deviceIdInMem, rank);
+        if (isMsprof && parsefileInfo->type != DEVICE_CHIP && !rank.empty() &&
+            rank.find_first_not_of("0123456789") == std::string::npos) {
+            parsefileInfo->deviceId = rank;
+        } else {
+            SetRankDeviceMap(parsefileInfo, rankIdDeviceMap, database->GetDeviceIdFromMemoryTable(), rank);
+        }
         std::string rankName = rank;
         hostMap[host][file].push_back(rank);
         DataBaseManager::Instance().SetDbPathMapping(host + rank, file, host + "Host");
@@ -855,11 +860,15 @@ bool ProjectParserDb::IsThreadingAnalysisDbFile(const std::string &filePath) {
 std::vector<std::string> ProjectParserDb::GetDbFilesInDir(const std::string &filePath) {
     std::vector<std::string> dbFiles;
     if (!FileUtil::IsFolder(filePath)) {
-        if (FileUtil::GetFileName(filePath) == "platform.db") {
+        const auto fileName = FileUtil::GetFileName(filePath);
+        if (fileName == "platform.db") {
             return dbFiles;
         }
         dbFiles.emplace_back(filePath);
-        if (std::regex_match(FileUtil::GetFileName(filePath), std::regex(npumonitorDBReg))) {
+        static const std::regex msprofRegex(msprofDBReg);
+        if (std::regex_match(fileName, msprofRegex)) {
+            DataBaseManager::Instance().SetFileType(FileType::MS_PROF, filePath);
+        } else if (std::regex_match(fileName, std::regex(npumonitorDBReg))) {
             DataBaseManager::Instance().SetFileType(FileType::PYTORCH, filePath);
         }
         DataBaseManager::Instance().SetDataType(DataType::DB, filePath);

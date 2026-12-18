@@ -57,7 +57,7 @@ std::string Text(sqlite3_stmt *statement, int column) {
 
 bool OpenReadOnly(const std::string &path, Connection &connection, std::string &error) {
 #ifdef _WIN32
-    const std::string utfPath = StringUtil::ToUtf8Str(FileUtil::ConvertToLongPath(path));
+    const std::string utfPath = FileUtil::ConvertToLongPath(path);
 #else
     const std::string &utfPath = path;
 #endif

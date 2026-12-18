@@ -6,9 +6,9 @@
 
 - Where to get help:
 
-  - [AtlasHub Image Repository](https://www.hiascend.com/developer/ascendhub)
+  - [AtlasHub Image Repository](https://www.hiascend.com/en/developer/ascendhub)
   - [MindStudio Insight Code Repository](https://gitcode.com/Ascend/msinsight)
-  - [MindStudio Insight Atlas Community](https://www.hiascend.com/document/detail/zh/mindstudio/2600/GUI_baseddevelopmenttool/MindStudioInsight/docs/zh/user_guide/overview.md)
+  - [MindStudio Insight Atlas Community](https://www.hiascend.com/document/detail/en/mindstudio/latest/GUI_baseddevelopmenttool/MindStudioInsight/docs/en/user_guide/overview.md)
   - [Issue Tracker](https://gitcode.com/Ascend/msinsight/issues)
 
 ---
@@ -37,10 +37,14 @@ Tags follow this format:
 
 By default, images are published as multi-architecture manifests. The same tag supports both `x86_64` and `aarch64`, and Docker automatically pulls the image matching the runtime platform.
 
+### LATEST MindStudio Insight 26.2.0
+
+For tags associated with historical versions, please refer to [Supported Tags](https://gitcode.com/Ascend/msinsight/blob/master/docker/supported_tags.md).
+
 | Tag | Operating System | Built-in Python Version | Dockerfile |
 | ------ | ------ | ------ | ------ |
-| `26.2.0-ubuntu22.04-py3.10` | Ubuntu 22.04 | 3.10 | [Dockerfile.ubuntu](https://gitcode.com/Ascend/msinsight/blob/26.2.0/docker/Dockerfile.ubuntu) |
-| `26.2.0-openeuler24.03-py3.11` | openEuler 24.03 LTS | 3.11 | [Dockerfile.openEuler](https://gitcode.com/Ascend/msinsight/blob/26.2.0/docker/Dockerfile.openEuler) |
+| `26.2.0-ubuntu22.04-py3.10` | Ubuntu 22.04 | 3.10 | [Dockerfile.ubuntu](https://gitcode.com/Ascend/msinsight/blob/master/docker/Dockerfile.ubuntu) |
+| `26.2.0-openeuler24.03-py3.11` | openEuler 24.03 LTS | 3.11 | [Dockerfile.openEuler](https://gitcode.com/Ascend/msinsight/blob/master/docker/Dockerfile.openEuler) |
 
 ### Directory Structure
 
@@ -49,6 +53,7 @@ docker/
 ├── Dockerfile.ubuntu           # Dockerfile for Ubuntu 22.04 image
 ├── Dockerfile.openEuler        # Dockerfile for openEuler 24.03 LTS image
 ├── entrypoint.sh               # Container startup script
+├── nginx-main.conf              # Shared nginx main configuration
 ├── nginx.conf                  # HTTPS + mTLS nginx configuration
 ├── nginx-http.conf             # HTTP nginx configuration
 ├── ws-map.conf                 # WebSocket upgrade detection map
@@ -85,6 +90,8 @@ The corresponding `.sha256` file is also downloaded and verified. If checksum ve
 
 ### Run
 
+Run the following `docker run` commands as an ordinary host user with Docker access. Avoid running them as root or with `sudo`. The `--user` option passes the current user's UID and GID to the container. This user must have access to the mounted data and any mTLS certificates.
+
 #### Recommended: Run in HTTPS + mTLS Mode
 
 **HTTPS + mTLS mode is strongly recommended for production environments.**
@@ -106,6 +113,7 @@ Example:
 ```bash
 # This example maps container port 443 to host port 9443. Replace the host port as needed.
 docker run -d \
+  --user "$(id -u):$(id -g)" \
   -p <host_https_port>:443 \
   -v /path/to/profile_data:/opt/insight/data \
   -v /path/to/certs:/etc/nginx/certs:ro \
@@ -126,6 +134,7 @@ In HTTPS + mTLS mode, the browser also completes mutual authentication by using 
 ```bash
 # This example maps container port 80 to host port 9880. Replace the host port as needed.
 docker run -d \
+  --user "$(id -u):$(id -g)" \
   -p <host_http_port>:80 \
   -v /path/to/profile_data:/opt/insight/data \
   --name msinsight \
@@ -145,8 +154,6 @@ http://<host_ip>:9880
 In the examples above, `<host_ip>` is the IP address of the host where the container runs. Ensure that the corresponding host port is reachable from the client network.
 
 The container redirects `/` to `/?proxy=true`. The frontend connects to the current browser port, and nginx proxies WebSocket traffic to the backend service inside the container.
-
-> **Known limitation:** The current single-service Docker image does not start the Insight Web Agent ACP/Node runtime or configure its nginx API/SSE proxy and capability token. The Agent entry may be visible in the UI, but the feature is currently unavailable in the Docker deployment. Do not expose the container's ACP management port directly as a workaround.
 
 ### Local Build
 

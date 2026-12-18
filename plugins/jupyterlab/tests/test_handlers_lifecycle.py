@@ -4,9 +4,12 @@
 """Focused process lifecycle tests for the JupyterLab handlers."""
 
 import ast
+import asyncio
+from unittest.mock import AsyncMock
 import json
 import os
 import socket
+import shutil
 import sys
 import types
 
@@ -57,16 +60,32 @@ if 'tornado' not in sys.modules:
 from mindstudio_insight_jupyterlab import handlers  # noqa: E402 - import after installing dependency stubs
 
 
+def isolate_handler_state(monkeypatch):
+    for name in (
+        'profiler_process',
+        'profiler_ports',
+        'acp_process',
+        'acp_endpoints',
+        'acp_capability_tokens',
+        'cleanup_tasks',
+        'cleanup_locks',
+    ):
+        monkeypatch.setattr(handlers, name, {})
+    monkeypatch.setattr(handlers, 'closing_sessions', set())
+
+
 class FakeProcess:
     def __init__(self, wait_error=None):
         self.wait_error = wait_error
         self.terminated = False
         self.killed = False
+        self.waited = False
 
     def terminate(self):
         self.terminated = True
 
     def wait(self, timeout):
+        self.waited = True
         assert timeout == 3
         if self.wait_error:
             raise self.wait_error
@@ -91,6 +110,10 @@ def _patch_node(monkeypatch, path='/bin/node', version='v22.14.0'):
 
 @pytest.fixture(autouse=True)
 def reset_process_state():
+    handlers.profiler_ports.clear()
+    handlers.cleanup_tasks.clear()
+    handlers.cleanup_locks.clear()
+    handlers.closing_sessions.clear()
     handlers.profiler_process.clear()
     handlers.acp_process.clear()
     handlers.acp_capability_tokens.clear()
@@ -115,7 +138,6 @@ def test_handlers_module_has_one_header_and_one_definition_per_name():
 def test_start_profiler_server_records_spawn_and_returns_true(monkeypatch):
     process = FakeProcess()
     monkeypatch.setattr(handlers, 'ensure_mindstudio_insight_dir', lambda: '/tmp/cache')
-    monkeypatch.setattr(handlers, 'get_local_ip', lambda: '127.0.0.1')
     monkeypatch.setattr(handlers, 'find_available_port', lambda *_args: 9010)
     monkeypatch.setattr(handlers.os.path, 'isfile', lambda _path: True)
     monkeypatch.setattr(handlers.os, 'chmod', lambda *_args: None)
@@ -123,16 +145,14 @@ def test_start_profiler_server_records_spawn_and_returns_true(monkeypatch):
     monkeypatch.setattr(handlers.subprocess, 'Popen', lambda *_args, **_kwargs: process)
     monkeypatch.setattr(handlers.uuid, 'uuid4', lambda: 'new-profiler')
 
-    assert handlers.start_profiler_server() is True
-    assert handlers.available_port == 9010
-    assert handlers.profiler_server_id == 'new-profiler'
+    assert handlers.start_profiler_server('127.0.0.1', 'new-profiler', handlers.get_process_env()) is True
+    assert handlers.profiler_ports['new-profiler'] == 9010
     assert handlers.profiler_process == {'new-profiler': process}
 
 
 @pytest.mark.parametrize('failure', ['allocation', 'path', 'spawn'])
 def test_start_profiler_server_controls_expected_failures(monkeypatch, failure):
     monkeypatch.setattr(handlers, 'ensure_mindstudio_insight_dir', lambda: '/tmp/cache')
-    monkeypatch.setattr(handlers, 'get_local_ip', lambda: '127.0.0.1')
     monkeypatch.setattr(handlers, 'find_available_port', lambda *_args: None if failure == 'allocation' else 9010)
     monkeypatch.setattr(handlers.os.path, 'isfile', lambda _path: failure != 'path')
     monkeypatch.setattr(handlers.os, 'chmod', lambda *_args: None)
@@ -145,13 +165,13 @@ def test_start_profiler_server_controls_expected_failures(monkeypatch, failure):
 
     monkeypatch.setattr(handlers.subprocess, 'Popen', popen)
 
-    assert handlers.start_profiler_server() is False
+    assert handlers.start_profiler_server('127.0.0.1', 'new-profiler', handlers.get_process_env()) is False
     assert not handlers.profiler_process
 
 
 @pytest.mark.parametrize('failure', ['entry', 'node', 'spawn'])
 def test_start_acp_returns_status_for_path_node_and_spawn_failures(monkeypatch, failure):
-    handlers.profiler_server_id = 'profiler'
+    handlers.profiler_ports['profiler'] = 9010
     handlers.profiler_process['profiler'] = FakeProcess()
     monkeypatch.setattr(handlers, 'ensure_mindstudio_insight_dir', lambda: '/tmp/cache')
     monkeypatch.setattr(handlers.os.path, 'isfile', lambda _path: failure != 'entry')
@@ -160,7 +180,6 @@ def test_start_acp_returns_status_for_path_node_and_spawn_failures(monkeypatch, 
         monkeypatch.setattr(handlers, '_bundled_node_path', lambda *_args: None)
     else:
         _patch_node(monkeypatch)
-    monkeypatch.setattr(handlers, 'get_local_ip', lambda: '127.0.0.1')
     monkeypatch.setattr(handlers, 'find_available_port', lambda *_args: 9011)
 
     def popen(*_args, **_kwargs):
@@ -170,7 +189,9 @@ def test_start_acp_returns_status_for_path_node_and_spawn_failures(monkeypatch, 
 
     monkeypatch.setattr(handlers.subprocess, 'Popen', popen)
 
-    result = handlers.start_acp_node_service('http://127.0.0.1:8888')
+    result = asyncio.run(
+        handlers.start_acp_node_service('http://127.0.0.1:8888', '127.0.0.1', 'profiler', handlers.get_process_env())
+    )
     expected = {
         'entry': 'start-failed',
         'node': 'start-failed',
@@ -187,27 +208,36 @@ def test_acp_launch_keeps_profiler_and_returns_status(monkeypatch, status):
     new_profiler = FakeProcess()
     handlers.profiler_process['old'] = old_profiler
 
-    def start_profiler():
-        handlers.profiler_server_id = 'new'
+    monkeypatch.setattr(handlers.uuid, 'uuid4', lambda: 'new')
+    monkeypatch.setattr(handlers, 'wait_profiler_server', AsyncMock())
+    monkeypatch.setattr(handlers, 'get_process_env', lambda: {})
+
+    def start_profiler(host, server_id, env):
+        assert host == '127.0.0.1'
+        assert server_id == 'new'
         handlers.profiler_process['new'] = new_profiler
-        handlers.available_port = 9010
+        handlers.profiler_ports[server_id] = 9010
         return True
 
     monkeypatch.setattr(handlers, 'start_profiler_server', start_profiler)
     monkeypatch.setattr(
         handlers,
         'start_acp_node_service',
-        lambda _origin: {
-            'status': status,
-            'port': 9011 if status == 'starting' else None,
-            'token': 'test-token' if status == 'starting' else None,
-            'nodeVersion': None,
-        },
+        AsyncMock(
+            return_value={
+                'status': status,
+                'port': 9011 if status == 'starting' else None,
+                'token': 'test-token' if status == 'starting' else None,
+                'nodeVersion': None,
+            }
+        ),
     )
-    monkeypatch.setattr(handlers, 'check_jupyter_server_proxy_installed', lambda: False)
+    monkeypatch.setattr(handlers, 'check_jupyter_server_proxy_installed', lambda *_args: False)
 
     class FakeHandler:
+        application = None
         request = types.SimpleNamespace(protocol='http', host='127.0.0.1:8888')
+        settings = {'mindstudio_server_app': types.SimpleNamespace(ip='127.0.0.1')}
 
         def __init__(self):
             self.status = 200
@@ -221,7 +251,7 @@ def test_acp_launch_keeps_profiler_and_returns_status(monkeypatch, status):
 
     get_method = getattr(handlers.IFrameConfigHandler.get, '__wrapped__', handlers.IFrameConfigHandler.get)
     request = FakeHandler()
-    get_method(request)
+    asyncio.run(get_method(request))
 
     assert getattr(request, 'status', 200) != 503
     payload = json.loads(request.body)
@@ -262,7 +292,7 @@ def test_id_scoped_and_shutdown_cleanup_terminate_paired_children_safely():
 
 
 def test_rejects_old_node_before_allocating_or_spawning_acp(monkeypatch):
-    handlers.profiler_server_id = 'profiler'
+    handlers.profiler_ports['profiler'] = 9010
     handlers.profiler_process['profiler'] = FakeProcess()
     monkeypatch.setattr(handlers, 'get_process_env', lambda: {'PATH': '/bin'})
     monkeypatch.setattr(handlers, '_bundled_node_path', lambda *_args: '/bin/node')
@@ -270,20 +300,21 @@ def test_rejects_old_node_before_allocating_or_spawning_acp(monkeypatch):
     monkeypatch.setattr(handlers, 'find_available_port', lambda *_args: pytest.fail('port must not be exposed'))
     monkeypatch.setattr(handlers.subprocess, 'Popen', lambda *_args, **_kwargs: pytest.fail('must not spawn'))
 
-    result = handlers.start_acp_node_service('http://127.0.0.1:8888')
+    result = asyncio.run(
+        handlers.start_acp_node_service('http://127.0.0.1:8888', '127.0.0.1', 'profiler', handlers.get_process_env())
+    )
     assert result['status'] == 'start-failed'
     assert result['nodeVersion'] == '22.13.9'
     assert result['port'] is None
 
 
 def test_acp_launch_passes_random_capability_and_allowed_origin(monkeypatch):
-    handlers.profiler_server_id = 'profiler'
+    handlers.profiler_ports['profiler'] = 9010
     handlers.profiler_process['profiler'] = FakeProcess()
     monkeypatch.setattr(handlers, 'ensure_mindstudio_insight_dir', lambda: '/tmp/cache')
     monkeypatch.setattr(handlers.os.path, 'isfile', lambda _path: True)
     monkeypatch.setattr(handlers, 'get_process_env', lambda: {'PATH': '/bin'})
     _patch_node(monkeypatch)
-    monkeypatch.setattr(handlers, 'get_local_ip', lambda: '127.0.0.1')
     monkeypatch.setattr(handlers, 'find_available_port', lambda *_args: 9011)
     monkeypatch.setattr(handlers.secrets, 'token_urlsafe', lambda _size: 'random-capability')
     captured = {}
@@ -295,9 +326,11 @@ def test_acp_launch_passes_random_capability_and_allowed_origin(monkeypatch):
 
     monkeypatch.setattr(handlers.subprocess, 'Popen', popen)
 
-    result = handlers.start_acp_node_service('http://127.0.0.1:8888')
+    result = asyncio.run(
+        handlers.start_acp_node_service('http://127.0.0.1:8888', '127.0.0.1', 'profiler', handlers.get_process_env())
+    )
     assert result == {
-        'status': 'ready',
+        'status': 'starting',
         'port': 9011,
         'token': 'random-capability',
         'nodeVersion': '22.14.0',
@@ -313,30 +346,32 @@ def test_acp_launch_passes_random_capability_and_allowed_origin(monkeypatch):
 
 @pytest.mark.parametrize('exited', [False, True])
 def test_acp_startup_preserves_live_child_until_real_failure(monkeypatch, exited):
-    handlers.profiler_server_id = 'profiler'
+    handlers.profiler_ports['profiler'] = 9010
     profiler = FakeProcess()
     child = FakeProcess()
     if exited:
         monkeypatch.setattr(child, 'poll', lambda: 1)
     handlers.profiler_process['profiler'] = profiler
-    handlers.acp_available_port = 0
+    handlers.acp_endpoints.pop('profiler', None)
     monkeypatch.setattr(handlers, 'ensure_mindstudio_insight_dir', lambda: '/tmp/cache')
     monkeypatch.setattr(handlers.os.path, 'isfile', lambda _path: True)
     monkeypatch.setattr(handlers, 'get_process_env', lambda: {'PATH': '/bin'})
     _patch_node(monkeypatch)
-    monkeypatch.setattr(handlers, 'get_local_ip', lambda: '127.0.0.1')
     monkeypatch.setattr(handlers, 'find_available_port', lambda *_args: 9011)
     monkeypatch.setattr(handlers.subprocess, 'Popen', lambda *_args, **_kwargs: child)
     monkeypatch.setattr(handlers, '_acp_port_ready', lambda *_args: False)
 
-    result = handlers.start_acp_node_service('http://127.0.0.1:8888')
+    result = asyncio.run(
+        handlers.start_acp_node_service('http://127.0.0.1:8888', '127.0.0.1', 'profiler', handlers.get_process_env())
+    )
 
     if exited:
         assert result == {'status': 'start-failed', 'port': None, 'token': None, 'nodeVersion': '22.14.0'}
-        assert child.terminated
+        assert child.waited
+        assert not child.terminated  # Already exited: reap it without signalling a recycled PID.
         assert not handlers.acp_process
         assert not handlers.acp_capability_tokens
-        assert handlers.acp_available_port == 0
+        assert 'profiler' not in handlers.acp_endpoints
     else:
         assert result['status'] == 'starting'
         assert result['port'] == 9011
@@ -344,7 +379,7 @@ def test_acp_startup_preserves_live_child_until_real_failure(monkeypatch, exited
         assert not child.terminated
         assert handlers.acp_process == {'profiler': child}
         assert handlers.acp_capability_tokens == {'profiler': result['token']}
-        assert handlers.acp_available_port == 9011
+        assert handlers.acp_endpoints['profiler'][1] == 9011
     assert handlers.profiler_process == {'profiler': profiler}
     assert not profiler.terminated
 
@@ -369,7 +404,7 @@ def test_parse_node_version():
 @pytest.mark.parametrize('system', ['win32', 'linux', 'darwin'])
 def test_bundled_node_selection_does_not_depend_on_path(tmp_path, monkeypatch, system):
     monkeypatch.setattr(handlers.sys, 'platform', system)
-    monkeypatch.setattr(handlers.shutil, 'which', lambda *_args, **_kwargs: pytest.fail('must not search PATH'))
+    monkeypatch.setattr(shutil, 'which', lambda *_args, **_kwargs: pytest.fail('must not search PATH'))
     service = tmp_path / '安装目录 with spaces'
     runtime = service / 'runtime'
     runtime.mkdir(parents=True)
@@ -389,12 +424,11 @@ def test_acp_launch_uses_bundled_node_without_searching_path(tmp_path, monkeypat
     if present:
         node.write_bytes(b'runtime')
     monkeypatch.setattr(handlers, 'get_process_env', lambda: {'PATH': ''})
-    monkeypatch.setattr(handlers.shutil, 'which', lambda *_args, **_kwargs: pytest.fail('must not search PATH'))
+    monkeypatch.setattr(shutil, 'which', lambda *_args, **_kwargs: pytest.fail('must not search PATH'))
     monkeypatch.setattr(handlers, 'ensure_mindstudio_insight_dir', lambda: str(tmp_path))
-    monkeypatch.setattr(handlers, 'get_local_ip', lambda: '127.0.0.1')
     monkeypatch.setattr(handlers, 'find_available_port', lambda *_args: 9011)
     monkeypatch.setattr(handlers, '_acp_port_ready', lambda *_args: True)
-    handlers.profiler_server_id = 'profiler'
+    handlers.profiler_ports['profiler'] = 9010
     handlers.profiler_process['profiler'] = FakeProcess()
     commands = []
 
@@ -408,8 +442,10 @@ def test_acp_launch_uses_bundled_node_without_searching_path(tmp_path, monkeypat
 
     monkeypatch.setattr(handlers.subprocess, 'run', probe)
     monkeypatch.setattr(handlers.subprocess, 'Popen', spawn)
-    result = handlers.start_acp_node_service('http://localhost')
-    assert result['status'] == ('ready' if present else 'start-failed')
+    result = asyncio.run(
+        handlers.start_acp_node_service('http://localhost', '127.0.0.1', 'profiler', handlers.get_process_env())
+    )
+    assert result['status'] == ('starting' if present else 'start-failed')
     assert [command[0] for command in commands] == ([str(node)] if present else [])
 
 
@@ -418,7 +454,12 @@ def test_failed_bundled_node_probe_reports_installation_failure(monkeypatch):
     monkeypatch.setattr(handlers, '_bundled_node_path', lambda *_args: '/bundle/runtime/node')
     monkeypatch.setattr(handlers, '_node_version', lambda *_args: None)
     monkeypatch.setattr(handlers.subprocess, 'Popen', lambda *_args, **_kwargs: pytest.fail('must not spawn'))
-    assert handlers.start_acp_node_service('http://localhost')['status'] == 'start-failed'
+    assert (
+        asyncio.run(
+            handlers.start_acp_node_service('http://localhost', '127.0.0.1', 'profiler', handlers.get_process_env())
+        )['status']
+        == 'start-failed'
+    )
 
 
 def test_acp_port_ready_detects_listening_port():
@@ -468,5 +509,5 @@ def test_acp_status_handler_reports_launcher_state_without_restarting_service(mo
 
     get_method = getattr(handlers.AcpStatusHandler.get, '__wrapped__', handlers.AcpStatusHandler.get)
     request = FakeHandler()
-    get_method(request)
+    asyncio.run(get_method(request))
     assert json.loads(request.body) == {'status': 'starting'}

@@ -19,6 +19,8 @@ import { customConsole as console } from '../utils/Console';
 import { getWindowMessageRouter, recordWindowMessageDebug } from '../WindowMessageRouter';
 import { connectWorkspaceInputChild, type WorkspaceInputChild } from '../WorkspaceInput';
 
+export { resolveSnapshotFailure, type SnapshotFailureEvent } from './snapshotFailure';
+
 type ReservedEventHandler = 'request';
 type EventHanlder = string;
 interface SendParams<T extends EventHanlder> {

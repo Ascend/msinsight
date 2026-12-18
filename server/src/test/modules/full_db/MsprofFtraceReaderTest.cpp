@@ -120,6 +120,28 @@ DROP TABLE old_data;
     sqlite3 *db_ = nullptr;
 };
 
+TEST_F(MsprofFtraceReaderTest, ReadsUtf8SourceWithSpacesAndSupplementaryCharacters) {
+    CloseWriter();
+    const auto before = Bytes();
+    const auto renamed = directory_ / fs::u8path(u8"\u91c7\u96c6 \U0001F600.db");
+    fs::rename(path_, renamed);
+    path_ = renamed;
+    const auto inspection = MsprofFtraceReader::Inspect(path_.u8string());
+    ASSERT_TRUE(inspection.IsReady()) << inspection.error;
+    std::string error;
+    size_t count = 0;
+    ASSERT_TRUE(MsprofFtraceReader::Read(
+        path_.u8string(),
+        [&count](const auto &) {
+            ++count;
+            return true;
+        },
+        error))
+        << error;
+    EXPECT_EQ(count, 4U);
+    EXPECT_EQ(Bytes(), before);
+}
+
 TEST_F(MsprofFtraceReaderTest, RecognizesMarkerWithoutInterpretingValueAndReadsEpochNanoseconds) {
     CloseWriter();
     const auto before = Bytes();

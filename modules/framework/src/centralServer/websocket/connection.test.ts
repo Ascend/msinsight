@@ -106,3 +106,42 @@ it('times out a state request and ignores its late response without affecting th
     await expect(next).resolves.toEqual({ state: 'ready', highestShownVersion: '26.3.0' });
     expect(jest.getTimerCount()).toBe(0);
 });
+
+describe('websocket response dispatch', () => {
+    const respond = (command: string, requestId: number, result = true, body = {}): MessageEvent<string> =>
+        new MessageEvent('message', { data: JSON.stringify({ type: 'response', command, requestId, result, body }) });
+
+    it('accepts successful heartbeat replies without a business callback', async () => {
+        const { connection } = await connected();
+        connection.fetchDataOnMessage(respond('heartCheck', 7));
+        connection.fetchDataOnMessage(respond('heartCheck', 8));
+        expect(console.warn).not.toHaveBeenCalled();
+    });
+
+    it('still reports unexpected responses and unsuccessful heartbeats', async () => {
+        const { connection } = await connected();
+        connection.fetchDataOnMessage(respond('other/command', 7));
+        connection.fetchDataOnMessage(respond('heartCheck', 8, false));
+        expect(console.warn).toHaveBeenNthCalledWith(1, 'handler for msg #7 not found');
+        expect(console.warn).toHaveBeenNthCalledWith(2, 'handler for msg #8 not found');
+    });
+
+    it('keeps pending business requests intact when a heartbeat arrives', async () => {
+        const { connection, socket } = await connected();
+        const pending = connection.fetch('global', { command: 'test/query' });
+        const request = JSON.parse(socket.send.mock.calls[0][0]) as { id: number };
+        connection.fetchDataOnMessage(respond('heartCheck', request.id + 1));
+        connection.fetchDataOnMessage(respond('test/query', request.id, true, { value: 42 }));
+        await expect(pending).resolves.toEqual({ value: 42 });
+        expect(console.warn).not.toHaveBeenCalled();
+    });
+
+    it('dispatches explicitly requested heartbeats to their registered callback', async () => {
+        const { connection, socket } = await connected();
+        const pending = connection.fetch('global', { command: 'heartCheck' });
+        const request = JSON.parse(socket.send.mock.calls[0][0]) as { id: number };
+        connection.fetchDataOnMessage(respond('heartCheck', request.id));
+        await expect(pending).resolves.toEqual({});
+        expect(console.warn).not.toHaveBeenCalled();
+    });
+});

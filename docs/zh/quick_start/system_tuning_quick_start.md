@@ -16,14 +16,15 @@ MindStudio Insight 支持导入 [msProf](https://gitcode.com/Ascend/msprof) 工�
 4. 在 Timeline（时间线）页签进一步确认空闲与计算分布。
 
 > [!NOTE]
-> 本文使用已准备好的样例数据演示分析路径，不展开 msProf 数据采集命令。若需要采集真实系统数据，请参考 [MindStudio Insight 系统调优](../user_guide/system_tuning.md) 中的数据说明和 msProf 工具文档。
+>
+> 本文使用已准备好的样例数据演示分析路径，不展开 msProf 数据采集命令。若需要采集真实系统数据，请参考 [MindStudio Insight 系统调优](../user_guide/system_tuning/system_tuning_overview.md) 中的数据说明和 msProf 工具文档。
 
 ### 1.2 开始前检查
 
 | 检查项 | 要求 |
 | --- | --- |
-| 工具安装 | 已完成 MindStudio Insight 安装，安装方法请参见 [MindStudio Insight 安装指南](../install_guide/mindstudio_insight_install_guide.md)。 |
-| 版本配套 | MindStudio Insight、CANN 与采集工具版本需匹配，版本关系请参见 [版本发布说明](../release_notes/release_notes.md)。 |
+| 工具安装 | 已完成 MindStudio Insight 安装，安装方法请参见 [MindStudio Insight 安装指南](../install_guide/mindstudio_insight_install_overview.md)。 |
+| 版本配套 | MindStudio Insight、CANN 与采集工具版本需匹配，版本关系请参见 [版本发布说明](https://gitcode.com/Ascend/msinsight/releases)。 |
 | 样例数据 | 已下载本文提供的系统性能样例数据，并能在本地访问。 |
 | 数据来源 | 样例数据由 [msProf](https://gitcode.com/Ascend/msprof) 采集，包含 Summary、Communication、Timeline 所需信息。 |
 | 适用场景 | 适用于多卡训练或推理场景的系统性能入门分析，尤其适合学习快慢卡、通信耗时和空闲时间分析。 |
@@ -32,10 +33,10 @@ MindStudio Insight 支持导入 [msProf](https://gitcode.com/Ascend/msprof) 工�
 
 可点击下载[系统数据](https://gitcode.com/zhangruoyu2/msinsight-quick-start-demo/blob/main/system)
 
-下载后请确认目录中包含如下结构：
+下载得到的 `system` 目录内为 6 个 multi-node-*.zip 压缩包，请将其全部解压到同一目录后，再确认目录中包含如下结构：
 
 ```text
-└─MultiProfLevel2MemoryUB_db
+└─system
     ├─cluster_analysis_output
     ├─node1_2166651_20240619060505060_ascend_pt
     │  ├─ASCEND_PROFILER_OUTPUT
@@ -103,7 +104,7 @@ MindStudio Insight 支持导入 [msProf](https://gitcode.com/Ascend/msprof) 工�
         └─PROF_000001_20240619060440316_MONIINKACEIFDCRA
 ```
 
-导入时请注意：本文的分析对象是整个 `MultiProfLevel2MemoryUB_db` 目录，而不是其中某一个子目录。
+导入时请注意：本文的分析对象是整个 `system` 目录，而不是其中某一个子目录。
 
 ### 1.4 术语速查
 
@@ -123,7 +124,7 @@ MindStudio Insight 支持导入 [msProf](https://gitcode.com/Ascend/msprof) 工�
 
 ### 2.1 分析 Summary（概览）页签
 
-**操作：** 导入 `MultiProfLevel2MemoryUB_db` 文件夹，切换到 Summary（概览）页签。
+**操作：** 导入 `system` 文件夹，切换到 Summary（概览）页签。
 
 **观察目标：** 先看整体计算/通信概览，判断是否存在明显资源未被充分利用的卡。
 
@@ -151,7 +152,7 @@ MindStudio Insight 支持导入 [msProf](https://gitcode.com/Ascend/msprof) 工�
 
 ### 2.3 分析 Timeline（时间线）页签
 
-**操作：** 右键通信算子缩略图中 15 卡的最小通信算子，选择 “Find in Timeline（跳转至时间线视图）” 项目，然后适当缩放，查看 15 卡在通信之前的行为。
+**操作：** 右键通信算子缩略图中 15 卡的最小通信算子，选择 “Find in Timeline（跳转至时间线视图）” 选项，然后适当缩放，查看 15 卡在通信之前的行为。
 
 **观察目标：** 确认这张卡在通信前是处于计算、通信还是空闲状态，从而判断导致同步差异的原因。
 
@@ -163,7 +164,7 @@ MindStudio Insight 支持导入 [msProf](https://gitcode.com/Ascend/msprof) 工�
 
 ![timeline unit selected list](./figures/quick_start/system_quick_start_selected_unit_list.png)
 
-观察框选后的 Slice List（选中列表）部分，发现 Free 用时是计算用时的 3 倍左右。卡空闲通常的原因有：用户代码纯 CPU 操作耗时长、Host 系统线程抢占等。此时应继续补充 Host 侧数据，进一步分析为什么这张卡在通信前处于空闲状态。
+观察框选后的 Slice List（选中列表）部分，发现 Free 用时是计算用时的 3 倍左右。卡空闲的常见原因有：用户代码纯 CPU 操作耗时长、Host 系统线程抢占等。此时应继续补充 Host 侧数据，进一步分析为什么这张卡在通信前处于空闲状态。
 
 > 结论：性能瓶颈更可能来自卡空闲时间过多。下一步需要检查用户代码、采集 Host 数据，继续分析导致卡空闲的根因。
 
@@ -171,7 +172,7 @@ MindStudio Insight 支持导入 [msProf](https://gitcode.com/Ascend/msprof) 工�
 
 | 现象 | 建议处理 |
 | --- | --- |
-| 导入 `MultiProfLevel2MemoryUB_db` 后无数据显示 | 先确认导入的是整个根目录，而不是某个子目录；如果仍然无数据显示，请参考 [FAQ](../support/faq.md) 中的数据导入问题。 |
+| 导入 `system` 后无数据显示 | 先确认导入的是整个根目录，而不是某个子目录；如果仍然无数据显示，请参考 [FAQ](../support/faq.md) 中的数据导入问题。 |
 | 页面显示与本文截图不完全一致 | 不同 MindStudio Insight、CANN 或 msProf 版本的界面字段可能略有差异，请以 Summary、Communication、Timeline 页签中的关键指标为准。 |
 | 无法判断哪张卡是瓶颈 | 先在 Communication 页签观察通信耗时，再在 Timeline 页签确认该卡在通信前的计算/空闲状态。 |
 | 想了解 Timeline 泳道含义 | 参考 [Timeline 泳道介绍](../best_practices/Timeline_Common_Lanes_and_Interface.md)。 |
@@ -179,7 +180,7 @@ MindStudio Insight 支持导入 [msProf](https://gitcode.com/Ascend/msprof) 工�
 ## 4. 下一步阅读
 
 - 了解数据导入、打开视图和基础操作：参考 [MindStudio Insight 基础操作](../user_guide/basic_operations.md)。
-- 深入学习系统调优能力：参考 [MindStudio Insight 系统调优](../user_guide/system_tuning.md)。
+- 深入学习系统调优能力：参考 [MindStudio Insight 系统调优](../user_guide/system_tuning/system_tuning_overview.md)。
 - 了解 Timeline 常见泳道和交互：参考 [Timeline 泳道介绍](../best_practices/Timeline_Common_Lanes_and_Interface.md)。
 - 进一步理解 Host 侧空闲和瓶颈分析：参考 [基于 Linux Kernel Trace 的 Host Bound 问题分析](../best_practices/Host_Bound_Analysis_with_Linux_Kernel_Trace.md)。
 - 遇到导入或界面异常：参考 [FAQ](../support/faq.md)。

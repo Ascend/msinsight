@@ -31,24 +31,35 @@ describe('getVisibleStatsSystemViewItems', () => {
 
     it('shows ftrace and MFU labels when only ftrace data has been imported', () => {
         const visibleItems = getVisibleStatsSystemViewItems(itemsWithDynamicLayer, true, false);
-        const expected = itemsWithDynamicLayer.filter(item =>
-            item.name === KERNEL_MFU_VIEW_NAME || ftraceTypes.includes(item.name));
 
-        expect(getNames(visibleItems)).toEqual(getNames(expected));
+        expect(getNames(visibleItems)).toEqual([KERNEL_MFU_VIEW_NAME, ...ftraceTypes]);
         expect(visibleItems.map(item => item.originIndex)).toEqual(
-            expected.map(item => itemsWithDynamicLayer.indexOf(item)),
+            [KERNEL_MFU_VIEW_NAME, ...ftraceTypes].map(name => statsSystemViewItems.findIndex(item => item.name === name)),
         );
     });
 
     it('shows non-ftrace labels and dynamic layers when only non-ftrace data has been imported', () => {
         const visibleItems = getVisibleStatsSystemViewItems(itemsWithDynamicLayer, false, true);
-        const expected = itemsWithDynamicLayer.filter(item => !ftraceTypes.includes(item.name));
 
-        expect(getNames(visibleItems)).toEqual(getNames(expected));
-        expect(getNames(visibleItems)).toContain('Free Time Attribution');
-        expect(visibleItems.map(item => item.originIndex)).toEqual(
-            expected.map(item => itemsWithDynamicLayer.indexOf(item)),
-        );
+        expect(getNames(visibleItems)).toEqual([
+            'Overall Metrics',
+            'Python API Summary',
+            'Python API Trace',
+            'CANN API Summary',
+            'CANN API Trace',
+            'Ascend HardWare Task Summary',
+            'Ascend HardWare Task Trace',
+            'Communication Summary',
+            'Communication Trace',
+            'Overlap Analysis',
+            'Free Time Attribution',
+            'Kernel Dispatch Duration Breakdown',
+            'Kernel Details',
+            'Kernel Summary',
+            'Memcpy Overall',
+            KERNEL_MFU_VIEW_NAME,
+            'Custom Layer',
+        ]);
     });
 
     it('shows all labels after ftrace and non-ftrace data are both imported', () => {

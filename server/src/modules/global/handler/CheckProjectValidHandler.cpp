@@ -31,8 +31,7 @@ using namespace Global;
 namespace {
 constexpr long long CSV_SIZE = 2ULL * 1024 * 1024 * 1024;
 constexpr long long JSON_AND_BIN_SIZE = 10ULL * 1024 * 1024 * 1024;
-constexpr uint64_t FILE_COUNT_LIMIT = 1000000; // 最大遍历文件数量
-constexpr size_t PATH_SECURITY_QUEUE_LIMIT = 1000000; // 最大待校验队列长度
+constexpr uint64_t PATH_COUNT_LIMIT = 1000000; // 遍历路径数和待校验队列长度上限
 std::unordered_map<std::string, long long> FILE_MAX_SIZE = {
     {".csv", CSV_SIZE}, {".json", JSON_AND_BIN_SIZE}, {".bin", JSON_AND_BIN_SIZE}, {".db", JSON_AND_BIN_SIZE}};
 
@@ -51,10 +50,17 @@ void AddCheckError(std::vector<ProjectCheckBody::ErrorDetail> &errors, ProjectEr
     });
 }
 
-void UpdateFirstError(ProjectErrorType &error, const std::vector<ProjectCheckBody::ErrorDetail> &errors) {
-    if (error == ProjectErrorType::NO_ERRORS && !errors.empty()) {
-        error = static_cast<ProjectErrorType>(errors.front().error);
+void UpdatePrimaryError(ProjectErrorType &error, const std::vector<ProjectCheckBody::ErrorDetail> &errors) {
+    if (error != ProjectErrorType::NO_ERRORS || errors.empty()) {
+        return;
     }
+    const auto blockingError = std::find_if(errors.begin(), errors.end(), [](const auto &detail) {
+        const auto type = static_cast<ProjectErrorType>(detail.error);
+        return type == ProjectErrorType::IS_UNSAFE_PATH || type == ProjectErrorType::FILE_NOT_EXISTS ||
+            type == ProjectErrorType::FILE_TOO_DEEP || type == ProjectErrorType::TOO_MANY_PATHS;
+    });
+    const auto &primaryError = blockingError == errors.end() ? errors.front() : *blockingError;
+    error = static_cast<ProjectErrorType>(primaryError.error);
 }
 
 std::string GetFileExtension(const std::string &filePath) {
@@ -153,10 +159,8 @@ bool CheckProjectValidHandler::CheckPathSafety(
     return true;
 }
 
-bool EnqueuePath(std::queue<PathCheckQueueItem> &pending, std::vector<ProjectCheckBody::ErrorDetail> &errors,
-    const std::string &path, int layer) {
-    if (pending.size() >= PATH_SECURITY_QUEUE_LIMIT) {
-        AddCheckError(errors, ProjectErrorType::IS_UNSAFE_PATH, path, "Too many paths to check.", layer);
+bool EnqueuePath(std::queue<PathCheckQueueItem> &pending, const std::string &path, int layer) {
+    if (pending.size() >= PATH_COUNT_LIMIT) {
         return false;
     }
     pending.push({path, layer});
@@ -181,7 +185,7 @@ bool EnqueueSubPaths(const PathCheckQueueItem &item, std::queue<PathCheckQueueIt
     }
     std::sort(subPaths.begin(), subPaths.end());
     for (const auto &subPath : subPaths) {
-        if (!EnqueuePath(pending, errors, subPath, item.layer + 1)) {
+        if (!EnqueuePath(pending, subPath, item.layer + 1)) {
             return false;
         }
     }
@@ -193,7 +197,7 @@ bool CheckProjectValidHandler::CheckPathByBfs(const std::vector<std::string> &pa
     std::queue<PathCheckQueueItem> pending;
     bool canContinue = true;
     for (const auto &path : paths) {
-        canContinue = EnqueuePath(pending, errors, path, 0);
+        canContinue = EnqueuePath(pending, path, 0);
         if (!canContinue) {
             break;
         }
@@ -202,8 +206,8 @@ bool CheckProjectValidHandler::CheckPathByBfs(const std::vector<std::string> &pa
     while (!pending.empty() && canContinue) {
         auto item = pending.front();
         pending.pop();
-        if (++fileCount > FILE_COUNT_LIMIT) {
-            AddCheckError(errors, ProjectErrorType::IS_UNSAFE_PATH, item.path, "Too many paths to check.", item.layer);
+        if (++fileCount > PATH_COUNT_LIMIT) {
+            canContinue = false;
             break;
         }
         ProjectErrorType itemError = ProjectErrorType::NO_ERRORS;
@@ -214,10 +218,23 @@ bool CheckProjectValidHandler::CheckPathByBfs(const std::vector<std::string> &pa
             continue;
         }
         if (FileUtil::IsFolder(item.path)) {
+            if (item.layer > FileUtil::MAX_DIRECTORY_SCAN_DEPTH) {
+                const std::string message =
+                    "Directory nesting exceeds " + std::to_string(FileUtil::MAX_DIRECTORY_SCAN_DEPTH) + " levels.";
+                AddCheckError(errors, ProjectErrorType::FILE_TOO_DEEP, item.path, message, item.layer);
+                continue;
+            }
             canContinue = EnqueueSubPaths(item, pending, errors);
         }
     }
-    UpdateFirstError(error, errors);
+    if (!canContinue) {
+        const std::string importPath = paths.size() == 1 ? paths.front() : "";
+        const std::string message =
+            "The number of files and folders in this import exceeds " + std::to_string(PATH_COUNT_LIMIT) + ".";
+        error = ProjectErrorType::TOO_MANY_PATHS;
+        AddCheckError(errors, error, importPath, message, 0);
+    }
+    UpdatePrimaryError(error, errors);
     return errors.empty();
 }
 }

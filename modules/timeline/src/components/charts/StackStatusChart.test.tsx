@@ -24,7 +24,7 @@ import { unit, UnitHeight } from '../../entity/insight';
 import { Session } from '../../entity/session';
 import { selectSlice } from '../../agent/selectSlice';
 import { StackStatusChart } from './StackStatusChart';
-import { useClick, useDataState, useRangeAndDomain } from './hooks';
+import { useBatchedRender, useClick, useDataState, useRangeAndDomain } from './hooks';
 import type { OffsetSide } from '../../insight/units/offset';
 
 // Use the distributed CommonJS bundle so pnpm's nested ESM package path works in Jest.
@@ -186,4 +186,57 @@ describe('StackStatusChart Agent slice registration', () => {
         view.unmount();
         await expect(selectSlice({ name: 'MatMul' }, context, session, () => true)).rejects.toMatchObject({ code: 'COMMAND_UNAVAILABLE' });
     });
+});
+
+it('limits a deep canvas and redraws existing slices when its size or DPR changes', () => {
+    (useBatchedRender as jest.Mock).mockImplementation(jest.requireActual('./hooks').useBatchedRender);
+    jest.spyOn(require('./hooks'), 'useRangeAndDomain').mockReturnValue([[0, 100], [0, 100]]);
+    const data: StackStatusData = {
+        id: 'task-1', name: 'task', cname: '', startTime: 10, originalStartTime: 10,
+        duration: 20, depth: 0, type: 'task', color: 'deepBlue',
+    };
+    (useDataState as jest.Mock).mockReturnValue({ data: [[data]], ready: true });
+    jest.spyOn(require('@emotion/react'), 'useTheme').mockReturnValue({ colorPalette: { deepBlue: '#00f' } });
+    const context = {
+        resetTransform: jest.fn(),
+        scale: jest.fn(),
+        clearRect: jest.fn(),
+        fillRect: jest.fn(),
+        fillText: jest.fn(),
+        measureText: jest.fn(() => ({ width: 10, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })),
+    };
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D);
+    const originalDpr = window.devicePixelRatio;
+    Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true });
+    const chartSession = new Session({ isNsMode: true });
+    chartSession.endTimeAll = 100;
+    chartSession.domainRange = { domainStart: 0, domainEnd: 100 };
+    const Thread = unit<ThreadMetaData>({ name: 'Thread' });
+    const metadata = { cardId: '0', processId: 'p1', threadId: 't1', metaType: 'TEXT' } as ThreadMetaData;
+    const lane = new Thread(metadata);
+    const chart = (width: number, height: number): JSX.Element => <StackStatusChart
+        session={chartSession} unit={lane}
+        metadata={metadata} margin={0} width={width} height={height} rowHeight={UnitHeight.STANDARD}
+        isCollapse={false} title="lane" mapFunc={jest.fn()}
+    />;
+    try {
+        const { container, rerender } = render(chart(4000, 50000));
+        const canvas = container.querySelector('canvas.drawCanvas') as HTMLCanvasElement;
+        expect(canvas.width * canvas.height).toBeLessThanOrEqual(268435456);
+        expect(context.fillRect).toHaveBeenCalledTimes(1);
+        rerender(chart(100, 50000));
+        expect(canvas.height).toBeGreaterThanOrEqual(65534);
+        expect(canvas.height).toBeLessThanOrEqual(65535);
+        expect(context.fillRect).toHaveBeenCalledTimes(2);
+        rerender(chart(100, 20));
+        expect(canvas.height).toBe(40);
+        expect(context.fillRect).toHaveBeenCalledTimes(3);
+        Object.defineProperty(window, 'devicePixelRatio', { value: 1, configurable: true });
+        rerender(chart(100, 20));
+        expect(canvas.height).toBe(20);
+        expect(context.fillRect).toHaveBeenCalledTimes(4);
+        expect(context.scale).toHaveBeenLastCalledWith(1, 1);
+    } finally {
+        Object.defineProperty(window, 'devicePixelRatio', { value: originalDpr, configurable: true });
+    }
 });

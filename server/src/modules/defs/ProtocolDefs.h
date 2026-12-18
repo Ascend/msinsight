@@ -183,6 +183,7 @@ const std::string REQ_RES_MEM_SNAPSHOT_BLOCKS = "Memory/snapshot/blocks";
 const std::string REQ_RES_MEM_SNAPSHOT_ALLOCATIONS = "Memory/snapshot/allocations";
 const std::string REQ_RES_MEM_SNAPSHOT_ALLOCATION_LINES = "Memory/snapshot/allocationLines";
 const std::string REQ_RES_MEM_SNAPSHOT_EVENTS = "Memory/snapshot/events";
+const std::string REQ_RES_MEM_SNAPSHOT_FRAME_TREE = "Memory/snapshot/frameTree";
 const std::string REQ_RES_MEM_SNAPSHOT_DETAIL = "Memory/snapshot/detail";
 const std::string REQ_RES_MEM_SNAPSHOT_STATE = "Memory/snapshot/state";
 const std::string REQ_RES_MEM_SNAPSHOT_LEAK_STATS = "Memory/snapshot/leakStats";
@@ -203,9 +204,7 @@ const std::string EVENT_PARSE_OPERATOR_CLEAR = "parse/operatorClear";
 
 // Source Request
 const std::string REQ_RES_SOURCE_CODE_FILE = "source/code/file";
-const std::string REQ_RES_SOURCE_API_LINE = "source/api/line";
 const std::string REQ_RES_SOURCE_API_LINE_DYNAMIC = "source/api/line/dynamic";
-const std::string REQ_RES_SOURCE_API_INSTRUCTIONS = "source/api/instructions";
 const std::string REQ_RES_SOURCE_API_INSTRUCTIONS_DYNAMIC = "source/api/instructions/dynamic";
 const std::string REQ_RES_DETAILS_BASE_INFO = "source/details/baseInfo";
 const std::string REQ_RES_DETAILS_COMPUTE_LOAD_INFO = "source/details/computeworkload";

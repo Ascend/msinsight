@@ -40,6 +40,12 @@ const std::string DETAIL_TYPE_SEGMENT = "segment";
 
 const std::set<std::string> VALID_DETAIL_TYPES = {DETAIL_TYPE_BLOCK, DETAIL_TYPE_EVENT, DETAIL_TYPE_SEGMENT};
 
+inline bool IsValidSnapshotDeviceId(const std::string &deviceId) {
+    constexpr size_t maxLength = 20;
+    return !deviceId.empty() && deviceId.size() <= maxLength && (deviceId.size() == 1 || deviceId.front() != '0') &&
+        deviceId.find_first_not_of("0123456789") == std::string::npos;
+}
+
 struct TraceEntry {
     int64_t id{-1};
     std::string action;

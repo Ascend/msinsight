@@ -179,6 +179,84 @@ it('handles shortcuts only while the chart is focused, and releases focus with E
     global.ResizeObserver = originalResizeObserver;
 });
 
+it('uses the latest operator data when a hidden chart initializes after becoming visible', () => {
+    jest.useFakeTimers();
+    const originalResizeObserver = global.ResizeObserver;
+    let resizeCallback: ResizeObserverCallback = () => {};
+    global.ResizeObserver = class {
+        constructor(callback: ResizeObserverCallback) {
+            resizeCallback = callback;
+        }
+
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+    } as unknown as typeof ResizeObserver;
+    const chart = {
+        on: jest.fn(),
+        off: jest.fn(),
+        getZr: jest.fn(() => ({ on: jest.fn(), off: jest.fn() })),
+        isDisposed: jest.fn(() => false),
+        getOption: jest.fn(() => ({ dataZoom: [{ start: 0, end: 100 }, { start: 0, end: 100 }] })),
+        setOption: jest.fn(),
+        resize: jest.fn(),
+    };
+    const getAdaptiveEchart = insightUtils.getAdaptiveEchart as jest.Mock;
+    const disposeAdaptiveEchart = insightUtils.disposeAdaptiveEchart as jest.Mock;
+    getAdaptiveEchart.mockReturnValue(chart);
+    global.session.selectedClusterPath = 'cluster';
+    global.session.clusterList = [{
+        name: 'cluster',
+        path: 'cluster',
+        parsed: true,
+        durationParsed: true,
+    }];
+    const emptyData = { minTime: 0, maxTime: 0, data: [] } as AnalysisChartData;
+    const operatorData = {
+        minTime: 0,
+        maxTime: 100,
+        data: [{
+            rankId: '0',
+            dbPath: 'rank-0.db',
+            lists: {
+                compare: [{ operatorName: 'AllReduce', startTime: 0, duration: 100 }],
+                baseline: [],
+                diff: [],
+            },
+        }],
+    } as AnalysisChartData;
+
+    const { container, rerender } = render(<CommunicationTimeAnalysisChart
+        dataSource={emptyData}
+        session={global.session}
+        loading={false}
+    />);
+    rerender(<CommunicationTimeAnalysisChart
+        dataSource={operatorData}
+        session={global.session}
+        loading={false}
+    />);
+    const chartDom = container.querySelector('#hccl') as HTMLDivElement;
+    Object.defineProperties(chartDom, {
+        clientHeight: { configurable: true, value: 460 },
+        clientWidth: { configurable: true, value: 1000 },
+    });
+
+    act(() => {
+        resizeCallback([], {} as ResizeObserver);
+        jest.advanceTimersByTime(20);
+    });
+
+    expect(getAdaptiveEchart).toHaveBeenCalledTimes(1);
+    expect(chart.setOption).toHaveBeenCalledWith(expect.objectContaining({
+        yAxis: expect.objectContaining({ data: ['0'] }),
+    }), { notMerge: true });
+
+    getAdaptiveEchart.mockReset();
+    disposeAdaptiveEchart.mockReset();
+    global.ResizeObserver = originalResizeObserver;
+});
+
 describe('registered communication chart consumer', () => {
     const registerConsumer = registerCommunicationChartConsumer as jest.Mock;
     const originalResizeObserver = global.ResizeObserver;
@@ -334,8 +412,8 @@ it('targets both zoom axes when locating a slow operator with a string rank ID',
 it.each([false, true])('downplays only the latest five-second highlight (replace: %s)', replace => {
     jest.useFakeTimers();
     const chart = {
+        isDisposed: jest.fn(() => false),
         getOption: jest.fn(() => ({ yAxis: [{ data: [] }] })),
-        isDisposed: () => false,
         dispatchAction: jest.fn(),
     };
     mockRefValues.push({ current: null }, { current: chart });

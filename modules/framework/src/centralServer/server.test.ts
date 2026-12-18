@@ -11,15 +11,12 @@ import { updateProject } from '@/utils/Project';
 import { errorCenter } from '@insight/lib';
 import { ProjectAction } from '@/utils/enum';
 
-// Load Leaks sources at runtime instead of importing them statically: their Leaks-local `@/` aliases
-// do not resolve inside the Framework production type check.
-const { Session: LeaksSession } = jest.requireActual<any>('../../../leaks/src/entity/session');
-const { store: leaksStore } = jest.requireMock<any>('../../../leaks/src/store');
-const {
-    updateSessionHandler: updateLeaksSessionHandler,
-    importRemoteHandler: importLeaksRemoteHandler,
-    parseFailHandler: parseLeaksFailHandler,
-} = jest.requireActual<any>('../../../leaks/src/connection/handler');
+// Exercise the independent application's actual notification adapter, not the removed Leaks store.
+const { createAdapter } = jest.requireActual<any>('../../../memsnapshot/src/application/adapter');
+let snapshotAdapter: ReturnType<typeof createAdapter>;
+const updateSnapshotSessionHandler = (data: any): void => snapshotAdapter.events.updateSession(data);
+const importSnapshotRemoteHandler = (data: any): void => snapshotAdapter.events['remote/import'](data);
+const parseSnapshotFailHandler = (data: any): void => snapshotAdapter.events['parse/fail'](data);
 
 jest.mock('./websocket/defs', () => ({ GLOBAL_HOST: { remote: 'localhost', port: 9000 } }));
 jest.mock('./websocket/connection', () => ({ Connection: jest.fn() }));
@@ -42,11 +39,10 @@ jest.mock('@/connection/notificationHandler', () => ({
     updateSession: (data: object) => Object.assign(jest.requireMock('@/store').store.sessionStore.activeSession, data),
 }), { virtual: true });
 
-// Route framework connector messages to the real Leaks handlers with a separate iframe store.
-jest.mock('../../../leaks/src/store', () => ({ store: { sessionStore: { activeSession: {} } } }));
+// Route framework connector messages to the real MemSnapshot adapter with a separate iframe session.
 jest.mock('@insight/lib/i18n', () => ({ __esModule: true, default: { changeLanguage: jest.fn() } }), { virtual: true });
-jest.mock('@/leaksWorker/blockWorker/worker', () => ({ workerDestroy: jest.fn() }), { virtual: true });
-jest.mock('@/leaksWorker/stateWorker/worker', () => ({ workerDestroy: jest.fn() }), { virtual: true });
+jest.mock('../../../memsnapshot/src/common/leaksWorker/blockWorker/worker', () => ({ workerDestroy: jest.fn() }));
+jest.mock('../../../memsnapshot/src/rendering/stateWorker/worker', () => ({ workerDestroy: jest.fn() }));
 jest.mock('@/entity/session', () => ({
     LEAKS_WORKER_INFO_DEFAULT: { renderOptions: {} }, STATE_WORKER_INFO_DEFAULT: {}, MARK_LINE_POSITION_DEFAULT: {},
 }), { virtual: true });
@@ -264,12 +260,12 @@ describe('snapshot import failure ordering', () => {
 
 });
 
-describe('framework to Leaks import ordering', () => {
+describe('framework to MemSnapshot import ordering', () => {
     beforeEach(() => {
         jest.clearAllMocks();
         (connector.send as jest.Mock).mockReset();
         (importProject as jest.Mock).mockReset();
-        leaksStore.sessionStore.activeSession = new LeaksSession();
+        snapshotAdapter = createAdapter();
         store.sessionStore.activeSession = {
             memSnapshotParseAttempt: 0, memSnapshotParseFailure: null, memSnapshotSourcePaths: [],
             memSnapshotParseFileId: '', memSnapshotImportPending: false,
@@ -285,8 +281,8 @@ describe('framework to Leaks import ordering', () => {
         CONNECTION_MAP.clear();
         CONNECTION_MAP.set('localhost:9000', {} as any);
         (connector.send as jest.Mock).mockImplementation(message => {
-            if (message.event === 'updateSession') updateLeaksSessionHandler(message.body);
-            if (message.event === 'remote/import') importLeaksRemoteHandler(message.body);
+            if (message.event === 'updateSession') updateSnapshotSessionHandler(message.body);
+            if (message.event === 'remote/import') importSnapshotRemoteHandler(message.body);
         });
     });
 
@@ -295,7 +291,7 @@ describe('framework to Leaks import ordering', () => {
     });
 
     it('delivers both ordinary directory responses without stale snapshot metadata and clears failure on ordinary selection', async () => {
-        const session = leaksStore.sessionStore.activeSession as any;
+        const session = snapshotAdapter.session as any;
         const frameworkSession = store.sessionStore.activeSession;
         let resolveFirst!: (value: any) => void;
         (importProject as jest.Mock)
@@ -307,7 +303,7 @@ describe('framework to Leaks import ordering', () => {
             ProjectAction.ADD_FILE, false, frameworkSession);
         // A current-generation inactive cache must be cleared when the late ordinary response
         // is handled, rather than surviving because its earlier snapshot generation rejected it.
-        updateLeaksSessionHandler({
+        updateSnapshotSessionHandler({
             memSnapshotParseAttempt: 2, memSnapshotSourcePaths: ['/second/trace.json'],
             memSnapshotParseFailure: { fileId: '/second/failed.pkl', error: 'cached failure' },
         });
@@ -326,7 +322,7 @@ describe('framework to Leaks import ordering', () => {
     });
 
     it('does not let an ordinary directory response replace a newer pending snapshot', async () => {
-        const session = leaksStore.sessionStore.activeSession as any;
+        const session = snapshotAdapter.session as any;
         const frameworkSession = store.sessionStore.activeSession;
         let resolveOrdinary!: (value: any) => void;
         let resolveSnapshot!: (value: any) => void;
@@ -337,7 +333,7 @@ describe('framework to Leaks import ordering', () => {
             ProjectAction.ADD_FILE, false, frameworkSession);
         const snapshot = addDataPath({ projectName: 'snapshot', projectPath: ['/new/snapshot.pkl'] } as any,
             ProjectAction.ADD_FILE, false, frameworkSession);
-        parseLeaksFailHandler({ rankId: '/new/snapshot.pkl', error: 'new snapshot failed' });
+        parseSnapshotFailHandler({ rankId: '/new/snapshot.pkl', error: 'new snapshot failed' });
         frameworkSession.memSnapshotParseFailure = { fileId: '/new/snapshot.pkl', error: 'new snapshot failed' };
         resolveOrdinary({ body: { reset: true, children: [] } });
         await ordinary;

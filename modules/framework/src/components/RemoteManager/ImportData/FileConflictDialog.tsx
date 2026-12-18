@@ -57,19 +57,28 @@ const TITLE_MAP = new Map([
     [ProjectError.EXISTING_LARGE_FILES, 'LargeFile'],
     [ProjectError.EXCEEDS_MXIMUN_LENGTH, 'PathLengthExceeded'],
     [ProjectError.IS_NOT_REGULAR_FILE, 'NotRegularFile'],
+    [ProjectError.FILE_TOO_DEEP, 'DirectoryTooDeep'],
+    [ProjectError.TOO_MANY_PATHS, 'TooManyPaths'],
 ]);
+
+const BLOCKING_ERRORS: ProjectError[] = [
+    ProjectError.IS_UNSAFE_PATH,
+    ProjectError.FILE_NOT_EXIST,
+    ProjectError.FILE_TOO_DEEP,
+    ProjectError.TOO_MANY_PATHS,
+];
 
 const FileConflictDialog = ({ error, errors = [], open, onConfrim, onCancel }: IProps): JSX.Element => {
     const { t } = useTranslation('framework');
 
-    const title = (TITLE_MAP.get(error) ?? error) as string;
-    const content = TITLE_MAP.get(error) !== undefined ? `${TITLE_MAP.get(error)}Content` : error;
+    const titleKey = TITLE_MAP.get(error);
+    const title = (titleKey ?? error) as string;
+    const content = titleKey === undefined ? error : `${titleKey}Content`;
     return <StyledModal
         maskClosable={false} title={t(title)} width={errors.length > 0 ? 520 : 320} open={open} onCancel={onCancel}
         footer={<div>
-            {[ProjectError.IS_UNSAFE_PATH, ProjectError.FILE_NOT_EXIST].includes(error)
-                ? <></>
-                : <Button onClick={onConfrim} type="primary" size="small" style={{ marginRight: 8 }} >{t('Confirm')}</Button>}
+            {!BLOCKING_ERRORS.includes(error) &&
+                <Button onClick={onConfrim} type="primary" size="small" style={{ marginRight: 8 }} >{t('Confirm')}</Button>}
             <Button onClick={onCancel} size="small">{t('Cancel')}</Button>
         </div>}
     >

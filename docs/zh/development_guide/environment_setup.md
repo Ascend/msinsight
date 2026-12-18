@@ -2,7 +2,7 @@
 
 本文说明 MindStudio Insight 开发环境的准备方式，覆盖 Linux、Windows 和 macOS 三个平台。MindStudio Insight 是跨端工具，[开发指南](./develop_guide.md)默认以 Linux 为主线说明快速开发流程；Windows 和 macOS 开发者可参考本文对应平台章节完成环境准备。
 
-> 说明：本文面向源码开发和本地调试，不等同于用户安装指南。用户侧安装请参见[MindStudio Insight 安装指南](../install_guide/mindstudio_insight_install_guide.md)。
+> 说明：本文面向源码开发和本地调试，不等同于用户安装指南。用户侧安装请参见[MindStudio Insight 安装指南](../install_guide/mindstudio_insight_install_overview.md)。
 
 ## 1. 通用准备
 
@@ -45,6 +45,64 @@ python preprocess_third_party.py
 ```
 
 > 说明：执行该步骤前请保证网络畅通。若处于代理环境，请提前配置 git、pip、npm/pnpm 等工具的代理或镜像源。
+
+#### Windows sqlite 源包缓存（可选）
+
+Windows 预处理可通过下表配置复用源包。非 Windows 仍使用原 `configure && make sqlite3.c` 流程。
+
+| 环境变量 | 必填 | 用途 / 默认值 |
+| --- | --- | --- |
+| `MSINSIGHT_SQLITE3_CACHE_DIR` | 否 | 流水线执行账户可读写、跨 Job 持久的目录；未设置或为空时不缓存，不隐式创建机器级目录 |
+| `MSINSIGHT_SQLITE3_URL` | 否 | 可选下载源覆盖；未设置或为空时使用 `https://www.sqlite.org/2024/sqlite-autoconf-3460100.tar.gz` |
+
+缓存文件名为 `sqlite-autoconf-3460100.tar.gz`；默认源和覆盖源均校验固定 SHA256：
+
+```text
+67d3fe6d268e6eaddcae3727fce58fcc8e9c53869bdd07a0c61e38ddf2965071
+```
+
+此值来自官方 HTTPS 文件下载后计算的自锚定值，不是官方签名或官方校验清单。参考大小为 3,265,571 字节，完整性以哈希为准。替代源必须提供相同字节内容。
+
+在 Windows 产品仓库根目录执行（前置：第三方依赖已下载、MinGW 可用、执行账户已获目录权限）：
+
+```powershell
+# 示例目录；CI 应选择工作区外的持久目录，并将变量传入实际 Job 进程。
+$env:MSINSIGHT_SQLITE3_CACHE_DIR = Join-Path $env:LOCALAPPDATA 'msinsight-cache\sqlite3'
+python server\build\preprocess_third_party.py
+```
+
+预期退出码为 0。首次缺失缓存时下载、校验并尝试写回；后续**全新工作区**日志应出现 `cache_read_verify status=hit` 和 `download status=skipped`。已有 `sqlite-autoconf-3460100` 源目录会保持原跳过行为（仍检查 MinGW），不能用它证明缓存命中或源目录经过哈希校验。缓存命中使用工作区私有副本，避免校验后其他 Job 替换缓存影响解包。
+
+缓存未配置、缺失、不可读或损坏分别记录 `unconfigured`、`missing`、`unreadable`、`invalid`，随后回退下载。下载异常或错误哈希返回失败，不解包、不发布缓存；日志仅记录异常类型，不输出覆盖 URL 或可能带凭据的异常消息。缓存目录创建、复制、原子替换失败（含 Windows 文件共享冲突）只告警，已验证下载仍可供本次构建使用。源包通过校验后采用缓存目录内唯一临时文件与原子替换发布；正常返回时仅清理本次调用的临时文件，强制终止遗留文件不会作为正式缓存读取。
+
+日志记录 `cache_read_verify`、`download`、`download_verify`、`cache_write`、`extract` 阶段状态和 `elapsed` 秒数。失败时根据对应阶段处理权限、下载源或源包一致性，再重跑；不自动接受新哈希。下载超时/重试策略维持原行为，冷缓存下载仍可能慢。
+
+机器级变量设置后，已运行的 Agent 不一定继承新值。CI 部署必须在实际 Job 内核对变量、账户权限和全新工作区复用；Agent 重启须安排空闲窗口。部署前备份原变量存在性和值，回滚恢复原值（原来未设置则移除），并切回原分支；缓存可保留为未引用文件，删除另行确认。
+
+产品仓库根目录可运行缓存/下载策略的模拟测试；测试本身无需联网、真实下载、编译器或机器配置（Python 3.11+）：
+
+```bash
+python -m unittest discover -s test/ut -p 'test_preprocess_third_party.py' -v
+```
+
+预期所有测试通过；失败时先定位测试场景再继续部署。模拟 Windows 分支的 macOS/Linux 测试不等于 Windows 实际账户与流水线验收。
+
+#### 2.0 同步分支的构建网络策略
+
+SQLite 预处理采用 26.3.0 策略：优先复用已有源码或经 SHA256 校验的缓存；Windows 缓存不可用时允许联网下载。`preprocess_third_party.py` **不提供严格离线模式**，传入 `--offline` 或未知参数将直接报错退出，不再静默忽略。正常调用不带该参数。
+
+RAG 构建的 `MSINSIGHT_RAG_BUILD_MODE=0`（配置了完整 RAG 输入时的默认值）只是部分阶段的本地依赖复用策略，不是整条构建链禁止联网的开关：
+
+| 阶段 | 模式 0 / 未设置 | 模式 1 |
+| --- | --- | --- |
+| Windows SQLite 预处理 | 已有源码/有效缓存优先，未命中允许下载 | 相同 |
+| Windows/macOS 服务端内置 Python 依赖 | 仍允许安装依赖，可能访问 pip 源 | 相同 |
+| 前端、内置 Node 运行时、Cargo、JupyterLab 依赖准备 | 按各阶段现有策略复用预置依赖；不因 SQLite 策略而放宽 | 允许相应依赖准备/安装 |
+| RAG 知识包及模型 | 使用指定的本地输入 | 使用指定的本地输入 |
+
+服务端本地依赖分支现命名为低并发构建（`build_server_low_memory`），仅将编译并发数限制为 2，不承诺禁止联网。构建入口帮助及日志会说明服务端的网络例外。非 Windows SQLite 仍使用已有源码的 `configure`/`make` 流程。
+
+本次整合不改变 26.3.0 已有源码目录的跳过规则，不额外认证目录内容完整性；需要无网络运行时须事先准备各阶段所需材料，但不能仅凭模式 0 就认定整条构建已满足离线要求。
 
 ### 1.3 安装前端依赖
 
@@ -102,7 +160,7 @@ Linux 是开发指南默认采用的本地开发环境。
 | 软件名 | 版本要求 | 用途 |
 | --- | --- | --- |
 | git | 无特殊要求 | 代码拉取与提交 |
-| Node.js | v22.14.0+ | 前端开发、构建与 ACP Agent 运行时 |
+| Node.js | v18.20.8+ | 前端开发与构建 |
 | pnpm | 建议使用与 lockfile 兼容的版本 | 前端包管理 |
 | Python | 3.11+ | 工具脚本、pre-commit、第三方依赖预处理 |
 | CMake | 3.16~3.20 | 后端项目构建与编译 |
@@ -124,7 +182,7 @@ openEuler / CentOS / RHEL 类系统可参考：
 sudo yum install -y git python3 python3-pip cmake ninja-build gcc gcc-c++
 ```
 
-Node.js 可通过官方安装包、系统包管理器或版本管理工具安装，并确保版本满足 v22.14.0+（Native Agent 运行时的最低要求）。
+Node.js 可通过官方安装包、系统包管理器或版本管理工具安装，并确保版本满足 v18.20.8+。
 
 ### 2.3 环境验证
 
@@ -419,7 +477,7 @@ Windows 平台后端编译使用 MinGW 工具链。
 | 软件名 | 版本要求 | 用途 |
 | --- | --- | --- |
 | git | 无特殊要求 | 代码拉取与提交 |
-| Node.js | v22.14.0+ | 前端开发、构建与 ACP Agent 运行时 |
+| Node.js | v18.20.8+ | 前端开发与构建 |
 | pnpm | 建议使用与 lockfile 兼容的版本 | 前端包管理 |
 | Python | 3.11+ | 工具脚本、pre-commit、第三方依赖预处理 |
 | MinGW | 10.0+（msvcrt 版本）；出包建议 11.0+ | 后端编译 |
@@ -453,7 +511,7 @@ macOS 平台后端编译使用 Clang 工具链。
 | 软件名 | 版本要求 | 用途 |
 | --- | --- | --- |
 | git | 无特殊要求 | 代码拉取与提交 |
-| Node.js | v22.14.0+ | 前端开发、构建与 ACP Agent 运行时 |
+| Node.js | v18.20.8+ | 前端开发与构建 |
 | pnpm | 建议使用与 lockfile 兼容的版本 | 前端包管理 |
 | Python | 3.11+ | 工具脚本、pre-commit、第三方依赖预处理 |
 | Clang | 15 | 后端编译 |
@@ -513,7 +571,7 @@ python3 build.py
 | CMake | 3.16~3.20 | 后端构建 |
 | NSIS | 无要求 | 安装包打包软件 |
 | nsProcess 插件 | unicode support | 检查是否有重复运行 |
-| Node.js | v22.14.0+ | 前端构建与 ACP Agent 运行时 |
+| Node.js | v18.20.8+ | 前端构建 |
 | pnpm | 无要求 | 前端构建 |
 | Python | 3.11+ | 集群工具打包 |
 
@@ -521,7 +579,6 @@ Python 运行时依赖：
 
 ```text
 click
-tabulate
 networkx
 jinja2
 PyYAML
@@ -574,7 +631,7 @@ pyinstaller
 - nsProcess 插件安装：首先安装 NSIS（需装在 `C:\Program Files (x86)` 下）。从 [NsProcess plugin](https://nsis.sourceforge.io/NsProcess_plugin) 获取压缩包，将 `Include/nsProcess.h` 放到 `C:\Program Files (x86)\NSIS\Include`，将 `Plugin/nsProcess.dll` 和 `Plugin/nsProcessw.dll` 放到 `C:\Program Files (x86)\NSIS\Plugins\x86-unicode`。
 - Rust：可通过 [rustup](https://www.rust-lang.org) 安装，验证：`rustc --version` 和 `cargo --version`。
 - Ninja：通过 [官网](https://ninja-build.org) 下载二进制文件或包管理器安装，验证：`ninja --version`。
-- Node.js：通过 [官网](https://nodejs.org) 安装 LTS 版本（v22.14.0+），验证：`node --version`。
+- Node.js：通过 [官网](https://nodejs.org) 安装 LTS 版本（v18.20.8+），验证：`node --version`。
 - pnpm：执行 `npm install -g pnpm`，验证：`pnpm --version`。
 - Python：通过 [官网](https://www.python.org) 安装 3.11+，勾选“Add Python to PATH”，验证：`python --version`。
 
@@ -587,7 +644,7 @@ pyinstaller
 | rust | 1.89 | 底座编译构建 |
 | cargo-bundle | 无要求 | 打包 |
 | Ninja | 无要求 | 后端编译 |
-| Node.js | v22.14.0+ | 前端构建与 ACP Agent 运行时 |
+| Node.js | v18.20.8+ | 前端构建 |
 | pnpm | 无要求 | 前端构建 |
 | Python | 3.11+ | 集群工具打包 |
 | Clang | 15 | 编译 |
@@ -598,7 +655,6 @@ Python 运行时依赖：
 
 ```text
 click
-tabulate
 networkx
 jinja2
 PyYAML
@@ -631,7 +687,7 @@ python3 preprocess_third_party.py
 
 **Step 2. 指定 APP 签名证书（可选）**
 
-> 注意：请您确保已阅读并知悉 [LICENSE](https://gitcode.com/Ascend/msinsight/blob/26.2.0/docs/LICENSE) 要求。
+> 注意：请您确保已阅读并知悉 [LICENSE](../../LICENSE) 要求。
 
 Insight macOS ARM 版本在构建出包时，会对产物 APP 进行 macOS 开发者证书签名。您可以通过环境变量配置签名证书。如不指定，缺省时使用临时证书签名，可能导致产物无法通过网络分发（本地调试运行不受影响）。
 

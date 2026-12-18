@@ -735,7 +735,7 @@ bool ProjectParserJson::IsACLGraphDebugJSON(const std::string &filePath) {
         return false;
     }
 
-    std::ifstream file(filePath, std::ios::binary); // 二进制模式避免换行转换
+    std::ifstream file = OpenReadFileSafely(filePath, std::ios::binary); // 二进制模式避免换行转换
     if (!file.is_open() || file.fail()) {
         return false;
     }
@@ -1033,7 +1033,7 @@ std::string ProjectParserJson::GetDeviceIdFromCSVFile(const std::string &filePat
 }
 
 std::string ProjectParserJson::GetDeviceIdFromPath(const std::string &parseFolder) {
-    auto deviceIds = ProjectParserBase::SearchDeviceInfo(FileUtil::GetParentPath(parseFolder));
+    auto deviceIds = ProjectParserBase::SearchDeviceInfo(parseFolder);
     if (deviceIds.empty()) {
         return "";
     }
