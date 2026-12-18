@@ -8,7 +8,7 @@ After importing profile data that contains NUMA metrics, you can view the NUMA h
 
 ## Before You Begin
 
-**Environment Preparation**
+**Environment Setup**
 
 Install MindStudio Insight first. For details, see [MindStudio Insight Installation Guide](../install_guide/mindstudio_insight_install_overview.md).
 
@@ -136,7 +136,7 @@ The Thread State unit displays the proportion of different runtime states for ea
 | --- | --- | --- | --- |
 | Active | Active Time | Time during which the thread actually runs on the CPU. | A high proportion usually indicates that the thread continuously occupies the CPU. Combine this with CPU utilization and NUMA local-access metrics to determine whether the thread fully uses local compute and memory resources. |
 | Sync Wait | Wait Time | Time during which the thread waits because of synchronization mechanisms such as locks, condition variables, and synchronization points. | If the proportion is high, check inter-thread dependencies, lock contention, synchronization frequency, and task partitioning. |
-| Preemption | Preemption Time | Time during which the thread is preempted by the operating system scheduler and temporarily loses CPU execution resources. | If the proportion is high, check CPU load, thread count, core binding, and CPU affinity to reduce scheduling contention between threads. |
+| Preemption | Preemption Time | Time during which the thread is preempted by the operating system scheduler and temporarily loses CPU execution resources. | If the proportion is high, check CPU load, thread count, CPU pinning, and CPU affinity to reduce scheduling contention between threads. |
 | Unknown | Unknown Time | Time that cannot be classified into the preceding three states. | If the proportion is high, first verify that the collected data is complete, and then use other Timeline events to determine whether unidentified wait or scheduling phases exist. |
 
 For an aggregation period, the Timeline summarizes the duration of the four states and calculates the displayed proportion as follows:
@@ -213,8 +213,8 @@ The NUMA high-level architecture diagram focuses on the total access volume with
 
 ## Usage Constraints
 
-- Only Profiling database results that contain NUMA metrics are supported.
+- Only profile database results that contain NUMA metrics are supported.
 - Importing a standalone NUMA database file is not supported.
 - The availability of NUMA metrics, Thread State, and LLC Hit/Miss depends on the collection tool, hardware platform, and actual database content.
-- Large Profiling datasets may increase import, query, and page rendering time. Select an appropriate time range based on the analysis objective.
+- Large profile datasets may increase import, query, and page rendering time. Select an appropriate time range based on the analysis objective.
 - Use desensitized data in documentation screenshots to avoid exposing real paths, user names, business names, model names, keys, public IP addresses, or other sensitive information.

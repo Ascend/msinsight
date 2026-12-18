@@ -119,7 +119,7 @@ The NUMA page can display:
 
 - NUMA architecture diagram
 - Extended statistics
-- A time range selected for analysis on the Timeline page. You can jump to the NUMA page, which analyzes only the data in the time range.
+- A time range selected for analysis on the Timeline tab page. You can jump to the NUMA page, which analyzes only the data in the time range.
 
 ## 4.4 Items to Be Confirmed
 
@@ -149,7 +149,7 @@ Supports importing files in .db format. The display capabilities recorded in the
 
 ## 5.3 Page Capabilities
 
-The Timeline page can display:
+The Timeline tab page can display:
 
 - Platform Metric visualization: supports metrics such as DRAM Write Bandwidth, Cross Socket Read Bandwidth, Cross SCCL, Total Read BandWidth, LLC BandWidth, and Inner Read BandWidth.
 - Thread analysis: supports the thread analysis chart, including statistics of the three states active, sync wait, and preemption

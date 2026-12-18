@@ -1,6 +1,6 @@
 # Development Environment Setup
 
-This document describes how to prepare the MindStudio Insight development environment, covering Linux, Windows, and macOS platforms. MindStudio Insight is a cross-platform tool, and the [Development Guide](./develop_guide.md) uses Linux as the primary platform by default to illustrate the rapid development workflow. Windows and macOS developers can refer to the corresponding platform sections in this document to complete environment preparation.
+This document describes how to prepare the MindStudio Insight development environment, covering Linux, Windows, and macOS platforms. MindStudio Insight is a cross-platform tool, and the [Development Guide](./develop_guide.md) uses Linux as the primary platform by default to illustrate the rapid development workflow. Windows and macOS developers can refer to the corresponding platform sections in this document to complete environment setup.
 
 > **NOTE** This document is intended for source code development and local debugging, and is not equivalent to the user installation guide. For user-side installation, see [MindStudio Insight Installation Guide](../install_guide/mindstudio_insight_install_overview.md).
 
@@ -45,6 +45,47 @@ python preprocess_third_party.py
 ```
 
 > **NOTE** Ensure network connectivity before executing this step. If you are in a proxy environment, configure the proxy or mirror source for tools such as git, pip, and npm/pnpm in advance.
+
+#### Windows sqlite Source Package Cache (Optional)
+
+Windows preprocessing can reuse source packages through the configuration in the following table. Non-Windows platforms still use the original `configure && make sqlite3.c` process.
+
+| Environment Variable | Required | Purpose / Default Value |
+| --- | --- | --- |
+| `MSINSIGHT_SQLITE3_CACHE_DIR` | No | A directory that the pipeline execution account can read and write and that persists across jobs. If this variable is not set or is empty, caching is disabled and no machine-level directory is created implicitly. |
+| `MSINSIGHT_SQLITE3_URL` | No | An optional download source override. If this variable is not set or is empty, `https://www.sqlite.org/2024/sqlite-autoconf-3460100.tar.gz` is used. |
+
+The cache file name is `sqlite-autoconf-3460100.tar.gz`. Both the default source and an override source are verified against the fixed SHA256 value:
+
+```text
+67d3fe6d268e6eaddcae3727fce58fcc8e9c53869bdd07a0c61e38ddf2965071
+```
+
+This value is self-anchored after downloading the official HTTPS file; it is not an official signature or an official checksum list. The reference size is 3,265,571 bytes, and integrity is determined by the hash. A replacement source must provide content with the same bytes.
+
+Run the following command in the root directory of the Windows product repository (prerequisites: third-party dependencies have been downloaded, MinGW is available, and the execution account has directory permissions):
+
+```powershell
+# Example directory. CI should select a persistent directory outside the workspace and pass the variable to the actual job process.
+$env:MSINSIGHT_SQLITE3_CACHE_DIR = Join-Path $env:LOCALAPPDATA 'msinsight-cache\sqlite3'
+python server\build\preprocess_third_party.py
+```
+
+The expected exit code is 0. When the cache is missing for the first time, the script downloads, verifies, and attempts to write it back. In a subsequent **fresh workspace**, the logs should contain `cache_read_verify status=hit` and `download status=skipped`. An existing `sqlite-autoconf-3460100` source directory keeps the original skip behavior (MinGW is still checked); it cannot be used to prove a cache hit or that the source directory has passed hash verification. A cache hit uses a workspace-private copy so that another job cannot replace the cache after verification and affect extraction.
+
+If the cache is not configured, missing, unreadable, or invalid, the script records `unconfigured`, `missing`, `unreadable`, or `invalid`, respectively, and then falls back to download. A download exception or hash error returns a failure without extracting the package or publishing the cache. Logs record only the exception type and do not output the override URL or exception messages that may contain credentials. If cache directory creation, copying, or atomic replacement fails (including Windows file-sharing conflicts), the script only warns; a verified download is still available for the current build. After a source package passes verification, it is published through a unique temporary file in the cache directory and atomic replacement. On normal return, only temporary files from the current invocation are deleted; files left by forced termination are not read as valid cache entries.
+
+Logs record the status and elapsed seconds of the `cache_read_verify`, `download`, `download_verify`, `cache_write`, and `extract` phases. On failure, handle permissions, the download source, or source package consistency according to the corresponding phase, and then rerun. The script does not automatically accept a new hash. The download timeout and retry policy remain unchanged, and a cold-cache download may still be slow.
+
+After a machine-level variable is set, running agents do not necessarily inherit the new value. For CI deployment, verify the variable, account permissions, and fresh-workspace reuse in the actual job. Schedule an idle window before restarting the agent. Before deployment, back up whether each original variable exists and its value. During rollback, restore the original value (remove the variable if it was originally unset) and switch back to the original branch. The cache can remain as an unreferenced file; delete it only after separate confirmation.
+
+The following offline behavior tests can be run from the product repository root without a real download, compiler, or machine configuration (Python 3.11+):
+
+```bash
+python -m unittest discover -s test/ut -p 'test_preprocess_third_party.py' -v
+```
+
+All tests are expected to pass. If a test fails, identify the failing scenario before continuing deployment. Tests that simulate the Windows branch on macOS or Linux do not constitute Windows account and pipeline acceptance.
 
 ### 1.3 Installing Frontend Dependencies
 
@@ -105,7 +146,7 @@ Linux is the default local development environment used in this development guid
 | Node.js | v18.20.8+ | Frontend development and build |
 | pnpm | It is recommended to use a version compatible with the lockfile. | Frontend package management |
 | Python | 3.11+ | Tool Scripts, pre-commit, third-party dependency preprocessing |
-| CMake | 3.16~3.20 | Backend project build and compilation |
+| CMake | 3.16–3.20 | Backend project build and compilation |
 | GCC/G++ or Clang | Use the stable version of the operating system. | Backend compilation |
 | Ninja | No special requirements | Backend build |
 
@@ -408,7 +449,7 @@ Notes:
 - If port `9000` is occupied, change both the backend `--wsPort` in `launch.json` and the `port` parameter in the frontend URL.
 - VSCode background tasks do not end automatically. After debugging, you can manually stop the corresponding `pnpm start` terminal in the VSCode Terminal panel.
 
-After completing the environment preparation, you can return to the [Development Guide](./develop_guide.md) to continue with the Linux quick build and run steps.
+After completing the environment setup, you can return to the [Development Guide](./develop_guide.md) to continue with the Linux quick build and run steps.
 
 ## 3. Windows Development Environment
 
@@ -423,7 +464,7 @@ The Windows platform uses the MinGW toolchain for backend compilation.
 | pnpm | It is recommended to use a version compatible with the lockfile. | Frontend package management |
 | Python | 3.11+ | Tool Scripts, pre-commit, third-party dependency preprocessing |
 | MinGW | 10.0+ (msvcrt version); 11.0+ recommended for packaging | Backend compilation |
-| CMake | 3.16~3.20 | Backend project build and compilation |
+| CMake | 3.16–3.20 | Backend project build and compilation |
 
 ### 3.2 Backend Toolchain Configuration
 
@@ -457,7 +498,7 @@ On macOS, the backend compilation uses the Clang toolchain.
 | pnpm | It is recommended to use a version compatible with the lockfile. | Frontend package management |
 | Python | 3.11+ | Tool Scripts, pre-commit, third-party dependency preprocessing |
 | Clang | 15 | Backend compilation |
-| CMake | 3.16~3.20 | Backend project build and compilation |
+| CMake | 3.16–3.20 | Backend project build and compilation |
 | Ninja | No special requirements | Backend build |
 
 Basic compilation tools can be installed via Xcode command line tools:
@@ -510,7 +551,7 @@ Artifacts are located under the `out` directory of the project root directory.
 | MSVC | v143 | Basic development runtime for Windows platform |
 | MinGW | 10.0+ (msvcrt version); 11.0+ recommended | Backend Compiler |
 | Ninja | No requirement | Backend Compilation |
-| CMake | 3.16~3.20 | Backend Build |
+| CMake | 3.16–3.20 | Backend Build |
 | NSIS | No requirement | Installer packaging software |
 | nsProcess plugin | unicode support | Check for duplicate running instances |
 | Node.js | v18.20.8+ | Frontend Build |
@@ -590,7 +631,7 @@ Artifacts are located in the `out` directory under the project root directory.
 | pnpm | N/A | Frontend build |
 | Python | 3.11+ | Cluster tool packaging |
 | Clang | 15 | Compilation |
-| CMake | 3.16~3.20 | Backend build |
+| CMake | 3.16–3.20 | Backend build |
 | dmgbuild | N/A | dmg artifact build |
 
 Python runtime dependencies:
@@ -629,7 +670,7 @@ python3 preprocess_third_party.py
 
 **Step 2. (Optional) Specify APP signing certificate.**
 
-> NOTE Ensure that you have read and understood the [LICENSE](https://gitcode.com/Ascend/msinsight/blob/master/docs/LICENSE) requirements.
+> NOTE Ensure that you have read and understood the [LICENSE](../../LICENSE) requirements.
 
 When building and packaging the Insight macOS ARM version, the resulting APP is signed with a macOS developer certificate. You can configure the signing certificate via an environment variable. If not specified, an ad-hoc certificate is used by default, which may prevent the artifact from being distributed over the network (local debugging and running are not affected).
 

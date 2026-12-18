@@ -57,7 +57,7 @@ The **Timeline** interface supports adjusting the view through the mouse functio
 
 You can zoom in or out the **Timeline** interface, or move it left and right. The operations are as follows:
 
-- Click any position in the tree chart or graphical pane on the **Timeline** interface and press **W** (zoom in) or **S** (zoom out) key to zoom. The maximum zoom-in precision is 1ns.
+- Click any position in the tree chart or graphical pane on the **Timeline** interface and press **W** (zoom in) or **S** (zoom out) key to zoom. The maximum zoom-in precision is 1 ns.
 - Click any position in the tree chart or graphical pane on the **Timeline** interface and press **A** (move left), **D** (move right), left arrow (move left), or right arrow (move right) key to move it left or right, or press up arrow (move up) or down arrow (move down) key to move it upward or downward.
 - In the graphical pane, hold down **Alt** and click the left mouse button to zoom in a selected area.
 - Click ![](../figures/operator_tuning/en-us_image_0000002532040307.png) (zoom in) or ![](../figures/operator_tuning/en-us_image_0000002531920277.png) (zoom out) on the toolbar in the upper left corner of the page.

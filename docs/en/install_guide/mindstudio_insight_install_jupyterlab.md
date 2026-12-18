@@ -17,7 +17,7 @@ In the Linux environment, the MindStudio Insight tool provides a more intuitive 
 |Seamless integration|Supports running the MindStudio Insight tool directly in the Jupyter environment, eliminating the need to switch platforms or copy data on the server and enabling immediate use of data upon collection.|
 |Quick startup|The MindStudio Insight tool can be quickly started through the JupyterLab command line or graphical interface.|
 |Smooth operation|In the Linux environment, starting MindStudio Insight through the JupyterLab environment effectively resolves stuttering issues compared to full-package communication, significantly improving the operational experience.|
-|Remote connection|Supports remote startup of MindStudio Insight, allowing direct visual analysis through a remote connection service in a local browser, alleviating the difficulties of uploading and downloading large model training or inference data.|
+|Remote connection|Supports remote startup of MindStudio Insight, allowing direct visual analysis through a remote connection service in a local browser, alleviating the difficulties of uploading and downloading foundation model training or inference data.|
 
 **Environment Setup**
 
@@ -101,6 +101,7 @@ In the Linux environment, the MindStudio Insight tool provides a more intuitive 
     After enabling, use a browser and enter the address **http://**\{_your\_server\_ip_\}**:**\{_your\_server\_port_\}**/lab** to open the JupyterLab environment homepage, as shown in [**Figure 1** JupyterLab environment homepage](#jupyterlab-environment-homepage). Click the MindStudio Insight icon to open the MindStudio Insight tool. The port number can be checked in the terminal in real time; the default value for the port is `8888`.
 
     **Figure 1** JupyterLab environment homepage<a id="jupyterlab-environment-homepage"></a>
+
     ![](./figures/install_guide/jupyterlab_homepage_1.png "JupyterLab environment homepage")
 
 4. If the MindStudio Insight icon is not found after opening the JupyterLab environment homepage, run the following command to check whether the MindStudio Insight plugin is enabled:
@@ -127,7 +128,7 @@ In the Linux environment, the MindStudio Insight tool provides a more intuitive 
 
     **Precautions**
 
-    - If no browser is installed on the local machine, or if the large model performance tuning data and JupyterLab reside on a server, you need to enable the service on the server and load the data, then use a local browser to access and view it. For details about how to enable the JupyterLab service, refer to the following steps.
+    - If no browser is installed on the local machine, or if the foundation model performance tuning data and JupyterLab reside on a server, you need to enable the service on the server and load the data, then use a local browser to access and view it. For details about how to enable the JupyterLab service, refer to the following steps.
         1. Create a JupyterLab configuration file. The configuration here is the official JupyterLab configuration and is unrelated to the MindStudio Insight plugin.
 
             ```shell

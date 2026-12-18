@@ -4,7 +4,7 @@
 
 ### Problem Description
 
-When opening MindStudio Insight, it crashes immediately. How can I resolve this issue?
+MindStudio Insight crashes immediately after startup. How can I resolve this issue? Installing Edge WebView2 Runtime reports the following error.
 
 ![image](figures/Crash_Issues/webview2-install-error.png)
 
@@ -20,7 +20,7 @@ Operating system: Windows 11
 
 After Insight is installed, the application crashes on startup and cannot be used normally. Attempting to install the dependency WebView2 Runtime also reports the error "already installed".
 
-**Scoping  Progress**
+**Troubleshooting Progress**
 
 1. When the crash on startup occurred, no `profiler_server_x_x.log` was generated, scoping the issue to an OS-related dependency problem at startup.
 
@@ -36,7 +36,7 @@ After Insight is installed, the application crashes on startup and cannot be use
 
 ## MindStudio Insight Keeps Crashing on Startup, and Reinstallation Does Not Resolve the Issue
 
-### Problem Description
+### Solution
 
 MindStudio Insight crashes on startup continuously, and reinstallation fails to resolve the issue.
 

@@ -38,11 +38,11 @@ During profile collection, `torch_npu.profiler.ProfilerActivity.CPU` and `record
 
 but the tool does not display ![image.png](figures/Operator_Issues/shape-collection-not-displayed.png)
 
-**Software Version:**
+**Software Version**
 
 ![image.png](figures/Operator_Issues/software-version.png)
 
-**Profile collection configuration:**
+**Profile Collection Configuration**
 
 ```python
 experimental_config = torch_npu.profiler._ExperimentalConfig(

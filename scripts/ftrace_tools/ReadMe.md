@@ -1,26 +1,26 @@
-# Loading Linux Kernel ftrace Data into MindStudio Insight for Joint Host Bound Analysis
+# Loading Linux Kernel Data into MindStudio Insight for Joint Host Bound Analysis
 
-[Simplified Chinese](https://gitcode.com/Ascend/msinsight/blob/master/scripts/ftrace_tools/ReadMe.zh-CN.md) | English
+[简体中文](ReadMe.zh-CN.md) | English
 
 ## Release Notes (2026/6/29)
 
-- Added `trace_analyze.py`, an automated analysis script that generates summary reports from ftrace DB files. You can also import the ftrace DB directly into MindStudio Insight and view the analysis results in the system views.
+- Added `trace_analyze.py`, an automated analysis script that generates summary reports from `ftrace DB` files. You can also import the `ftrace DB` directly into MindStudio Insight and view the analysis results in the system views below.
 - Added support for the debugfs collection mode and compatibility checks for `trace-cmd`. If `trace-cmd` is not installed or the installed version does not meet the requirements, the script automatically falls back to tracefs/debugfs for ftrace data collection.
-- Enhanced the MindStudio Insight import capability by removing ftrace data format restrictions. ftrace DB data can now be imported together with Profiling TEXT/DB data for joint analysis.
-- Improved tool usability and fixed multiple issues, including safeguards for exceptional scenarios, warnings for ring buffer overwritten/lost events, and inaccurate interrupt event parsing caused by overwritten trace data.
+- Enhanced the MindStudio Insight import capability by removing ftrace data format restrictions. ftrace DB data can now be imported together with Profiling Text / DB data for joint analysis.
+- Improved tool usability and fixed multiple issues, including safeguards for exceptional scenarios, warnings for ring buffer overwritten/lost events, and inaccurate interrupt event parsing caused by data overwriting.
 
 ## Background
 
-In large model systems, the CPU is mainly responsible for dispatching tasks, while the NPU executes compute workloads. Host Bound issues are commonly observed in production for both training and inference. Diagnosing these issues usually requires Linux kernel ftrace data so that process scheduling behavior on CPUs can be analyzed.
+In foundation model systems, the CPU is mainly responsible for dispatching tasks, while the NPU executes compute workloads. Host Bound issues are commonly observed in production for both training and inference. Diagnosing these issues usually requires Linux kernel ftrace data so that process scheduling behavior on CPUs can be analyzed.
 
-There has been a lack of tooling that integrates Profiling data with Linux kernel ftrace data for joint analysis. MindStudio Insight provides a set of scripts in this repository to help developers combine the two types of data and improve the efficiency of Host Bound issue diagnosis.
+There has been a lack of tooling that integrates profile data with Linux kernel ftrace data for joint analysis. MindStudio Insight provides a set of scripts in this repository to help developers combine the two types of data and improve the efficiency of Host Bound issue diagnosis.
 
 ## Host Bound Troubleshooting Approach
 
-1. Apply general scheduling optimizations first, including the common first-line optimizations of CPU affinity, pipeline optimization, and memory allocator replacement. For PyTorch framework scheduling optimization, see [Scheduling Optimization - Ascend Extension for PyTorch](https://www.hiascend.com/document/detail/zh/Pytorch/720/ptmoddevg/trainingmigrguide/performance_tuning_0059.html).
-2. If the general optimizations do not deliver the expected result, collect data for deeper analysis. It is recommended that ftrace data and Profiling data be collected together. For Profiling data collection, see the [MindStudio Profiler Tool Guide](https://mindstudio-profiler-docs.readthedocs.io/zh-cn/latest/msprof/).
+1. Apply general scheduling optimizations first, including the common first-line optimizations of CPU affinity, pipeline optimization, and memory allocator replacement. For scheduling optimization in the Ascend for PyTorch framework, see [Scheduling Optimization](https://www.hiascend.com/document/detail/en/Pytorch/latest/ptmoddevg/trainingmigrguide/FrameworkPTAdapter/26.0.0/en/pytorch_model_migration_fine_tuning/pipeline_opt.md).
+2. If the general optimizations do not deliver the expected result, collect data for deeper analysis. It is recommended that ftrace data and profile data be collected together. For profile data collection, see the [MindStudio Profiler Tool Guide](https://gitcode.com/Ascend/msprof/blob/master/README_EN.md).
 3. Convert ftrace data into a format that can be recognized by MindStudio Insight.
-4. Import ftrace data and Profiling data together, and analyze process scheduling behavior.
+4. Import ftrace data and profile data together, and analyze process scheduling behavior.
 
 ## 1. Tool Capability Overview
 
@@ -36,10 +36,8 @@ Typical workflow:
 
 ```text
 trace_record.py (collect)
-      |
       v
 trace_convert.py (convert to DB/JSON and optionally align with the Profiling timeline)
-      |
       v
 MindStudio Insight (visual joint analysis) or trace_analyze.py (statistical analysis)
 ```
@@ -101,7 +99,7 @@ It is recommended that no more than 64 CPU cores be collected and that the colle
 | `trace-cmd` | Outputs `trace.dat` | Recommended when available. Requires `trace-cmd` to be installed on the system |
 | `debugfs` / `tracefs` | Outputs `trace.txt` | Does not depend on `trace-cmd`. When collection stops, a text snapshot needs to be copied from the tracing file system, which can take longer for large data volumes |
 
-Example: force the debugfs backend.
+Example of forcing the use of the debugfs backend.
 
 ```bash
 sudo python trace_record.py --backend=debugfs --record_time=30 --cpu=0-15 --output=trace.txt --NSpid
@@ -129,8 +127,7 @@ Parameters
 | `--input` | Raw ftrace input file. The trace-cmd backend usually produces `.dat`, and the debugfs backend usually produces `.txt`. | `trace.dat` |
 | `--output` | Output file path. The suffix must match `--format`. | `ftrace_data.db` |
 | `--format` | Output format. `db` and `json` are supported. | `db` |
-| `--cpu` | CPU filter mask used during conversion. Supported formats include `0`, `0,1,4`, `0-3,8`, and `0-15`. Events from unselected CPUs are skipped before timestamp conversion and PID mapping. | All CPUs |
-| `--profiling_data` | Profiling data directory used to align ftrace and Profiling timelines. | Disabled |
+| `--profiling_data` | Profile data directory used to align ftrace and Profiling timelines. | Disabled |
 | `--pid_mapping` | Container PID mapping file used to translate host PIDs to container PIDs. | Disabled |
 
 ### 4.1 Output Format and Suffix Requirements
@@ -153,9 +150,6 @@ python trace_convert.py --input=trace.txt --output=ftrace_data.db --format=db
 
 # Output Chrome Trace JSON
 python trace_convert.py --input=trace.dat --output=ftrace_data.json --format=json
-
-# Convert only the specified CPUs to reduce conversion time and output size
-python trace_convert.py --input=trace.dat --output=ftrace_cpu0_15.db --format=db --cpu=0-15
 ```
 
 > The debugfs mode usually outputs `trace.txt`. If a stale default file named `trace.dat` still exists in the same directory and `--input=trace.txt` is not explicitly specified during conversion, the script reads the default `trace.dat` instead of the latest debugfs collection result.
@@ -176,7 +170,7 @@ In multi-rank scenarios, `--profiling_data` can point to the parent directory th
 
 ### 4.3 Container PID Mapping
 
-When a container is not started with `--pid=host`, Profiling sees container-internal PIDs, while ftrace collects host PIDs. In this case:
+When a container is not started with `--pid=host`, Profiling sees container PIDs, while ftrace collects host PIDs. In this case:
 
 1. Enable `--NSpid` during collection to generate `pid_mapping.json`.
 2. Specify `--pid_mapping=pid_mapping.json` during conversion.
@@ -214,7 +208,7 @@ python trace_convert.py --input=trace.dat --output=ftrace_data.db --format=db --
 
 The current version supports importing ftrace DB data and Profiling TEXT/DB data into the same project. The general workflow is as follows:
 
-1. Import Profiling data into MindStudio Insight first.
+1. Import profile data into MindStudio Insight first.
 2. Continue importing `ftrace_data.db` into the same project.
 3. Analyze Host Bound issues by using the CPU Scheduling, Process Scheduling, and Profiling views together.
 
@@ -236,8 +230,8 @@ For details about output sheets, metrics, and charts, see [trace_analyze_README.
 
 ## 7. Complete Example
 
-- If you already have ftrace and Profiling data, start with the [Host Bound troubleshooting workflow](../../docs/en/best_practices/host_bound_analysis_with_linux_kernel_trace.md#common-host-bound-troubleshooting-workflow) to choose an investigation direction and case study based on common symptoms.
-- For a complete vllm-ascend container example that collects ftrace on the host, collects Profiling data in the container, and imports both into MindStudio Insight for joint analysis, see [vllm_ascend_example.md](https://gitcode.com/Ascend/msinsight/blob/master/scripts/ftrace_tools/docs/vllm_ascend_example.md).
+- If you already have ftrace and profile data, start with the [Host Bound troubleshooting workflow](../../docs/en/best_practices/host_bound_analysis_with_linux_kernel_trace.md#common-host-bound-troubleshooting-workflow) to choose an investigation direction and case study based on common symptoms.
+- For a complete vllm-ascend container example that collects ftrace on the host, collects profile data in the container, and imports both into Insight for joint analysis, see [docs/vllm_ascend_example.md](docs/vllm_ascend_example.md).
 
 ## 8. FAQ
 
@@ -293,7 +287,7 @@ It is recommended that the container be started with the following conditions:
 4. **Pay attention to PID namespace differences**:
    - If the container is not started with `--pid=host`, the PID/TID values inside the container differ from the PID/TID values seen by the host kernel.
    - ftrace collects process and thread IDs from the host kernel perspective.
-   - Without PID mapping, later joint analysis with in-container Profiling data may fail to accurately match application processes and threads inside the container.
+   - Without PID mapping, later joint analysis with in-container profile data may fail to accurately match service processes and threads inside the container.
    - It is recommended that you enable `--NSpid` during collection to generate `pid_mapping.json`, and then specify `--pid_mapping=pid_mapping.json` during conversion to complete PID mapping.
 
 If these conditions cannot be met, collect ftrace data on the host and use `--NSpid` / `--pid_mapping` to handle container PID mapping.

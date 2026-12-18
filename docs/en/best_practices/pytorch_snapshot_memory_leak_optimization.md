@@ -22,8 +22,8 @@ This case uses two sets of data to complete the analysis and verification:
 
 1. Record a PyTorch Snapshot of 3 steps, used to locate unreleased
    memory blocks and Python call stacks in MindStudio Insight.
-2. Do not record a Snapshot, and train continuously for 800 steps, used to verify that the leaking version eventually runs out of memory and that the fixed version
-   can complete stably.
+2. Without recording a Snapshot, train continuously for 800 steps to verify that the leaking version eventually runs out of memory and
+   that the fixed version completes training stably.
 
 > [!NOTE]
 >
@@ -75,7 +75,7 @@ The expected output contains `True` and the current NPU model.
 |Model|ResNet50|
 |Optimizer|Adam|
 |batch size|1|
-|Input shape|`1 x 3 x 244 x 244`|
+|Input shape|`1×3×244×244`|
 |Data type|`float32`|
 |Random seed|42|
 |Monitoring Tensor|About 40 MiB per step|
@@ -426,13 +426,13 @@ When reproducing with the same scenario, the following conditions should be met:
    steps.
 7. In the long run, the leaking version eventually triggers OOM, and the fixed version completes all scheduled steps.
 
-The absolute values above are used to check the verification results of this case. Absolute memory values may differ under different hardware, software versions,
-and model parameters; the main criteria should be "whether unreleased Blocks keep accumulating" and "whether an allocation/release closure is formed after the fix"
-as the main basis for judgment.
+The absolute memory values above are used to verify the results of this case. Actual values may vary with hardware, software version, and
+model parameters. The primary criteria should therefore be whether unreleased Blocks continue to accumulate and whether allocation and release form
+a closed loop after the fix.
 
 ## References
 
 - [MindStudio Insight Memory Tuning](../user_guide/memory_tuning/pytorch_snapshot_memory_tuning.md)
 - [MindStudio Insight Importing Data](../user_guide/basic_operations.md#importing-data)
 - [Analyzing Memory Issues Based on PyTorch Snapshot Data](./pytorch_snapshot_memory_analysis.md)
-- [Ascend for PyTorch Version Compatibility](https://gitcode.com/Ascend/pytorch/blob/master/docs/en/release_notes.md)
+- [Ascend for PyTorch Version Compatibility](https://gitcode.com/Ascend/pytorch/blob/v2.15.0-26.3.0/docs/en/release_notes.md)

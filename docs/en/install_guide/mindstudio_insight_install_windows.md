@@ -4,7 +4,7 @@
 
 <h3 id="installation-operation-windows">Installation Operation (Windows)</h3>
 
-**Environment Preparation**
+**Environment Setup**
 
 The installation and visualization of the MindStudio Insight tool have certain requirements for the Windows system and device configuration. See [**Table 1** System Configuration Requirements](#system-configuration-requirements).
 
@@ -13,7 +13,7 @@ The installation and visualization of the MindStudio Insight tool have certain r
 | Category   | Requirement                           | Description                                                  |
 |--|--|--|
 | System     | Windows 10 64-bit operating system    | -                                                            |
-| Memory     | 16 GB or above recommended            | For large model cluster scenarios, the amount of data loaded is large. |
+| Memory     | 16 GB or above recommended            | For foundation model cluster scenarios, the amount of data loaded is large. |
 | Disk space | 30 GB or above free space recommended | Used to store database files generated when loading profile data. |
 
 **Installation Steps**
@@ -22,30 +22,35 @@ The installation and visualization of the MindStudio Insight tool have certain r
 2. The MindStudio Insight Setup screen appears. Click **Next**, as shown in [**Figure 1** Setup](#Setup).
 
     **Figure 1** Setup<a id="Setup"></a>
+
     ![](./figures/install_guide/Setup.png "Setup")
 
 3. On the **License Agreement** page, click **I Agree**, as shown in [**Figure 2** License-Agreement](#License-Agreement).
 
     **Figure 2** License-Agreement<a id="License-Agreement"></a>
+
     ![](./figures/install_guide/License-Agreement.png "License-Agreement")
 
 4. Select the installation path for MindStudio Insight and click **Next**, as shown in [**Figure 3** Select Installation Path](#select-installation-path).
 
     **Figure 3** Select Installation Path<a id="select-installation-path"></a>
+
     ![](./figures/install_guide/select_installation_path_1.png "Select Installation Path")
 
     > [!NOTE]
     >
     > The default installation directory is **C:\Program Files (x86)\MindStudio Insight**. If you choose to install to another directory, to prevent other users from modifying the runtime files, you need to revoke the modification permission of ordinary users. Right-click the selected folder, choose **Properties** > **Security**, and modify user permissions on the **Security** tab.
 
-5. Select the installation component MindStudio Insight and click **Install**, as shown in [**Figure 4**  Select installation components](#select-installation-components).
+5. Select the installation component MindStudio Insight and click **Install**, as shown in [**Figure 4** Select installation components](#select-installation-components).
 
-    **Figure 4**  Select installation components<a id="select-installation-components"></a>
+    **Figure 4** Select installation components<a id="select-installation-components"></a>
+
     ![](./figures/install_guide/select_installation_components_1.png "Select installation components")
 
-6. Complete the MindStudio Insight installation and click **Finish**, as shown in [**Figure 5**  Complete installation](#complete-installation).<a id="6"></a>
+6. Complete the MindStudio Insight installation and click **Finish**, as shown in [**Figure 5** Complete installation](#complete-installation).<a id="6"></a>
 
-    **Figure 5**  Complete installation <a id="complete-installation"></a>
+    **Figure 5** Complete installation <a id="complete-installation"></a>
+
     ![](./figures/install_guide/installation_completed_1.png "Complete installation")
 
 7. Start MindStudio Insight.
@@ -70,19 +75,23 @@ Based on your actual scenario, refer to [Uninstalling MindStudio Insight](#unins
 1. Go to the MindStudio Insight installation directory, double-click **Uninstall.exe**, and the uninstall interface is displayed. Click **Uninstall** to uninstall, as shown in [**Figure 6** MindStudio Insight uninstall interface](#mindstudio-insight-uninstall-interface).
 
     **Figure 6** MindStudio Insight uninstall interface<a id="mindstudio-insight-uninstall-interface"></a>
+
     ![](./figures/install_guide/mindstudio_insight_uninstall_interface_1.png "MindStudio-Insight uninstall interface")
 
 2. Click **Next**.
 
     **Figure 7** Uninstall
+
     ![](./figures/install_guide/uninstall_1.png "Uninstall")
 
 3. Select **Remove cache data** to clear cache data, and click **Uninstall**.
 
     **Figure 8** Clear cache data
+
     ![](./figures/install_guide/clear_cache_data_1.png "Clear cache data")
 
 4. Complete the uninstallation.
 
     **Figure 9** Uninstallation completed
+
     ![](./figures/install_guide/uninstall_completed_1.png "Uninstallation completed")

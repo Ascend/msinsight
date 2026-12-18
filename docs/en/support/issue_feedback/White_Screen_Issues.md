@@ -32,4 +32,4 @@ The line chart data source `memory_record.csv` is too large, reaching 1.3 GB, ca
 
 [Resolution]
 
-msInsight 8.3 optimized the memory page.
+MindStudio Insight 8.3 optimizes the memory page.

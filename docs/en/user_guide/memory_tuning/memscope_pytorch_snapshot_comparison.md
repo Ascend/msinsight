@@ -4,8 +4,8 @@
 
 | Data Source | Applicable Scenarios | Advantages | Limitations |
 | --- | --- | --- | --- |
-| msMemScope | Analyze all memory events (including memory outside the framework), detect memory leaks, and perform memory breakdown analysis. | Complete data covering all memory events; supports Memory Block Timeline Graph, Memory Details Disassembly Diagram, and Call Stack Flame Graph. | Collection has a certain impact on runtime performance. |
-| PyTorch Snapshot | Only analyze the memory pool managed by the PyTorch framework, perform memory fragmentation analysis, and optimize memory peaks. | Low collection performance overhead; memory pool status data included | Covering only memory managed by the PyTorch framework; large-scale data analysis depends on visualization tools. |
+| [MemScope](./memscope_memory_tuning.md) | Analyze all memory events (including memory outside the framework), detect memory leaks, and perform memory breakdown analysis. | Complete data covering all memory events; supports Memory Block Timeline Graph, Memory Details Disassembly Diagram, and Call Stack Flame Graph. | Collection has a certain impact on runtime performance. |
+| [PyTorch Snapshot](./pytorch_snapshot_memory_tuning.md) | Only analyze the memory pool managed by the PyTorch framework, perform memory fragmentation analysis, and optimize memory peaks. | Low collection performance overhead; memory pool status data included | Covering only memory managed by the PyTorch framework; large-scale data analysis depends on visualization tools. |
 
 - Compared with the memory tuning data collected by MemScope, memory snapshot data has the following advantages:
 

@@ -26,7 +26,7 @@ torch_npu.profiler.profile(
     with_stack=True)
 ```
 
-## 2.2 Converting Profiling Data into memscope Data
+## 2.2 Converting Profile Data into memscope Data
 
 ```shell
 # Run this in the root directory of the memscope_adaptors project

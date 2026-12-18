@@ -15,11 +15,13 @@ Prepare a macOS system running macOS Ventura 13.5 or later.
 1. Double-click the **MindStudio-Insight\__\{version\}_\_macos-_\{arch\}_.dmg** software package to enter the license agreement page, and click **Agree**, as shown in [**Figure 1** License Agreement](#license-agreement).
 
     **Figure 1** License Agreement<a id="license-agreement"></a>
+
     ![](./figures/install_guide/license_agreement_1.png "License Agreement")
 
 2. In the **Installer** dialog that appears, drag the MindStudio Insight app to the **Applications** folder, as shown in [**Figure 2** Drag app to folder](#drag-app-to-folder).
 
     **Figure 2** Drag app to folder<a id="drag-app-to-folder"></a>
+
     ![](./figures/install_guide/drag_app_to_folder_1.png "Drag app to folder")
 
 3. Double-click the MindStudio Insight app in **Applications** to open the MindStudio Insight tool.

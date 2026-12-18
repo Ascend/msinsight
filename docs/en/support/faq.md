@@ -243,7 +243,7 @@ Find the directory whose name ends with **ascend\_ms** and copy it to the newly 
 
 In the Linux TencentOS Server 4.4\_x86 OS, MindStudio Insight fails to be started, and the following error information is displayed:
 
-```tex
+```text
 ** (MindStudio-Insight:302256): WARNING **: 08:07:35.531: webkit_settings_set_enable_offline_web_application_cache is deprecated and does nothing.
 JIT session error: Missing definitions in module fs789_variant0_6-jitted-objectbuffer: [ fs_variant_whole ]
 Failed to materialize symbols: { (fs789_variant0_6, { fs_variant_partial, fs_variant_whole }) }
@@ -303,7 +303,7 @@ Based on the configured `ASCEND_RT_VISIBLE_DEVICES` information, modify the `Dev
 
 ![image.png](./figures/FAQ/DeviceId_Error_System_View_No_Content/7d581177-28b8-495a-918e-517f170dba7e.png)
 
-Note: This should be modified to the local device ID, not the global Rank ID. For example, if a single node has 8 ranks and two nodes have a total of 16 ranks, the global Rank IDs range from 0 to 15, while the device IDs range from 0 to 7. Rank ID = 8 corresponds to the rank with device ID = 0 on the second node, Rank ID = 9 corresponds to the rank with device ID = 1 on the second node, and so on.
+Note: This should be modified to the local device ID, not the global Rank ID. For example, if a single node has 8 ranks and two nodes have a total of 16 ranks, the global Rank IDs range from 0 to 15, while the device IDs range from 0 to 7. Rank ID = 8 corresponds to the rank with device ID = 0 on the second node, Rank ID 9 corresponds to the rank with device ID 1 on the second node; the pattern continues for the remaining ranks.
 2. Version Update
 The `torch_npu` version after August 6, 2025 has fixed this issue. Update `torch_npu` to a version after August 6, 2025.
 
@@ -339,7 +339,7 @@ The expected display is as follows.
 
 ![image.png](./figures/FAQ/Profiling_Text_DB_Mixed_Data/674afda0-2977-4cdd-b0df-c6adf33ba740.png)
 
-But the result is as follows 👇
+But the result is as follows 👇.
 
 ![image.png](./figures/FAQ/Profiling_Text_DB_Mixed_Data/b1669ac4-44f8-4e0e-ac19-72963d7d2b2f.png)
 
@@ -389,7 +389,7 @@ This phenomenon usually does not mean that the Device task is actually dispatche
 2. Check `Raw Start` in "Selected Details" at both ends of the connection line to confirm whether the Device-side raw timestamp is earlier than the Host side.
 3. If many connection lines have an approximately fixed time deviation, you can use the timestamp offset of the rank or unit for temporary display calibration. This operation changes only the display position and does not modify the original timestamps.
 4. If the deviation is large, keeps changing with the collection time, or affects performance analysis, check whether the versions of CANN, Profiler, torch_npu, and MindStudio Insight match, and re-collect the data with the recommended versions.
-5. If the problem persists after re-collection, provide the original profiling data, the versions of the related components, the types of the abnormal connection lines, the endpoint timestamps, and screenshots of the problem for further analysis.
+5. If the problem persists after re-collection, provide the original profile data, the versions of the related components, the types of the abnormal connection lines, the endpoint timestamps, and screenshots of the problem for further analysis.
 
 <a id="faq-communication-cluster-data-type"></a>
 
@@ -401,7 +401,7 @@ MindStudio Insight determines the data type when cluster data is imported. The C
 
 1. When the primary Profiler DB (`ascend_pytorch_profiler_<rank_id>.db`) is found in the import directory, the data is identified as DB format.
 2. When the primary Profiler DB is not found but JSON/CSV deliverables such as `trace_view.json` and `communication.json` are found, the data is identified as TEXT format.
-3. `analysis.db` stores communication detail information and is not the primary Profiler DB. MindStudio Insight does not identify the entire profiling data as DB format based only on `analysis.db`.
+3. `analysis.db` stores communication detail information and is not the primary Profiler DB. MindStudio Insight does not identify the entire profile data as DB format based only on `analysis.db`.
 
 If the same directory contains both TEXT and DB deliverables, MindStudio Insight imports in DB format first. To import in pure TEXT format, see FAQ 17.
 
@@ -446,7 +446,7 @@ TEXT JSON/CSV files + analysis.db + missing ascend_pytorch_profiler_<rank_id>.db
 
 With this structure, MindStudio Insight imports in TEXT format, but msprof-analyze 26.1.0 still generates cluster analysis results in DB format based on `analysis.db`, which makes the file format read by the Communication page inconsistent with the actual generated results.
 
-If this directory structure is found, obtain the complete profiling data again first. If you are sure that you need to use it in pure TEXT format, back up the original data first, then move `analysis.db` out of the data copy, clean up the previously generated `cluster_analysis_output` and `cluster.db`, and import again.
+If this directory structure is found, obtain the complete profile data again first. If you are sure that you need to use it in pure TEXT format, back up the original data first, then move `analysis.db` out of the data copy, clean up the previously generated `cluster_analysis_output` and `cluster.db`, and import again.
 
 <a id="faq-no-available-port"></a>
 
@@ -462,7 +462,7 @@ No available port between 9000 and 9100
 
 **Cause Analysis**
 
-The MindStudio Insight desktop application needs to allocate a local frontend-backend communication port within `127.0.0.1:9000~9100`. When a Windows excluded port range (commonly caused by Hyper-V, WinNAT, WSL, or Docker) covers this interval, or other processes occupy the whole interval, no port can be allocated. The desktop application does not support changing this port range through a configuration item.
+The MindStudio Insight desktop application needs to allocate a local frontend-backend communication port within `127.0.0.1:9000–9100`. When a Windows excluded port range (commonly caused by Hyper-V, WinNAT, WSL, or Docker) covers this interval, or other processes occupy the whole interval, no port can be allocated. The desktop application does not support changing this port range through a configuration item.
 
 **Solution**
 

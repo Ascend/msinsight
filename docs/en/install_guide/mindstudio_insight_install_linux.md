@@ -69,18 +69,18 @@ In the Linux environment, install related dependencies before installing MindStu
 | `xorg-x11-xauth` | Required dependency for X11 forwarding on CentOS, EulerOS, and openEuler systems when using this display mode. |
 | `xfce4` | Required dependency for VNC forwarding on Ubuntu, CentOS, and openEuler systems when using this display mode. |
 | `gnome-desktop` | Required dependency for VNC forwarding on EulerOS systems when using this display mode. |
-| `click` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/master/requirements/build.txt) file for version requirements. |
-| `networkx` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/master/requirements/build.txt) file for version requirements. |
-| `jinja2` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/master/requirements/build.txt) file for version requirements. |
-| `PyYaml` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/master/requirements/build.txt) file for version requirements. |
-| `tqdm` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/master/requirements/build.txt) file for version requirements. |
-| `prettytable` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/master/requirements/build.txt) file for version requirements. |
-| `ijson` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/master/requirements/build.txt) file for version requirements. |
-| `xlsxwriter` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/master/requirements/build.txt) file for version requirements. |
-| `sqlalchemy` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/master/requirements/build.txt) file for version requirements. |
-| `numpy` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/master/requirements/build.txt) file for version requirements. |
-| `pandas` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/master/requirements/build.txt) file for version requirements. |
-| `psutil` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/master/requirements/build.txt) file for version requirements. |
+| `click` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/26.3.0/requirements/build.txt) file for version requirements. |
+| `networkx` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/26.3.0/requirements/build.txt) file for version requirements. |
+| `jinja2` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/26.3.0/requirements/build.txt) file for version requirements. |
+| `PyYaml` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/26.3.0/requirements/build.txt) file for version requirements. |
+| `tqdm` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/26.3.0/requirements/build.txt) file for version requirements. |
+| `prettytable` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/26.3.0/requirements/build.txt) file for version requirements. |
+| `ijson` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/26.3.0/requirements/build.txt) file for version requirements. |
+| `xlsxwriter` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/26.3.0/requirements/build.txt) file for version requirements. |
+| `sqlalchemy` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/26.3.0/requirements/build.txt) file for version requirements. |
+| `numpy` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/26.3.0/requirements/build.txt) file for version requirements. |
+| `pandas` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/26.3.0/requirements/build.txt) file for version requirements. |
+| `psutil` | Python library dependency for the integrated `msprof-analyze` cluster analysis tool. See the [build.txt](https://gitcode.com/Ascend/msprof-analyze/blob/26.3.0/requirements/build.txt) file for version requirements. |
 
 **Installing Dependencies**
 
@@ -133,7 +133,7 @@ Starting MindStudio Insight through VNC forwarding provides a smoother experienc
 
             The command output is as follows:
 
-            ```tex
+            ```ColdFusion
             = Name and Summary match: webkit2gtk =====================================================================================
             webkit2gtk3-devel.aarch64 : Development files for webkit2gtk3
             webkit2gtk3-help.noarch : Documentation files for webkit2gtk3
@@ -278,15 +278,17 @@ Securely forward the Linux local host service to a Windows local port through an
 1. Open the remote login tool and choose **Tools** \> **MobaSSHTunnel \(port forwarding\)**. MobaXterm is used as an example here.
 2. Click **New SSH Tunnel** to create a new SSH configuration.
 
-    **Figure 1**  Creating an SSH configuration
+    **Figure 1** Creating an SSH configuration
+
     ![](./figures/install_guide/create_new_ssh_config_1.png "Creating an SSH configuration")
 
-3. Select **Local port forwarding** and configure the page information according to [**Table 5**  Configuring Local port forwarding page information](#configuring-local-port-forwarding-page-information).
+3. Select **Local port forwarding** and configure the page information according to [**Table 5** Configuring Local port forwarding page information](#configuring-local-port-forwarding-page-information).
 
-    **Figure 2**  Local port forwarding
+    **Figure 2** Local port forwarding
+
     ![](./figures/install_guide/Local-port-forwarding.png "Local-port-forwarding")
 
-    **Table 5**  Configuring Local port forwarding page information<a id="configuring-local-port-forwarding-page-information"></a>
+    **Table 5** Configuring Local port forwarding page information<a id="configuring-local-port-forwarding-page-information"></a>
 
     |Name|Description|Example|
     |--|--|--|
@@ -307,17 +309,19 @@ Securely forward the Linux local host service to a Windows local port through an
 1. On the MobaXterm tool homepage, click **Session** to enter the **Session settings** page.
 2. Click **VNC** and configure **Remote hostname or IP address** and **Port** based on the actual situation.
 
-> [!NOTE]
->
-> - If port forwarding is used, **Remote hostname or IP address** is **127.0.0.1**, and **Port** is the **Forwarded port** in port forwarding.
-> - If port forwarding is not used, **Remote hostname or IP address** is the actual IP of the remote Linux server, and **Port** is 5900 plus the `x` (display number) value set in the VNC Server.
+    > [!NOTE]
+    >
+    > - If port forwarding is used, **Remote hostname or IP address** is **127.0.0.1**, and **Port** is the **Forwarded port** in port forwarding.
+    > - If port forwarding is not used, **Remote hostname or IP address** is the actual IP of the remote Linux server, and **Port** is 5900 plus the `x` (display number) value set in the VNC Server.
 
     **Figure 3** Configuring VNC
+
     ![](./figures/install_guide/configure_vnc_1.png "Configuring VNC")
 
 3. After the configuration is complete, click **OK**. Enter the VNC password in the dialog box that appears, and the desktop will be forwarded to the local PC for subsequent operations.
 
     **Figure 4** Desktop
+
     ![](./figures/install_guide/desktop_1.png "Desktop")
 
 <a id="installing-x11-forwarding-mode"></a>

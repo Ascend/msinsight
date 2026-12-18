@@ -5,7 +5,7 @@
 1. [Background](#1)
 2. [References](#2)
 3. [Installation and Usage](#3)
-   1. [Environment Preparation](#3.1)
+   1. [Environment Setup](#3.1)
    2. [Package Preparation](#3.2)
    3. [Package Installation and Service Verification](#3.3)
    4. [Starting the Service](#3.4)
@@ -15,7 +15,7 @@
 
 <h2 id="1">1. Background</h2>
 
-For performance testing of large models, the collected profile data is often very large, or there may be scenarios where it cannot be exported from the server. In such cases, using a graphical interface for analysis is difficult.
+For performance testing of foundation models, the collected profile data is often very large, or there may be scenarios where it cannot be exported from the server. In such cases, using a graphical interface for analysis is difficult.
 
 MindStudio Insight provides a Jupyter-based plugin that allows you to analyze profile data locally through a web interface without downloading it from the server.
 
@@ -25,7 +25,7 @@ MindStudio Insight provides a Jupyter-based plugin that allows you to analyze pr
 
 <h2 id="3">3. Installation and Usage</h2>
 
-<h3 id="3.1">3.1 Environment Preparation</h3>
+<h3 id="3.1">3.1 Environment Setup</h3>
 
 ```bash
 # 1. Use pip to install jupyterlab (for Python 3.8 or later, install jupyterlab without specifying a version; jupyterlab must satisfy the condition jupyterlab>=4,<5)

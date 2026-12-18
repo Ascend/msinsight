@@ -45,7 +45,7 @@ The plugin package requirements are as follows:
 Go to the installation directory of the MindStudio Insight tool and run the following command to install the developed plugin package. `plugin package path` is the path where the plugin package is located.
 
 ```shell
-python resources/profiler/plugin_install.py install --path="plugin package path"
+python3 resources/profiler/plugin_install.py install --path="plugin package path"
 ```
 
 **Using the Plugin**

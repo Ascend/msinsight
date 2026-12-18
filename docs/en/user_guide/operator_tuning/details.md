@@ -182,7 +182,7 @@ Area 4: **Compute Workload Analysis**. Developers can view the information in a 
 
 **Top Warp Stall Season**
 
-Area 5 is the Top Warp Stall Season chart, which mainly displays the wait counts caused by resource conflicts, data dependencies, and other reasons during instruction execution, including active. See [**Figure 8**  Top Warp Stall Season](#TopWarpStallSeason) for details, and see [**Table 9**  Top Warp Stall Season parameter description](#TopWarpStallSeason-parameter-description) for parameter descriptions.
+Area 5 is the Top Warp Stall Season chart, which mainly displays the wait counts caused by resource conflicts, data dependencies, and other reasons during instruction execution, including active. See [**Figure 8** Top Warp Stall Season](#TopWarpStallSeason) for details, and see [**Table 9** Top Warp Stall Season parameter description](#TopWarpStallSeason-parameter-description) for parameter descriptions.
 
 **Figure 8** Top Warp Stall Season <a id="TopWarpStallSeason"></a>
 ![](../figures/operator_tuning/top_warp_stall_season_1.png "Top Warp Stall Season")
@@ -203,7 +203,7 @@ Area 5 is the Top Warp Stall Season chart, which mainly displays the wait counts
 
 **Memory Workload Analysis**
 
-Area 6: **Memory Workload Analysis**. It displays the memory workload analysis information in the memory heatmap and data pane, as shown in [**Figure 9** Memory Workload Analysis](#memory-workload-analysis). The parameters in the memory heatmap and data pane are displayed based on the collected data. For details about the parameters, see [Table 10 Parameter description](#parameter-description). **Peak\(%\)** on the right of the heatmap indicates the arrow color, with the value representing the peak bandwidth proportion (i.e., the proportion of the maximum bandwidth). The content indicated by the ![](../figures/operator_tuning/en-us_image_0000002532040351.png) icon indicates the memory workload analysis result of each block.
+Area 6: **Memory Workload Analysis**. It displays the memory workload analysis information in the memory heatmap and data pane, as shown in [**Figure 9** Memory Workload Analysis](#memory-workload-analysis). The parameters in the memory heatmap and data pane are displayed based on the collected data. For details about the parameters, see [Table 10 Parameter description](#parameter-description). **Peak\(%\)** on the right of the heatmap indicates the arrow color, with the value representing the peak bandwidth proportion (that is, the proportion of the maximum bandwidth). The content indicated by the ![](../figures/operator_tuning/en-us_image_0000002532040351.png) icon indicates the memory workload analysis result of each block.
 
 **Figure 9** Memory Workload Analysis <a id="memory-workload-analysis"></a>
 ![](../figures/operator_tuning/memory_load_analysis_1.png "Memory Workload Analysis")

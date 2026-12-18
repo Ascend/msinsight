@@ -1,4 +1,4 @@
-# Case Study on Analyzing Memory Issues Based on PyTorch Snapshot Data
+# Analyzing Memory Issues Using PyTorch Snapshot Data
 
 ## Background
 
@@ -13,10 +13,10 @@ For this type of "OOM after increasing batch size" issue, you are advised to ana
 1. **Examine the overall peak device memory**: Determine whether the issue is caused by an excessively high single peak or by continuous accumulation leading to OOM.
 2. **Examine the static device memory usage**: Distinguish among base usage, PTA statistical usage, and temporary operator allocations to determine whether there is any obvious exception.
 3. **Focus on the difference between Reserved and Allocated**: If there is a large gap between the two, further investigate workspace, fragmentation, or unaccounted component usage.
-4. **Return to the exception operator and timeline**: Locate the specific operator and its corresponding shape through the large memory allocation events in the profiler.
+4. **Return to the anomalous operator and timeline**: Locate the specific operator and its corresponding shape through the large memory allocation events in the profiler.
 5. **Confirm the root cause in combination with the source code**: Finally, examine the shape changes and type conversion order before and after the operator to determine whether unnecessary large memory amplification exists.
 
-This type of issue is usually not that "the model is too large," but rather that a certain intermediate tensor is amplified under a specific order, causing the workspace to increase exponentially.
+This type of issue is usually not caused by the model being too large. Instead, an intermediate tensor is expanded in a specific order, causing the workspace to increase severalfold.
 
 ## Problem Symptoms
 
@@ -55,7 +55,7 @@ At this point, another noteworthy phenomenon can be observed in the profiling ch
 
 ### Characteristics of OOM at `bs=3`
 
-When the batch size is increased to `bs=3`, training immediately encounters OOM, and the error occurs at cast operations such as `attn_mask.bool()`. Since this location is neither a large model parameter loading path nor a long-term cache path, but rather an intermediate tensor type conversion point, it is more likely a temporary workspace allocation failure.
+When the batch size is increased to `bs=3`, training immediately encounters OOM, and the error occurs at cast operations such as `attn_mask.bool()`. Since this location is neither a foundation model parameter loading path nor a long-term cache path, but rather an intermediate tensor type conversion point, it is more likely a temporary workspace allocation failure.
 
 By combining the profiling results for `bs=2` with the OOM log for `bs=3`, a preliminary assessment can be made:
 

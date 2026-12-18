@@ -4,7 +4,7 @@
 
 In verl training tasks under scenarios such as PPO/RLHF, memory pressure is typically concentrated in stages including rollout generation, actor updates, reference logprob computation, critic updates, reward model inference, and checkpoint saving. To identify the source of peak memory usage, observe whether memory grows continuously across steps, and compare memory allocation differences between different ranks, the built-in `torch_memory` profiler in verl can be used to collect PyTorch memory snapshots.
 
-This document describes the method for collecting snapshot data in verl and provides analysis cases based on MindStudio Insight.
+This document describes the method for collecting snapshot data in verl and provides analysis cases using MindStudio Insight.
 
 ## Identification Approach
 
@@ -33,7 +33,7 @@ The core parameters for enabling memory snapshot collection in verl are as follo
 | `actor_rollout_ref.actor.profiler.enable` | Enables profiler integration on the actor. |
 | `actor_rollout_ref.actor.profiler.ranks` | Specifies an array of ranks for collection, suitable for single-rank or small-scale rank collection. |
 | `actor_rollout_ref.actor.profiler.all_ranks` | Collects data from all ranks, which incurs a large file volume and high runtime overhead. |
-| `trainer.device` | Specifies the device type used for the training task, such as `CUDA` or `NPU`. |
+| `trainer.device` | Specifies the device type used for the training task, such as `cuda` or `npu`. |
 | `global_profiler.steps` | Controls the step range for collection. After each collection is completed, the existing memory history records are deleted to prevent data from different collection windows from mixing together. |
 | `global_profiler.global_tool_config.torch_memory.trace_alloc_max_entries` | Specifies the number of memory allocation records to retain. A larger value yields a more complete snapshot but incurs higher additional overhead. |
 | `global_profiler.global_tool_config.torch_memory.stack_depth` | Specifies the depth of the recorded call stack. A larger value facilitates attribution but incurs higher additional overhead. |
@@ -178,7 +178,7 @@ Download and install the MindStudio Insight tool. For details, see [MindStudio I
 
 1. Open MindStudio Insight.
 2. Import the snapshot data file.
-3. Open the "PyTorch Snapshot Data Memory Details (Memory Snapshot)" page under "Leaks".
+3. Open the "PyTorch Snapshot Data Memory Details (Memory Snapshot)" page under "Memory Details".
 
 ### Memory Block Lifetime Graph Analysis
 
@@ -186,7 +186,7 @@ In the "Memory Block Lifetime Graph," prioritize observing the trend of the Oper
 
 1. If the graph rises continuously without falling back, it indicates that tensors may be persistently retained or not released across stages within the collection window.
 2. If the graph exhibits periodic rises and falls, it indicates that memory is being allocated and released normally during phases such as forward, backward, and optimizer step.
-3. If the graph shows a significant jump at a certain point in time, click the corresponding memory block or event at that position to further inspect the associated call stack in the "Memory Pool Status Graph" and the "memory details table."
+3. If the graph shows a significant jump at a certain point in time, click the corresponding memory block or event at that position to further inspect the associated call stack in the "Memory Pool Status Graph" and the "memory details table".
 
 ![Memory Block Lifetime Graph 1](./figures/verl_Memory_Snapshot_Collection_and_Analysis/block-graph1.png)
 
@@ -220,11 +220,11 @@ Furthermore, the memory address of this event can be copied and searched in the 
 
 ![Memory Block Table 2](./figures/verl_Memory_Snapshot_Collection_and_Analysis/block-table2.png)
 
-If further confirmation of the service phase corresponding to a large memory block is required, the corresponding memory block can be located in the "Memory Block Lifetime Graph," and the analysis can be continued in combination with the call stack in the Slice Detail.
+If further confirmation of the service phase corresponding to a large memory block is required, the corresponding memory block can be located in the "Memory Block Lifetime Graph," and the analysis can be continued in combination with the call stack in Selection Details.
 
-### Event View Analysis
+### Memory Event View Analysis
 
-In the "Event View," focus on the `Action`, `Size(KBytes)`, `Allocated(KBytes)`, `Active(KBytes)`, `Reserved(KBytes)`, and `Call Stack` fields. Similar to the "Block View," joint filtering of the table can be performed here to improve the efficiency of issue identification.
+In the "Memory Event View," focus on the `Action`, `Size(KBytes)`, `Allocated(KBytes)`, `Active(KBytes)`, `Reserved(KBytes)`, and `Call Stack` fields. Similar to the "Block View," joint filtering of the table can be performed here to improve the efficiency of issue identification.
 
 ![Event Table 1](./figures/verl_Memory_Snapshot_Collection_and_Analysis/event-table1.png)
 

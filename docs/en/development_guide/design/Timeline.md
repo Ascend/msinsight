@@ -8,15 +8,15 @@ while also providing various filtering and classification functions, expert sugg
 
 **Basic Concepts:**
 
-1. Unit: Represents a device, process, thread, task flow, etc.
+1. Unit: Represents elements such as a device, process, thread, or task flow
     1. CardUnit
         1. ProcessUnit and LabelUnit (the main difference lies in whether preview information is available)
             1. ThreadUnit and CounterUnit (the smallest units, corresponding to the two data display modes of the Timeline respectively)
-2. Slice: represents an action, event, operator, etc.
+2. Slice: Represents elements such as an action, event, or operator
 
    ![image](./figures/timeline/3fc49b58-9b42-43a9-80e0-fcfc374a7b43.png)
 
-3. Data Scenario: the data on the Timeline page can come from two scenarios.
+3. Data Scenario: the data on the Timeline tab page can come from two scenarios.
     1. TEXT scenario: refers to the data source being a `json` file in `Google Trace Format`.
     2. DB scenario: refers to the data source being the `ascend_profiler_output.db` file collected and parsed by the msprof tool.
 
@@ -82,44 +82,44 @@ A display area for statistical information or operator detail information.
 |:---|:--------------|:------------------|:---------------------------|
 | 1  | Tile training/inference process     | Display units and slices           | /                          |
 | 2  | Marker list          | Mark and save the selected area      | /                          |
-| 3  | Tree diagram filtering         | Filter by rank              | /                          |
-| 4  |               | Filter by unit             | /                          |
+| 3  | Tree diagram filtering         | Card Filter              | /                          |
+| 4  |               | Units Filter             | /                          |
 | 5  | Operator search          | Graphical window selection            | /                          |
 | 6  |               | Jump to data window discovery          | Same-name operator discovery                     |
 | 7  |               |                   | Click to jump to graphical window selection                 |
-| 8  | Display connection events        | Full display              | /                          |
+| 8  | Display connection events        | Full connections              | /                          |
 | 9  |               | Graphical window single selection display        | /                          |
 | 10 | Graphical window restore        | /                 | /                          |
 | 11 | Graphical window zoom      | W/S key zoom          | /                          |
 | 12 |               | Ctrl/Cmd + mouse wheel zoom | /                          |
-| 13 | Tree diagram right-click operations       | Full screen display              | /                          |
-| 14 |               | Find in communication            | /                          |
-| 15 |               | Zoom to selected content            | /                          |
-| 16 |               | Control zoom              | Undo zoom                       |
-| 17 |               |                   | Reset zoom                       |
-| 18 |               | Control pin              | Unpin (all)                  |
-| 19 |               |                   | Pin (by same group)                  |
-| 20 |               |                   | Unpin (by same group)                |
+| 13 | Tree diagram right-click operations       | Fit to screen              | /                          |
+| 14 |               | Find in Communication            | /                          |
+| 15 |               | Zoom into selection            | /                          |
+| 16 |               | Control zoom              | Undo Zoom(n)                       |
+| 17 |               |                   | Reset Zoom                       |
+| 18 |               | Control pin              | Unpin All                  |
+| 19 |               |                   | Pin Same-named Lane                  |
+| 20 |               |                   | Unpin Same-named Lane                |
 | 21 |               | Control hide              | Hide                         |
-| 22 |               |                   | Show all hidden units                  |
-| 23 |               | Show in event view          | Jump to data window event view                 |
+| 22 |               |                   | Show All Hidden                  |
+| 23 |               | Show in Events View          | Jump to data window event view                 |
 | 24 |               | Control Python call stack       | Show Python call stack              |
 | 25 |               | Control Python call stack       | Hide Python call stack              |
-| 26 | Tree diagram right-click operations       | Control all sub-items            | Collapse all sub-items                     |
-| 27 |               |                   | Expand all sub-items                     |
+| 26 | Tree diagram right-click operations       | Control all sub-items            | Collapse all lanes                     |
+| 27 |               |                   | Expand all lanes                     |
 | 28 |               | Control SET/WAIT events      | Hide SET/WAIT events             |
 | 29 |               |                   | Show SET/WAIT events             |
-| 30 |               | Control unit height auto-fit         | Enable unit height auto-fit                  |
-| 31 |               |                   | Disable unit height auto-fit                  |
-| 32 |               | Restore default offset for all ranks       | /                          |
-| 33 |               | Control baseline operator            | Set baseline operator                     |
+| 30 |               | Control unit height auto-fit         | Enable auto unit height                  |
+| 31 |               |                   | Disable auto unit height                  |
+| 32 |               | Restore default offset for all ranks       | Recover cards default offset                          |
+| 33 |               | Control baseline operator            | Set base slice                     |
 | 34 |               |                   | Custom operator **align to** baseline operator time         |
-| 35 |               |                   | Clear baseline operator                     |
+| 35 |               |                   | Clear base slice                     |
 | 36 | Tree diagram set time offset    | /                 | /                          |
 | 37 | Tree diagram set pin       | /                 | /                          |
 | 38 | Graphical window drag to select range and unit | View selected range and unit         | /                          |
 | 39 |               | Jump to data window selection list        | /                          |
-| 40 | Graphical window select Slice   | View Slice details         | /                          |
+| 40 | Graphical window select Slice   | View Slice Detail         | /                          |
 | 41 |               | Jump to data window selection details        | /                          |
 | 42 | Data window system view      | Statistics system view            | View by machine name and rank serial number                |
 | 43 |               |                   | View comprehensive metrics                     |
