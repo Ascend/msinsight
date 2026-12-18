@@ -16,13 +16,13 @@
  * -------------------------------------------------------------------------
  */
 import React from 'react';
+import i18n from '@insight/lib/i18n';
 import { ThemeProvider } from '@emotion/react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { themeInstance } from '@insight/lib/theme';
 import { COMMAND_ERROR_CODES, CommandError } from '@insight/lib/FrontendAgentCommand';
-import { ActionBlock } from '../../components/ActionBlock';
 import type { ChatMessage } from '../../types';
 
 const mockExecuteFrontendCommand = jest.fn();
@@ -44,6 +44,12 @@ jest.mock('remark-gfm', () => ({
 }));
 
 import { MessageList, toolCallDisplayName } from '../../components/MessageList';
+import { SessionActions } from '../../components/SessionActions';
+import { fetchSessionActions } from '../../api';
+import { getProject } from '../../connection';
+
+jest.mock('../../api', () => ({ fetchSessionActions: jest.fn() }));
+jest.mock('../../connection', () => ({ getProject: jest.fn() }));
 
 const noopPermissionDecision = jest.fn();
 
@@ -386,41 +392,155 @@ test('marks a failed tool call with a red timeline marker', async () => {
     expect(getComputedStyle(toolItem.querySelector('.timeline-marker') as HTMLElement).backgroundColor).not.toBe('rgba(191, 191, 191, 1)');
 });
 
-const mockBlockValidation = (sourceId = 'source', ids = [123]) => {
-    mockExecuteFrontendCommand.mockImplementation(async (command: string) => {
-        if (command === 'help') return { command: {
-            name: 'MemScope.lifecycleGraph.selectBlock', title: 'Select memory block', uiEffect: 'workspace',
-            description: 'Select one block in the lifecycle graph.',
-            inputSchema: { type: 'object', properties: { blockId: { type: 'integer', minimum: 0 } }, required: ['blockId'] },
-        } };
+const mockBlockValidation = (sourceId = 'source', ids = [123], requiresModuleSwitch = false) => {
+    const select = jest.fn().mockResolvedValue({ accepted: true });
+    const switchModule = jest.fn().mockResolvedValue({});
+    const definition = {
+        name: 'MemScope.lifecycleGraph.selectBlock', title: 'Select memory block', uiEffect: 'workspace',
+        description: 'Select one block in the lifecycle graph.',
+        inputSchema: { type: 'object', properties: { blockId: { type: 'integer', minimum: 0 } }, required: ['blockId'] },
+    };
+    mockExecuteFrontendCommand.mockImplementation(async (command: string, args, requestId) => {
+        if (command === 'help') {
+            if (args.command === 'all') return { commands: [{ ...definition, moduleId: 'MemScope', requiresModuleSwitch }] };
+            return { command: definition };
+        }
         if (command === 'observe') return { app: { reportSourceId: sourceId } };
         if (command === 'MemScope.lifecycleGraph.queryBlocks') return { blocks: ids.map(id => ({ id })) };
-        return { accepted: true };
+        if (command === 'framework.switchModule') return switchModule(args, requestId);
+        if (command === definition.name) return select(args);
+        throw new Error('Unexpected command: ' + command);
     });
+    return { select, switchModule, definition };
 };
 
-const renderBlock = (id: number, sourceId?: string) => render(<MessageList
+const blockMessage = (id: number, sourceId?: string) => <MessageList
     messages={[{
         id: 'assistant-actions', role: 'assistant', actionSourceId: sourceId,
         content: [{ id: 'text-1', type: 'text', text: `Found a block.\n${actionXml(id)}` }],
     }]}
     onPermissionDecision={noopPermissionDecision}
     pendingPrompt={false}
-/>);
+/>;
 
-test.each([[-1, 'source'], [999, 'source'], [123, 'old'], [123, undefined]] as const)(
-    'rejects invalid or stale block %s from %s before offering a button', async (id, source) => {
+const renderBlock = (id: number, sourceId?: string) => render(blockMessage(id, sourceId));
+
+test('shows an unavailable history action without repeating errors while waiting for project context', () => {
+    renderBlock(123);
+    expect(screen.getByRole('button', { name: 'Block #123' })).toBeDisabled();
+    expect(screen.queryByText(/Action failed/)).toBeNull();
+    expect(mockExecuteFrontendCommand).not.toHaveBeenCalled();
+});
+
+test.each([[-1, 'source'], [999, 'source'], [123, 'old']] as const)(
+    'rejects invalid or stale block %s from %s before dispatch', async (id, source) => {
         mockBlockValidation();
         renderBlock(id, source);
+        expect(mockExecuteFrontendCommand).not.toHaveBeenCalled();
+        await userEvent.click(screen.getByRole('button', { name: `Block #${id}` }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Approve and run' }));
         expect(await screen.findByText(/Action failed/)).toBeInTheDocument();
-        expect(document.querySelector('.action-trigger')).toBeNull();
+        expect(mockExecuteFrontendCommand.mock.calls.map(call => call[0])).not.toContain('MemScope.lifecycleGraph.selectBlock');
     },
 );
+
+test('groups consecutive history steps while keeping answers and turns separate', () => {
+    const messages: ChatMessage[] = ['user', 'assistant', 'assistant', 'assistant', 'user', 'assistant'].map((role, index) => ({
+        id: String(index), role: role === 'user' ? 'user' : 'assistant',
+        content: [{ id: String(index), type: role === 'user' || index === 3 ? 'text' : 'thinking', text: `part ${index}` }],
+    }));
+    render(<MessageList messages={messages} pendingPrompt={false} onPermissionDecision={noopPermissionDecision} />);
+    expect(screen.getAllByText('Analysis completed')).toHaveLength(2);
+    expect(document.querySelectorAll('.thinking-timeline .timeline-item')).toHaveLength(3);
+    expect(screen.getByText('part 3').closest('details')).toBeNull();
+    expect(messages[1].content).toHaveLength(1);
+});
+
+test('failed and malformed action lookups settle all markers and allow retry', async () => {
+    const id = `act_${'a'.repeat(32)}`;
+    const marker = `<insight-action>${id}</insight-action>`;
+    const messages = [{ id: 'm', role: 'assistant' as const, content: [{ id: 't', type: 'text' as const, text: `${marker} and ${marker}` }] }];
+    (fetchSessionActions as jest.Mock).mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValueOnce({ actions: {} })
+        .mockResolvedValueOnce({ actions: [{ actionId: id, label: 'Recovered', command: 'MemScope.lifecycleGraph.selectBlock', args: { blockId: 7 } }] });
+    render(<SessionActions agent="OpenCode" sessionId="one">
+        <MessageList messages={messages} pendingPrompt={false} onPermissionDecision={noopPermissionDecision} />
+    </SessionActions>);
+    const retry = () => screen.findAllByRole('button', { name: 'Failed to load action. Retry' });
+    expect(await retry()).toHaveLength(2);
+    await userEvent.click((await retry())[0]);
+    await userEvent.click((await retry())[0]);
+    expect(await screen.findByRole('button', { name: 'Recovered' })).toBeTruthy();
+    expect(await retry()).toHaveLength(1);
+});
+
+test('resolves repeated markers once without querying the page and isolates session changes', async () => {
+    const id = `act_${'a'.repeat(32)}`;
+    const marker = `<insight-action>${id}</insight-action>`;
+    const messages = [{ id: 'm', role: 'assistant' as const, content: [{ id: 't', type: 'text' as const, text: `A${marker}B${marker}` }] }];
+    (fetchSessionActions as jest.Mock).mockResolvedValueOnce({ actions: [{
+        actionId: id, label: 'Saved block', command: 'MemScope.lifecycleGraph.selectBlock', args: { blockId: 7 },
+        description: 'Select a block', projectName: 'A', projectPath: '/a',
+    }] }).mockResolvedValueOnce({ actions: [] });
+    const view = (sessionId: string) => <SessionActions agent="OpenCode" sessionId={sessionId}>
+        <MessageList messages={messages} pendingPrompt={false} onPermissionDecision={noopPermissionDecision} />
+    </SessionActions>;
+    const { rerender } = render(view('one'));
+    const buttons = await screen.findAllByRole('button', { name: 'Saved block' });
+    expect(buttons).toHaveLength(2);
+    expect(fetchSessionActions).toHaveBeenCalledWith('OpenCode', 'one', [id]);
+    expect(mockExecuteFrontendCommand).not.toHaveBeenCalled();
+    expect(getProject).not.toHaveBeenCalled();
+    (getProject as jest.Mock).mockResolvedValue({ name: 'A', path: '/different', sourceId: 'other' });
+    await userEvent.click(buttons[0]);
+    await screen.findByText(/Action failed/);
+    expect(mockExecuteFrontendCommand).not.toHaveBeenCalled();
+    rerender(view('two'));
+    expect(await screen.findAllByText('Action unavailable in this session.')).toHaveLength(2);
+    expect(screen.queryByText('Saved block')).toBeNull();
+});
+
+test('shows communication actions on Timeline and switches only after approval', async () => {
+    const command = 'Communication.locateInTimeline';
+    const definition = { name: command, title: 'Locate', description: 'Locate operator', uiEffect: 'workspace', inputSchema: { type: 'object' } };
+    let activeModule = 'Timeline';
+    const operations: unknown[] = [];
+    mockExecuteFrontendCommand.mockImplementation(async (name: string, args) => {
+        if (name === 'observe') return { app: { reportSourceId: 'source' } };
+        if (name === 'help') {
+            const requiresModuleSwitch = activeModule !== 'Communication';
+            if (args.command === 'all') return { commands: [{ ...definition, moduleId: 'Communication', requiresModuleSwitch }] };
+            if (requiresModuleSwitch) throw new Error('Open Communication and retry.');
+            return { command: definition };
+        }
+        operations.push([name, args]);
+        if (name === 'framework.switchModule') activeModule = args.moduleId;
+        return {};
+    });
+    const text = ['0', '1'].map(rankId => `<insight-action>${JSON.stringify({
+        label: `Locate · Rank ${rankId}`, description: 'Locate operator', command, args: { rankId, operatorName: 'AllReduce' },
+    })}</insight-action>`).join('\n');
+    render(<MessageList messages={[{
+        id: 'reply', role: 'assistant', actionSourceId: 'source', content: [{ id: 'text', type: 'text', text }],
+    }]} onPermissionDecision={noopPermissionDecision} pendingPrompt={false} />);
+    const buttons = await screen.findAllByRole('button', { name: /Locate · Rank/ });
+    expect(buttons).toHaveLength(2);
+    await userEvent.click(buttons[1]);
+    const approve = await screen.findByRole('button', { name: 'Approve and run' });
+    expect(operations).toEqual([]);
+    await userEvent.click(approve);
+    await screen.findByText('Action completed.');
+    expect(mockExecuteFrontendCommand.mock.calls.filter(([name, args]) => name === 'help' && args.command === command)).toHaveLength(1);
+    expect(operations).toEqual([
+        ['framework.switchModule', { moduleId: 'Communication' }],
+        [command, { rankId: '1', operatorName: 'AllReduce' }],
+    ]);
+});
 
 test('rechecks the source after confirmation', async () => {
     mockBlockValidation();
     renderBlock(123, 'source');
-    await userEvent.click(await screen.findByRole('button', { name: 'Select memory block · 123' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Block #123' }));
     const approve = await screen.findByRole('button', { name: 'Approve and run' });
     mockBlockValidation('another');
     await userEvent.click(approve);
@@ -503,7 +623,7 @@ test('does not turn user-authored XML into an action', () => {
 test('preflights an action and executes it only after approval', async () => {
     mockBlockValidation();
     renderBlock(123, 'source');
-    await userEvent.click(await screen.findByRole('button', { name: 'Select memory block · 123' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Block #123' }));
     expect(await screen.findByText('Select memory block')).toBeInTheDocument();
     expect(mockExecuteFrontendCommand.mock.calls.map(call => call[0])).not.toContain('MemScope.lifecycleGraph.selectBlock');
     const details = document.querySelector('.action-approval-details') as HTMLDetailsElement;
@@ -521,244 +641,198 @@ test('preflights an action and executes it only after approval', async () => {
     expect(screen.queryByText(/accepted/)).not.toBeInTheDocument();
 });
 
-const repeatAction = { actionId: 'repeat-action', label: 'Observe', description: 'Observe the page.', command: 'observe', args: {} };
-const observeHelp = { command: { name: 'observe', title: 'Observe page', description: 'Observe the current page.', inputSchema: { type: 'object' } } };
-
-test('reuses explicit consent but preflights every repeat and prevents duplicate clicks', async () => {
-    mockExecuteFrontendCommand.mockImplementation(async (command: string) => command === 'help' ? observeHelp : { accepted: true });
-    render(<ActionBlock action={repeatAction} />);
-    const trigger = screen.getByRole('button', { name: 'Observe' });
-    act(() => {
-        fireEvent.click(trigger);
-        fireEvent.click(trigger);
-    });
-    const approve = await screen.findByRole('button', { name: 'Approve and run' });
-    expect(screen.getByRole('button', { name: 'Observe' })).toBeDisabled();
-    expect(mockExecuteFrontendCommand).toHaveBeenCalledTimes(1);
-    act(() => {
-        fireEvent.click(approve);
-        fireEvent.click(approve);
-    });
-    await screen.findByText('Action completed.');
-    expect(mockExecuteFrontendCommand).toHaveBeenCalledTimes(2);
-    await userEvent.click(screen.getByRole('button', { name: 'Observe · Action completed.' }));
-    await screen.findByText('Action completed.');
-    expect(mockExecuteFrontendCommand.mock.calls.map(([command]) => command)).toEqual(['help', 'observe', 'help', 'observe']);
-    expect(screen.queryByRole('button', { name: 'Approve and run' })).not.toBeInTheDocument();
-});
-
-test.each([
-    { label: 'Observe again' },
-    { description: 'Inspect a different target.' },
-    { args: { target: 'other' } },
-    { command: 'other' },
-])('invalidates local consent when action content changes: %j', async (change) => {
-    mockExecuteFrontendCommand.mockImplementation(async (command: string, args: Record<string, unknown>) => command === 'help'
-        ? { command: { ...observeHelp.command, name: args.command } }
-        : {});
-    const { rerender } = render(<ActionBlock action={repeatAction} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
+test('project-bound legacy actions use the current load of the same project', async () => {
+    (getProject as jest.Mock).mockResolvedValue({ name: 'A', path: '/a', sourceId: 'current' });
+    mockBlockValidation('current');
+    render(<SessionActions agent="OpenCode" sessionId="one" session={{ sessionId: 'one', projectName: 'A', projectPath: '/a' }}>
+        <MessageList messages={[{ id: 'm', role: 'assistant', actionSourceId: 'previous',
+            content: [{ id: 't', type: 'text', text: actionXml(123) }] }]}
+            pendingPrompt={false} onPermissionDecision={noopPermissionDecision} />
+    </SessionActions>);
+    await userEvent.click(screen.getByRole('button', { name: 'Block #123' }));
     await userEvent.click(await screen.findByRole('button', { name: 'Approve and run' }));
     await screen.findByText('Action completed.');
-    const changed = { ...repeatAction, ...change };
-    rerender(<ActionBlock action={changed} />);
-    await userEvent.click(screen.getByRole('button', { name: changed.label }));
-    expect(await screen.findByRole('button', { name: 'Approve and run' })).toBeInTheDocument();
-    expect(mockExecuteFrontendCommand).toHaveBeenCalledTimes(3);
 });
 
-test('requires renewed approval when trusted help changes', async () => {
-    mockExecuteFrontendCommand.mockResolvedValueOnce(observeHelp).mockResolvedValueOnce({})
-        .mockResolvedValueOnce({ command: { ...observeHelp.command, inputSchema: { type: 'object', required: ['target'] } } });
-    render(<ActionBlock action={repeatAction} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
+test('saved actions survive a reload and reuse approval only for the current source and valid target', async () => {
+    const actionId = `act_${'b'.repeat(32)}`;
+    const text = `<insight-action>${actionId}</insight-action>`;
+    const command = 'MemScope.lifecycleGraph.selectBlock';
+    (fetchSessionActions as jest.Mock).mockResolvedValue({ actions: [{
+        actionId, label: 'Saved block', description: 'Select memory block', command, args: { blockId: 123 }, sourceId: 'previous',
+        projectName: 'A', projectPath: '/a',
+    }] });
+    (getProject as jest.Mock).mockResolvedValue({ name: 'A', path: '/a', sourceId: 'source' });
+    mockBlockValidation();
+    render(<SessionActions agent="OpenCode" sessionId="one">
+        <MessageList messages={[{ id: 'm', role: 'assistant', content: [{ id: 't', type: 'text', text }] }]}
+            pendingPrompt={false} onPermissionDecision={noopPermissionDecision} />
+    </SessionActions>);
+    const button = await screen.findByRole('button', { name: 'Saved block' });
+    await userEvent.click(button);
     await userEvent.click(await screen.findByRole('button', { name: 'Approve and run' }));
     await screen.findByText('Action completed.');
-    await userEvent.click(screen.getByRole('button', { name: 'Observe · Action completed.' }));
-    expect(await screen.findByRole('button', { name: 'Approve and run' })).toBeInTheDocument();
-    expect(mockExecuteFrontendCommand).toHaveBeenCalledTimes(3);
-});
-
-test('does not dispatch a delayed preflight for replaced action content', async () => {
-    let finishHelp: (value: unknown) => void = () => undefined;
-    mockExecuteFrontendCommand.mockImplementationOnce(() => new Promise(resolve => { finishHelp = resolve; }));
-    const { rerender } = render(<ActionBlock action={repeatAction} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
-    rerender(<ActionBlock action={{ ...repeatAction, args: { target: 'other' } }} />);
-    await act(async () => { finishHelp(observeHelp); });
-    expect(screen.queryByRole('button', { name: 'Approve and run' })).not.toBeInTheDocument();
-    expect(mockExecuteFrontendCommand).toHaveBeenCalledTimes(1);
-});
-
-test('reports choice required without raw output or false success', async () => {
-    mockExecuteFrontendCommand.mockResolvedValueOnce(observeHelp)
-        .mockResolvedValueOnce({ needsChoice: true, choices: [{ id: 'private-target' }] });
-    render(<ActionBlock action={repeatAction} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Approve and run' }));
-    expect(await screen.findByText(/More information is needed to select a target/)).toBeInTheDocument();
-    expect(screen.queryByText('Action completed.')).not.toBeInTheDocument();
-    expect(screen.queryByText(/private-target|needsChoice/)).not.toBeInTheDocument();
-});
-
-test('requires confirmation again after an execution failure without automatically retrying', async () => {
-    mockExecuteFrontendCommand.mockResolvedValueOnce(observeHelp).mockRejectedValueOnce(new Error('Try later'))
-        .mockResolvedValueOnce(observeHelp).mockResolvedValueOnce({});
-    render(<ActionBlock action={repeatAction} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Approve and run' }));
-    await screen.findByText('Action failed: Try later');
-    expect(mockExecuteFrontendCommand).toHaveBeenCalledTimes(2);
-    await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
-    const approve = await screen.findByRole('button', { name: 'Approve and run' });
-    expect(mockExecuteFrontendCommand).toHaveBeenCalledTimes(3);
-    await userEvent.click(approve);
-    await screen.findByText('Action completed.');
-    expect(mockExecuteFrontendCommand.mock.calls.map(([command]) => command)).toEqual(['help', 'observe', 'help', 'observe']);
-});
-
-test('a failed repeat clears a previous successful execution', async () => {
-    mockExecuteFrontendCommand.mockResolvedValueOnce(observeHelp).mockResolvedValueOnce({})
-        .mockResolvedValueOnce(observeHelp).mockRejectedValueOnce(new Error('Try later'))
-        .mockResolvedValueOnce(observeHelp);
-    render(<ActionBlock action={repeatAction} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
+    await userEvent.click(button);
+    await waitFor(() => expect(mockExecuteFrontendCommand.mock.calls.filter(call => call[0] === command)).toHaveLength(2));
+    expect(screen.queryByRole('button', { name: 'Approve and run' })).toBeNull();
+    (getProject as jest.Mock).mockResolvedValue({ name: 'A', path: '/a', sourceId: 'reloaded' });
+    mockBlockValidation('reloaded');
+    await userEvent.click(button);
+    await screen.findByRole('button', { name: 'Approve and run' });
+    expect(mockExecuteFrontendCommand.mock.calls.filter(call => call[0] === command)).toHaveLength(2);
     await userEvent.click(await screen.findByRole('button', { name: 'Approve and run' }));
     await screen.findByText('Action completed.');
-    await userEvent.click(screen.getByRole('button', { name: 'Observe · Action completed.' }));
-    await screen.findByText('Action failed: Try later');
-    await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
-    expect(await screen.findByRole('button', { name: 'Approve and run' })).toBeInTheDocument();
-    expect(mockExecuteFrontendCommand.mock.calls.map(([command]) => command)).toEqual(['help', 'observe', 'help', 'observe', 'help']);
+    expect(mockExecuteFrontendCommand.mock.calls.filter(call => call[0] === command)).toHaveLength(3);
+    mockBlockValidation('reloaded', []);
+    await userEvent.click(button);
+    await screen.findByText(/Action failed/);
+    expect(mockExecuteFrontendCommand.mock.calls.filter(call => call[0] === command)).toHaveLength(3);
+    await userEvent.click(button);
+    await screen.findByRole('button', { name: 'Approve and run' });
+    (getProject as jest.Mock).mockResolvedValue({ name: 'A', path: '/a', sourceId: 'changed-again' });
+    mockBlockValidation('changed-again');
+    await userEvent.click(await screen.findByRole('button', { name: 'Approve and run' }));
+    await screen.findByText(/Action failed/);
+    expect(mockExecuteFrontendCommand.mock.calls.filter(call => call[0] === command)).toHaveLength(3);
 });
 
-describe('cross-page action confirmation', () => {
-    const action = {
-        actionId: 'cross-page', label: 'Block #123', description: 'Highlight block #123.',
-        command: 'MemScope.lifecycleGraph.selectBlock', args: { blockId: 123 },
+test('switches languages in an open saved action approval', async () => {
+    const actionId = 'act_' + 'c'.repeat(32);
+    (fetchSessionActions as jest.Mock).mockResolvedValueOnce({ actions: [{
+        actionId, label: '选择内存块', labelEn: 'Select block', description: '高亮内存块', descriptionEn: 'Highlight block',
+        command: 'MemScope.lifecycleGraph.selectBlock', args: { blockId: 123 }, projectName: 'A', projectPath: '/a',
+    }] });
+    (getProject as jest.Mock).mockResolvedValue({ name: 'A', path: '/a', sourceId: 'source' });
+    mockBlockValidation();
+    const text = '<insight-action>' + actionId + '</insight-action>';
+    render(<SessionActions agent="OpenCode" sessionId="one">
+        <MessageList messages={[{ id: 'm', role: 'assistant', content: [{ id: 't', type: 'text', text }] }]}
+            pendingPrompt={false} onPermissionDecision={noopPermissionDecision} />
+    </SessionActions>);
+    await userEvent.click(await screen.findByRole('button', { name: 'Select block' }));
+    await screen.findByText('Highlight block');
+    try {
+        await act(async () => { await i18n.changeLanguage('zhCN'); });
+        expect(screen.getByText('高亮内存块')).toBeInTheDocument();
+        expect(screen.getByText('选择内存块')).toBeInTheDocument();
+    } finally {
+        await act(async () => { await i18n.changeLanguage('enUS'); });
+    }
+    expect(screen.getByText('Highlight block')).toBeInTheDocument();
+});
+
+describe('page action approval', () => {
+    const open = async () => {
+        await userEvent.click(screen.getByRole('button', { name: /Block #/ }));
+        return screen.findByRole('button', { name: 'Approve and run' });
     };
-    const definition = {
-        name: action.command, title: 'Select memory block', description: 'Select one block in the lifecycle graph.',
-        inputSchema: { type: 'object' },
+    const run = async () => {
+        const view = renderBlock(123, 'source');
+        await userEvent.click(await open());
+        return view;
     };
-    const inactive = (details = {}, code: string = COMMAND_ERROR_CODES.UNAVAILABLE): CommandError => new CommandError({
-        code, message: 'Original command failure', retryable: true,
-        details: {
-            reason: 'module_not_active', command: action.command, targetModule: ' MemScope ', activeModule: 'Timeline',
-            commandDefinition: definition, ...details,
-        },
-    });
-    const calls = (): unknown[][] => mockExecuteFrontendCommand.mock.calls.map(([command, args]) => [command, args]);
-    const approveAction = async (): Promise<void> => {
-        await userEvent.click(await screen.findByRole('button', { name: 'Approve and run' }));
-    };
-    const succeeded = async (): Promise<void> => { await screen.findByText('Action completed.'); };
-    const switchResult = { activeModule: 'MemScope' };
-    const helpResult = { command: definition };
-    const queue = (...results: unknown[]): void => {
-        results.forEach(result => {
-            if (result instanceof Error) mockExecuteFrontendCommand.mockRejectedValueOnce(result);
-            else mockExecuteFrontendCommand.mockResolvedValueOnce(result);
+    const inactive = (command = 'MemScope.lifecycleGraph.selectBlock', code: string = COMMAND_ERROR_CODES.UNAVAILABLE) =>
+        new CommandError({
+            code, message: 'Original command failure', retryable: true,
+            details: { reason: 'module_not_active', command, targetModule: 'MemScope', activeModule: 'Timeline' },
         });
-    };
-    const mount = async (value = action) => {
-        const view = render(<ActionBlock action={value} />);
-        await userEvent.click(screen.getByRole('button', { name: action.label }));
-        const approve = await screen.findByRole('button', { name: 'Approve and run' });
-        return { ...view, approve };
-    };
-    const run = async (): Promise<void> => {
-        const { approve } = await mount();
-        await userEvent.click(approve);
-    };
 
-    test('one inline approval freezes arguments, waits for navigation and excludes double clicks', async () => {
-        let finishSwitch!: (value: unknown) => void;
-        queue(inactive(), new Promise(resolve => { finishSwitch = resolve; }), helpResult, {});
-        const mutableAction = { ...action, args: { ...action.args } };
-        const { approve } = await mount(mutableAction);
-        mutableAction.args.blockId = 456;
-        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-        expect(screen.getByText(definition.title)).toBeInTheDocument();
-        expect(screen.getByText(/"blockId": 123/)).toBeInTheDocument();
+    test('cancel allows reopening without dispatch', async () => {
+        const { select, switchModule } = mockBlockValidation('source', [123], true);
+        renderBlock(123, 'source');
+        await open();
+        await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+        expect(screen.queryByText('Confirm page action')).toBeNull();
+        await open();
+        expect(select).not.toHaveBeenCalled();
+        expect(switchModule).not.toHaveBeenCalled();
+    });
+
+    test.each(['arguments', 'definition'])('renews consent after a change to %s', async change => {
+        const { select, definition } = mockBlockValidation('source', [123, 456]);
+        const { rerender } = await run();
+        await screen.findByText('Action completed.');
+        if (change === 'arguments') rerender(blockMessage(456, 'source'));
+        else definition.title = 'Changed capability';
+        await open();
+        expect(select).toHaveBeenCalledTimes(1);
+    });
+
+    test('requires a new approval after an incomplete repeat and hides raw output', async () => {
+        const { select } = mockBlockValidation();
+        select.mockResolvedValueOnce('private-result').mockResolvedValueOnce({ needsChoice: true, choices: ['private-target'] });
+        await run();
+        await screen.findByText('Action completed.');
+        expect(screen.queryByText(/private-result/)).toBeNull();
+        await userEvent.click(screen.getByRole('button', { name: /Block #123/ }));
+        await screen.findByText(/More information is needed to select a target/);
+        expect(screen.queryByText(/private-target|needsChoice|Action completed/)).toBeNull();
+        await open();
+        expect(select).toHaveBeenCalledTimes(2);
+    });
+
+    test('waits for navigation and dispatches once on double approval', async () => {
+        const { select, switchModule } = mockBlockValidation('source', [123], true);
+        let finish!: () => void;
+        switchModule.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+        renderBlock(123, 'source');
+        const approve = await open();
         act(() => {
             fireEvent.click(approve);
             fireEvent.click(approve);
         });
-        expect(calls()).toEqual([['help', { command: action.command }], ['framework.switchModule', { moduleId: 'MemScope' }]]);
+        await waitFor(() => expect(switchModule).toHaveBeenCalledTimes(1));
+        expect(select).not.toHaveBeenCalled();
         expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
-        await act(async () => { finishSwitch(switchResult); });
-        await succeeded();
-        expect(calls().slice(2)).toEqual([['help', { command: action.command }], [action.command, { blockId: 123 }]]);
-        expect(screen.queryByRole('button', { name: 'Approve and run' })).not.toBeInTheDocument();
+        await act(async () => { finish(); });
+        await screen.findByText('Action completed.');
+        expect(select).toHaveBeenCalledTimes(1);
+        expect(select).toHaveBeenCalledWith({ blockId: 123 });
     });
 
-    test('changed definition after navigation renews approval', async () => {
-        queue(inactive(), switchResult, { command: { ...definition, title: 'Changed capability' } }, {});
+    test('renews approval if navigation reveals a changed definition', async () => {
+        const { definition, switchModule, select } = mockBlockValidation('source', [123], true);
+        switchModule.mockImplementationOnce(() => { definition.title = 'Changed capability'; });
         await run();
-        expect(await screen.findByText('Changed capability')).toBeInTheDocument();
-        expect(mockExecuteFrontendCommand).toHaveBeenCalledTimes(3);
-        await approveAction();
-        await succeeded();
-        expect(calls()[3]).toEqual([action.command, action.args]);
+        await screen.findByText('Changed capability');
+        expect(select).not.toHaveBeenCalled();
+        await userEvent.click(screen.getByRole('button', { name: 'Approve and run' }));
+        await screen.findByText('Action completed.');
+        expect(select).toHaveBeenCalledWith({ blockId: 123 });
     });
 
-    test('does not retry repeated inactive errors indefinitely', async () => {
-        queue(helpResult, inactive(), switchResult, helpResult, inactive());
+    test('cancels pending navigation when the action is replaced', async () => {
+        const { select, switchModule } = mockBlockValidation('source', [123], true);
+        let finish!: () => void;
+        switchModule.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+        const { rerender } = await run();
+        await waitFor(() => expect(switchModule).toHaveBeenCalledTimes(1));
+        rerender(blockMessage(456, 'source'));
+        await act(async () => { finish(); });
+        expect(mockCancelFrontendCommand).toHaveBeenCalledWith(switchModule.mock.calls[0][1]);
+        expect(select).not.toHaveBeenCalled();
+    });
+
+    test('recovers once when the active module changes during execution', async () => {
+        const { select, switchModule } = mockBlockValidation();
+        select.mockRejectedValueOnce(inactive());
+        await run();
+        await screen.findByText('Action completed.');
+        expect(switchModule).toHaveBeenCalledWith({ moduleId: 'MemScope' }, expect.any(String));
+        expect(select).toHaveBeenCalledTimes(2);
+    });
+
+    test.each([
+        [inactive(), 1], [inactive('Other.command'), 0], [inactive(undefined, COMMAND_ERROR_CODES.NOT_FOUND), 0],
+    ] as const)('limits navigation on persistent execution error %j', async (error, switches) => {
+        const { select, switchModule } = mockBlockValidation();
+        select.mockRejectedValue(error);
         await run();
         await screen.findByText('Action failed: Original command failure');
-        expect(mockExecuteFrontendCommand).toHaveBeenCalledTimes(5);
+        await open();
+        expect(switchModule).toHaveBeenCalledTimes(switches);
+        expect(select).toHaveBeenCalledTimes(1 + switches);
     });
-
-    test('execution-stage inactive recovers without a second approval', async () => {
-        queue(helpResult, inactive({ commandDefinition: undefined }), switchResult, helpResult, {});
-        await run();
-        await succeeded();
-        expect(calls()).toEqual([
-            ['help', { command: action.command }], [action.command, action.args],
-            ['framework.switchModule', { moduleId: 'MemScope' }], ['help', { command: action.command }], [action.command, action.args],
-        ]);
-        expect(screen.queryByRole('button', { name: 'Approve and run' })).not.toBeInTheDocument();
-    });
-
-    test('successful repeat reuses cross-page consent', async () => {
-        let finishSwitch!: (value: unknown) => void;
-        queue(inactive(), switchResult, helpResult, {}, inactive(), new Promise(resolve => { finishSwitch = resolve; }), helpResult, {});
-        await run();
-        await succeeded();
-        const firstRunCalls = calls().length;
-        await userEvent.click(screen.getByRole('button', { name: `${action.label} · Action completed.` }));
-        await waitFor(() => expect(calls().slice(firstRunCalls)).toEqual([
-            ['help', { command: action.command }], ['framework.switchModule', { moduleId: 'MemScope' }],
-        ]));
-        expect(screen.queryByRole('button', { name: 'Approve and run' })).not.toBeInTheDocument();
-        await act(async () => { finishSwitch(switchResult); });
-        await succeeded();
-        expect(calls().slice(firstRunCalls + 2)).toEqual([['help', { command: action.command }], [action.command, action.args]]);
-    });
-
-    test.each(['replace', 'unmount'])('discards pending navigation after action %s', async change => {
-        let finish!: (value: unknown) => void;
-        queue(inactive(), new Promise(resolve => { finish = resolve; }));
-        const { rerender, unmount } = await mount();
-        await approveAction();
-        const requestId = mockExecuteFrontendCommand.mock.calls[1][2];
-        if (change === 'unmount') unmount();
-        else rerender(<ActionBlock action={{ ...action, args: { blockId: 456 } }} />);
-        await act(async () => { finish(switchResult); });
-        expect(mockExecuteFrontendCommand).toHaveBeenCalledTimes(2);
-        expect(mockCancelFrontendCommand).toHaveBeenCalledWith(requestId);
-    });
-
-    test.each([inactive({ command: 'Other.command' }), inactive({}, COMMAND_ERROR_CODES.NOT_FOUND)])(
-        'does not navigate for an untrusted inactive diagnostic: %j', async error => {
-            queue(error);
-            render(<ActionBlock action={action} />);
-            await userEvent.click(screen.getByRole('button', { name: action.label }));
-            await screen.findByText('Action failed: Original command failure');
-            expect(mockExecuteFrontendCommand).toHaveBeenCalledTimes(1);
-        },
-    );
 });
 
 test('hides an unclosed action while streaming and shows it literally after completion', () => {
@@ -781,19 +855,6 @@ test('hides an unclosed action while streaming and shows it literally after comp
     expect(screen.getByText(/<insight-action>/)).toBeInTheDocument();
 });
 
-test('does not display raw string command output in the local Action UI', async () => {
-    mockExecuteFrontendCommand
-        .mockResolvedValueOnce({ command: { name: 'observe', title: 'Observe page', description: 'Observe the current page.', inputSchema: { type: 'object' } } })
-        .mockResolvedValueOnce('x'.repeat(600));
-    render(<ActionBlock action={repeatAction} />);
-
-    await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Approve and run' }));
-
-    expect(await screen.findByText('Action completed.')).toBeInTheDocument();
-    expect(screen.queryByText(/xxxx/)).not.toBeInTheDocument();
-});
-
 test('allows multiple action approval cards to remain open', async () => {
     mockBlockValidation('source', [1, 2]);
     render(<MessageList
@@ -807,24 +868,10 @@ test('allows multiple action approval cards to remain open', async () => {
         pendingPrompt={false}
     />);
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Select memory block · 1' }));
-    await userEvent.click(await screen.findByRole('button', { name: 'Select memory block · 2' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Block #1' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Block #2' }));
 
     expect(screen.getAllByText('Confirm page action')).toHaveLength(2);
-});
-
-test('cancel closes approval without executing the target command', async () => {
-    mockExecuteFrontendCommand.mockResolvedValue({ command: { name: 'observe', title: 'Observe page', description: 'Observe the current page.', inputSchema: { type: 'object' } } });
-    render(<ActionBlock action={repeatAction} />);
-
-    await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-
-    expect(mockExecuteFrontendCommand).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText('Confirm page action')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Observe' }));
-    expect(await screen.findByRole('button', { name: 'Approve and run' })).toBeInTheDocument();
-    expect(mockExecuteFrontendCommand.mock.calls.map(([command]) => command)).toEqual(['help', 'help']);
 });
 
 test('renders generic Tool permission details and only Agent-provided actions', () => {

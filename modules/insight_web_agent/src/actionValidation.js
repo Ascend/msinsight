@@ -23,7 +23,33 @@ const checkArgs = (schema, args) => {
     }
 };
 
-exports.validateAction = async (candidate, read, expectedSource) => {
+const resolveTimelineTarget = (candidate, slowCard, inactive, timeline) => {
+    const { args, targetRank } = candidate;
+    const labels = [candidate.label, candidate.labelEn].join('\n');
+    const mentions = Array.from(labels.matchAll(/\brank\s*[:#：_-]?\s*(\d+)\b/gi), match => match[1]);
+    const rank = targetRank ?? mentions[0];
+    if (!slowCard && rank === undefined) return { args };
+    if (typeof rank !== 'string' || !/^\d+$/.test(rank) || mentions.some(value => value !== rank)) {
+        return failure('INVALID_ARGUMENT', 'targetRank', 'Specify one targetRank matching the button label.');
+    }
+    if (args.isMatchExact !== true || args.cardId === 'ALL') {
+        return failure('INVALID_ARGUMENT', 'args', 'Use an exact operator name and a single card for rank-specific navigation.');
+    }
+    // An inactive Timeline is checked again after switching, before dispatch.
+    if (inactive) return { targetRank: rank, args };
+    const cards = timeline?.rankCards ?? [];
+    const matches = cards.filter(card => card.rank === rank);
+    if (matches.length !== 1 || cards.filter(card => card.cardId === matches[0].cardId).length !== 1) {
+        return failure('TARGET_UNAVAILABLE', 'targetRank', `Cannot uniquely resolve Rank ${rank} in Timeline.`);
+    }
+    const { cardId } = matches[0];
+    if (!cardId || cardId === 'ALL' || (args.cardId !== undefined && args.cardId !== cardId)) {
+        return failure('INVALID_ARGUMENT', 'args.cardId', `The card does not match Rank ${rank}.`);
+    }
+    return { targetRank: rank, args: Object.assign({}, args, { cardId }) };
+};
+
+exports.validateAction = async (candidate, read, expectedSource, slowCard = false) => {
     const { command, args } = candidate ?? {};
     if (typeof command !== 'string' || !command.trim()) return failure('INVALID_ARGUMENT', 'command', 'Provide a command name.');
     if (!isObject(args)) return failure('INVALID_ARGUMENT', 'args', 'args must be an object.');
@@ -36,7 +62,7 @@ exports.validateAction = async (candidate, read, expectedSource) => {
     }
     const invalid = checkArgs(definition.inputSchema, args);
     if (invalid) return invalid;
-    const { app } = await read('observe', {});
+    const { app, module: activeModule } = await read('observe', {});
     if (command === 'framework.switchModule') {
         if (!app?.availableModules?.includes(args.moduleId)) {
             return failure('TARGET_UNAVAILABLE', 'args.moduleId', 'Choose an available module from observe.app.availableModules.');
@@ -55,8 +81,10 @@ exports.validateAction = async (candidate, read, expectedSource) => {
         }
     }
     const action = { command, args, label: definition.title, description: definition.description };
-    if (definition.requiresModuleSwitch) {
-        return { valid: true, action, requiresModuleSwitch: true, moduleId: definition.moduleId };
+    if (command === 'Timeline.selectSlice') {
+        const target = resolveTimelineTarget(candidate, slowCard, definition.requiresModuleSwitch, activeModule);
+        if (target.valid === false) return target;
+        Object.assign(action, target);
     }
-    return { valid: true, action };
+    return { valid: true, action, sourceId: app.reportSourceId };
 };

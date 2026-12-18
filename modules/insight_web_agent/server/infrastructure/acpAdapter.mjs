@@ -262,7 +262,11 @@ const handleAcpLine = async ({ child, debug, line, hostHandlers, notifySubscribe
 
     if (message.error) {
         const errorDetail = message.error.data?.details ?? message.error.message ?? JSON.stringify(message.error);
-        waiter.reject(new Error(errorDetail));
+        const error = new Error(errorDetail);
+        if (message.error.code === -32002 && typeof message.error.data?.sessionId === "string") {
+            error.missingSessionId = message.error.data.sessionId;
+        }
+        waiter.reject(error);
     } else {
         waiter.resolve(message.result ?? null);
     }

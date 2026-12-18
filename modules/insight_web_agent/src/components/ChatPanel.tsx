@@ -27,6 +27,7 @@ import { getCompletionItems } from './CommandChip';
 import { Composer } from './Composer';
 import { MessageList, ModelSwitchNotice } from './MessageList';
 import { WelcomePanel } from './WelcomePanel';
+import { SessionActions } from './SessionActions';
 import { SessionRuns } from './SessionRuns';
 
 const Container = styled.section`
@@ -278,14 +279,16 @@ export const ChatPanel = ({ showingTrace = false, onBack }: { showingTrace?: boo
                 {messages.length
                     ? <section className="messages" ref={messagesRef} onScroll={onScroll} onWheel={onWheel}>
                         <div className="messages-content" ref={contentRef}>
-                            <MessageList
-                                completions={completions}
-                                messages={messages}
-                                notices={notices}
-                                pendingPrompt={pendingPrompt}
-                                onResumeWorkspace={resumeWorkspaceAnalysis}
-                                onPermissionDecision={respondToPermission}
-                            />
+                            <SessionActions agent={activeAgentName} sessionId={currentSessionId} session={currentSession}>
+                                <MessageList
+                                    completions={completions}
+                                    messages={messages}
+                                    notices={notices}
+                                    pendingPrompt={pendingPrompt}
+                                    onResumeWorkspace={resumeWorkspaceAnalysis}
+                                    onPermissionDecision={respondToPermission}
+                                />
+                            </SessionActions>
                         </div>
                     </section>
                     : <div className="welcome-stack">

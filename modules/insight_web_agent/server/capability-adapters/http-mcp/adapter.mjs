@@ -153,7 +153,7 @@ const createMcpSession = async ({ capabilityCenter, sessions, onInitialize, work
         const signal = httpController ? AbortSignal.any([extra.signal, httpController.signal]) : extra.signal;
         let response;
         try {
-            const sessionId = request.params.name === "rag_retrieve"
+            const sessionId = ["rag_retrieve", "create_action", "publish_report"].includes(request.params.name)
                 ? resolveCitationSession?.(request.params._meta?.["ai.opencode/sessionID"]) : undefined;
             const result = await capabilityCenter.invoke({
                 invocationId,

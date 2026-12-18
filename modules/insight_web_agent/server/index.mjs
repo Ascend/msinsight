@@ -50,6 +50,7 @@ import { createSessionService } from "./services/sessionService.mjs";
 import { createSessionBatchExportService } from "./services/sessionBatchExport.mjs";
 import { createSessionExportSource } from "./services/sessionExportSource.mjs";
 import { createSessionTitleStore } from "./services/sessionTitleStore.mjs";
+import { createSessionActionStore } from "./services/sessionActionStore.mjs";
 import { createSessionProjectStore } from "./services/sessionProjectStore.mjs";
 import { syncPackagedSkills } from "./services/workspaceSkillSync.mjs";
 import { createEventBus } from "./state/eventBus.mjs";
@@ -226,10 +227,12 @@ const frontendCommandService = createFrontendCommandService({
 let capabilityAccessToken = randomUUID();
 const nativeCapabilityAccessToken = randomUUID();
 // 先创建协议无关核心，再分别挂接 HTTP MCP 与 Native 两条 Adapter。
+const projectStore = createSessionProjectStore(config.rootDir);
+const actionStore = createSessionActionStore({ rootDir: config.rootDir, state, projectStore });
 const artifactService = createArtifactService({ storeDir: join(config.rootDir, ".msinsight_artifacts") });
 const citationService = createCitationService({ state, eventBus, storeDir: join(config.rootDir, ".msinsight_citations") });
 const citationCorrelation = createCitationCorrelation({ state, citationService });
-const capabilityCenter = createCapabilityCenter({ frontendCommandService, ragService, artifactService, citationService, citationCorrelation });
+const capabilityCenter = createCapabilityCenter({ actionStore, frontendCommandService, ragService, artifactService, citationService, citationCorrelation });
 registerConfiguredCapabilities({
     capabilityCenter,
     definitions: config.configuredCapabilities,
@@ -316,7 +319,6 @@ const sessionManager = createSessionManager({
     capabilitySessionIntegration,
 });
 const sessionTitleStore = await createSessionTitleStore({ filePath: join(config.rootDir, "session-titles.json") });
-const projectStore = createSessionProjectStore(config.rootDir);
 // esbuild replaces this comparison with a literal and omits the archive from release bundles.
 let traceArchive;
 let traceObserver;
@@ -328,6 +330,7 @@ if (process.env.MSINSIGHT_TRACE_BUILD === "debug") {
 }
 const sessionService = createSessionService({
     projectStore,
+    actionStore,
     citationService,
     traceArchive,
     titleStore: sessionTitleStore,
@@ -341,6 +344,7 @@ const sessionService = createSessionService({
 });
 chatService = createChatService({
     projectStore,
+    actionStore,
     citationCorrelation,
     citationService,
     traceObserver,
@@ -426,6 +430,7 @@ const reloadRuntime = async ({ activeAgentName, persistActiveAgent = false, relo
         capabilityAccessToken = randomUUID();
         capabilitySessionIntegration.reset();
         citationCorrelation.reset();
+        actionStore.reset();
         await httpMcpAdapter.close();
         if (broadcast) eventBus.broadcast({ type: "state", state: publicState(state) });
         return { ok: true };

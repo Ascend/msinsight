@@ -19,6 +19,15 @@ import { json } from "../http/response.mjs";
 import { publicState } from "../state/runtimeState.mjs";
 
 export const createChatController = ({ chatService, state }) => ({
+    actions(res, body) {
+        res.setHeader("Cache-Control", "no-store");
+        const { agent, sessionId, ids } = body ?? {};
+        if (!agent || agent !== state.activeAgentName || typeof sessionId !== "string" || !sessionId || sessionId.length > 1024 ||
+            !Array.isArray(ids) || ids.length > 100 || !ids.every(id => typeof id === "string" && /^act_[a-f0-9]{32}$/.test(id))) {
+            return json(res, { error: "invalid_action_request" }, 400);
+        }
+        return json(res, { actions: chatService.resolveActions(agent, sessionId, ids) });
+    },
     traces(res, params) {
         res.setHeader("Cache-Control", "no-store");
         const sessionId = params.get("sessionId");

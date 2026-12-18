@@ -15,7 +15,7 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
-import type { AgentConfigSaveResult, AgentConfigServer, AgentConfigSnapshot, AgentServerItem, AgentSessionConfig, AppState, BuiltinAgentConfig, ChatMessage, ConfigOption, ImageAttachment, PermissionDecision, PromptPreset, SessionConfigUpdateResult, SessionExportDocument, SessionExportFilters, SessionExportStatus, SessionItem } from './types';
+import type { ActionItem, AgentConfigSaveResult, AgentConfigServer, AgentConfigSnapshot, AgentServerItem, AgentSessionConfig, AppState, BuiltinAgentConfig, ChatMessage, ConfigOption, ImageAttachment, PermissionDecision, PromptPreset, SessionConfigUpdateResult, SessionExportDocument, SessionExportFilters, SessionExportStatus, SessionItem } from './types';
 import { sortByTimeDescending } from '@insight/lib/utils';
 import i18n from '@insight/lib/i18n';
 import { apiErrorMessage } from './apiErrorMessage';
@@ -40,6 +40,9 @@ interface PromptResponse {
     traceId?: string;
     error?: string;
 }
+
+export const fetchSessionActions = (agent: string, sessionId: string, ids: string[]): Promise<{ actions: ActionItem[] }> =>
+    requestJson('/api/sessions/actions', { method: 'POST', body: JSON.stringify({ agent, sessionId, ids }) });
 
 export function fetchSessionRuns(sessionId: string, agent: string, signal?: AbortSignal): Promise<{
     runs: { traceId: string; phase: string; startedAt: number }[];

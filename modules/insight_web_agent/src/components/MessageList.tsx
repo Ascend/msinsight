@@ -27,7 +27,7 @@ import { getUserPromptText } from '../userPromptText';
 import { ReportCard } from './ReportWorkspace';
 import arrowDownIcon from '../icons/arrow-down.svg';
 import { CommandChip, findLeadingCompletion, type CompletionItem } from './CommandChip';
-import { MessageAction } from './ActionBlock';
+import { ActionReference, LegacyAction } from './SessionActions';
 import { ConfirmationActions, ConfirmationCard } from './messageActions';
 import { parseActionMarkup } from './actionMarkup';
 import { MarkdownRenderer } from './markdown/MarkdownRenderer';
@@ -192,10 +192,19 @@ const Container = styled.div`
     .thinking-timeline {
         min-width: 0;
         max-width: 100%;
-        margin-bottom: 16px;
+        margin-bottom: 10px;
         color: ${(props): string => props.theme.textColorSecondary};
         font-size: 14px;
         overflow-wrap: anywhere;
+    }
+
+    .message.assistant > .thinking-timeline:last-child {
+        margin-bottom: 0;
+    }
+
+    .message.assistant > .rich-text:first-child > :first-child,
+    .message.assistant > :is(.thinking-timeline, .thinking-summary) + .rich-text > :first-child {
+        margin-top: 0;
     }
 
     .thinking-summary {
@@ -773,7 +782,7 @@ const MessageListInner = ({ completions, messages, notices = EMPTY_NOTICES, pend
     return (
         <Container>
             {leadingNotices.map((notice) => <ModelSwitchNotice key={notice.id} notice={notice} />)}
-            {groupMessagesIntoTurns(messages).map((turn) => (
+            {groupMessagesIntoTurns(messages, notices).map((turn) => (
                 <section className="message-turn" key={turn[0].message.id}>
                     {turn.map(({ message, index }) => {
                         const attachedNotices = notices.filter((notice) => notice.afterMessageId === message.id).map((notice) => (
@@ -871,9 +880,28 @@ export const ModelSwitchNotice = ({ notice }: { notice: ConversationNotice }): J
     );
 };
 
-const groupMessagesIntoTurns = (messages: ChatMessage[]): Array<Array<{ message: ChatMessage; index: number }>> => {
-    return messages.reduce<Array<Array<{ message: ChatMessage; index: number }>>>((turns, message, index) => {
+const isHistoryProcess = (message: ChatMessage): boolean => message.role === 'assistant' &&
+    !message.permission && !message.activity && !message.pending && !message.completionStatus &&
+    message.startedAt === undefined && message.durationMs === undefined && message.completedAt === undefined &&
+    message.content.length > 0 && message.content.every(block => block.type === 'thinking' || block.type === 'tool');
+
+type MessageTurn = Array<{ message: ChatMessage; index: number }>;
+
+const groupMessagesIntoTurns = (messages: ChatMessage[], notices: ConversationNotice[]): MessageTurn[] => {
+    const boundaries = new Set(notices.map(notice => notice.afterMessageId));
+    let process: ChatMessage | undefined;
+    return messages.reduce<MessageTurn[]>((turns, message, index) => {
         if (message.role === 'user' || !turns.length) turns.push([]);
+        if (isHistoryProcess(message) && !boundaries.has(message.id) && !message.actionSourceId && !message.citations) {
+            if (process) {
+                process.content.push(...message.content);
+                return turns;
+            }
+            process = { ...message, content: [...message.content] };
+            turns[turns.length - 1].push({ message: process, index });
+            return turns;
+        }
+        process = undefined;
         turns[turns.length - 1].push({ message, index });
         return turns;
     }, []);
@@ -1019,7 +1047,8 @@ const ContentBlock = memo(function ContentBlock({ block, streaming, sourceId }: 
     }
     if (block.type === 'text') {
         return <>{segments.map((segment) => {
-            if (segment.type === 'action') return <MessageAction action={segment.action} sourceId={sourceId} key={segment.key} />;
+            if (segment.type === 'reference') return <ActionReference key={segment.key} id={segment.id} />;
+            if (segment.type === 'action') return <LegacyAction action={segment.action} sourceId={sourceId} key={segment.key} />;
             if (segment.type === 'literal') return <pre className="action-literal" key={segment.key}>{segment.text}</pre>;
             return <div className="rich-text" key={segment.key}><MarkdownRenderer streaming={streaming} text={segment.text} /></div>;
         })}</>;
@@ -1116,6 +1145,7 @@ const ThinkingTimeline = ({
                         active={entryIndex === activeIndex}
                         duration={timelineEntryDuration(entries, entryIndex, message, now, entryIndex === activeIndex)}
                         entry={entry}
+                        sourceId={message.actionSourceId}
                         key={entry.id}
                         t={t}
                     />
@@ -1137,16 +1167,18 @@ const TimelineNode = ({
     active,
     duration,
     entry,
+    sourceId,
     t,
 }: {
     active: boolean;
     duration?: string;
     entry: TimelineEntry;
+    sourceId?: string;
     t: TFunction;
 }): JSX.Element => {
     if (entry.type === 'text' || entry.type === 'image') return <div className="timeline-item progress completed">
         <span aria-hidden="true" className="timeline-marker" />
-        <ContentBlock block={entry} streaming={false} />
+        <ContentBlock block={entry} streaming={false} sourceId={sourceId} />
     </div>;
     if (entry.type === 'thinking') {
         return (

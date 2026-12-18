@@ -20,7 +20,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createCliCapabilityDefinition } from "../../capability-center/cliCapability.mjs";
 import { MSINSIGHT_CAPABILITY, RAG_RETRIEVE_CAPABILITY } from "../../capability-center/definitions.mjs";
-import { VALIDATE_ACTION_CAPABILITY } from "../../capability-center/actionCapability.mjs";
+import { CREATE_ACTION_CAPABILITY } from "../../capability-center/actionCapability.mjs";
 import { PUBLISH_REPORT_CAPABILITY } from "../../capability-center/artifactCapability.mjs";
 import { loadCapabilityCenterConfig } from "../../config/capabilityCenterConfig.mjs";
 import { createToolError, isToolDiagnosticId, normalizeToolError } from "../../utils/toolError.mjs";
@@ -36,7 +36,15 @@ const SESSION_ACTIVE_CAPABILITIES = Symbol("nativeActiveCapabilities");
 export const loadNativeCapabilityDefinitions = ({ resourceDir, env = process.env } = {}) => {
     const definitions = [
         { ...MSINSIGHT_CAPABILITY, requiresApproval: false },
-        { ...VALIDATE_ACTION_CAPABILITY, requiresApproval: false },
+        {
+            ...CREATE_ACTION_CAPABILITY,
+            description: "Create verified page actions without executing them. Use help first. Pass only actions; the runtime supplies sessionId. Copy successful markers verbatim into the answer. Correct failed fields or omit the action.",
+            inputSchema: {
+                ...CREATE_ACTION_CAPABILITY.inputSchema,
+                properties: { actions: CREATE_ACTION_CAPABILITY.inputSchema.properties.actions },
+            },
+            requiresApproval: false,
+        },
         { ...RAG_RETRIEVE_CAPABILITY, requiresApproval: false },
         { ...PUBLISH_REPORT_CAPABILITY, requiresApproval: false },
     ];

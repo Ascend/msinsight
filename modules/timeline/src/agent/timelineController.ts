@@ -65,6 +65,9 @@ export const observeTimeline = (): ObservationData => {
         observedAt,
         available: true,
         phase: session.phase,
+        rankCards: Array.from(session.rankCardInfoMap.values())
+            .filter(card => !card.isFtrace && Boolean(card.rankInfo.rankName && card.rankInfo.rankId))
+            .map(({ rankInfo }) => ({ rank: rankInfo.rankName, cardId: rankInfo.rankId })),
         timeUnit: session.isNsMode ? 'ns' : 'ms',
         dataComposition: {
             hasFtraceData: session.hasFtraceData,

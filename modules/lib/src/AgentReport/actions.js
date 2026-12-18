@@ -57,9 +57,10 @@ const matches = (value, required = [], optional = []) => record(value) &&
     Object.keys(value).every(key => (required.includes(key) || optional.includes(key)) && fields[key](value[key]));
 
 const validAction = action => {
-    if (!record(action) || Object.keys(action).some(key => !['id', 'label', 'command', 'args', 'context'].includes(key)) ||
+    if (!record(action) || Object.keys(action).some(key => !['id', 'label', 'labelEn', 'command', 'args', 'context'].includes(key)) ||
         typeof action.id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(action.id) ||
         !text(action.label) || action.label.length > 120 ||
+        (action.labelEn !== undefined && (!text(action.labelEn) || action.labelEn.length > 120)) ||
         typeof action.command !== 'string' || !Object.hasOwn(rules, action.command)) return false;
     const [args, required, optional] = rules[action.command];
     return matches(action.args, args) &&

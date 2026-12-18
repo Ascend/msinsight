@@ -23,7 +23,7 @@ import { buildSessionExport, writeSessionExport } from "./sessionExport.mjs";
 import { validSessionTitle } from "./sessionTitleStore.mjs";
 import { filterHistoryMessages } from "./historyContentFilter.mjs";
 
-export const createSessionService = ({ acpClient, config, eventBus, state, sessionManager, capabilitySessionIntegration, permissionService, titleStore, citationService, projectStore, traceArchive }) => {
+export const createSessionService = ({ acpClient, config, eventBus, state, sessionManager, capabilitySessionIntegration, permissionService, titleStore, citationService, projectStore, actionStore, traceArchive }) => {
     let mutationQueue = Promise.resolve();
     const configSessionIds = new Set();
 
@@ -79,6 +79,25 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
         }
     };
 
+    const listIncludingArchived = async (owner, contexts) => {
+        const ids = new Set();
+        const cursors = new Set();
+        let cursor;
+        while (cursors.size < 1000) {
+            if (state.runtimeReloading || state.activeAgentName !== owner || state.sessionContexts !== contexts) return;
+            const page = await acpClient.request("session/list", { archived: "include", ...(cursor ? { cursor } : {}) });
+            if (!Array.isArray(page?.sessions) || state.sessionContexts !== contexts || state.activeAgentName !== owner) return;
+            for (const session of page.sessions) {
+                if (typeof session?.sessionId !== "string" || !session.sessionId.trim()) return;
+                ids.add(session.sessionId);
+            }
+            cursor = page.nextCursor;
+            if (cursor == null) return ids;
+            if (typeof cursor !== "string" || !cursor.trim() || cursors.has(cursor)) return;
+            cursors.add(cursor);
+        }
+    };
+
     const listSessions = async () => {
         if (!supportsSessionList(state)) {
             // If the agent doesn't support session list (like dcode),
@@ -96,6 +115,14 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
         if (state.activeAgentName !== listingOwner || state.sessionContexts !== listingContexts) return state.sessions;
         const remoteSessions = (response.sessions ?? []).filter((session) => !configSessionIds.has(session.sessionId));
         const remoteIds = new Set(remoteSessions.map((session) => session.sessionId));
+        if (listingOwner && state.agentCapabilities.session.archive && Array.isArray(response.sessions)) {
+            try {
+                await actionStore?.reconcile(listingOwner, remoteIds, () => listIncludingArchived(listingOwner, listingContexts));
+            } catch {
+                console.warn("Skipped session action cleanup after incomplete reconciliation");
+            }
+            if (state.activeAgentName !== listingOwner || state.sessionContexts !== listingContexts) return state.sessions;
+        }
         state.sessions = [
             ...remoteSessions.map((session) => ({
                 ...session,
@@ -203,6 +230,7 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
         }
 
         console.log(`Loading session context: sessionId=${targetSessionId}`);
+        const owner = state.activeAgentName;
         const hadExistingContext = state.sessionContexts.has(targetSessionId);
         const context = getOrCreateSessionContext(targetSessionId);
         if (context.collectingHistory || context.pendingPrompt) {
@@ -231,9 +259,14 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
             // A failed options refresh must not erase the history used by single-session export.
             context.messages = previousMessages ?? [];
             // 失败的 load 不能留下空消息的桩上下文，否则后续导出会静默产出空文档。
-            if (!hadExistingContext) state.sessionContexts.delete(targetSessionId);
+            const current = state.sessionContexts.get(targetSessionId) === context && state.activeAgentName === owner;
+            if (current && !hadExistingContext) state.sessionContexts.delete(targetSessionId);
+            const missing = error?.missingSessionId === targetSessionId;
+            if (missing && owner && current && !refreshConfigOnly && !state.runtimeReloading) {
+                actionStore?.remove(owner, targetSessionId);
+            }
             console.error(`Load session failed: sessionId=${targetSessionId}, error=${cause}`);
-            if (/not found|unknown session/i.test(cause)) {
+            if (missing || /not found|unknown session/i.test(cause)) {
                 return errorResult(
                     "session_not_found",
                     `Session '${targetSessionId}' was not found by the selected Agent`,
@@ -385,6 +418,7 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
             const result = await manager.endSession(targetSessionId);
             if (result.error) return result;
             projectStore?.remove(owner, targetSessionId);
+            actionStore?.remove(owner, targetSessionId);
             // Receipt snapshots are per-session; release them with the session so the store
             // does not grow forever. Failure here must not undo a successful deletion.
             await citationService?.discardSession?.(targetSessionId);

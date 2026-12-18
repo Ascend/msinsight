@@ -21,6 +21,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { COMMAND_ERROR_CODES, isCommandErrorShape } from '@insight/lib/FrontendAgentCommand';
 import { cancelFrontendCommand, executeFrontendCommand } from '../bridge/frontendAgentCommandTransport';
+import { getProject } from '../connection';
 import { validateAction } from '../actionValidation';
 import type { ActionItem } from '../types';
 import { ActionApprovalCard, type ActionCommandDefinition } from './ActionApprovalCard';
@@ -34,7 +35,10 @@ interface PendingApproval {
     action: ActionItem;
     definition: ActionCommandDefinition;
     targetModule?: string;
+    sourceId?: string;
 }
+
+const approvalKey = ({ definition, sourceId }: PendingApproval): string => JSON.stringify([definition, sourceId]);
 
 const Container = styled.div`
     display: grid;
@@ -88,73 +92,48 @@ const Trigger = styled(MessageActionButton)`
     }
 `;
 
-const readCommand = (command: string, args: Record<string, unknown>): Promise<unknown> =>
-    executeFrontendCommand(command, args, crypto.randomUUID(), Date.now() + COMMAND_TIMEOUT_MS, 'user');
+const runCommand = (command: string, args: Record<string, unknown>, requestId: string = crypto.randomUUID()): Promise<unknown> =>
+    executeFrontendCommand(command, args, requestId, Date.now() + COMMAND_TIMEOUT_MS, 'user');
+
+// Actions in the same answer can share an in-flight lookup. Never cache the active module across clicks.
+let catalogRequest: Promise<unknown> | undefined;
+const registeredCommand = async (name: string): Promise<Record<string, unknown>> => {
+    catalogRequest ??= runCommand('help', { command: 'all' }).finally(() => { catalogRequest = undefined; });
+    const { commands } = objectValue(await catalogRequest, 'command catalog');
+    const entry = Array.isArray(commands) && commands.find(item => item?.name === name);
+    return objectValue(entry, `registered command ${name}`);
+};
 
 interface MessageActionProps {
     action: ActionItem;
     sourceId?: string;
+    stored?: boolean;
 }
 
-// A streamed block may be replaced without changing its ID. Discard any pending validation or approval.
-export const MessageAction = ({ action, sourceId }: MessageActionProps): JSX.Element => (
-    <CheckedAction key={JSON.stringify([sourceId, actionFingerprint(action)])} action={action} sourceId={sourceId} />
-);
-
-const CheckedAction = ({ action: candidate, sourceId }: MessageActionProps): JSX.Element => {
-    const [action] = useState(candidate);
-    const { t } = useTranslation('insightWebAgent');
-    const [verified, setVerified] = useState<ActionItem>();
-    const [failure, setFailure] = useState<string>();
-    const check = React.useCallback(async (approved?: ActionCommandDefinition): Promise<ActionItem> => {
-        if (!sourceId && action.command !== 'framework.switchModule') throw new Error(t('actionSourceUnavailable'));
-        const result = await validateAction(action, async (command, args) => {
-            let response: unknown;
-            try {
-                response = await readCommand(command, args);
-            } catch (error) {
-                const target = command === 'help' && !approved && inactiveTargetModule(error, action.command);
-                if (!target || !isCommandErrorShape(error)) throw error;
-                const definition = objectValue(error.details?.commandDefinition, 'command definition');
-                return { command: { ...definition, moduleId: target, requiresModuleSwitch: true } };
-            }
-            if (approved && command === 'help') {
-                const current = commandDefinitionFromHelp(response, action.command);
-                if (JSON.stringify(current) !== JSON.stringify(approved)) throw new Error(t('actionChanged'));
-            }
-            return response;
-        }, sourceId ?? null);
-        if (!result.valid) throw new Error(result.message);
-        const { blockId, moduleId } = action.args;
-        const target = blockId ?? moduleId;
-        const label = target === undefined ? result.action.label : `${result.action.label} · ${target}`;
-        return { ...result.action, label, actionId: action.actionId };
-    }, [action, sourceId, t]);
-    useEffect(() => {
-        let active = true;
-        check().then(value => {
-            if (active) setVerified(value);
-        }, error => {
-            if (active) setFailure(errorMessage(error));
-        });
-        return () => { active = false; };
-    }, [check]);
-    if (failure) return <span>{t('actionFailed', { error: failure })}</span>;
-    if (!verified) return <span>{t('actionLoading')}</span>;
-    return <ActionBlock action={verified} revalidate={check} />;
+export const MessageAction = ({ action, sourceId, stored }: MessageActionProps): JSX.Element => {
+    const { t, i18n } = useTranslation('insightWebAgent');
+    const checkProject = async (): Promise<string | undefined> => {
+        if (!stored || action.command === 'framework.switchModule') return sourceId;
+        const project = await getProject(t('projectChanging'));
+        if (!project.sourceId || !action.projectName || !action.projectPath ||
+            project.name !== action.projectName || project.path !== action.projectPath) throw new Error(t('actionSourceUnavailable'));
+        return project.sourceId;
+    };
+    if (!stored && !sourceId && action.command !== 'framework.switchModule') {
+        return <Trigger disabled type="button" title={t('actionSourceUnavailable')}>
+            <AimOutlined aria-hidden /><span>{actionLabel(action, i18n.language)}</span>
+        </Trigger>;
+    }
+    return <ActionContent key={actionFingerprint(action, sourceId)} action={action} checkProject={checkProject} />;
 };
 
 interface ActionProps {
     action: ActionItem;
-    revalidate?: (definition: ActionCommandDefinition) => Promise<ActionItem>;
+    checkProject: () => Promise<string | undefined>;
 }
 
-export const ActionBlock = (props: ActionProps): JSX.Element => (
-    <ActionContent key={actionFingerprint(props.action)} {...props} />
-);
-
-const ActionContent = ({ action, revalidate }: ActionProps): JSX.Element => {
-    const { t } = useTranslation('insightWebAgent');
+const ActionContent = ({ action, checkProject }: ActionProps): JSX.Element => {
+    const { t, i18n } = useTranslation('insightWebAgent');
     const busy = useRef(false);
     const mounted = useRef(true);
     const pendingSwitch = useRef<string>();
@@ -187,51 +166,43 @@ const ActionContent = ({ action, revalidate }: ActionProps): JSX.Element => {
         setError(undefined);
         try {
             if (targetModule) {
+                if (await checkProject() !== approval.sourceId) throw new Error(t('actionSourceUnavailable'));
+                if (!mounted.current) return;
                 pendingSwitch.current = crypto.randomUUID();
                 try {
-                    await executeFrontendCommand(
-                        'framework.switchModule',
-                        { moduleId: targetModule },
-                        pendingSwitch.current,
-                        Date.now() + COMMAND_TIMEOUT_MS,
-                        'user',
-                    );
+                    await runCommand('framework.switchModule', { moduleId: targetModule }, pendingSwitch.current);
                 } finally {
                     pendingSwitch.current = undefined;
                 }
                 if (!mounted.current) return;
-                const currentDefinition = await loadCommandDefinition(snapshot.command);
-                if (!mounted.current) return;
-                // 跨页授权只适用于已确认的定义，切换后必须重新核验。
-                if (JSON.stringify(currentDefinition) !== JSON.stringify(definition)) {
-                    showApproval({ action: snapshot, definition: currentDefinition });
-                    return;
-                }
             }
-            if (revalidate) {
-                const checked = await revalidate(definition);
-                if (!mounted.current) return;
-                if (actionFingerprint(checked) !== actionFingerprint(snapshot)) throw new Error(t('actionChanged'));
+            if (await checkProject() !== approval.sourceId) throw new Error(t('actionSourceUnavailable'));
+            if (!mounted.current) return;
+            const help = await runCommand('help', { command: snapshot.command });
+            if (!mounted.current) return;
+            const currentDefinition = commandDefinitionFromHelp(help, snapshot.command);
+            if (JSON.stringify(currentDefinition) !== JSON.stringify(definition)) {
+                if (!targetModule) throw new Error(t('actionChanged'));
+                showApproval({ action: snapshot, definition: currentDefinition, sourceId: approval.sourceId });
+                return;
             }
-            const commandResult = await executeFrontendCommand(
-                snapshot.command,
-                snapshot.args,
-                crypto.randomUUID(),
-                Date.now() + COMMAND_TIMEOUT_MS,
-                'user',
-            );
+            const result = await validateAction(snapshot, async (command, params) =>
+                command === 'help' ? help : runCommand(command, params), approval.sourceId ?? null);
+            if (!result.valid) throw new Error(result.message);
+            if (!mounted.current) return;
+            const commandResult = await runCommand(snapshot.command, result.action.args);
             if (!mounted.current) return;
             const needsChoice = commandResult !== null && typeof commandResult === 'object' &&
                 'needsChoice' in commandResult && commandResult.needsChoice === true;
             // 仅成功执行才允许重复免确认；未完成的目标选择不能视为成功。
-            approvedDefinition.current = needsChoice ? undefined : JSON.stringify(definition);
+            approvedDefinition.current = needsChoice ? undefined : approvalKey(approval);
             setPendingApproval(undefined);
             setState(needsChoice ? 'needsChoice' : 'succeeded');
         } catch (nextError) {
             if (!mounted.current) return;
             // 已同意的操作可恢复一次跨页拒绝，恢复链再次失败时直接终止。
             const target = !targetModule ? inactiveTargetModule(nextError, snapshot.command) : undefined;
-            if (target) await execute({ action: snapshot, definition, targetModule: target });
+            if (target) await execute({ ...approval, targetModule: target });
             else reportError(nextError);
         }
     };
@@ -245,18 +216,14 @@ const ActionContent = ({ action, revalidate }: ActionProps): JSX.Element => {
         setError(undefined);
         try {
             const snapshot = cloneAction(action);
-            let approval: PendingApproval;
-            try {
-                approval = { action: snapshot, definition: await loadCommandDefinition(snapshot.command) };
-            } catch (nextError) {
-                const targetModule = inactiveTargetModule(nextError, snapshot.command);
-                if (!targetModule || !isCommandErrorShape(nextError)) throw nextError;
-                const definition = commandDefinitionFromHelp({ command: nextError.details?.commandDefinition }, snapshot.command);
-                approval = { action: snapshot, definition, targetModule };
-            }
+            const sourceId = await checkProject();
+            const entry = await registeredCommand(snapshot.command);
+            const definition = commandDefinitionFromHelp({ command: entry }, snapshot.command);
+            const targetModule = entry.requiresModuleSwitch ? nonEmptyString(entry.moduleId, 'target module') : undefined;
+            const approval = { action: snapshot, definition, targetModule, sourceId };
             // A replaced/unmounted action must never dispatch a delayed preflight result.
             if (!mounted.current) return;
-            if (!revalidate && approvedDefinition.current === JSON.stringify(approval.definition)) {
+            if (approvedDefinition.current === approvalKey(approval)) {
                 await execute(approval);
             } else {
                 showApproval(approval);
@@ -298,13 +265,14 @@ const ActionContent = ({ action, revalidate }: ActionProps): JSX.Element => {
         : null;
 
     const TriggerIcon = state === 'succeeded' ? CheckCircleFilled : AimOutlined;
-    let label: React.ReactNode = action.label;
+    const localizedLabel = actionLabel(action, i18n.language);
+    let label: React.ReactNode = localizedLabel;
     if (state === 'loading') {
         label = t('actionLoading');
     } else if (state === 'executing') {
         label = t('actionExecuting');
     } else if (state === 'succeeded') {
-        label = <>{action.label} · <span>{t('actionSucceeded')}</span></>;
+        label = <>{localizedLabel} · <span>{t('actionSucceeded')}</span></>;
     }
 
     return (
@@ -327,11 +295,6 @@ const ActionContent = ({ action, revalidate }: ActionProps): JSX.Element => {
             {state === 'failed' ? <div className="action-result failed">{t('actionFailed', { error })}</div> : null}
         </Container>
     );
-};
-
-const loadCommandDefinition = async (command: string): Promise<ActionCommandDefinition> => {
-    const result = await executeFrontendCommand('help', { command }, crypto.randomUUID(), Date.now() + COMMAND_TIMEOUT_MS, 'user');
-    return commandDefinitionFromHelp(result, command);
 };
 
 const inactiveTargetModule = (error: unknown, command: string): string | undefined => {
@@ -367,8 +330,13 @@ const nonEmptyString = (value: unknown, name: string): string => {
     return value.trim();
 };
 
-const actionFingerprint = (action: ActionItem): string => JSON.stringify([
-    action.command, action.args, action.description, action.label,
+const actionLabel = (action: ActionItem, language: string): string =>
+    language.startsWith('en') && action.labelEn ? action.labelEn : action.label;
+
+const actionFingerprint = (action: ActionItem, sourceId?: string): string => JSON.stringify([
+    sourceId,
+    action.actionId, action.projectName, action.projectPath, action.targetRank,
+    action.command, action.args, action.description, action.label, action.descriptionEn, action.labelEn,
 ]);
 
 const errorMessage = (error: unknown): string => error instanceof Error ? error.message : String(error);

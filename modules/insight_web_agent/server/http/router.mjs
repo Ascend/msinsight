@@ -84,6 +84,9 @@ export const createRouter = ({ agentController, chatController, sessionControlle
             return agentController.refresh(req, res);
         }
 
+        if (req.method === "POST" && url.pathname === "/api/sessions/actions") {
+            return chatController.actions(res, await readJson(req));
+        }
         if (req.method === "POST" && url.pathname === "/api/prompt") {
             return chatController.prompt(req, res, await readJson(req));
         }

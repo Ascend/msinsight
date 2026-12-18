@@ -116,6 +116,16 @@ describe('registration', () => {
 });
 
 describe('observation', () => {
+    test('reports the Timeline card ID independently of rank name and device ID', () => {
+        const session = createValidSession();
+        session.rankCardInfoMap.set('rank1', {
+            rankInfo: { rankName: '1', rankId: 'hostA 7', deviceId: '7', host: 'hostA', clusterId: 'cluster' },
+            dbPath: '/data/private.db',
+        });
+        setTimelineAgentSession(session);
+        expect(getObs('rankCards')).toEqual([{ rank: '1', cardId: 'hostA 7' }]);
+    });
+
     test('returns available: false when no session is active', () => {
         setTimelineAgentSession(undefined);
         const obs = observeTimeline() as Record<string, unknown>;

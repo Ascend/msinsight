@@ -65,13 +65,14 @@ interface Props {
 }
 
 export function ReportActionPanel({ request, sourceId, activeModule, onDismiss, onReturn }: Props): JSX.Element {
-    const { t } = useTranslation('insightWebAgent');
+    const { t, i18n } = useTranslation('insightWebAgent');
     const { t: tabName } = useTranslation('framework', { keyPrefix: 'tabs' });
     const [index, setIndex] = useState(0);
     const [status, setStatus] = useState<'confirm' | 'running' | 'requested' | 'completed' | 'unconfirmed' | 'failed'>('confirm');
     const [error, setError] = useState<string>();
     const execution = useRef<AbortController>();
     const action = request.actions[index];
+    const label = (item: typeof action): string => i18n.language.startsWith('en') && item.labelEn ? item.labelEn : item.label;
     const plan = useMemo(() => planReportAction(action, controller), [action]);
     const atReport = activeModule === reportTabKey(request.report);
     const stale = sourceId !== request.sourceId;
@@ -113,9 +114,9 @@ export function ReportActionPanel({ request, sourceId, activeModule, onDismiss, 
             <Preview>
                 <strong>{request.revision.title} · V{request.revision.version}</strong>
                 {request.actions.length === 1
-                    ? <span>{action.label}</span>
+                    ? <span>{label(action)}</span>
                     : <Radio.Group value={index} onChange={event => setIndex(event.target.value)}>
-                        {request.actions.map((item, i) => <Radio key={item.id} value={i}>{item.label}</Radio>)}
+                        {request.actions.map((item, i) => <Radio key={item.id} value={i}>{label(item)}</Radio>)}
                     </Radio.Group>}
                 <div>{t('reportActionDestination', { destination })}</div>
                 <div>{t(`reportActionDescriptions.${action.command}`)}</div>
@@ -134,7 +135,7 @@ export function ReportActionPanel({ request, sourceId, activeModule, onDismiss, 
         failed: error ?? t('reportActionUnavailable'),
     };
     const feedback = stale ? t('reportActionStale') : messages[status];
-    const description = action.label + ' · ' + feedback;
+    const description = label(action) + ' · ' + feedback;
     return <Status>
         {!atReport && <button type="button" title={request.revision.title} onClick={onReturn}>← {t('reportActionReturn')}</button>}
         <span role={stale || status === 'failed' || status === 'unconfirmed' ? 'alert' : 'status'} title={description}>{description}</span>

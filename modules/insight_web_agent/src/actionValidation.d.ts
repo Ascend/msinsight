@@ -5,7 +5,8 @@
 import type { ActionItem } from './types';
 
 export function validateAction(
-    candidate: Pick<ActionItem, 'command' | 'args'>,
+    candidate: Pick<ActionItem, 'command' | 'args'> & Partial<Pick<ActionItem, 'label' | 'labelEn' | 'targetRank'>>,
     read: (command: string, args: Record<string, unknown>) => Promise<unknown>,
-    expectedSource: string | null,
-): Promise<{ valid: true; action: Omit<ActionItem, 'actionId'> } | { valid: false; code: string; path: string; message: string }>;
+    expectedSource?: string | null,
+    slowCard?: boolean,
+): Promise<{ valid: true; action: Omit<ActionItem, 'actionId'>; sourceId?: string | null } | { valid: false; code: string; path: string; message: string }>;

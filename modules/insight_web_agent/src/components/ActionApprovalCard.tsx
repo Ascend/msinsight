@@ -109,11 +109,11 @@ export const ActionApprovalCard = ({
     onApprove: () => void;
     onCancel: () => void;
 }): JSX.Element => {
-    const { t } = useTranslation('insightWebAgent');
+    const { t, i18n } = useTranslation('insightWebAgent');
     return (
         <Card>
             <div className="action-approval-title">{t('actionApprovalTitle')}</div>
-            <div className="action-approval-value">{action.description}</div>
+            <div className="action-approval-value">{i18n.language.startsWith('en') && action.descriptionEn ? action.descriptionEn : action.description}</div>
             <details className="action-approval-details">
                 <summary>
                     {t('actionDetails')}

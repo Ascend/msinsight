@@ -57,9 +57,14 @@ export interface ToolCallItem {
 }
 
 export interface ActionItem {
+    targetRank?: string;
+    projectName?: string;
+    projectPath?: string;
     actionId: string;
     label: string;
+    labelEn?: string;
     description: string;
+    descriptionEn?: string;
     command: string;
     args: Record<string, unknown>;
 }

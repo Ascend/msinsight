@@ -29,7 +29,7 @@ import { visibleCitationResult } from "./rag/citationCorrelation.mjs";
 
 const WORKSPACE_INTERRUPTION_LIMIT = 3;
 
-export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionService, state, sessionManager, contextAssembler, frontendCommandService, workspaceCorrelation, permissionService, citationService, citationCorrelation, projectStore, traceObserver, getPromptConfigurationError, memoryTuningPrompt = "", slowCardAnalysisPrompt = "" }) => {
+export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionService, state, sessionManager, contextAssembler, frontendCommandService, workspaceCorrelation, permissionService, citationService, citationCorrelation, projectStore, actionStore, traceObserver, getPromptConfigurationError, memoryTuningPrompt = "", slowCardAnalysisPrompt = "" }) => {
     const adapter = acpAdapter ?? acpClient;
     const serviceContext = { eventBus, state, citationService, hiddenPromptTexts: [memoryTuningPrompt, slowCardAnalysisPrompt] };
     const workspaceTurns = new WeakMap();
@@ -179,6 +179,7 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
                 id: crypto.randomUUID(), role: "assistant", content: [], startedAt: Date.now(),
                 ...(project.sourceId ? { actionSourceId: project.sourceId } : {}),
             };
+            if (options.promptPreset === "slow-card-analysis-assistant") actionStore?.markSlowCardTurn(assistant);
             const userMessage = {
                 id: crypto.randomUUID(),
                 role: "user",
@@ -220,7 +221,11 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
     const runPrompt = async (sessionId, promptText, images, hiddenContext, assistant, hostPrompt, run) => {
         try {
             console.log(`Prompt execution started: sessionId=${sessionId}, textLength=${promptText.length}, images=${images.length}, hiddenContext=${Boolean(hiddenContext)}`);
-            const prompt = createPromptContent(promptText, images, hiddenContext, hostPrompt);
+            const context = actionStore ? { ...hiddenContext, createAction: {
+                sessionId,
+                instruction: "Copy this sessionId into every create_action call for this turn. Never include it in the answer.",
+            } } : hiddenContext;
+            const prompt = createPromptContent(promptText, images, context, hostPrompt);
             run?.request(prompt);
             await adapter.request("session/prompt", { sessionId, prompt });
             console.log(`Prompt execution completed: sessionId=${sessionId}`);
@@ -343,6 +348,7 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
             if (toolCall) upsertToolCall(contentContext, sessionId, toolCall);
             if (toolCall) workspaceCorrelation?.consume(sessionId, source, toolCall, previous?.status, currentTurn(sessionId)?.toolCalls);
             if (toolCall) citationCorrelation?.consume(sessionId, source, toolCall);
+            if (toolCall) actionStore?.consume(sessionId, source, toolCall);
             if (toolCall?.status === "failed") {
                 try { console.warn("Tool diagnostic", JSON.stringify({
                     toolCallId: boundedDiagnosticText(toolCall.toolCallId, 128), diagnosticText: toolCall.output,
@@ -387,6 +393,7 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
 
     return {
         cancel, captureWorkspaceTurn, handleAcpNotification, initialize, isWorkspacePaused, prompt, recordWorkspaceOutcome,
+        resolveActions: actionStore?.resolve,
         traces: traceObserver?.traces, trace: traceObserver?.trace,
     };
 };

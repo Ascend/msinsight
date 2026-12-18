@@ -29,12 +29,13 @@ export const PUBLISH_REPORT_CAPABILITY = Object.freeze({
             sourceId: { type: ["string", "null"], description: "For actions only, copy the current observe.app.reportSourceId verbatim. Omit both fields for sample or unrelated data." },
             actions: {
                 type: ["array", "null"], minItems: 1, maxItems: 100,
-                description: "Optional workspace targets for verified data. Bind one or more space-separated IDs using data-insight-action on a button, row or SVG mark. Provide all bindings on every revision. Use help to verify arguments. Communication actions require args.rankId and args.operatorName from current slowRankAdvice plus args.scope copied verbatim from the same observe.module.scope, including all null fields. For memory include context.deviceId except selectDevice. Snapshot blocks also require context.sliceIndex. Events use eventId and automatically resolve the slice. Total 64 KiB.",
+                description: "For static HTML, omit actions only when create_action returned reportBinding=actionId for all referenced targets in this trusted session. Use the returned IDs in data-insight-action. For shared MCP (explicitActions) or dynamic bindings, provide the complete actions array on every revision and use only its IDs. Separate multiple IDs with spaces. Use help to verify arguments. Communication actions require args.rankId and args.operatorName from current slowRankAdvice plus args.scope copied verbatim from the same observe.module.scope, including all null fields. For memory include context.deviceId except selectDevice. Snapshot blocks also require context.sliceIndex. Events use eventId and automatically resolve the slice. Total 64 KiB.",
                 items: {
                     type: "object", additionalProperties: false, required: ["id", "label", "command", "args"],
                     properties: {
                         id: { type: "string", pattern: "^[a-zA-Z0-9_-]{1,64}$" },
                         label: { type: "string", minLength: 1, maxLength: 120 },
+                        labelEn: { type: "string", minLength: 1, maxLength: 120, description: "English equivalent of the Chinese action label." },
                         command: { type: "string", enum: REPORT_COMMANDS },
                         args: { type: "object", description: "Only the exact command arguments, e.g. {\"blockId\":123}." },
                         context: {
@@ -58,10 +59,10 @@ export const PUBLISH_REPORT_CAPABILITY = Object.freeze({
     },
 });
 
-export const createArtifactCapability = ({ artifactService, frontendCommandService }) => ({
+export const createArtifactCapability = ({ artifactService, frontendCommandService, actionStore }) => ({
     ...PUBLISH_REPORT_CAPABILITY,
     async execute(input, context) {
-        if (input.actions != null) {
+        if (input.actions != null || input.sourceId != null) {
             const { app } = await frontendCommandService.request({
                 command: "observe", args: {}, signal: context.signal, sessionId: context.sessionId,
             });
@@ -69,6 +70,9 @@ export const createArtifactCapability = ({ artifactService, frontendCommandServi
                 throw capabilityError("CAPABILITY_INVALID_ARGUMENT", "Data source changed. Query the targets again before publishing actions.");
             }
         }
-        return artifactService.publish(input, context);
+        return artifactService.publish(input, {
+            ...context,
+            resolveActions: ids => actionStore.reportActions(context, ids, input.sourceId),
+        });
     },
 });

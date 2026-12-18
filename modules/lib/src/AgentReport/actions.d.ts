@@ -17,6 +17,7 @@ import type { JsonObject } from '../FrontendAgentCommand';
 export interface ReportAction {
     id: string;
     label: string;
+    labelEn?: string;
     command: string;
     args: JsonObject;
     context?: { deviceId: string; sliceIndex?: number; eventType?: string; threadId?: number } | null;

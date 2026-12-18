@@ -55,13 +55,26 @@ const createCapabilityServer = async (t, capabilityToken = "native-command-capab
     return { baseUrl: `http://127.0.0.1:${port}`, capabilityToken, requests };
 };
 
+test("native create_action takes sessionId from the runtime and only exposes actions", async (t) => {
+    const server = await createCapabilityServer(t);
+    const definitions = loadNativeCapabilityDefinitions({ resourceDir: tmpdir(), env: {} });
+    const tool = createCapabilityTools({ definitions, ...server }).find(item => item.name === "create_action");
+    assert.deepEqual(Object.keys(tool.inputSchema.properties), ["actions"]);
+    assert.deepEqual(tool.inputSchema.required, ["actions"]);
+    assert.match(tool.description, /runtime supplies sessionId/);
+    const input = { actions: [{ command: "framework.switchModule", args: { moduleId: "Timeline" } }] };
+    await tool.execute(input, { sessionId: "native-session" });
+    assert.equal(server.requests[0].sessionId, "native-session");
+    assert.deepEqual(server.requests[0].input, input);
+});
+
 test("native capability adapter exposes built-in capabilities without a product config", async (t) => {
     const resourceDir = await mkdtemp(join(tmpdir(), "native-capability-empty-"));
     t.after(() => rm(resourceDir, { recursive: true, force: true }));
 
     const definitions = loadNativeCapabilityDefinitions({ resourceDir });
 
-    assert.deepEqual(definitions.map(({ name }) => name), ["msinsight", "validate_action", "rag_retrieve", "publish_report"]);
+    assert.deepEqual(definitions.map(({ name }) => name), ["msinsight", "create_action", "rag_retrieve", "publish_report"]);
     assert.equal(definitions[0].requiresApproval, false);
     assert.equal(definitions[1].requiresApproval, false);
 });
@@ -100,7 +113,7 @@ test("native capability adapter loads CLI definitions from the product config", 
     const definitions = loadNativeCapabilityDefinitions({ resourceDir, env: { PATH: "" } });
     const tools = createCapabilityTools({ definitions });
 
-    assert.deepEqual(tools.map(({ name }) => name), ["msinsight", "validate_action", "rag_retrieve", "publish_report", "pt_snap"]);
+    assert.deepEqual(tools.map(({ name }) => name), ["msinsight", "create_action", "rag_retrieve", "publish_report", "pt_snap"]);
     assert.equal(definitions[0].requiresApproval, false);
     assert.equal(definitions[1].requiresApproval, false);
     assert.equal(definitions[4].requiresApproval, true);

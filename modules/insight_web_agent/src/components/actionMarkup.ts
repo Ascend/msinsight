@@ -31,6 +31,7 @@ interface TextRange {
 export type ActionMarkupSegment =
     | { key: string; type: 'markdown'; text: string }
     | { key: string; type: 'literal'; text: string }
+    | { key: string; type: 'reference'; id: string }
     | { key: string; type: 'action'; action: ActionItem };
 
 export const parseActionMarkup = (
@@ -61,7 +62,13 @@ export const parseActionMarkup = (
         }
         const end = closeIndex + CLOSE_TAG.length;
         const source = text.slice(openIndex, end);
-        const action = parseActionPayload(text.slice(openIndex + OPEN_TAG.length, closeIndex), `${keyPrefix}:action:${openIndex}`);
+        const payload = text.slice(openIndex + OPEN_TAG.length, closeIndex).trim();
+        if (/^act_[a-f0-9]{32}$/.test(payload)) {
+            segments.push({ key: `${keyPrefix}:${openIndex}:${payload}`, type: 'reference', id: payload });
+            cursor = end;
+            continue;
+        }
+        const action = parseActionPayload(payload, `${keyPrefix}:action:${openIndex}`);
         if (action) segments.push({ key: action.actionId, type: 'action', action });
         else appendLiteral(segments, source, keyPrefix, openIndex);
         cursor = end;
@@ -80,8 +87,8 @@ const parseActionPayload = (source: string, actionId: string): ActionItem | unde
     }
     if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
     const record = value as Record<string, unknown>;
-    if (Object.keys(record).some(key => !ACTION_FIELDS.has(key))) return undefined;
-    if (!Object.keys(record).every(key => ACTION_FIELDS.has(key)) || Object.keys(record).length !== ACTION_FIELDS.size) return undefined;
+    const keys = Object.keys(record);
+    if (keys.length !== ACTION_FIELDS.size || keys.some(key => !ACTION_FIELDS.has(key))) return undefined;
     const label = boundedString(record.label, 200);
     const description = boundedString(record.description, 2000);
     const command = boundedString(record.command, 300);
