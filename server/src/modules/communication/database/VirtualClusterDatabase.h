@@ -19,6 +19,7 @@
 #ifndef PROFILER_SERVER_VIRTUAL_CLUSTER_DATABASE_H
 #define PROFILER_SERVER_VIRTUAL_CLUSTER_DATABASE_H
 
+#include <map>
 #include <set>
 #include <optional>
 #include <unordered_map>
@@ -95,6 +96,8 @@ class VirtualClusterDatabase : public Database {
         Protocol::DurationListParams &requestParams, std::vector<DurationDo> &durationDoList) = 0;
     virtual bool QueryOperatorList(
         Protocol::DurationListParams &requestParams, std::vector<OperatorTimeDo> &operatorTimeDoList) = 0;
+    virtual bool QueryOperatorRankDurations(
+        const Protocol::DurationListParams &params, std::map<std::string, double> &durations) = 0;
     virtual bool QueryMatrixSortOpNames(
         Protocol::OperatorNamesParams &requestParams, std::vector<Protocol::OperatorNamesObject> &responseBody) = 0;
     virtual bool QueryExtremumTimestamp(uint64_t &min, uint64_t &max) = 0;
@@ -203,6 +206,8 @@ class VirtualClusterDatabase : public Database {
         std::string sql, uint64_t startTime);
     bool ExecuteQueryOperatorList(Protocol::DurationListParams &requestParams,
         std::vector<OperatorTimeDo> &operatorTimeDoList, const std::string &sql, uint64_t startTime);
+    bool ExecuteQueryOperatorRankDurations(const std::string &sql, const std::string &step, const std::string &group,
+        std::map<std::string, double> &durations);
     bool ExecuteQueryMatrixSortOpNames(Protocol::OperatorNamesParams &requestParams,
         std::vector<Protocol::OperatorNamesObject> &responseBody, std::string sql);
     std::string GetRanksSql(const std::vector<std::string> &rankList);

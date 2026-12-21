@@ -290,6 +290,13 @@ struct DurationListParams {
     uint32_t slowRankOpLimit = 3; // Legacy clients request the top three operators per slow rank.
     int64_t currentPage{};
     int64_t pageSize{};
+    std::string orderBy = "rank";
+    std::string order = "ascend";
+
+    bool CheckOperatorListSort() const {
+        return (orderBy == "rank" || orderBy == "duration") && (order == "ascend" || order == "descend");
+    }
+
     bool CheckParams(std::string &errorMsg) const {
         std::string paramError;
         if (!CheckStrParamValidEmptyAllowed(this->iterationId, paramError)) {

@@ -24,6 +24,7 @@
 #include "TraceTime.h"
 #include "VirtualClusterDatabase.h"
 #include "CommunicationErrorManage.h"
+#include "ClusterStatisticsQuery.h"
 
 namespace Dic {
 namespace Module {
@@ -659,6 +660,29 @@ bool VirtualClusterDatabase::ExecuteQueryOperatorList(Protocol::DurationListPara
         operatorTimeDoList.push_back(object);
     }
     sqlite3_finalize(stmt);
+    return true;
+}
+
+bool VirtualClusterDatabase::ExecuteQueryOperatorRankDurations(const std::string &sql, const std::string &step,
+    const std::string &group, std::map<std::string, double> &durations) {
+    std::lock_guard<std::recursive_mutex> lock(mutex);
+    durations.clear();
+    auto statement = FullDb::PrepareStatisticsQuery(*this, sql, {step, group, totalOpInfo});
+    if (statement == nullptr) {
+        return false;
+    }
+    int status;
+    while ((status = sqlite3_step(statement->stmt)) == SQLITE_ROW) {
+        auto rankId = sqlite3_column_string(statement->stmt, 0);
+        double elapsedTime = 0;
+        if (!rankId.empty() && FullDb::ReadStatisticsMetric(statement->stmt, 1, elapsedTime)) {
+            durations.emplace(std::move(rankId), elapsedTime);
+        }
+    }
+    if (status != SQLITE_DONE) {
+        durations.clear();
+        return false;
+    }
     return true;
 }
 

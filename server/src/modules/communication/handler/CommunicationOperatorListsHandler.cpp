@@ -34,12 +34,17 @@ bool CommunicationOperatorListsHandler::HandleRequest(std::unique_ptr<Protocol::
     SetBaseResponse(request, response);
     // check request parameters
     std::string errorMsg;
-    if (!request.params.CheckParams(errorMsg) || !request.params.CheckPaginationParams(errorMsg)) {
+    if (!request.params.CheckParams(errorMsg) || !request.params.CheckPaginationParams(errorMsg) ||
+        !request.params.CheckOperatorListSort()) {
         SetCommunicationError(ErrorCode::PARAMS_ERROR);
         SendResponse(std::move(responsePtr), false);
         return false;
     }
-    ClusterService::QueryOperatorList(request.params, response.body);
+    if (!ClusterService::QueryOperatorList(request.params, response.body)) {
+        SetCommunicationError(ErrorCode::QUERY_COMMUNICATION_OPERATOR_FAILED);
+        SendResponse(std::move(responsePtr), false);
+        return false;
+    }
     SendResponse(std::move(responsePtr), true);
     return true;
 }

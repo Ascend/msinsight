@@ -210,6 +210,19 @@ std::unique_ptr<Request> CommunicationProtocol::ToDurationRequest(const json_t &
     JsonUtil::SetByJsonKeyValue(reqPtr->params.clusterPath, json["params"], "clusterPath");
     JsonUtil::SetByJsonKeyValue(reqPtr->params.currentPage, json["params"], "currentPage");
     JsonUtil::SetByJsonKeyValue(reqPtr->params.pageSize, json["params"], "pageSize");
+    if (reqPtr->command == REQ_RES_COMMUNICATION_OPERATOR_LISTS) {
+        const auto &params = json["params"];
+        for (const auto &[name, output] : {std::pair<const char *, std::string *>{"orderBy", &reqPtr->params.orderBy},
+                 {"order", &reqPtr->params.order}}) {
+            const auto field = params.FindMember(name);
+            if (field != params.MemberEnd()) {
+                output->clear();
+                if (field->value.IsString()) {
+                    output->assign(field->value.GetString(), field->value.GetStringLength());
+                }
+            }
+        }
+    }
     return reqPtr;
 }
 

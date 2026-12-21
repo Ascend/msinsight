@@ -33,6 +33,27 @@ class TextClusterDatabaseTest : public ::testing::Test {
     };
 };
 
+TEST_F(TextClusterDatabaseTest, QueryOperatorRankDurationsReadsRawTotalsForSelectedIterationAndGroup) {
+    std::recursive_mutex sqlMutex;
+    sqlite3 *dbPtr = nullptr;
+    DatabaseTestCaseMockUtil::OpenDB(dbPtr);
+    MockDatabase database(sqlMutex);
+    database.SetDbPtr(dbPtr);
+    ASSERT_TRUE(database.CreateTable());
+    ASSERT_TRUE(database.ExecSql(
+        "INSERT INTO communication_time_info (iteration_id,rank_id,op_suffix,op_name,elapse_time) VALUES"
+        " ('2','2','hash','Total Op Info',0.12345678),('2','10','hash','Total Op Info',0),"
+        " ('2','2','hash','op',99),('2','4','other','Total Op Info',99),"
+        " ('3','4','hash','Total Op Info',99),('2','5','hash','Total Op Info',-1),"
+        " ('2','6','hash','Total Op Info',NULL);"));
+    Dic::Protocol::DurationListParams params;
+    params.iterationId = "2";
+    params.groupIdHash = "hash";
+    std::map<std::string, double> durations;
+    ASSERT_TRUE(database.QueryOperatorRankDurations(params, durations));
+    EXPECT_EQ(durations, (std::map<std::string, double>{{"2", 0.12345678}, {"10", 0}}));
+}
+
 /**
  * text场景设置并行策略,只设置了dp，pp，tp,兼容老版本
  */

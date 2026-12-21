@@ -40,7 +40,8 @@ class ClusterService {
     static void QueryMatrixInfo(Protocol::MatrixBandwidthParam &params, Protocol::MatrixListResponseBody &body);
     static bool QueryAllMatrixInfo(
         const Protocol::MatrixBandwidthParam &params, Protocol::MatrixListResponseBody &body);
-    static void QueryOperatorList(Protocol::DurationListParams &params, Protocol::OperatorListsResponseBody &body);
+    static bool QueryOperatorList(
+        const Protocol::DurationListParams &params, Protocol::OperatorListsResponseBody &body);
     static void QueryDurationList(Protocol::DurationListParams &params, Protocol::DurationListsResponseBody &body);
     static bool AnalyzeCommunicationSlowRanks(
         const Protocol::DurationListParams &params, CommunicationSlowRankAnalysisResponseBody &body);
@@ -57,7 +58,8 @@ class ClusterService {
     static void MergeMatrixInfo(Protocol::MatrixListResponseBody &body, const std::vector<MatrixInfoDo> &compare,
         const std::vector<MatrixInfoDo> &baseline);
     static void MergeOperatorList(Protocol::OperatorListsResponseBody &body, const std::vector<OperatorTimeDo> &compare,
-        const std::vector<OperatorTimeDo> &baseline, const std::string &operatorName);
+        const std::vector<OperatorTimeDo> &baseline, const Protocol::DurationListParams &params,
+        const std::map<std::string, double> &durations);
     static void MergeDurationData(Protocol::DurationListsResponseBody &body, std::vector<DurationDo> &compare,
         std::vector<DurationDo> &baseline, const std::string &clusterPath);
     static void StatisticBandwidthData(const DurationDo &item, std::vector<Protocol::BandwidthStatistic> &bwStat);

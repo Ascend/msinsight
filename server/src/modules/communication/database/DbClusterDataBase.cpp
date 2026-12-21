@@ -559,6 +559,13 @@ bool DbClusterDataBase::QueryOperatorList(
     return ExecuteQueryOperatorList(requestParams, operatorTimeDoList, sql, startTime);
 }
 
+bool DbClusterDataBase::QueryOperatorRankDurations(
+    const Protocol::DurationListParams &params, std::map<std::string, double> &durations) {
+    const std::string sql = "SELECT rank_id, elapsed_time FROM " + TABLE_COMM_ANALYZER_TIME +
+        " WHERE step = ? AND group_name = ? AND hccl_op_name = ? GROUP BY rank_id HAVING COUNT(*) = 1";
+    return ExecuteQueryOperatorRankDurations(sql, "step" + params.iterationId, params.groupIdHash, durations);
+}
+
 bool DbClusterDataBase::QueryMatrixSortOpNames(
     Protocol::OperatorNamesParams &requestParams, std::vector<Protocol::OperatorNamesObject> &responseBody) {
     if (!CheckTableExist(TABLE_COMM_ANALYZER_MATRIX)) {

@@ -132,7 +132,7 @@ class CommunicationStatisticsTest : public testing::Test {
     CommunicationProtocol protocol;
 };
 
-TEST_F(CommunicationStatisticsTest, GroupRangeRatioUsesMaximumOverMinimumAndReturnsBothIdentifiers) {
+TEST_F(CommunicationStatisticsTest, GroupTimeRangeUsesMaximumMinusMinimumAndReturnsBothIdentifiers) {
     auto result = QueryGroupRangeRatio();
     ASSERT_EQ(result.status, StatisticsStatus::SUCCESS);
     const auto &items = result.rows;
@@ -140,11 +140,12 @@ TEST_F(CommunicationStatisticsTest, GroupRangeRatioUsesMaximumOverMinimumAndRetu
     EXPECT_EQ(items[0].groupName, "3985310405473756128");
     EXPECT_EQ(items[0].groupId, "group_name_19");
     ASSERT_TRUE(items[0].value.has_value());
-    EXPECT_NEAR(*items[0].value, 313.8778 / 72.66366, 1e-12);
-    EXPECT_DOUBLE_EQ(*items[1].value, 1);
+    EXPECT_NEAR(*items[0].value, 241.21414, 1e-12);
+    ASSERT_TRUE(items[1].value.has_value());
+    EXPECT_DOUBLE_EQ(*items[1].value, 0);
 }
 
-TEST_F(CommunicationStatisticsTest, GroupRangeRatioKeepsZeroDenominatorsAndEqualValues) {
+TEST_F(CommunicationStatisticsTest, GroupTimeRangeHandlesZeroAndEqualTimes) {
     ASSERT_TRUE(database.ExecSql("UPDATE CommTimeStatistic SET comm_total_time=0 WHERE group_name='other';"
                                  "UPDATE CommTimeStatistic SET comm_total_time=8 "
                                  "WHERE group_name='3985310405473756128';"));
@@ -152,12 +153,17 @@ TEST_F(CommunicationStatisticsTest, GroupRangeRatioKeepsZeroDenominatorsAndEqual
     ASSERT_EQ(result.status, StatisticsStatus::SUCCESS);
     const auto &items = result.rows;
     ASSERT_EQ(items.size(), 2);
-    EXPECT_DOUBLE_EQ(*items[0].value, 1);
-    EXPECT_FALSE(items[1].value.has_value());
+    ASSERT_TRUE(items[0].value.has_value());
+    ASSERT_TRUE(items[1].value.has_value());
+    EXPECT_DOUBLE_EQ(*items[0].value, 0);
+    EXPECT_DOUBLE_EQ(*items[1].value, 0);
     ASSERT_TRUE(database.ExecSql("UPDATE CommTimeStatistic SET comm_total_time=0 WHERE rank_id=2;"));
     result = QueryGroupRangeRatio();
     ASSERT_EQ(result.status, StatisticsStatus::SUCCESS);
-    EXPECT_FALSE(result.rows[1].value.has_value());
+    ASSERT_EQ(result.rows.size(), 2);
+    EXPECT_EQ(result.rows[0].groupName, testGroupName);
+    ASSERT_TRUE(result.rows[0].value.has_value());
+    EXPECT_DOUBLE_EQ(*result.rows[0].value, 8);
 }
 
 TEST_F(CommunicationStatisticsTest, GroupBandwidthDividesSumsInsteadOfAveragingBandwidth) {
@@ -263,13 +269,17 @@ TEST_F(CommunicationStatisticsTest, NullSizeIsNotSilentlySkippedByAggregation) {
     EXPECT_EQ(QueryRankStatistics().status, StatisticsStatus::SUCCESS);
 }
 
-TEST_F(CommunicationStatisticsTest, OverflowIsReportedInsteadOfSerializingInfinity) {
+TEST_F(CommunicationStatisticsTest, BandwidthOverflowIsReportedAndGroupTimeRangeStaysFinite) {
     ASSERT_TRUE(
         database.ExecSql("UPDATE TransitStatistic SET transit_size=1e308, transit_time=1e-308 WHERE step='step13';"));
     EXPECT_EQ(QueryGroupBandwidth().status, StatisticsStatus::INVALID_DATA);
     ASSERT_TRUE(database.ExecSql("UPDATE CommTimeStatistic SET comm_total_time=1e308 WHERE rank_id=0;"
                                  "UPDATE CommTimeStatistic SET comm_total_time=1e-308 WHERE rank_id=2;"));
-    EXPECT_EQ(QueryGroupRangeRatio().status, StatisticsStatus::INVALID_DATA);
+    const auto result = QueryGroupRangeRatio();
+    ASSERT_EQ(result.status, StatisticsStatus::SUCCESS);
+    ASSERT_EQ(result.rows.size(), 2);
+    ASSERT_TRUE(result.rows[0].value.has_value());
+    EXPECT_DOUBLE_EQ(*result.rows[0].value, 1e308);
 }
 
 TEST_F(CommunicationStatisticsTest, EachQueryRequiresOnlyItsOwnTablesAndColumns) {
@@ -526,7 +536,7 @@ TEST_F(CommunicationStatisticsTest, ReferenceSampleMatchesDesignThroughReadOnlyQ
             found = true;
             EXPECT_EQ(group.groupId, "group_name_19");
             ASSERT_TRUE(group.value.has_value());
-            EXPECT_NEAR(*group.value, 4.319597994375731, 1e-12);
+            EXPECT_NEAR(*group.value, 241.21414, 1e-12);
         }
     }
     EXPECT_TRUE(found);
@@ -914,11 +924,11 @@ TEST_F(CommunicationStatisticsTest, GroupQueriesRequireIterationAndFilterSelecte
     ExpectEmptyResult(QueryGroupBandwidth("step999"));
 }
 
-TEST_F(CommunicationStatisticsTest, GroupRatioTakesExtremaOnlyWithinSelectedStep) {
+TEST_F(CommunicationStatisticsTest, GroupTimeRangeTakesExtremaOnlyWithinSelectedStep) {
     ASSERT_TRUE(database.ExecSql("DELETE FROM CommTimeStatistic; INSERT INTO CommTimeStatistic VALUES "
                                  "('step1',0,'other',100),('step1',1,'other',1),"
                                  "('step2',0,'other',2),('step2',1,'other',100);"));
-    for (const auto &sample : {std::pair<std::string, double>{"step1", 100}, {"step2", 50}}) {
+    for (const auto &sample : {std::pair<std::string, double>{"step1", 99}, {"step2", 98}}) {
         const auto result = QueryGroupRangeRatio(sample.first);
         ASSERT_EQ(result.status, StatisticsStatus::SUCCESS);
         const auto &items = result.rows;
@@ -940,9 +950,12 @@ TEST_F(CommunicationStatisticsTest, GroupAndOperatorResultsSortWithStableTiesAnd
     const auto ranges = QueryGroupRangeRatio();
     ASSERT_EQ(ranges.status, StatisticsStatus::SUCCESS);
     ASSERT_EQ(ranges.rows.size(), 4);
-    EXPECT_EQ(ranges.rows[0].groupName, "a");
-    EXPECT_EQ(ranges.rows[1].groupName, "z");
-    EXPECT_FALSE(ranges.rows.back().value.has_value());
+    EXPECT_EQ(ranges.rows[0].groupName, testGroupName);
+    EXPECT_EQ(ranges.rows[1].groupName, "a");
+    EXPECT_EQ(ranges.rows[2].groupName, "z");
+    EXPECT_EQ(ranges.rows[3].groupName, "other");
+    ASSERT_TRUE(ranges.rows[3].value.has_value());
+    EXPECT_DOUBLE_EQ(*ranges.rows[3].value, 0);
 
     const auto bandwidths = QueryGroupBandwidth();
     ASSERT_EQ(bandwidths.status, StatisticsStatus::SUCCESS);

@@ -101,7 +101,7 @@ GroupResult SortGroupResults(std::vector<GroupStatistic> items, GroupSortOrder o
     return {StatisticsStatus::SUCCESS, std::move(items)};
 }
 
-GroupResult ReadGroupRangeRatios(sqlite3_stmt *row) {
+GroupResult ReadGroupTimeRanges(sqlite3_stmt *row) {
     std::map<std::string, GroupTimes> groups;
     SourceKeys keys;
     int status;
@@ -123,9 +123,8 @@ GroupResult ReadGroupRangeRatios(sqlite3_stmt *row) {
     for (const auto &[name, group] : groups) {
         const auto [minimum, maximum] = std::minmax_element(group.byRank.begin(), group.byRank.end(),
             [](const auto &left, const auto &right) { return left.second.value < right.second.value; });
-        if (!AppendGroupRatio(items, name, group.id, maximum->second.value, minimum->second.value)) {
-            return {StatisticsStatus::INVALID_DATA, {}};
-        }
+        const auto range = static_cast<double>(maximum->second.value - minimum->second.value);
+        items.push_back({name, group.id, range});
     }
     return SortGroupResults(std::move(items), GroupSortOrder::DESCENDING);
 }
@@ -178,7 +177,7 @@ GroupResult DbClusterDataBase::QueryGroupRangeRatio(const std::string &step) {
     if (statement == nullptr) {
         return {StatisticsStatus::QUERY_FAILED, {}};
     }
-    return ReadGroupRangeRatios(statement->stmt);
+    return ReadGroupTimeRanges(statement->stmt);
 }
 
 GroupResult DbClusterDataBase::QueryGroupBandwidth(const std::string &step, const std::string &transportType) {

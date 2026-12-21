@@ -909,6 +909,13 @@ bool TextClusterDatabase::QueryOperatorList(
     return ExecuteQueryOperatorList(copyParams, operatorTimeDoList, collectiveSql, startTime);
 }
 
+bool TextClusterDatabase::QueryOperatorRankDurations(
+    const Protocol::DurationListParams &params, std::map<std::string, double> &durations) {
+    const std::string sql = "SELECT rank_id, elapse_time FROM " + TABLE_TIME_INFO +
+        " WHERE iteration_id = ? AND op_suffix = ? AND op_name = ? GROUP BY rank_id HAVING COUNT(*) = 1";
+    return ExecuteQueryOperatorRankDurations(sql, params.iterationId, params.groupIdHash, durations);
+}
+
 bool TextClusterDatabase::QueryParallelStrategyConfig(ParallelStrategyConfig &config, std::string &level) {
     std::string sql = "SELECT key, value FROM " + TABLE_BASE_INFO + " WHERE key IN " +
         "('algorithm', 'dp_size', 'pp_size', 'tp_size', 'cp_size', 'ep_size', 'moe_tp_size', 'level');";

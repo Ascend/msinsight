@@ -100,6 +100,11 @@ class CommunicationStatisticsHandlerTest : public HandlerTest {
         params.AddMember("iterationId", json_t(iteration.c_str(), allocator), allocator);
         params.AddMember("groupName", "3985310405473756128", allocator);
         params.AddMember("transportType", "HCCS", allocator);
+        if (command == REQ_RES_COMMUNICATION_OPERATOR_LISTS) {
+            params.AddMember("groupIdHash", "3985310405473756128", allocator);
+            params.AddMember("stage", "(2, 9, 10, 11, 12)", allocator);
+            params.AddMember("operatorName", "Total Op Info", allocator);
+        }
         if (currentPage) {
             params.AddMember("currentPage", *currentPage, allocator);
         }
@@ -196,7 +201,7 @@ TEST_F(CommunicationStatisticsHandlerTest, ExplicitClusterPathsNeverMixConnectio
         const auto &response = dynamic_cast<const CommunicationGroupRangeRatioResponse &>(LastResponse());
         const auto &items = response.items;
         ASSERT_EQ(items.size(), 1);
-        EXPECT_DOUBLE_EQ(*items[0].value, index == 0 ? 2 : 5);
+        EXPECT_DOUBLE_EQ(*items[0].value, index == 0 ? 2 : 8);
     }
 }
 
@@ -336,11 +341,72 @@ TEST_F(CommunicationStatisticsHandlerTest, GroupQueriesFilterSelectedStepThrough
     ASSERT_TRUE(Run(REQ_RES_COMMUNICATION_GROUP_RANGE_RATIO, projects[0], "14"));
     auto range = dynamic_cast<const CommunicationGroupRangeRatioResponse &>(LastResponse()).ToJson();
     ASSERT_TRUE(range.has_value());
-    EXPECT_DOUBLE_EQ((*range)["body"]["items"][0]["rangeRatio"].GetDouble(), 1);
+    EXPECT_DOUBLE_EQ((*range)["body"]["items"][0]["rangeRatio"].GetDouble(), 0);
     ASSERT_TRUE(Run(REQ_RES_COMMUNICATION_GROUP_BANDWIDTH, projects[0], "14"));
     auto bandwidth = dynamic_cast<const CommunicationGroupBandwidthResponse &>(LastResponse()).ToJson();
     ASSERT_TRUE(bandwidth.has_value());
     EXPECT_DOUBLE_EQ((*bandwidth)["body"]["items"][0]["bandwidth"].GetDouble(), 100);
+}
+
+TEST_F(CommunicationStatisticsHandlerTest, OperatorListsSortsFullRankListBeforePagination) {
+    auto database = Module::Timeline::DataBaseManager::Instance().GetClusterDatabase(projects[0]);
+    ASSERT_NE(database, nullptr);
+    ASSERT_TRUE(database->ExecSql(
+        "CREATE TABLE ClusterCommunicationTime(step TEXT, rank_id INTEGER, group_name TEXT, hccl_op_name TEXT,"
+        " start_timestamp REAL, elapsed_time REAL);"
+        "WITH ranks(rank_id) AS (VALUES (2),(9),(10),(11),(12)) INSERT INTO ClusterCommunicationTime"
+        " SELECT 'step13',rank_id,'3985310405473756128','op' || rank_id,0,rank_id FROM ranks;"
+        "INSERT INTO ClusterCommunicationTime VALUES"
+        " ('step13',2,'3985310405473756128','Total Op Info',0,20),"
+        " ('step13',9,'3985310405473756128','Total Op Info',0,0),"
+        " ('step13',10,'3985310405473756128','Total Op Info',0,40),"
+        " ('step13',11,'3985310405473756128','Total Op Info',0,20),"
+        " ('step13',12,'','Total Op Info',0,1000),"
+        " ('step14',12,'3985310405473756128','Total Op Info',0,1000);"));
+
+    const auto command = REQ_RES_COMMUNICATION_OPERATOR_LISTS;
+    const auto checkRanks = [&](const std::string &orderBy, const std::string &order,
+                                const std::vector<std::string> &expected) {
+        ASSERT_TRUE(Run(command, projects[0], "13", std::nullopt, std::nullopt, orderBy, order));
+        const auto &response = dynamic_cast<const OperatorListsResponse &>(LastResponse());
+        EXPECT_EQ(response.body.rankLists, expected);
+    };
+    checkRanks("", "", {"2", "9", "10", "11", "12"});
+    checkRanks("", "descend", {"12", "11", "10", "9", "2"});
+    checkRanks("duration", "", {"9", "2", "11", "10", "12"});
+    checkRanks("duration", "descend", {"10", "2", "11", "9", "12"});
+
+    ASSERT_TRUE(Run(command, projects[0], "13", 1, 1));
+    const auto &first = dynamic_cast<const OperatorListsResponse &>(LastResponse()).body;
+    ASSERT_EQ(first.rankLists, std::vector<std::string>{"2"});
+    const uint64_t minTime = first.minTime;
+    const uint64_t maxTime = first.maxTime;
+    ASSERT_TRUE(Run(command, projects[0], "13", 1, 1, "duration"));
+    const auto &durationFirst = dynamic_cast<const OperatorListsResponse &>(LastResponse()).body;
+    EXPECT_EQ(durationFirst.rankLists, std::vector<std::string>{"9"});
+    const std::vector<std::string> sorted{"10", "2", "11", "9", "12"};
+    for (size_t page = 0; page < sorted.size(); ++page) {
+        ASSERT_TRUE(Run(command, projects[0], "13", page + 1, 1, "duration", "descend"));
+        const auto &body = dynamic_cast<const OperatorListsResponse &>(LastResponse()).body;
+        EXPECT_EQ(body.total, sorted.size());
+        EXPECT_EQ(body.minTime, minTime);
+        EXPECT_EQ(body.maxTime, maxTime);
+        const auto &rank = sorted[page];
+        EXPECT_EQ(body.rankLists, std::vector<std::string>{rank});
+        ASSERT_EQ(body.opLists.size(), 1);
+        ASSERT_EQ(body.opLists[0].compare.size(), 1);
+        EXPECT_EQ(body.opLists[0].compare[0].operatorName, "op" + rank);
+    }
+}
+
+TEST_F(CommunicationStatisticsHandlerTest, OperatorListsRejectsInvalidSortValues) {
+    const auto command = REQ_RES_COMMUNICATION_OPERATOR_LISTS;
+    for (const auto &[orderBy, order] :
+        {std::pair<std::string, std::string>{"rankId", "ascend"}, {"duration", "asc"}}) {
+        ASSERT_FALSE(Run(command, projects[0], "13", std::nullopt, std::nullopt, orderBy, order));
+        ASSERT_TRUE(LastResponse().error.has_value());
+        EXPECT_EQ(LastResponse().error->code, 1101);
+    }
 }
 
 TEST_F(CommunicationStatisticsHandlerTest, MatrixGroupServiceCarriesMappedDisplayIdToResponse) {

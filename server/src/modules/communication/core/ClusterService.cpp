@@ -16,6 +16,7 @@
  * -------------------------------------------------------------------------
  */
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -60,13 +61,16 @@ struct CommunicationListQueryKey {
     std::string groupIdHash;
     std::string baselineGroupIdHash;
     std::string baselineClusterPath;
+    std::string orderBy;
+    std::string order;
 
     bool operator==(const CommunicationListQueryKey &other) const {
         return iterationId == other.iterationId && rankList == other.rankList && operatorName == other.operatorName &&
             stage == other.stage && targetOperatorName == other.targetOperatorName && isCompare == other.isCompare &&
             baselineIterationId == other.baselineIterationId && pgName == other.pgName &&
             clusterPath == other.clusterPath && groupIdHash == other.groupIdHash &&
-            baselineGroupIdHash == other.baselineGroupIdHash && baselineClusterPath == other.baselineClusterPath;
+            baselineGroupIdHash == other.baselineGroupIdHash && baselineClusterPath == other.baselineClusterPath &&
+            orderBy == other.orderBy && order == other.order;
     }
 };
 
@@ -74,7 +78,7 @@ CommunicationListQueryKey MakeQueryKey(
     const Protocol::DurationListParams &params, const std::string &baselineClusterPath) {
     CommunicationListQueryKey key{params.iterationId, params.rankList, params.operatorName, params.stage,
         params.targetOperatorName, params.isCompare, params.baselineIterationId, params.pgName, params.clusterPath,
-        params.groupIdHash, params.baselineGroupIdHash, baselineClusterPath};
+        params.groupIdHash, params.baselineGroupIdHash, baselineClusterPath, params.orderBy, params.order};
     return key;
 }
 
@@ -447,7 +451,7 @@ void ClusterService::QueryMatrixInfo(Protocol::MatrixBandwidthParam &params, Pro
 
 void ClusterService::MergeOperatorList(Protocol::OperatorListsResponseBody &body,
     const std::vector<OperatorTimeDo> &compare, const std::vector<OperatorTimeDo> &baseline,
-    const std::string &operatorName) {
+    const Protocol::DurationListParams &params, const std::map<std::string, double> &durations) {
     auto numericStringCompare = [](const std::string &num1, const std::string &num2) {
         return StringUtil::StringToInt(num1) < StringUtil::StringToInt(num2);
     };
@@ -469,8 +473,25 @@ void ClusterService::MergeOperatorList(Protocol::OperatorListsResponseBody &body
         rankList.insert(item.rankId);
     }
 
-    for (const auto &item : rankList) {
-        body.rankLists.push_back(item);
+    body.rankLists.assign(rankList.begin(), rankList.end());
+    if (params.orderBy == "duration") {
+        const bool descending = params.order == "descend";
+        std::stable_sort(body.rankLists.begin(), body.rankLists.end(), [&](const auto &left, const auto &right) {
+            const auto leftTime = durations.find(left);
+            const auto rightTime = durations.find(right);
+            if (leftTime == durations.end()) {
+                return false;
+            }
+            if (rightTime == durations.end()) {
+                return true;
+            }
+            return descending ? leftTime->second > rightTime->second : leftTime->second < rightTime->second;
+        });
+    } else if (params.order == "descend") {
+        std::reverse(body.rankLists.begin(), body.rankLists.end());
+    }
+
+    for (const auto &item : body.rankLists) {
         Dic::Protocol::CompareData<std::vector<Protocol::OperatorTimeItem>> data;
         if (compareRankToOperator.count(item) != 0) {
             data.compare = compareRankToOperator[item];
@@ -482,11 +503,11 @@ void ClusterService::MergeOperatorList(Protocol::OperatorListsResponseBody &body
         }
         body.opLists.push_back(data);
     }
-    body.AdjustTime(operatorName);
+    body.AdjustTime(params.targetOperatorName);
 }
 
-void ClusterService::QueryOperatorList(
-    Protocol::DurationListParams &params, Protocol::OperatorListsResponseBody &body) {
+bool ClusterService::QueryOperatorList(
+    const Protocol::DurationListParams &params, Protocol::OperatorListsResponseBody &body) {
     const std::string baselineClusterPath =
         params.isCompare ? BaselineManager::Instance().GetBaseLineClusterPath() : "";
     auto buildResult = [&params, &baselineClusterPath](Protocol::OperatorListsResponseBody &result) {
@@ -509,17 +530,24 @@ void ClusterService::QueryOperatorList(
             }
         }
 
-        MergeOperatorList(result, compareOperatorTimeList, baselineOperatorTimeList, params.targetOperatorName);
+        std::map<std::string, double> durations;
+        if (params.orderBy == "duration" && database != nullptr &&
+            (!compareOperatorTimeList.empty() || !baselineOperatorTimeList.empty()) &&
+            !database->QueryOperatorRankDurations(params, durations)) {
+            ServerLog::Error("Failed to query communication operator rank durations.");
+            return false;
+        }
+        MergeOperatorList(result, compareOperatorTimeList, baselineOperatorTimeList, params, durations);
         const auto rankToFileId = BuildRankToFileIdMap(params.clusterPath);
         result.dbPathList.reserve(result.rankLists.size());
         for (const auto &item : result.rankLists) {
             result.dbPathList.push_back(GetFileIdByRank(rankToFileId, item));
         }
+        return true;
     };
 
     if (params.currentPage == 0 && params.pageSize == 0) {
-        buildResult(body);
-        return;
+        return buildResult(body);
     }
 
     const CommunicationListQueryKey key = MakeQueryKey(params, baselineClusterPath);
@@ -527,13 +555,16 @@ void ClusterService::QueryOperatorList(
     std::shared_ptr<const Protocol::OperatorListsResponseBody> fullBody = operatorListCache.Get(key, cacheGeneration);
     if (fullBody == nullptr) {
         auto newBody = std::make_shared<Protocol::OperatorListsResponseBody>();
-        buildResult(*newBody);
+        if (!buildResult(*newBody)) {
+            return false;
+        }
         fullBody = operatorListCache.Store(key, cacheGeneration, std::move(newBody));
     }
     body.SetPageFrom(*fullBody, params.currentPage, params.pageSize);
     if (IsLastPage(body.total, params.currentPage, params.pageSize)) {
         operatorListCache.EraseIfMatches(key, fullBody);
     }
+    return true;
 }
 
 void ClusterService::MergeDurationData(Protocol::DurationListsResponseBody &body, std::vector<DurationDo> &compare,

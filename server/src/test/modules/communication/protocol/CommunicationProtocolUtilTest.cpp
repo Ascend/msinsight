@@ -217,6 +217,27 @@ TEST_F(CommunicationProtocolUtilTest, ToOperatorListsRequestWithPagination) {
     auto &request = dynamic_cast<DurationListRequest &>(*result);
     EXPECT_EQ(request.params.currentPage, 2);
     EXPECT_EQ(request.params.pageSize, 256);
+    EXPECT_EQ(request.params.orderBy, "rank");
+    EXPECT_EQ(request.params.order, "ascend");
+
+    auto &params = json["params"];
+    params.AddMember("orderBy", "duration", json.GetAllocator());
+    result = protocol.FromJson(json, err);
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(dynamic_cast<DurationListRequest &>(*result).params.orderBy, "duration");
+    EXPECT_EQ(dynamic_cast<DurationListRequest &>(*result).params.order, "ascend");
+
+    params.RemoveMember("orderBy");
+    params.AddMember("order", "descend", json.GetAllocator());
+    result = protocol.FromJson(json, err);
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(dynamic_cast<DurationListRequest &>(*result).params.orderBy, "rank");
+    EXPECT_EQ(dynamic_cast<DurationListRequest &>(*result).params.order, "descend");
+
+    params["order"].SetNull();
+    result = protocol.FromJson(json, err);
+    ASSERT_NE(result, nullptr);
+    EXPECT_FALSE(dynamic_cast<DurationListRequest &>(*result).params.CheckOperatorListSort());
 }
 
 TEST_F(CommunicationProtocolUtilTest, SlowRankOperatorLimitDefaultsToThreeAndAllowsUpToTwenty) {

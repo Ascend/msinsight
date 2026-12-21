@@ -83,6 +83,8 @@ class TextClusterDatabase : public VirtualClusterDatabase {
         Protocol::DurationListParams &requestParams, std::vector<DurationDo> &durationDoList) override;
     bool QueryOperatorList(
         Protocol::DurationListParams &requestParams, std::vector<OperatorTimeDo> &operatorTimeDoList) override;
+    bool QueryOperatorRankDurations(
+        const Protocol::DurationListParams &params, std::map<std::string, double> &durations) override;
     bool QueryExtremumTimestamp(uint64_t &min, uint64_t &max) override;
     bool UpdateCollectTimeInfo(const Protocol::SummaryBaseInfo &baseInfo) override;
     bool QueryIterationAndCommunicationGroup(
