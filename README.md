@@ -10,7 +10,7 @@
   [![精确搜索](https://badgen.net/badge/精确搜索/ReadTheDocs/blue)](https://msinsight.readthedocs.io/zh-cn/latest/)
   [![昇腾社区](https://badgen.net/badge/昇腾社区/Community/blue)](https://www.hiascend.com/cn/developer/software/mindstudio)
   [![报告问题](https://badgen.net/badge/报告问题/Issues/blue)](https://gitcode.com/Ascend/msinsight/issues)
-  [![Version](https://badgen.net/badge/Version/26.2.0/blue)](https://gitcode.com/Ascend/msinsight/releases)
+  [![Version](https://badgen.net/badge/Version/26.3.0/blue)](https://gitcode.com/Ascend/msinsight/releases)
 </div>
 
 简体中文 | [English](./README_EN.md)
@@ -18,6 +18,8 @@
 ## ✨ 最新消息
 
 <span style="font-size:14px;">
+
+🔹 **[2026.12.19]**：MindStudio Insight 26.3.0版本上线，围绕设备空闲归因、内存与 Timeline 联动、msprof Ftrace 导入和集群通信分析持续增强。
 
 🔹 **[2026.10.19]**：MindStudio Insight 26.2.0版本上线， 围绕原生 PyTorch Trace 导入、内存快照分析、Timeline 硬件指标和算子调优体验持续增强。
 
