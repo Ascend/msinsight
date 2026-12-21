@@ -189,7 +189,8 @@ std::string DbSummaryDataBase::GetGroupNameByIdListStr(const std::string &idList
 bool DbSummaryDataBase::QueryOperatorDurationInfo(Protocol::OperatorDurationReqParams &reqParams,
     Protocol::QueryType type, std::vector<Protocol::OperatorDurationRes> &data) {
     const std::string operation = type == Protocol::QueryType::CATEGORY ? "QueryCategory" : "QueryComputeUnit";
-    const auto tableResult = CheckOperatorTableExist(reqParams.group, operation, QueryContext(reqParams));
+    const auto tableResult = CheckOperatorTableExist(
+        reqParams.group, operation, QueryContext(reqParams), type == Protocol::QueryType::COMPUTE_UNIT);
     if (tableResult != TableCheckResult::AVAILABLE) {
         return tableResult == TableCheckResult::MISSING;
     }
@@ -269,7 +270,7 @@ bool DbSummaryDataBase::ExecSqlGetStatisticInfo(std::string sql, Protocol::Opera
 
 bool DbSummaryDataBase::QueryOperatorStatisticInfo(
     Protocol::OperatorStatisticReqParams &reqParams, Protocol::OperatorStatisticInfoResponse &response) {
-    const auto tableResult = CheckOperatorTableExist(reqParams.group, "QueryStatistic", QueryContext(reqParams));
+    const auto tableResult = CheckOperatorTableExist(reqParams.group, "QueryStatistic", QueryContext(reqParams), false);
     if (tableResult != TableCheckResult::AVAILABLE) {
         return tableResult == TableCheckResult::MISSING;
     }
@@ -295,7 +296,7 @@ bool DbSummaryDataBase::QueryOperatorStatisticInfo(
 bool DbSummaryDataBase::QueryAllOperatorStatisticInfo(Protocol::OperatorStatisticReqParams &reqParams,
     std::vector<Protocol::OperatorStatisticInfoRes> &res, const std::string &baselineName) {
     const std::string context = QueryContext(reqParams, baselineName);
-    const auto tableResult = CheckOperatorTableExist(reqParams.group, "QueryStatistic", context);
+    const auto tableResult = CheckOperatorTableExist(reqParams.group, "QueryStatistic", context, false);
     if (tableResult != TableCheckResult::AVAILABLE) {
         return tableResult == TableCheckResult::MISSING;
     }
@@ -348,12 +349,8 @@ std::string DbSummaryDataBase::GenStatSqlWithCommunication() {
            " ROUND(SUM(COMMUNICATION_OP.endNs - COMMUNICATION_OP.startNs) / 1000.0 / COUNT(0), 2) as avgTime,"
            " ROUND(max(COMMUNICATION_OP.endNs - COMMUNICATION_OP.startNs) / 1000.0, 2) as maxTime,"
            " ROUND(min(COMMUNICATION_OP.endNs - COMMUNICATION_OP.startNs) / 1000.0, 2) as minTime "
-           " FROM COMMUNICATION_OP "
-           " JOIN (SELECT DISTINCT deviceId, connectionId FROM " +
-        TABLE_TASK +
-        ") "
-        " AS NTASK ON NTASK.connectionId = COMMUNICATION_OP.connectionId "
-        " WHERE NTASK.deviceId = ? "
+           " FROM COMMUNICATION_OP " +
+        GenerateCommunicationSourceSql() +
         " GROUP BY opType "
         " ORDER by totalTime DESC LIMIT ?) subquery ";
 }
@@ -439,7 +436,7 @@ bool DbSummaryDataBase::QueryStatisticTotalNum(Protocol::OperatorStatisticReqPar
 
 bool DbSummaryDataBase::QueryOperatorDetailInfo(
     Protocol::OperatorStatisticReqParams &reqParams, Protocol::OperatorDetailInfoResponse &response) {
-    const auto tableResult = CheckOperatorTableExist(reqParams.group, "QueryDetail", QueryContext(reqParams));
+    const auto tableResult = CheckOperatorTableExist(reqParams.group, "QueryDetail", QueryContext(reqParams), false);
     if (tableResult != TableCheckResult::AVAILABLE) {
         return tableResult == TableCheckResult::MISSING;
     }
@@ -468,7 +465,7 @@ bool DbSummaryDataBase::QueryOperatorDetailInfo(
 bool DbSummaryDataBase::QueryAllOperatorDetailInfo(Protocol::OperatorStatisticReqParams &reqParams,
     std::vector<Protocol::OperatorDetailInfoRes> &res, std::string &level, const std::string &baselineName) {
     const std::string context = QueryContext(reqParams, baselineName);
-    const auto tableResult = CheckOperatorTableExist(reqParams.group, "QueryDetail", context);
+    const auto tableResult = CheckOperatorTableExist(reqParams.group, "QueryDetail", context, false);
     if (tableResult != TableCheckResult::AVAILABLE) {
         return tableResult == TableCheckResult::MISSING;
     }
@@ -484,23 +481,27 @@ bool DbSummaryDataBase::QueryAllOperatorDetailInfo(Protocol::OperatorStatisticRe
 
 DbSummaryDataBase::TableCheckResult DbSummaryDataBase::CheckOperatorTableExist(
     const std::string &group, const std::string &operation, const std::string &logContext, bool requireComputeTask) {
-    if (!OperatorGroupConverter::IsCommunication(group)) {
+    if (OperatorGroupConverter::ToEnum(group) == OperatorGroupConverter::OperatorGroup::UNKNOWN) {
         return TableCheckResult::AVAILABLE;
     }
+    const bool isCommunication = OperatorGroupConverter::IsCommunication(group);
+    const bool needsComputeTask = !isCommunication || requireComputeTask;
     std::unique_lock<std::recursive_mutex> lock(mutex);
     sqlite3_stmt *stmt = nullptr;
     int code = isOpen ? sqlite3_prepare_v2(db,
                             "SELECT name FROM sqlite_schema WHERE type='table' "
-                            "AND name IN ('COMMUNICATION_OP','COMPUTE_TASK_INFO');",
+                            "AND name IN ('COMMUNICATION_OP','COMPUTE_TASK_INFO','TASK');",
                             -1, &stmt, nullptr)
                       : SQLITE_MISUSE;
     bool hasCommunication = false;
     bool hasComputeTask = false;
+    bool hasTask = false;
     if (code == SQLITE_OK) {
         while ((code = sqlite3_step(stmt)) == SQLITE_ROW) {
             const auto table = sqlite3_column_string(stmt, resultStartIndex);
             hasCommunication |= table == TABLE_COMMUNICATION_OP;
             hasComputeTask |= table == TABLE_COMPUTE_TASK_INFO;
+            hasTask |= table == TABLE_TASK;
         }
         if (code == SQLITE_DONE) {
             code = SQLITE_OK;
@@ -515,11 +516,37 @@ DbSummaryDataBase::TableCheckResult DbSummaryDataBase::CheckOperatorTableExist(
         return TableCheckResult::FAILED;
     }
     sqlite3_finalize(stmt);
-    if (hasCommunication && (!requireComputeTask || hasComputeTask)) {
+    if ((!isCommunication || hasCommunication) && (!needsComputeTask || (hasComputeTask && hasTask))) {
+        if (isCommunication) {
+            useCommunicationOpDeviceId_ = !hasTask;
+            if (hasTask) {
+                // Keep existing TASK queries, including their empty-table behavior. Only populated
+                // communication data without TASK rows needs the new independent device filter.
+                stmt = nullptr;
+                code = sqlite3_prepare_v2(db,
+                    "SELECT NOT EXISTS(SELECT 1 FROM TASK) AND EXISTS(SELECT 1 FROM COMMUNICATION_OP);", -1, &stmt,
+                    nullptr);
+                if (code == SQLITE_OK) {
+                    code = sqlite3_step(stmt);
+                }
+                if (code != SQLITE_ROW) {
+                    const std::string cause = sqlite3_errmsg(db);
+                    sqlite3_finalize(stmt);
+                    ServerLog::Error(
+                        "[Operator][%][CheckTable] Failed to inspect communication task data. %, "
+                        "sqliteCode=%, cause=%, suggestion=Check whether the profiling database is readable.",
+                        operation, logContext, code, cause);
+                    return TableCheckResult::FAILED;
+                }
+                useCommunicationOpDeviceId_ = sqlite3_column_int(stmt, 0) != 0;
+                sqlite3_finalize(stmt);
+            }
+        }
         return TableCheckResult::AVAILABLE;
     }
-    const bool communicationTable = !hasCommunication;
-    const std::string &table = communicationTable ? TABLE_COMMUNICATION_OP : TABLE_COMPUTE_TASK_INFO;
+    const bool communicationTable = isCommunication && !hasCommunication;
+    const std::string &table =
+        communicationTable ? TABLE_COMMUNICATION_OP : (hasComputeTask ? TABLE_TASK : TABLE_COMPUTE_TASK_INFO);
     ServerLog::Warn("[Operator][%][CheckTable] Optional data is unavailable. %, table=%, cause=the % table is "
                     "missing, suggestion=Import a complete profiling dataset if % data is required.",
         operation, logContext, table, communicationTable ? "communication" : "compute task",
@@ -541,11 +568,12 @@ bool DbSummaryDataBase::ExecSqlGetDetailInfo(std::string sql, Protocol::Operator
         return false;
     }
     uint64_t startTime = Timeline::TraceTime::Instance().GetStartTime();
-    bool isCommunication = Protocol::OperatorGroupConverter::IsCommunication(reqParams.group);
     int index = bindStartIndex;
     sqlite3_bind_int64(stmt, index++, NumberUtil::CeilingClamp(startTime, (uint64_t)INT64_MAX));
 
-    if (!isCommunication && !reqParams.deviceId.empty()) {
+    const bool isCommunication = OperatorGroupConverter::IsCommunication(reqParams.group);
+    const bool communicationOnly = isCommunication && useCommunicationOpDeviceId_;
+    if ((!isCommunication || communicationOnly) && !reqParams.deviceId.empty()) {
         sqlite3_bind_int64(stmt, index++, StringUtil::StringToInt(reqParams.deviceId));
     }
     sqlite3_bind_int64(stmt, index++, reqParams.isCompare ? -1 : reqParams.topK);
@@ -555,14 +583,13 @@ bool DbSummaryDataBase::ExecSqlGetDetailInfo(std::string sql, Protocol::Operator
         sqlite3_bind_int64(stmt, index++, (reqParams.current - 1) * reqParams.pageSize);
     }
     while (sqlite3_step(stmt) == SQLITE_ROW) {
-        OperatorDetailInfoRes one = GetOperatorDetailRow(stmt);
-        res.emplace_back(one);
+        res.emplace_back(GetOperatorDetailRow(stmt, communicationOnly));
     }
     sqlite3_finalize(stmt);
     return true;
 }
 
-OperatorDetailInfoRes DbSummaryDataBase::GetOperatorDetailRow(sqlite3_stmt *stmt) {
+OperatorDetailInfoRes DbSummaryDataBase::GetOperatorDetailRow(sqlite3_stmt *stmt, bool communicationOnly) {
     int col = 0;
     OperatorDetailInfoRes one{};
     one.rankId = sqlite3_column_string(stmt, col++);
@@ -572,8 +599,11 @@ OperatorDetailInfoRes DbSummaryDataBase::GetOperatorDetailRow(sqlite3_stmt *stmt
     one.accCore = sqlite3_column_string(stmt, col++);
     one.startTime = sqlite3_column_string(stmt, col++);
     one.duration = Sqlite3ColumnConvertStr(SQLITE_FLOAT, stmt, col++);
-    std::string waitTime = Sqlite3ColumnConvertStrReturnNull(SQLITE_FLOAT, stmt, col++);
-    one.waitTime = waitTime == "NULL" ? "Loading" : waitTime;
+    one.waitTime = Sqlite3ColumnConvertStrReturnNull(SQLITE_FLOAT, stmt, col++);
+    if (one.waitTime == "NULL") {
+        // Without TASK rows the wait-time parser cannot fill in missing values.
+        one.waitTime = communicationOnly ? "N/A" : "Loading";
+    }
     one.blockNum = Sqlite3ColumnConvertStr(SQLITE_INTEGER, stmt, col++);
     one.inputShape = sqlite3_column_string(stmt, col++);
     one.inputType = sqlite3_column_string(stmt, col++);
@@ -593,10 +623,12 @@ bool DbSummaryDataBase::QueryMoreInfoTotalNum(OperatorMoreInfoReqParams &reqPara
     bool isCommunication = Protocol::OperatorGroupConverter::IsCommunication(reqParams.group);
     std::string sql;
     if (isCommunication) {
-        sql = "SELECT COUNT(*) as nums FROM ( SELECT TYPE.value as type, Name.value as name FROM COMMUNICATION_OP"
+        sql = "SELECT COUNT(*) as nums FROM ( SELECT TYPE.value AS type, NAME.value AS name, NULL AS accCore"
+              "  FROM COMMUNICATION_OP"
               "  JOIN STRING_IDS AS NAME ON NAME.id = COMMUNICATION_OP.opName "
-              "  JOIN STRING_IDS AS TYPE ON TYPE.id = COMMUNICATION_OP.opType"
-              "  WHERE type = ? ) subquery";
+              "  JOIN STRING_IDS AS TYPE ON TYPE.id = COMMUNICATION_OP.opType";
+        sql += useCommunicationOpDeviceId_ ? " WHERE COMMUNICATION_OP.deviceId = ? AND type = ? ) subquery"
+                                           : " WHERE type = ? ) subquery";
     } else {
         GenerateMoreInfoTotalNumForOther(sql, operatorGroup);
     }
@@ -608,9 +640,10 @@ bool DbSummaryDataBase::QueryMoreInfoTotalNum(OperatorMoreInfoReqParams &reqPara
         return false;
     }
     int index = bindStartIndex;
+    if (!isCommunication || useCommunicationOpDeviceId_) {
+        sqlite3_bind_int64(stmt, index++, StringUtil::StringToInt(reqParams.deviceId));
+    }
     if (!isCommunication) {
-        int deviceId = StringUtil::StringToInt(reqParams.deviceId);
-        sqlite3_bind_int64(stmt, index++, deviceId);
         sqlite3_bind_text(stmt, index++, reqParams.accCore.c_str(), -1, SQLITE_TRANSIENT);
     }
     if (operatorGroup == OperatorGroupConverter::OperatorGroup::OP_TYPE_GROUP ||
@@ -683,31 +716,11 @@ bool DbSummaryDataBase::QueryOperatorMoreInfo(
     }
     BindSqliteParam(stmt, reqParams);
 
+    const bool communicationOnly =
+        OperatorGroupConverter::IsCommunication(reqParams.group) && useCommunicationOpDeviceId_;
     std::vector<OperatorDetailInfoRes> res;
     while (sqlite3_step(stmt) == SQLITE_ROW) {
-        int col = 0;
-        OperatorDetailInfoRes one{};
-        one.rankId = sqlite3_column_string(stmt, col++);
-        one.stepId = sqlite3_column_string(stmt, col++);
-        one.name = sqlite3_column_string(stmt, col++);
-        one.type = sqlite3_column_string(stmt, col++);
-        one.accCore = sqlite3_column_string(stmt, col++);
-        one.startTime = sqlite3_column_string(stmt, col++);
-        one.duration = Sqlite3ColumnConvertStr(SQLITE_FLOAT, stmt, col++);
-        std::string waitTime = Sqlite3ColumnConvertStrReturnNull(SQLITE_FLOAT, stmt, col++);
-        one.waitTime = waitTime == "NULL" ? "Loading" : waitTime;
-        one.blockNum = Sqlite3ColumnConvertStr(SQLITE_INTEGER, stmt, col++);
-        one.inputShape = sqlite3_column_string(stmt, col++);
-        one.inputType = sqlite3_column_string(stmt, col++);
-        one.inputFormat = sqlite3_column_string(stmt, col++);
-        one.outputShape = sqlite3_column_string(stmt, col++);
-        one.outputType = sqlite3_column_string(stmt, col++);
-        one.outputFormat = sqlite3_column_string(stmt, col++);
-        for (const auto &pmuCol : rawPmuColumns_) {
-            // 注意这里不要判空，有多少存储多少，防止和pmuheaders错行
-            one.pmuDatas[pmuCol] = sqlite3_column_string(stmt, col++);
-        }
-        res.emplace_back(one);
+        res.emplace_back(GetOperatorDetailRow(stmt, communicationOnly));
     }
     ConvertPmuTimeColumnsToUs(rawPmuColumns_, pmuColumns_, res, [](auto &row) -> auto & { return row.pmuDatas; });
     response.level = OperatorGetLevel(res);
@@ -904,6 +917,10 @@ bool DbSummaryDataBase::QueryDetailTotalNum(OperatorStatisticReqParams &reqParam
         return false;
     }
     int index = bindStartIndex;
+    if (isCommunication && useCommunicationOpDeviceId_) {
+        const uint64_t startTime = Timeline::TraceTime::Instance().GetStartTime();
+        sqlite3_bind_int64(stmt, index++, NumberUtil::CeilingClamp(startTime, (uint64_t)INT64_MAX));
+    }
     int deviceId = StringUtil::StringToInt(reqParams.deviceId);
     sqlite3_bind_int64(stmt, index++, deviceId);
     sqlite3_bind_int64(stmt, index++, reqParams.topK);
@@ -1069,15 +1086,19 @@ std::string DbSummaryDataBase::GenerateQueryCategoryDurationSqlForHCCL(
     }
     std::string sql = " SELECT name, duration From ("
                       " SELECT " +
-        name + "," + duration + " FROM " + TABLE_COMMUNICATION_OP +
-        " JOIN (SELECT DISTINCT deviceId, connectionId FROM " + TABLE_TASK +
-        ") "
-        " AS NTASK ON NTASK.connectionId = COMMUNICATION_OP.connectionId "
-        " WHERE NTASK.deviceId = ? " +
-        group +
+        name + "," + duration + " FROM " + TABLE_COMMUNICATION_OP + GenerateCommunicationSourceSql() + group +
         " ORDER BY duration DESC LIMIT ?"
         " ) subquery";
     return sql;
+}
+
+std::string DbSummaryDataBase::GenerateCommunicationSourceSql(bool filterTaskDevice) const {
+    if (useCommunicationOpDeviceId_) {
+        return " WHERE COMMUNICATION_OP.deviceId = ? ";
+    }
+    const std::string taskJoin = " JOIN (SELECT DISTINCT deviceId, connectionId FROM TASK) AS NTASK "
+                                 " ON NTASK.connectionId = COMMUNICATION_OP.connectionId ";
+    return taskJoin + (filterTaskDevice ? " WHERE NTASK.deviceId = ? " : "");
 }
 
 std::string &DbSummaryDataBase::GenerateQueryMoreInfoSqlForHCCL(std::string &sql) const {
@@ -1095,13 +1116,8 @@ std::string &DbSummaryDataBase::GenerateQueryMoreInfoSqlForHCCL(std::string &sql
         "  ROUND((COMMUNICATION_OP.endNs - COMMUNICATION_OP.startNs)/1000.0, 3) as duration,"
         "  ROUND(COMMUNICATION_OP.waitNs/1000.0, 3) as waitTime FROM COMMUNICATION_OP"
         "  JOIN STRING_IDS AS NAME ON NAME.id = COMMUNICATION_OP.opName"
-        "  JOIN STRING_IDS AS TYPE ON TYPE.id = COMMUNICATION_OP.opType"
-        "  JOIN (SELECT DISTINCT deviceId, connectionId FROM " +
-        TABLE_TASK +
-        ") "
-        "  AS NTASK ON NTASK.connectionId = COMMUNICATION_OP.connectionId "
-        "  WHERE NTASK.deviceId = ? "
-        "  ORDER by duration DESC ) subquery ";
+        "  JOIN STRING_IDS AS TYPE ON TYPE.id = COMMUNICATION_OP.opType" +
+        GenerateCommunicationSourceSql() + "  ORDER by duration DESC ) subquery ";
     return sql;
 }
 
@@ -1154,12 +1170,8 @@ std::string &DbSummaryDataBase::GenerateQueryDetailSqlForHCCL(std::string &sql) 
         "  ROUND((COMMUNICATION_OP.endNs - COMMUNICATION_OP.startNs)/1000.0, 3) as duration,"
         "  ROUND(COMMUNICATION_OP.waitNs/1000.0, 3) as waitTime FROM COMMUNICATION_OP"
         "  JOIN STRING_IDS AS NAME ON NAME.id = COMMUNICATION_OP.opName "
-        "  JOIN STRING_IDS AS TYPE ON TYPE.id = COMMUNICATION_OP.opType"
-        "  JOIN (SELECT DISTINCT deviceId, connectionId FROM " +
-        TABLE_TASK +
-        ") "
-        "  AS NTASK ON NTASK.connectionId = COMMUNICATION_OP.connectionId "
-        "  ORDER by duration DESC LIMIT ? ) subquery ";
+        "  JOIN STRING_IDS AS TYPE ON TYPE.id = COMMUNICATION_OP.opType" +
+        GenerateCommunicationSourceSql(false) + "  ORDER by duration DESC LIMIT ? ) subquery ";
     return sql;
 }
 
@@ -1313,6 +1325,9 @@ bool DbSummaryDataBase::QueryBandwidthContentionMatMulData(std::vector<Bandwidth
 }
 
 bool DbSummaryDataBase::AddCommunicationOpTableOpTypeIfNotExists() {
+    if (!CheckTableExist(TABLE_COMMUNICATION_OP)) {
+        return true;
+    }
     // 列存在直接返回true
     if (CheckColumnExist(TABLE_COMMUNICATION_OP, "opType")) {
         return true;

@@ -19,6 +19,7 @@
 #ifndef PROFILER_SERVER_DBSUMMARYDATABASE_H
 #define PROFILER_SERVER_DBSUMMARYDATABASE_H
 
+#include <atomic>
 #include <utility>
 #include "VirtualSummaryDataBase.h"
 #include "OperatorProtocolRequest.h"
@@ -95,7 +96,7 @@ class DbSummaryDataBase : public Summary::VirtualSummaryDataBase {
     std::string GenStatSqlWithDeviceId(const std::string group);
     std::string GenStatSql(const std::string group);
     std::string GenComputeSql(const Protocol::ComputeDetailParams &request);
-    static std::string GenerateQueryCategoryDurationSql(OperatorDurationReqParams &reqParams);
+    std::string GenerateQueryCategoryDurationSql(OperatorDurationReqParams &reqParams);
     static std::string GenerateQueryComputeUnitDurationSql(OperatorDurationReqParams &reqParams);
     bool QueryDetailTotalNum(OperatorStatisticReqParams &reqParams, int64_t &total);
     std::string GenerateAllQueryDetailSql(OperatorStatisticReqParams &reqParams);
@@ -109,8 +110,9 @@ class DbSummaryDataBase : public Summary::VirtualSummaryDataBase {
     const uint32_t maxCategorySize = 50;
 
     void BindSqliteParam(sqlite3_stmt *stmt, OperatorMoreInfoReqParams &reqParams);
-    static std::string GenerateQueryCategoryDurationSqlForHCCL(
+    std::string GenerateQueryCategoryDurationSqlForHCCL(
         const Dic::Protocol::OperatorGroupConverter::OperatorGroup &operatorGroup);
+    std::string GenerateCommunicationSourceSql(bool filterTaskDevice = true) const;
     std::string &GenerateQueryMoreInfoSqlForHCCL(std::string &sql) const;
     std::string &GenerateQueryMoreInfoSqlForOther(std::string &sql);
     std::string &GenerateQueryDetailSqlForHCCL(std::string &sql) const;
@@ -129,11 +131,13 @@ class DbSummaryDataBase : public Summary::VirtualSummaryDataBase {
     bool ExecSqlGetStatisticInfo(std::string sql, Protocol::OperatorStatisticReqParams &reqParams,
         std::vector<Protocol::OperatorStatisticInfoRes> &res, const std::string &baselineName = "");
     bool AddCommunicationOpTableOpTypeIfNotExists();
-    OperatorDetailInfoRes GetOperatorDetailRow(sqlite3_stmt *stmt);
+    OperatorDetailInfoRes GetOperatorDetailRow(sqlite3_stmt *stmt, bool communicationOnly);
     std::string GetGroupNameByIdListStr(const std::string &idListStr);
 
     std::set<std::string> rawPmuColumns_;
     std::string blockNumColumnName;
+    // Resolved by CheckOperatorTableExist for this database before generating and binding a query.
+    std::atomic<bool> useCommunicationOpDeviceId_{false};
 };
 
 }

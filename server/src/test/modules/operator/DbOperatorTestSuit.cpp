@@ -99,6 +99,10 @@ TEST_F(OperatorDatabaseLogTest, EmptySqlPrepareFailureLogsCauseOnce) {
 }
 
 TEST_F(OperatorDatabaseLogTest, StatisticPrepareFailureLogsContextOnce) {
+    // Missing compute data is optional; retain the SQL-failure check with a present but malformed schema.
+    ASSERT_TRUE(
+        database->ExecSql("CREATE TABLE TASK(globalTaskId INTEGER,deviceId INTEGER,startNs INTEGER,endNs INTEGER);"
+                          "CREATE TABLE COMPUTE_TASK_INFO(globalTaskId INTEGER,taskType INTEGER,name INTEGER);"));
     Dic::Protocol::OperatorStatisticReqParams params = {
         false, "244", "0\nforged", GROUP_OPERATOR_TYPE, 15, 1, 10, "", ""};
     Dic::Protocol::OperatorStatisticInfoResponse response;
@@ -107,7 +111,7 @@ TEST_F(OperatorDatabaseLogTest, StatisticPrepareFailureLogsContextOnce) {
 
     OperatorLogTestUtil::ExpectSingleOperatorLog(mark, 0, 1, "QueryStatistic", "PrepareSql",
         {"rankId=244", "deviceId=0\\nforged", "group=Operator Type", "sqliteCode=1",
-            "cause=no such table: COMPUTE_TASK_INFO", "suggestion="},
+            "cause=no such column: COMPUTE_TASK_INFO.opType", "suggestion="},
         {"SELECT COUNT", "Failed to query total num", "deviceId=0\nforged"});
 }
 
@@ -169,7 +173,8 @@ TEST_F(OperatorDatabaseLogTest, ClosedDatabaseFailuresLogTheirOwnerOnce) {
         EXPECT_FALSE(database->QueryAllOperatorDetailInfo(params, detailData, level));
         EXPECT_TRUE(params.group == group.first);
         EXPECT_TRUE(detailData.empty());
-        OperatorLogTestUtil::ExpectSingleOperatorLog(mark, 0, 1, "QueryDetail", "PrepareSql",
+        const std::string stage = group.first == GROUP_OPERATOR_TYPE ? "CheckTable" : "PrepareSql";
+        OperatorLogTestUtil::ExpectSingleOperatorLog(mark, 0, 1, "QueryDetail", stage,
             {"rankId=244", "deviceId=0", group.second, "sqliteCode=" + std::to_string(SQLITE_MISUSE),
                 "cause=database is closed", "suggestion="},
             {"out of memory", "Failed Check Table", "Failed to get Detail Info", "group=Unknown",

@@ -164,11 +164,12 @@ void FullDbParser::InitOpenDb(const std::string &filePath, const std::vector<std
     }
 
     // Init Operator
-    if (!database->CheckTableDataInvalid(TABLE_COMPUTE_TASK_INFO)) {
+    if (!database->CheckTableDataInvalid(TABLE_COMPUTE_TASK_INFO) &&
+        !database->CheckTableDataInvalid(TABLE_COMMUNICATION_OP)) {
         for (const auto &rankId : rankIds) {
             FullDb::DbSummaryDataBase::ParserEnd(rankId, filePath, false, "");
         }
-        ServerLog::Error("There is no Summery Data in this db file");
+        ServerLog::Error("There is no operator data in this db file");
     } else {
         InitSummary(rankIds, filePath);
     }

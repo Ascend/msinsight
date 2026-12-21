@@ -228,12 +228,13 @@ In the single-rank scenario, profile data can be classified into the following t
 
     |File|Description|GUI|
     |--|--|--|
-    |msmonitor_{pid}\_{timestamp}\_{rank_id}.db|DB file collected by npumonitor|Timeline|
+    |msmonitor_{pid}\_{timestamp}\_{rank_id}.db|DB file collected by npumonitor|Timeline<br>Operator|
 
     > [!NOTE]
     >
     > - *pid* indicates the process ID, and *timestamp* indicates the timestamp. For cluster data, *rank\_id* is a non-negative integer and starts from 0. For single-device data, *rank\_id* is **-1**.
     > - MindStudio Insight supports the import of a single DB file collected by npumonitor. You can also import the upper-level directory of the DB files, which will be displayed in tile mode. If the data volume is large, you are advised to import a single DB file each time. Importing all files at once can lead to slow parsing and potential out-of-memory errors.
+    > - For data that contains only communication operators, the DB file must include a valid device mapping and a device ID for each communication operator. On the **Operator** page, set **Group by** to **Communication Operator** for details or **Communication Operator Type** for statistics. If the file contains neither wait times nor the task data needed to calculate them, **Wait Time** displays **N/A**.
 
 **Cluster Scenario**
 

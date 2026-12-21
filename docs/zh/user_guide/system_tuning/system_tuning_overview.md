@@ -229,12 +229,13 @@ torch_npu.profiler.profile主接口的参数说明如[表 4 torch_npu.profiler.p
 
     |文件名|说明|展示界面|
     |--|--|--|
-    |msmonitor_{pid}\_{timestamp}\_{rank_id}.db|npumonitor采集的db文件。|时间线（Timeline）|
+    |msmonitor_{pid}\_{timestamp}\_{rank_id}.db|npumonitor采集的db文件。|时间线（Timeline）<br>算子（Operator）|
 
     > [!NOTE]
     >
     > - pid为进程号，timestamp为时间戳。如果是集群数据，rank\_id为非负整数，从0排序；如果是单卡数据，rank\_id为-1。
     > - MindStudio Insight支持导入npumonitor采集的单个db文件；也支持导入db文件的上一级目录，目录中多个db文件平铺展示。在数据量大的情况下，建议导入单个db文件，如果全部导入，数据解析耗时较长，可能会引发OOM（Out of Memory，内存溢出）问题。
+    > - 仅包含通信算子的数据需提供有效的设备映射和通信算子的设备ID。导入后，在“算子”界面将“分组方式”设为“通信算子”查看明细，或设为“通信算子类型”查看统计结果。若未采集等待时间且缺少用于计算该值的任务数据，“等待时间”显示为N/A。
 
 **集群场景**
 

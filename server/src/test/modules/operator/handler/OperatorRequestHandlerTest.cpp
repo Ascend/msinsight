@@ -377,6 +377,10 @@ TEST_F(OperatorRequestHandlerTest, DetailBaselineDatabaseFailureUsesBaselineCont
     ASSERT_NE(baselineDatabase, nullptr);
     ASSERT_TRUE(baselineDatabase->CreateDbIfNotExist(baselinePath));
     ASSERT_TRUE(baselineDatabase->IsOpen() || baselineDatabase->AttachDb(baselinePath));
+    // Missing compute tables are optional; malformed tables still exercise a real SQL failure.
+    ASSERT_TRUE(baselineDatabase->ExecSql(
+        "CREATE TABLE TASK(globalTaskId INTEGER,deviceId INTEGER,startNs INTEGER,endNs INTEGER);"
+        "CREATE TABLE COMPUTE_TASK_INFO(globalTaskId INTEGER,taskType INTEGER,name INTEGER);"));
     DataBaseManager::Instance().UpdateRankIdToDeviceId(baselinePath, baselineId, "0");
     SetBaselineIdOnly(baselineId);
     QueryOpDetailInfoHandler handler;
