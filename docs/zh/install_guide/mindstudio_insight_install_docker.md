@@ -36,8 +36,8 @@
 
     |镜像Tag|基础操作系统|Python版本|
     |--|--|--|
-    | [`26.2.0-ubuntu22.04-py3.10`](https://www.hiascend.com/developer/ascendhub/detail/e40957c8eb4245e3a189b818b2408eb1?version=26.2.0-ubuntu22.04-py3.10) |Ubuntu 22.04|3.10|
-    | [`26.2.0-openeuler24.03-py3.11`](https://www.hiascend.com/developer/ascendhub/detail/e40957c8eb4245e3a189b818b2408eb1?version=26.2.0-openeuler24.03-py3.11) |openEuler 24.03 LTS|3.11|
+    | [`26.3.0-ubuntu22.04-py3.10`](https://www.hiascend.com/developer/ascendhub/detail/e40957c8eb4245e3a189b818b2408eb1?version=26.3.0-ubuntu22.04-py3.10) |Ubuntu 22.04|3.10|
+    | [`26.3.0-openeuler24.03-py3.11`](https://www.hiascend.com/developer/ascendhub/detail/e40957c8eb4245e3a189b818b2408eb1?version=26.3.0-openeuler24.03-py3.11) |openEuler 24.03 LTS|3.11|
 
 2. 在镜像页面对应Tag的操作栏中单击“立即下载”，按照页面显示的操作步骤复制并执行镜像拉取命令。
 
