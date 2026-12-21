@@ -151,13 +151,18 @@ export class ChartController {
 
     highlight(value: Highlight): void {
         this.clearHighlight();
-        const rankIndex = this.index.rankIndexById.get(value.rankId);
-        if (rankIndex === undefined) { return; }
+        const target = findCommunicationOperator(this.index, value.rankId, value.name, value.startTime);
+        if (!target) { return; }
+        // AdjustTime can shift each rank independently even with tail alignment disabled.
+        const fast = findCommunicationOperator(this.index, value.fastRankId, value.name, value.fastStartTime) ?? target;
+        const startValue = Math.min(fast.startTime, target.startTime);
+        const endValue = Math.max(fast.endTime, target.endTime);
+        const rankIndex = target.rankIndex;
         const count = this.index.ranks.length;
         this.chart.dispatchAction({
             type: 'dataZoom',
             batch: [
-                { dataZoomIndex: 0, startValue: value.startValue, endValue: value.endValue },
+                { dataZoomIndex: 0, startValue, endValue },
                 {
                     dataZoomIndex: 1,
                     ...(count < 20
@@ -169,8 +174,8 @@ export class ChartController {
                 },
             ],
         });
-        this.selectedId = findCommunicationOperator(this.index, value.rankId, value.name, value.startValue)?.id ?? null;
-        if (this.renderer) { this.renderer.setSelectedOperator(this.selectedId); } else if (this.selectedId !== null) {
+        this.selectedId = target.id;
+        if (this.renderer) { this.renderer.setSelectedOperator(this.selectedId); } else {
             this.chart.dispatchAction({ type: 'highlight', seriesIndex: 0, name: String(this.selectedId) });
         }
         this.scheduleRender();

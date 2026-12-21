@@ -53,9 +53,9 @@ function AdviceCard({ item }: { item: Advice }): JSX.Element {
     const adviceKeys = hasRecommendation ? recommendations[item.name] : [];
     return <DiagnosisCard>
         <DiagnosisTitle>{title}{tooltip && <> <MITooltipHelp title={tooltip} /></>}</DiagnosisTitle>
-        <AdviceParagraph><strong>{t('modern.dataAnalysis')}</strong>{rows.length === 0 && t('index.No problematic operators')}</AdviceParagraph>
-        {rows.length > 0 && <DiagnosisTable><ResizeTable size="small" rowKey="key" columns={columns} dataSource={rows}
-            scroll={{ x: 'max-content' }} pagination={rows.length > 10 ? { defaultPageSize: 10, showSizeChanger: true, pageSizeOptions: ['10', '20', '50', '100'] } : false} /></DiagnosisTable>}
+        <AdviceParagraph><strong>{t('modern.dataAnalysis')}</strong></AdviceParagraph>
+        <DiagnosisTable><ResizeTable size="small" rowKey="key" columns={columns} dataSource={rows}
+            scroll={{ x: 'max-content' }} pagination={rows.length > 10 ? { defaultPageSize: 10, showSizeChanger: true, pageSizeOptions: ['10', '20', '50', '100'] } : false} /></DiagnosisTable>
         {adviceKeys.length > 0 && <Recommendations>
             {adviceKeys.map((key, index) => <AdviceParagraph key={key}>
                 {index === 0 && <strong>{t('modern.recommendation')}</strong>}{t(`title.${key}`)} {t(`index.${key}`)}

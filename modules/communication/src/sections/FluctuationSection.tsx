@@ -22,13 +22,14 @@ import type { CommunicationApi } from '../api';
 import type { Scope } from '../domain/types';
 import { Result, Section } from '../components/Section';
 import { BarChart } from '../features/BarChart';
+import type { Highlight } from '../features/operatorTimeline';
 import { SlowRanks } from '../features/slowRanks';
 import { useCommunicationStore } from '../store/context';
 import { useQuery } from '../state/useQuery';
 import { useTranslation } from 'react-i18next';
 
-export const FluctuationSection = observer(function FluctuationSection({ scope, api }: {
-    scope: Scope; api: CommunicationApi;
+export const FluctuationSection = observer(function FluctuationSection({ scope, api, onHighlight }: {
+    scope: Scope; api: CommunicationApi; onHighlight: (target: Highlight) => void;
 }): JSX.Element {
     const { dark, durationReady } = useCommunicationStore();
     const { t } = useTranslation('communication');
@@ -40,7 +41,7 @@ export const FluctuationSection = observer(function FluctuationSection({ scope, 
             <BarChart data={data} dark={dark} metric={t('modern.elapsedTime')} unit="ms" />
         )}</Result>
         {durationReady
-            ? <Result query={slow}>{data => <SlowRanks data={data} />}</Result>
+            ? <Result query={slow}>{data => <SlowRanks data={data} onHighlight={onHighlight} />}</Result>
             : <Alert type="info" message={t('modern.parsing')} />}
     </Section>;
 });

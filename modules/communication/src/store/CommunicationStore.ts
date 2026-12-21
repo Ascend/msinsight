@@ -96,6 +96,13 @@ export class CommunicationStore implements HostContext {
         this.group = group;
     }
 
+    /** Resolve the clicked bar when the group list is ready, keeping the selection if no option matches. */
+    selectGroupByHash(groupIdHash: string): void {
+        if (groupIdHash && groupIdHash !== this.group?.groupIdHash) {
+            this.locationIntent = { groupIdHash };
+        }
+    }
+
     /** Resolve valid selections only from results belonging to the current page generation. */
     resolveIteration(generation: number, iterations: string[]): void {
         if (generation !== this.generation) { return; }

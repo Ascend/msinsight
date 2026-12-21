@@ -922,13 +922,11 @@ bool VirtualClusterDatabase::ExecuteQuerySlowOpByCommDuration(const std::string 
         ServerLog::Error("Failed to get result for query slow operator by communication duration.");
         return false;
     }
-    int slowOpCnt = 0;
-    while (resultSet->Next()) {
-        slowOpCnt++;
+    while (slowRank.opDetails.size() < params.slowRankOpLimit && resultSet->Next()) {
         Protocol::OpDetailsForSlowRank opDetail;
         opDetail.diffTime =
             NumberUtil::DoubleReservedNDigits(resultSet->GetDouble("diffElapseTime"), doubleReservedNum);
-        if (opDetail.diffTime <= 0 || slowOpCnt > slowRankOpCount) {
+        if (opDetail.diffTime <= 0) {
             return true;
         }
         opDetail.name = resultSet->GetString("opName");

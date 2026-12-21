@@ -62,6 +62,18 @@ it('resets the group on iteration change and rejects stale selection results', (
     expect(store.iterationId).toBe('');
     expect(store.group).toBeUndefined();
 });
+it('resolves a range bar clicked before options arrive only for the current iteration', () => {
+    const store = setup();
+    store.selectIteration('2');
+    store.selectGroupByHash('hash-tp');
+    store.resolveGroup(store.generation, '1', groups);
+    expect(store.group).toBeUndefined();
+    store.resolveGroup(store.generation, '2', groups);
+    expect(store.group).toBe(groups[1]);
+    store.selectIteration('1');
+    store.resolveGroup(store.generation, '1', groups);
+    expect(store.group).toBe(groups[0]);
+});
 it('resolves external locations after options arrive and lets user selections override them', () => {
     const store = new CommunicationStore();
     store.applyLocation({ iterationId: '2', stage: '(0, 1)', pgName: 'tp', operatorName: 'op' });

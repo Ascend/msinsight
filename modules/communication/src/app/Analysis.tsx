@@ -26,7 +26,7 @@ import { useQuery, type Query } from '../state/useQuery';
 import { useTranslation } from 'react-i18next';
 import { Selector } from '../components/Selector';
 import { Section, Result } from '../components/Section';
-import { TimelineSection } from '../sections/TimelineSection';
+import { TimelineSection, type TimelineHandle } from '../sections/TimelineSection';
 import { FluctuationSection } from '../sections/FluctuationSection';
 import { MatrixSection } from '../sections/MatrixSection';
 import { RankStatisticsSection } from '../sections/RankStatisticsSection';
@@ -55,7 +55,7 @@ const GroupAnalysis = observer(function GroupAnalysis({ services }: { services: 
     useEffect(() => {
         if (groups.data) { store.resolveGroup(generation, iterationId, groups.data); }
     }, [store, generation, iterationId, locationIntent, groups.data]);
-    return <><ScopeFilterRow><Selector label={t('searchCriteria.CommunicationGroup')} value={group?.key ?? ''}
+    return <><ScopeFilterRow><Selector label={t('searchCriteria.CommunicationGroup')} value={group?.key ?? ''} width={420}
         options={(groups.data ?? []).map(item => ({ label: item.label, value: item.key, ranks: item.stage }))}
         dropdownMatchSelectWidth optionRender={option => (
             <Tooltip placement="right" title={option.ranks} overlayInnerStyle={{ maxHeight: '40vh', overflowY: 'auto', overflowWrap: 'anywhere' }}>
@@ -73,9 +73,10 @@ const GroupAnalysis = observer(function GroupAnalysis({ services }: { services: 
 /** Each section subscribes to its own shared fields within the selected scope. */
 const ScopedCharts = React.memo(function ScopedCharts({ scope, services }: { scope: Scope; services: Services }): JSX.Element {
     const { api } = services;
+    const timeline = React.useRef<TimelineHandle>(null);
     return <div>
-        <TimelineSection scope={scope} services={services} />
-        <FluctuationSection scope={scope} api={api} />
+        <TimelineSection ref={timeline} scope={scope} services={services} />
+        <FluctuationSection scope={scope} api={api} onHighlight={target => timeline.current?.highlight(target)} />
         <MatrixSection scope={scope} api={api} />
         <RankStatisticsSection scope={scope} api={api} />
     </div>;

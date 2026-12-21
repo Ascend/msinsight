@@ -15,8 +15,8 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
-import type { Advice, BarResult, RankQuery, RankResult, Group, MatrixEdge, Packet, RankSelection, Scope, SlowRanks, Timeline, Transport } from '../domain/types';
-import { TOTAL_OPERATOR } from '../domain/types';
+import type { Advice, BarResult, RankQuery, RankResult, Group, MatrixEdge, Packet, RankSelection, Scope, SlowRanks, Timeline, TimelineSort, Transport } from '../domain/types';
+import { DEFAULT_TIMELINE_SORT, TOTAL_OPERATOR } from '../domain/types';
 import { throwIfAborted } from '@insight/lib/connection';
 import { readArray, readFiniteNumber, readNullableNumber, readRecord, readSafeInteger, readString } from '@insight/lib/utils/validation';
 
@@ -52,7 +52,7 @@ export function groupsFromResponse(raw: unknown): Group[] {
             stage,
             pgName,
             groupIdHash: hash,
-            label: [groupId, pgName].filter(Boolean).join(' · ') || '—',
+            label: [groupId, pgName, stage].filter(Boolean).join(' · ') || '—',
         };
     });
     return groups.sort((a, b) => {
@@ -101,7 +101,8 @@ function groupBars(raw: unknown, metric: 'rangeRatio' | 'bandwidth'): BarResult 
     return {
         items: readArray(readRecord(raw).items).map(rawItem => {
             const item = readRecord(rawItem);
-            return { id: readString(item.groupName), name: readString(item.groupId), value: item[metric] === null ? null : readFiniteNumber(item[metric]) };
+            const value = item[metric];
+            return { id: readString(item.groupName), name: readString(item.groupId), value: value === null ? null : readFiniteNumber(value) };
         }),
     };
 }
@@ -127,9 +128,11 @@ export class CommunicationApi {
         return readArray(result.operatorName).map(readString);
     }
 
-    /** 获取通信耗时图数据，合并分页并保留 ns 时间单位；targetOperatorName 用于算子尾对齐。 */
-    async timeline(scope: Scope, operatorName: string, targetOperatorName: string, signal?: AbortSignal): Promise<Timeline> {
-        const result = await allPages(this.request, 'communication/operatorLists', { ...durationParams(scope, operatorName), targetOperatorName }, 'data', ['minTime', 'maxTime'], signal);
+    /** 按服务端的卡排序顺序合并缩略图分页，保留 ns 时间单位；targetOperatorName 用于算子尾对齐。 */
+    async timeline(scope: Scope, operatorName: string, targetOperatorName: string,
+        sort: TimelineSort = DEFAULT_TIMELINE_SORT, signal?: AbortSignal): Promise<Timeline> {
+        const params = { ...durationParams(scope, operatorName), targetOperatorName, orderBy: sort.orderBy, order: sort.order };
+        const result = await allPages(this.request, 'communication/operatorLists', params, 'data', ['minTime', 'maxTime'], signal);
         return {
             minTime: readFiniteNumber(result.minTime),
             maxTime: readFiniteNumber(result.maxTime),
@@ -164,9 +167,13 @@ export class CommunicationApi {
         });
     }
 
-    /** 获取潜在慢卡列表及算子耗时差异，供慢卡分析和定位高亮使用。 */
+    /** 每张慢卡取耗时差值最大的 20 个算子，未指定数量的旧版请求默认只返回 3 个。 */
     async slowRanks(scope: Scope, signal?: AbortSignal): Promise<SlowRanks> {
-        const result = readRecord(await this.request('communication/duration/slow-rank/list', { ...durationParams(scope), type: 'CommunicationDurationAnalysis' }, signal));
+        const result = readRecord(await this.request('communication/duration/slow-rank/list', {
+            ...durationParams(scope),
+            type: 'CommunicationDurationAnalysis',
+            slowRankOpLimit: 20,
+        }, signal));
         if (typeof result.hasAdvice !== 'boolean') { throw new Error('Invalid slow-rank advice'); }
         return {
             hasAdvice: result.hasAdvice,
@@ -226,7 +233,7 @@ export class CommunicationApi {
         return readRecord(await this.request('unit/kernelDetail', { ...rank, name, clusterPath }, signal, 'timeline'));
     }
 
-    /** 获取指定迭代的域级耗时极差比（最大值 / 最小值，无量纲）；最小值为 0 时保留 null。 */
+    /** 获取指定迭代各通信域的卡间通信总耗时极差（ms），接口沿用 rangeRatio 字段名。 */
     async groupRange(clusterPath: string, iterationId: string, signal?: AbortSignal): Promise<BarResult> {
         return groupBars(await this.request('communication/group/rangeRatio', { clusterPath, iterationId }, signal), 'rangeRatio');
     }

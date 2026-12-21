@@ -31,6 +31,8 @@ export interface Scope { clusterPath: string; iterationId: string; group: Group 
 export interface Operator { operatorName: string; startTime: number; duration: number }
 export interface RankTimeline { rankId: string; dbPath: string; operators: Operator[] }
 export interface Timeline { minTime: number; maxTime: number; rows: RankTimeline[] }
+export type TimelineSort = { orderBy: 'rank'; order: 'ascend' } | { orderBy: 'duration'; order: 'ascend' | 'descend' };
+export const DEFAULT_TIMELINE_SORT: TimelineSort = { orderBy: 'rank', order: 'ascend' };
 export interface MatrixEdge {
     srcRank: number; dstRank: number; bandwidth: number; transitSize: number; transitTime: number; transportType: string; opName: string;
 }

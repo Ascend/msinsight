@@ -19,16 +19,26 @@ import React from 'react';
 import { observer } from 'mobx-react';
 import type { CommunicationApi } from '../api';
 import { Result, Section } from '../components/Section';
+import type { Advice } from '../domain/types';
 import { ClusterAdvice } from '../features/advice/ClusterAdvice';
 import { useCommunicationStore } from '../store/context';
 import { useQuery } from '../state/useQuery';
 import { useTranslation } from 'react-i18next';
 
+function hasIssue({ statistics }: Advice): boolean {
+    // Packet analysis includes healthy transports. Other diagnostics only list affected operators.
+    if (statistics.Issue) { return statistics.Issue.includes('Yes'); }
+    return Object.values(statistics).some(values => values.length > 0);
+}
+
 /** Keep cluster diagnostics mounted independently of iteration/group changes. */
 export const AdviceSection = observer(function AdviceSection({ api }: { api: CommunicationApi }): JSX.Element | null {
     const { clusterPath, parsed } = useCommunicationStore();
     const { t } = useTranslation('communication');
-    const cluster = useQuery(clusterPath, parsed && !!clusterPath, signal => api.clusterAdvice(clusterPath, signal));
+    const cluster = useQuery(clusterPath, parsed && !!clusterPath, async signal => {
+        const diagnostics = await api.clusterAdvice(clusterPath, signal);
+        return diagnostics.filter(hasIssue);
+    });
     const showCluster = cluster.loading || !!cluster.error || !!cluster.data?.length;
     if (!showCluster) { return null; }
     return <Section title={t('Advice')} advice>

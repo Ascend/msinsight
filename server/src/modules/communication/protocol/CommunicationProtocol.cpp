@@ -195,6 +195,16 @@ std::unique_ptr<Request> CommunicationProtocol::ToDurationRequest(const json_t &
             }
         }
     }
+    if (reqPtr->command == REQ_RES_COMMUNICATION_DURATION_SLOW_RANK_LIST &&
+        json["params"].HasMember("slowRankOpLimit")) {
+        constexpr uint32_t maxSlowRankOpLimit = 20;
+        const auto &limit = json["params"]["slowRankOpLimit"];
+        if (!limit.IsUint() || limit.GetUint() == 0 || limit.GetUint() > maxSlowRankOpLimit) {
+            error = "Invalid slow rank operator limit.";
+            return nullptr;
+        }
+        reqPtr->params.slowRankOpLimit = limit.GetUint();
+    }
     JsonUtil::SetByJsonKeyValue(reqPtr->params.baselineGroupIdHash, json["params"], "baselineGroupIdHash");
     JsonUtil::SetByJsonKeyValue(reqPtr->params.groupIdHash, json["params"], "groupIdHash");
     JsonUtil::SetByJsonKeyValue(reqPtr->params.clusterPath, json["params"], "clusterPath");

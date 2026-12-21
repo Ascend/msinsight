@@ -28,11 +28,12 @@ import i18n from '@insight/lib/i18n';
 
 const { screen, waitFor } = testing;
 const group = { key: 'a', stage: '(0, 1)', groupIdHash: 'a', pgName: 'dp', label: 'dp' };
+const normalPackets = { name: 'Packet Analysis', statistics: { Category: ['SDMA', 'RDMA'], Issue: ['No', 'No'] } };
 const diagnostics = [
     { name: 'Bandwidth Contention Analysis', statistics: { name: ['allReduce_0'], rankId: ['0'], 'bandwidth(GB/s)': ['12.5'] } },
     { name: 'Byte Alignment Analysis', statistics: { name: ['<operator>'], rankId: ['1'] } },
     { name: 'Communication Retransmission Analysis', statistics: { name: [], 'group name': [] } },
-    { name: 'Packet Analysis', statistics: { Category: ['SDMA', 'RDMA'], 'Small Size Proportion(%)': ['5.2', '0'] } },
+    { name: 'Packet Analysis', statistics: { Category: ['SDMA', 'RDMA'], 'Small Size Proportion(%)': ['5.2', '50'], Issue: ['No', 'Yes'] } },
 ];
 function setup(request: CommunicationRequest, language: 'zh' | 'en' = 'zh'): CommunicationStore {
     const store = new CommunicationStore();
@@ -45,21 +46,45 @@ function setup(request: CommunicationRequest, language: 'zh' | 'en' = 'zh'): Com
     return store;
 }
 
-it('renders only cluster diagnostics without requesting duration statistics', async () => {
+it('shows only diagnostics with issues and preserves all rows of an affected analysis', async () => {
     const request = jest.fn(async () => ({ items: diagnostics }));
     setup(request);
     await screen.findByText('带宽抢占分析');
     expect(screen.getByText('字节对齐分析')).toBeInTheDocument();
-    expect(screen.getByText('通信重传分析')).toBeInTheDocument();
+    expect(screen.queryByText('通信重传分析')).not.toBeInTheDocument();
     expect(screen.getByText('小包分析')).toBeInTheDocument();
     expect(await screen.findByText('12.5')).toBeInTheDocument();
     expect(screen.getByText('<operator>')).toBeInTheDocument();
-    expect(screen.getByText('暂未发现问题算子')).toBeInTheDocument();
-    expect(screen.getByText(/检查交换机和计算节点服务器的网络配置/)).toBeInTheDocument();
+    expect(screen.getByText('SDMA')).toBeInTheDocument();
+    expect(screen.getByText('RDMA')).toBeInTheDocument();
+    expect(screen.queryByText('暂未发现问题算子')).not.toBeInTheDocument();
+    expect(screen.queryByText(/检查交换机和计算节点服务器的网络配置/)).not.toBeInTheDocument();
     expect(screen.getByText(/使用亲和优化器或融合算子可以减少通信算子的数量/)).toBeInTheDocument();
     expect(screen.queryByText('当前通信域统计')).not.toBeInTheDocument();
     expect(request).toHaveBeenCalledTimes(1);
     expect(request).toHaveBeenCalledWith('communication/advisor', { clusterPath: '/first' }, expect.any(AbortSignal));
+});
+
+it('hides normal packet statistics while retaining retransmission findings and recommendations', async () => {
+    const items = [
+        normalPackets,
+        { name: 'Communication Retransmission Analysis', statistics: { name: ['allReduce_1'], 'group name': ['dp'] } },
+    ];
+    setup(async () => ({ items }));
+    await screen.findByText('通信重传分析');
+    expect(screen.getByText(/检查交换机和计算节点服务器的网络配置/)).toBeInTheDocument();
+    expect(screen.queryByText('小包分析')).not.toBeInTheDocument();
+});
+
+it('hides the whole section when no diagnostic reports an issue', async () => {
+    const items = [
+        { name: 'Bandwidth Contention Analysis', statistics: {} },
+        { name: 'Byte Alignment Analysis', statistics: { name: [], rankId: [] } },
+        { name: 'Communication Retransmission Analysis', statistics: { name: [], 'group name': [] } },
+        normalPackets,
+    ];
+    setup(async () => ({ items }));
+    await waitFor(() => expect(screen.queryByText('专家建议')).not.toBeInTheDocument());
 });
 
 it('does not request on iteration/group changes and refreshes diagnostics for a cluster change', async () => {
@@ -98,7 +123,7 @@ it('preserves cluster diagnostics without a selected group and localizes heading
     const store = setup(async () => ({ items: diagnostics }), 'en');
     act(() => store.selectIteration('2'));
     await screen.findByText('Byte Alignment Analysis');
-    expect(screen.getAllByText('Recommendation:')).toHaveLength(4);
+    expect(screen.getAllByText('Recommendation:')).toHaveLength(3);
     expect(await screen.findByText('5.2')).toBeInTheDocument();
 });
 

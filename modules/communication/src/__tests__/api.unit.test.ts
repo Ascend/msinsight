@@ -36,7 +36,7 @@ it('uses strategy and rank ordering and keeps the wire stage unchanged', () => {
         ],
     });
     expect(groups.map(group => group.key)).toEqual(['b:', 'c:', 'a:']);
-    expect(groups.map(group => group.label)).toEqual(['group_name_3 · dp', 'dp', 'group_name_1']);
+    expect(groups.map(group => group.label)).toEqual(['group_name_3 · dp · (3, 2, 1)', 'dp · (0, 1)', 'group_name_1 · (2, 1)']);
     expect(groups[0]).toMatchObject({ stage: '(3, 2, 1)', groupIdHash: 'b' });
     expect(defaultOperator(['op', TOTAL_OPERATOR])).toBe(TOTAL_OPERATOR);
     expect(defaultOperator(['op'])).toBe('op');
@@ -44,7 +44,9 @@ it('uses strategy and rank ordering and keeps the wire stage unchanged', () => {
 it('loads complete old pages with noncompare parameters and preserves ns times', async () => {
     const request = jest.fn().mockResolvedValueOnce({ minTime: 0, maxTime: 3000000, total: 1001, data: Array.from({ length: 1000 }, (_, id) => row(id)) })
         .mockResolvedValueOnce({ minTime: 0, maxTime: 3000000, total: 1001, data: [row(1000)] });
-    const data = await new CommunicationApi(request).timeline(scope, 'allReduce', 'tail', undefined);
+    const sort = { orderBy: 'duration', order: 'descend' } as const;
+    const data = await new CommunicationApi(request).timeline(scope, 'allReduce', 'tail', sort);
+    expect(request.mock.calls.map(([, params]) => params)).toEqual([1, 2].map(currentPage => expect.objectContaining({ ...sort, currentPage })));
     expect(data.rows).toHaveLength(1001); expect(data.rows[0].operators[0].duration).toBe(2000000);
     expect(request.mock.calls[1][1]).toMatchObject({ currentPage: 2, pageSize: 1000, isCompare: false, targetOperatorName: 'tail', groupIdHash: 'hash', pgName: 'dp', baselineGroupIdHash: '' });
 });
@@ -57,7 +59,7 @@ it('does not fetch a second page after cancellation', async () => {
     const controller = new AbortController(); const request = jest.fn(async () => {
         controller.abort(); return { minTime: 0, maxTime: 3, total: 1001, data: Array.from({ length: 1000 }, (_, id) => row(id)) };
     });
-    await expect(new CommunicationApi(request).timeline(scope, TOTAL_OPERATOR, '', controller.signal)).rejects.toHaveProperty('name', 'AbortError');
+    await expect(new CommunicationApi(request).timeline(scope, TOTAL_OPERATOR, '', undefined, controller.signal)).rejects.toHaveProperty('name', 'AbortError');
     expect(request).toHaveBeenCalledTimes(1);
 });
 it('reads unpaged responses without requiring an invented total', async () => {
@@ -100,11 +102,23 @@ it('preserves group identity, backend ordering, null and zero without assigning 
     const items = [
         { groupName: '3985310405473756128', groupId: 'group_name_19', rangeRatio: 4.319597994375731, bandwidth: 20.905927651991874 },
         { groupName: '2', groupId: 'group_name_2', rangeRatio: null, bandwidth: null },
-        { groupName: '3', groupId: 'group_name_3', rangeRatio: 1, bandwidth: 0 },
+        { groupName: '3', groupId: 'group_name_3', rangeRatio: 0, bandwidth: 0 },
     ];
     const request = jest.fn().mockResolvedValue({ items }); const api = new CommunicationApi(request);
     expect(await api.groupRange('/c', '13')).toEqual({ items: items.map(item => ({ id: item.groupName, name: item.groupId, value: item.rangeRatio })) });
     expect(await api.groupBandwidth('/c', '13', 'HCCS')).toEqual({ items: items.map(item => ({ id: item.groupName, name: item.groupId, value: item.bandwidth })) });
+});
+
+it('reads the group range only from rangeRatio, even when rangeTime is present', async () => {
+    const items = [
+        { groupName: '1', groupId: 'a', rangeRatio: 1.25 },
+        { groupName: '2', groupId: 'b', rangeRatio: null },
+        { groupName: '3', groupId: 'c', rangeRatio: 2, rangeTime: 0 },
+        { groupName: '4', groupId: 'd', rangeRatio: 3, rangeTime: null },
+    ];
+    const api = new CommunicationApi(jest.fn().mockResolvedValue({ items }));
+    expect((await api.groupRange('/c', '13')).items.map(item => item.value)).toEqual([1.25, null, 2, 3]);
+    await expect(api.groupBandwidth('/c', '13', 'SDMA')).rejects.toThrow();
 });
 
 it('preserves operator names and zero range time', async () => {
@@ -129,7 +143,7 @@ it('retains the total for an empty page beyond the last page', async () => {
 });
 
 it.each([undefined, '0', NaN])('rejects missing or invalid metrics (%s) instead of treating them as null/zero', async value => {
-    const request = jest.fn().mockResolvedValue({ items: [{ groupName: 'hash', groupId: 'display', rangeRatio: value }] });
+    const request = jest.fn().mockResolvedValue({ items: [{ groupName: 'hash', groupId: 'display', rangeRatio: value, rangeTime: 1.5 }] });
     await expect(new CommunicationApi(request).groupRange('/c', '13')).rejects.toThrow();
 });
 

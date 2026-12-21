@@ -132,7 +132,6 @@ class VirtualClusterDatabase : public Database {
     bool ExecuteQueryAllMatrixList(const std::string &table, const std::string &stepColumn,
         const std::string &operatorColumn, const std::string &step, std::vector<MatrixInfoDo> &rows);
     const static inline int doubleReservedNum = 3;
-    const static inline int slowRankOpCount = 3;
     const std::string totalOpInfo = "Total Op Info";
     const std::string clusterParseStatus = "Cluster files parsing status";
     const std::string commonSql = "CREATE TABLE IF NOT EXISTS " + TABLE_EXPERT_HOTSPOT_INTO +

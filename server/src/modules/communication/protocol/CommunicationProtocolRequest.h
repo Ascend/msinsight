@@ -287,6 +287,7 @@ struct DurationListParams {
     std::string clusterPath;
     std::string groupIdHash;
     std::string baselineGroupIdHash;
+    uint32_t slowRankOpLimit = 3; // Legacy clients request the top three operators per slow rank.
     int64_t currentPage{};
     int64_t pageSize{};
     bool CheckParams(std::string &errorMsg) const {
@@ -351,6 +352,7 @@ struct DurationListParams {
             this->rankList.push_back(item);
         }
         this->groupIdHash = params.groupIdHash;
+        this->slowRankOpLimit = params.slowRankOpLimit;
         this->currentPage = params.currentPage;
         this->pageSize = params.pageSize;
     }

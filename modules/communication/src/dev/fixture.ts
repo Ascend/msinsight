@@ -17,7 +17,7 @@
  */
 import type { CommunicationRequest } from '../api';
 import { throwIfAborted } from '@insight/lib/connection';
-import type { HostContext } from '../domain/types';
+import type { HostContext, SlowOperator } from '../domain/types';
 import { TOTAL_OPERATOR } from '../domain/types';
 export const context: Partial<HostContext> = {
     project: 'Development preview',
@@ -27,10 +27,23 @@ export const context: Partial<HostContext> = {
     unitCount: 8,
     clusters: [{ name: '训练集群01', path: '/fixture/cluster', parsed: true, durationParsed: true }],
 };
-const operators = [TOTAL_OPERATOR, 'allReduce_0', 'reduceScatter_1', 'allGather_2'];
+const opTypes = ['allReduce', 'reduceScatter', 'allGather'];
+const operators = [TOTAL_OPERATOR, ...Array.from({ length: 20 }, (_, i) => `${opTypes[i % opTypes.length]}_${i}`)];
 const rankCount = 32;
+// The thumbnail uses ns and the slow-rank table uses us for the same operators.
+const rankOperators = (rankId: number): SlowOperator[] => operators.slice(1).map((name, i) => {
+    const maxStartTime = 3065000 + i * 10000;
+    const maxTime = 8000;
+    const diffTime = [1, 5, 0].includes(rankId) ? 5000 - i * 100 : 0;
+    return { name, maxStartTime, maxTime, diffTime, startTime: maxStartTime + rankId % 4 * 600, elapseTime: maxTime - diffTime };
+});
+const groupStrategies = Array.from({ length: 120 }, (_, id) => ['dp', 'tp', 'pp'][id % 3]);
 const groupBars = (iterationId: unknown, metric: 'rangeRatio' | 'bandwidth'): object => ({
-    items: Array.from({ length: 20 }, (_, id) => ({ groupName: `${iterationId}-${id}`, groupId: `group_name_${id}`, [metric]: id === 19 ? null : 7 / (id + 1) })),
+    items: groupStrategies.map((_, id) => ({
+        groupName: `${iterationId}-${id}`,
+        groupId: `group_name_${id}`,
+        [metric]: id === groupStrategies.length - 1 ? null : metric === 'rangeRatio' ? 81 / (id + 1) : 7 / (id + 1),
+    })),
 });
 const rankPage = (params: Record<string, unknown>): object => {
     const currentPage = Number(params.currentPage ?? 1); const pageSize = Number(params.pageSize ?? 20);
@@ -55,7 +68,7 @@ export const request: CommunicationRequest = async (command, params, signal) => 
         case 'communication/duration/iterations': return { iterationOrRankId: { compare: ['1', '2'], baseline: [] } };
         case 'communication/matrix/group':
             return {
-                data: ['dp', 'tp'].map((parallelStrategy, index) => ({
+                data: groupStrategies.map((parallelStrategy, index) => ({
                     group: `(${Array.from({ length: rankCount }, (_, n) => n).join(', ')})`,
                     parallelStrategy,
                     groupId: { compare: `group_name_${index}`, baseline: '' },
@@ -64,9 +77,30 @@ export const request: CommunicationRequest = async (command, params, signal) => 
             };
         case 'communication/duration/operatorNames':
         case 'communication/matrix/sortOpNames': return { operatorName: operators };
-        case 'communication/operatorLists': return { minTime: 3063000000, maxTime: 3095000000, data: Array.from({ length: rankCount }, (_, rankId) => ({ rankId, dbPath: `/fixture/rank-${rankId}.db`, lists: { baseline: [], compare: operators.slice(1).filter(name => params.operatorName === TOTAL_OPERATOR || name === params.operatorName).map((operatorName, index) => ({ operatorName, startTime: 3065000000 + index * 9000000 + (params.targetOperatorName ? 0 : rankId % 4 * 600000), duration: 7000000 - rankId % 4 * 400000 })) } })) };
+        case 'communication/operatorLists': return {
+            minTime: 3063000000,
+            maxTime: 3265000000,
+            data: Array.from({ length: rankCount }, (_, rankId) => {
+                const compare = rankOperators(rankId).filter(op => params.operatorName === TOTAL_OPERATOR || op.name === params.operatorName).map(op => ({
+                    operatorName: op.name,
+                    startTime: (params.targetOperatorName ? op.maxStartTime + op.diffTime : op.startTime) * 1000,
+                    duration: op.elapseTime * 1000,
+                }));
+                return { rankId, dbPath: `/fixture/rank-${rankId}.db`, lists: { baseline: [], compare } };
+            }),
+        };
         case 'communication/matrix/bandwidthInfo': return { matrixList: Array.from({ length: rankCount * rankCount }, (_, i) => ({ srcRank: i % rankCount, dstRank: Math.floor(i / rankCount), matrixData: { compare: { opName: String(params.operatorName), bandwidth: 10 + i % 7, transitSize: 7, transitTime: 0.5, transportType: i % 2 ? 'HCCS' : 'RDMA' } } })) };
-        case 'communication/duration/slow-rank/list': return { hasAdvice: true, fastRankId: '4', fastTotalElapseTime: 187834.54, data: [1, 5, 0].map(rankId => ({ rankId, totalElapseTime: 97490.628, totalDiffTime: 90343.912, opList: [{ name: 'allReduce_0', startTime: 3065000 + rankId % 4 * 600, elapseTime: 7000, diffTime: 1000, maxTime: 8000, maxStartTime: 3065000 }] })) };
+        case 'communication/duration/slow-rank/list': return {
+            hasAdvice: true,
+            fastRankId: '4',
+            fastTotalElapseTime: 160000,
+            data: [1, 5, 0].map(rankId => ({
+                rankId,
+                totalElapseTime: 79000,
+                totalDiffTime: 81000,
+                opList: rankOperators(rankId).slice(0, Number(params.slowRankOpLimit ?? 3)),
+            })),
+        };
         case 'communication/advisor': return { items: [] };
         case 'communication/bandwidth': return { items: ['SDMA', 'HCCS', 'SIO'].map(transportType => ({ transportType, transitSize: 4404.0859, transitTime: 39.4747, bandwidth: 111.5672, largePacketRatio: 0 })) };
         case 'communication/distribution': return { distributionData: ['HCCS', 'SIO'].includes(String(params.transportType)) ? JSON.stringify({ 0: [0, 0], 0.001: [34, 0.01], 0.0017: [8, 0.001], 0.0022: [3, 0.0003], 6.2915: [693, 39.4] }) : '' };

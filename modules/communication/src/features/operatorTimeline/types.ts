@@ -18,8 +18,8 @@
 import type { Operator, RankTimeline, Timeline } from '../../domain/types';
 import type { Range } from './navigation';
 
-/** Slow-rank navigation uses the fastest rank's rounded time window, in milliseconds. */
-export interface Highlight { rankId: string; name: string; startValue: number; endValue: number }
+/** Original start times (ms) only disambiguate repeated names. The thumbnail supplies the displayed times. */
+export interface Highlight { rankId: string; fastRankId: string; name: string; startTime: number; fastStartTime: number }
 export interface OperatorHit { row: RankTimeline; op: Operator }
 export interface TimelineProps {
     data: Timeline;

@@ -18,6 +18,7 @@
 import { graphic, type EChartsOption } from 'echarts';
 import { getDefaultChartOptions } from '@insight/lib/utils';
 import type { Theme } from '@emotion/react';
+import { HORIZONTAL_ZOOM_HEIGHT } from '../../components/layout';
 import type { CommunicationWebGLIndex } from './dataIndex';
 import { palette } from './colors';
 import type { Range } from './navigation';
@@ -45,7 +46,7 @@ export function chartOptions(index: CommunicationWebGLIndex, theme: Theme, webgl
                 end: horizontal[1],
                 xAxisIndex: 0,
                 bottom: 10,
-                height: 20,
+                height: HORIZONTAL_ZOOM_HEIGHT,
                 borderColor: '#d2dbee80',
             },
             {

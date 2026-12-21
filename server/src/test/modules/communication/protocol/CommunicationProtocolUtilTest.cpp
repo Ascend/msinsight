@@ -219,6 +219,25 @@ TEST_F(CommunicationProtocolUtilTest, ToOperatorListsRequestWithPagination) {
     EXPECT_EQ(request.params.pageSize, 256);
 }
 
+TEST_F(CommunicationProtocolUtilTest, SlowRankOperatorLimitDefaultsToThreeAndAllowsUpToTwenty) {
+    Dic::document_t json;
+    json.Parse(R"({"id":1,"type":"request","moduleName":"communication",
+        "command":"communication/duration/slow-rank/list","params":{}})");
+    std::string error;
+    auto request = protocol.FromJson(json, error);
+    ASSERT_NE(request, nullptr);
+    EXPECT_EQ(dynamic_cast<DurationListRequest &>(*request).params.slowRankOpLimit, 3U);
+
+    json["params"].AddMember("slowRankOpLimit", 20, json.GetAllocator());
+    request = protocol.FromJson(json, error);
+    ASSERT_NE(request, nullptr);
+    EXPECT_EQ(dynamic_cast<DurationListRequest &>(*request).params.slowRankOpLimit, 20U);
+    for (int invalid : {-1, 0, 21}) {
+        json["params"]["slowRankOpLimit"].SetInt(invalid);
+        EXPECT_EQ(protocol.FromJson(json, error), nullptr);
+    }
+}
+
 TEST_F(CommunicationProtocolUtilTest, ToDurationRequestLackIdTestReturnNull) {
     std::string reqJson = R"({"moduleName": "communication", "type": "request", "resultCallbackId": 0,
         "command": "communication/duration/list", "params": {"iterationId": 1}})";

@@ -17,6 +17,8 @@
  */
 import styled from '@emotion/styled';
 
+export const HORIZONTAL_ZOOM_HEIGHT = 20;
+
 export const SectionTitle = styled.h2(({ theme }) => ({
     margin: 0, fontWeight: 600, color: 'inherit', fontSize: theme.fontSizeMedium,
 }));

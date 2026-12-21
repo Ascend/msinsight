@@ -71,6 +71,37 @@ TEST(DbCommunicationPartialDataTest, DurationDoesNotRequireBandwidthOrMatrixTabl
     EXPECT_DOUBLE_EQ(result[0].rdmaBw, -1);
 }
 
+TEST(DbCommunicationPartialDataTest, SlowRankOperatorsKeepLargestPositiveDifferencesUpToRequestedLimit) {
+    std::recursive_mutex sqlMutex;
+    DbClusterDataBase database(sqlMutex);
+    ASSERT_TRUE(CreatePartialCommunicationData(database));
+    ASSERT_TRUE(database.ExecSql(
+        "WITH RECURSIVE ops(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM ops WHERE i < 22) "
+        "INSERT INTO ClusterCommunicationTime (step, rank_id, hccl_op_name, group_name, start_timestamp, elapsed_time) "
+        "SELECT 'step1', 0, 'op_' || i, 'group', 100, i FROM ops UNION ALL "
+        "SELECT 'step1', 1, 'op_' || i, 'group', 100, 1 FROM ops;"));
+    Dic::Protocol::DurationListParams params;
+    params.groupIdHash = "group";
+    params.iterationId = "1";
+    Dic::Protocol::RankDetailsForSlowRank rank;
+    rank.rankId = "1";
+    ASSERT_TRUE(database.QuerySlowOpByCommDuration(params, "0", rank));
+    ASSERT_EQ(rank.opDetails.size(), 3U);
+
+    params.slowRankOpLimit = 20;
+    rank.opDetails.clear();
+    ASSERT_TRUE(database.QuerySlowOpByCommDuration(params, "0", rank));
+    ASSERT_EQ(rank.opDetails.size(), 20U);
+    EXPECT_EQ(rank.opDetails.front().name, "op_22");
+    EXPECT_EQ(rank.opDetails.back().name, "op_3");
+
+    ASSERT_TRUE(database.ExecSql("DELETE FROM ClusterCommunicationTime WHERE elapsed_time > 3;"));
+    rank.opDetails.clear();
+    ASSERT_TRUE(database.QuerySlowOpByCommDuration(params, "0", rank));
+    ASSERT_EQ(rank.opDetails.size(), 2U);
+    EXPECT_EQ(rank.opDetails.back().name, "op_2");
+}
+
 TEST(DbCommunicationPartialDataTest, OperatorDetailsKeepMissingValuesAndRealZero) {
     std::recursive_mutex sqlMutex;
     DbClusterDataBase database(sqlMutex);

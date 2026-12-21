@@ -4,7 +4,7 @@
 
 页面依赖的 [公共请求与上下文 PR #1444](https://gitcode.com/Ascend/msinsight/merge_requests/1444) 和 [版本切换 PR #1450](https://gitcode.com/Ascend/msinsight/merge_requests/1450) 已合入 master。Summary 与 Communication 共用的版本切换、入口和消息约定见 [集群页面接入协议](../framework/src/cluster/README.md)。
 
-两版均跟随 framework 的语言设置，通信文案统一维护在 `../lib/src/i18n/communication/{zh,en}.json`。在组件中使用 `useTranslation('communication')`：含义相同的文案直接复用原键，如 `t('searchCriteria.CommunicationGroup')`；只有新版使用或需要不同措辞的文案放在 `modern` 下，如 `t('modern.rangeRatio')`。旧版词条保留原路径；版本切换由 framework 决定，无需在组件中按版本选择词典。
+两版均跟随 framework 的语言设置，通信文案统一维护在 `../lib/src/i18n/communication/{zh,en}.json`。在组件中使用 `useTranslation('communication')`：含义相同的文案直接复用原键，如 `t('searchCriteria.CommunicationGroup')`；只有新版使用或需要不同措辞的文案放在 `modern` 下，如 `t('modern.rangeTime')`。旧版词条保留原路径；版本切换由 framework 决定，无需在组件中按版本选择词典。
 
 ## 本地运行
 
@@ -49,11 +49,13 @@ node testing/run.cjs --module communication
 - `features/advice/`：集群诊断卡片；复用 lib ResizeTable、Tooltip 与原有中英文诊断文案，完整展示诊断数据及解决建议。
 - `features`：图表渲染、分页表格、模态抽屉及快慢卡；矩阵使用稀疏链路与坐标缩放，卡级表使用分页。
 
-所有图表禁用对比。顶部在集群后选择迭代 ID，图 01～06 共用该迭代。图 01 展示该迭代下所有通信域的极差比和带宽，图 02～06 还受通信域筛选影响。图 07 仅使用 `communication/advisor`，沿用集群范围，四类诊断直接展示在“专家建议”下方，仅切换集群时重新加载，不受迭代/通信域/算子筛选影响。诊断请求失败时保留重试，成功返回空诊断时隐藏整个底部建议模块；新版不再请求或展示 `communication/duration/list` 的耗时、带宽统计建议。图 02 和图 04 的算子条件互不影响。图 06 从图 05 行操作打开。抽屉打开时对整个 Communication main 设置 inert，并由 Drawer 管理焦点与滚动恢复。
+所有图表禁用对比。顶部在集群后选择迭代 ID，图 01～06 共用该迭代。图 01 展示该迭代下所有通信域的通信总耗时极差和带宽，图 02～06 还受通信域筛选影响。图 07 仅使用 `communication/advisor`，沿用集群范围，仅切换集群时重新加载，不受迭代/通信域/算子筛选影响。“专家建议”只展示发现问题的诊断。带宽抢占、字节对齐和通信重传按是否有问题算子判断，小包分析在任一传输类型的 `Issue` 为 `Yes` 时展示完整表格。所有诊断均无问题或结果为空时隐藏整个底部建议模块，诊断请求失败时保留重试。新版不再请求或展示 `communication/duration/list` 的耗时、带宽统计建议。图 02 和图 04 的算子条件互不影响。图 06 从图 05 行操作打开。抽屉打开时对整个 Communication main 设置 inert，并由 Drawer 管理焦点与滚动恢复。
+
+新版通信算子缩略图的“卡排序”仅作用于 `communication/operatorLists`。默认传 `orderBy=rank`、`order=ascend`，按卡的算子总耗时排序时传 `orderBy=duration`、`order=descend` 或 `ascend`。每一页使用相同的排序参数，前端按返回顺序合并展示。全量排序由后端在分页前执行，旧服务忽略新参数时仍会显示原顺序。
 
 单位：旧缩略图 `startTime/duration` 为 ns，显示时除以 1e6；旧快慢卡数据为 us，显示时除以 1000；旧矩阵和传输表的带宽 GB/s、大小 MB、时间 ms 沿用协议。
 
-## 四个新统计接口（2026-11-19 后端契约）
+## 四个新统计接口（前端约定）
 
 继续通过 framework 现有 WebSocket 和 lib 请求层调用，module 为 `communication`。成功响应已由公共层解包为 body，失败继续抛出带 code 的错误；页面不重复处理外层信封。
 
@@ -64,14 +66,16 @@ node testing/run.cjs --module communication
 | communication/operator/fluctuation | iterationId, groupName | `{ items: [{ opName, rangeTime }] }` |
 | communication/rank/statistics | iterationId, groupName, currentPage, pageSize, orderBy, order；按带宽排序另带 bandType | `{ items: [{ rankId, bandwidths: [{ bandType, bandwidth }] }], total, currentPage, pageSize }` |
 
-- `iterationId` 保留前导零。通信域选项按「groupId · 并行策略」显示，取值分别来自 `groupId.compare` 和 `parallelStrategy`，悬停时展示 `group` 中的 Rank 列表。域内统计请求的 `groupName` 取自 `groupIdHash.compare`，始终按字符串传递。
-- 极差比是最大耗时 / 最小耗时，无量纲；不是差值或百分比。域聚合带宽是总传输量 / 总传输时间；算子极差时长是最大耗时 - 最小耗时。前三图保留服务端顺序，不自行按指标值排名。
-- 卡级表的五个带宽列表头标注 GB，数值固定显示四位小数。极差比、域带宽和算子波动图按接口原值绘制，纵轴标题在轴线正上方居中，隐藏图例。提示保留六位小数，极差比无单位，带宽和耗时分别在数值后标注 GB/s、ms。指标名称由前端国际化词条提供。后端未返回异常阈值或标记，不推断红色高亮。
-- 极差比和域带宽的 `null` 保留为空值，真实 `0` 保留；卡级缺失带宽显示 `-`，不补 0。适配层保留全部带宽类型，表格仍只显示设计图中的 RDMA、SDMA、HCCS、PCIE、SIO 五列。
+- `iterationId` 保留前导零。通信域选项按「groupId · 并行策略 · Rank 列表」显示，取值分别来自 `groupId.compare`、`parallelStrategy` 和 `group`。悬停在选项上可查看完整 Rank 列表。域内统计请求的 `groupName` 取自 `groupIdHash.compare`，始终按字符串传递。
+- 通信域极差为同一迭代、同一通信域内各卡通信总耗时的最大值减去最小值。`communication/group/rangeRatio` 沿用 `rangeRatio` 字段返回极差（ms），前端直接展示该值。算子波动分析仍读取 `rangeTime`。
+- 极差分析按极差降序显示有效通信域，跳过空值，保留 0。展示范围默认为 Top 20，可选 Top 10、Top 20、Top 50、Top 100 或全部。切换展示范围只在前端截取数据，超过 20 条时可用缩放条浏览，切换迭代时保留展示范围。
+- 域聚合带宽是总传输量 / 总传输时间，算子极差时长是最大耗时 - 最小耗时。这两个图保留服务端顺序。
+- 卡级表的五个带宽列表头标注 GB，数值固定显示四位小数。通信域极差、域带宽和算子波动图按接口原值绘制，纵轴标题在轴线正上方居中，隐藏图例。提示保留六位小数，通信域极差和算子耗时标注 ms，带宽标注 GB/s。指标名称由前端国际化词条提供。后端未返回异常阈值或标记，不推断红色高亮。
+- 通信域极差和域带宽的 `null` 保留为空值，真实 `0` 保留；卡级缺失带宽显示 `-`，不补 0。适配层保留全部带宽类型，表格仍只显示设计图中的 RDMA、SDMA、HCCS、PCIE、SIO 五列。
 - 卡级表使用服务端分页（默认每页 20 卡）和全量排序，`orderBy` 仅为 `rankId` 或 `bandwidth`；排序带宽列通过 `bandType` 指定。切换集群/公共迭代/通信域重建表格，排序或每页大小变化回到第 1 页，取消排序恢复 rankId 升序。总数以 `total` 为准，空页仍保留分页入口。
 - 图 05 的响应只有带宽、没有通信耗时。打开抽屉后直接按当前集群、迭代、通信域和 rankId 请求旧 `distribution`、`bandwidth` 接口；后端不读取单卡 dbPath，不需要额外查询 `operatorLists`，也不依赖通信耗时数据解析完成。
 - 3108 显示“当前数据不支持该通信统计能力”，3109 显示“通信统计数据异常”，其他失败保留通用错误和重试；不将失败当作空数据。局部请求继续通过 useQuery 取消等待并隔离迟到响应，不设置前端超时。
-- 文档建议的点击域下钻未启用，沿用已确认的“没有新的联动”。
+- 点击极差图的柱子或横轴通信域名称时，用该项的 `groupName` 匹配通信域选项的 `groupIdHash.compare`，切换下方通信域并刷新域内图表。匹配失败时保留当前选择。
 
 ## framework 与 Summary 协作
 
@@ -97,7 +101,9 @@ node testing/run.cjs --module communication
 
 优先使用 `@insight/lib` 的 Button、Select、Checkbox、InputNumber、Tooltip、Dropdown、CollapsiblePanel、ResizeTable、MIChart，以及 SharedConfigProvider、GlobalStyles 和统一 theme。仅 lib 未提供的 Alert、Drawer、Slider 直接使用 antd，并继承系统样式；不按设计稿另建图表主题。
 
-旧图表按旧接口与交互语义重构：缩略图默认全卡、双轴缩放/平移、焦点范围内的快捷键、Ctrl/Shift 滚轮、尾对齐横向视口保留、原算子颜色映射、右键跳转；快慢卡保留专家建议与卡级汇总主表，按新版要求移除“可能的慢卡列表”标题、算子子表及其高亮联动；矩阵保留域内空卡坐标、卡内开关、数值区间、固定链路颜色、重复链路明细和缩放标签；通信包保留缺失/空数据区别与 SDMA 子链路层级。例外仅为已确认的新布局、筛选作用域、新版不支持对比及图 05 列范围。
+缩略图默认展示全部卡，保留双轴缩放/平移、焦点范围内的快捷键、Ctrl/Shift 滚轮、尾对齐横向视口、原算子颜色映射和右键跳转。矩阵保留域内空卡坐标、卡内开关、数值区间、固定链路颜色、重复链路明细和缩放标签。通信包保留缺失/空数据区别与 SDMA 子链路层级。
+
+“算子性能波动分析”下的“专家建议”最多列出 3 张慢卡。新版请求 `communication/duration/slow-rank/list` 时传入 `slowRankOpLimit: 20`，旧版省略该参数时每张卡默认返回 3 个算子。展开慢卡可查看耗时差值为正的算子，按差值降序排列。每张卡的算子子表在前端独立分页，每页 5 条，跨页排名连续，只有一页时隐藏分页栏。点击“在图中高亮”会将缩略图切回全部算子、取消尾部对齐，根据缩略图中最快卡和当前慢卡上对应算子的实际时间范围缩放，确保慢卡上的高亮算子完整可见。找不到最快卡上的对应算子时，按慢卡算子的时间范围缩放。通信矩阵的算子筛选保持不变。
 
 ## 真实接口联调记录（2026-11-17）
 

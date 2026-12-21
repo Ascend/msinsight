@@ -20,6 +20,7 @@ import { ChartController } from '../ChartController';
 import { createCommunicationTimeWebGLRenderer } from '../WebGLRenderer';
 import { disposeAdaptiveEchart, getAdaptiveEchart } from '@insight/lib/utils';
 import { getWebGLLayout } from '../geometry';
+import type { Operator } from '../../../domain/types';
 
 jest.mock('@insight/lib/utils', () => ({
     ...jest.requireActual('@insight/lib/utils'), getAdaptiveEchart: jest.fn(), disposeAdaptiveEchart: jest.fn(),
@@ -77,7 +78,10 @@ it('uses WebGL for operators while ECharts owns both slider axes', () => {
     const controller = new ChartController(node, data, theme, { onMenu: jest.fn(), onZoom: jest.fn() });
     jest.advanceTimersByTime(20);
     expect(node.dataset.renderer).toBe('webgl');
-    expect(chart.getOption().dataZoom.slice(0, 2).map((zoom: any) => zoom.type)).toEqual(['slider', 'slider']);
+    expect(chart.getOption().dataZoom.slice(0, 2)).toMatchObject([
+        { type: 'slider', xAxisIndex: 0, height: 20 },
+        { type: 'slider', yAxisIndex: 0, width: 20 },
+    ]);
     expect(chart.getOption().series).toEqual([]);
     expect(renderer.setData.mock.calls[0][0][0].original).toBe(data.rows[0].operators[0]);
     controller.dispose();
@@ -113,11 +117,38 @@ it('falls back to ECharts on context loss while preserving both zoom windows', (
     controller.dispose();
     expect(renderer.dispose).toHaveBeenCalledTimes(1);
 });
+it.each(['webgl', 'echarts'])('fits the displayed intervals of both ranks when highlighting with %s', mode => {
+    if (mode === 'echarts') { (createCommunicationTimeWebGLRenderer as jest.Mock).mockReturnValue(null); }
+    const op = (start: number, duration: number): Operator => ({
+        operatorName: 'allReduce', startTime: start * 1e6, duration: duration * 1e6,
+    });
+    const controller = new ChartController(node, {
+        minTime: 0,
+        maxTime: 60e6,
+        rows: [
+            { rankId: '4', dbPath: '/4.db', operators: [op(10, 8), op(40, 8)] },
+            { rankId: '1', dbPath: '/1.db', operators: [op(21, 3), op(49, 5)] },
+        ],
+    }, theme, { onMenu: jest.fn(), onZoom: jest.fn() });
+    const target = { rankId: '1', fastRankId: '4', name: 'allReduce' };
+    controller.highlight({ ...target, startTime: 21, fastStartTime: 10 });
+    expect(chart.getOption().dataZoom[0]).toMatchObject({ startValue: 10, endValue: 24 });
+    // The second pair was shifted from its original times for display.
+    controller.highlight({ ...target, startTime: 47, fastStartTime: 38 });
+    expect(chart.getOption().dataZoom[0]).toMatchObject({ startValue: 40, endValue: 54 });
+    if (mode === 'webgl') {
+        expect(renderer.setSelectedOperator).toHaveBeenLastCalledWith(1);
+    } else {
+        expect(chart.dispatchAction).toHaveBeenLastCalledWith({ type: 'highlight', seriesIndex: 0, name: '1' });
+    }
+    controller.dispose();
+});
 it('falls back when WebGL is unavailable and clears the five-second selection timer', () => {
     (createCommunicationTimeWebGLRenderer as jest.Mock).mockReturnValue(null);
     const controller = new ChartController(node, data, theme, { onMenu: jest.fn(), onZoom: jest.fn() });
     expect(node.dataset.renderer).toBe('echarts');
-    controller.highlight({ rankId: '4', name: '<allReduce>', startValue: 1, endValue: 6 });
+    controller.highlight({ rankId: '4', fastRankId: 'missing', name: '<allReduce>', startTime: 0, fastStartTime: 0 });
+    expect(chart.getOption().dataZoom[0]).toMatchObject({ startValue: 1, endValue: 6 });
     expect(chart.dispatchAction).toHaveBeenCalledWith(expect.objectContaining({ type: 'highlight' }));
     jest.advanceTimersByTime(5000);
     expect(chart.dispatchAction).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'downplay' }));
