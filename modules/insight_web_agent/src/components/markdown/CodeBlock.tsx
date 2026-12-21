@@ -16,40 +16,15 @@
  * -------------------------------------------------------------------------
  */
 import styled from '@emotion/styled';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import checkIcon from '../../icons/check.svg';
 import copyIcon from '../../icons/copy.svg';
 import { displayLanguage, escapeHtml, highlightCode } from './highlight';
+import { copyToClipboard } from './copyToClipboard';
 
 const COLLAPSE_LINE_LIMIT = 30;
 const MAX_HIGHLIGHT_LENGTH = 200000;
-
-const copyToClipboard = async (value: string): Promise<boolean> => {
-    if (navigator.clipboard?.writeText) {
-        try {
-            await navigator.clipboard.writeText(value);
-            return true;
-        } catch {
-            // Falls back to the execCommand path below for restricted renderers.
-        }
-    }
-    const textarea = document.createElement('textarea');
-    textarea.value = value;
-    textarea.setAttribute('readonly', '');
-    textarea.style.position = 'fixed';
-    textarea.style.top = '-9999px';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    try {
-        textarea.select();
-        return document.execCommand?.('copy') === true;
-    } catch {
-        return false;
-    } finally {
-        document.body.removeChild(textarea);
-    }
-};
 
 const Shell = styled.div`
     min-width: 0;
@@ -266,7 +241,7 @@ export const CodeBlock = ({
             <div className="md-code-toolbar">
                 <span className="md-code-language">{displayLanguage(language)}</span>
                 <div className="md-code-actions">
-                    {collapsible ? (
+                    {collapsible && (
                         <button
                             aria-expanded={expanded}
                             className="md-code-button"
@@ -275,7 +250,7 @@ export const CodeBlock = ({
                         >
                             {t(expanded ? 'codeCollapse' : 'codeExpand')}
                         </button>
-                    ) : null}
+                    )}
                     <button
                         aria-pressed={wrapped}
                         className="md-code-button"

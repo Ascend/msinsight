@@ -84,7 +84,7 @@ const MarkdownLink: NonNullable<Components['a']> = ({ node: _node, href, ...prop
     }
     if (href?.startsWith('#')) return <a {...props} href={href} />;
     const link = <a {...props} href={href} rel="noopener noreferrer" target="_blank" />;
-    return href && /^https?:\/\//i.test(href) ? <LinkContextMenu url={href} kind="web">{link}</LinkContextMenu> : link;
+    return href && /^https?:\/\//i.test(href) ? <LinkContextMenu url={href}>{link}</LinkContextMenu> : link;
 };
 
 const MARKDOWN_COMPONENTS: Components = {

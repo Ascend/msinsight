@@ -5,7 +5,33 @@
  */
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { LinkContextMenu } from './LinkContextMenu';
+import { useTranslation } from 'react-i18next';
+import { Tooltip } from '@insight/lib/components';
+import { requestHostOpenLink } from '../../connection';
+import { showMessage } from '../feedback/showMessage';
+import { copyToClipboard } from './copyToClipboard';
+
+function CopyLinkButton({ url }: { url: string }): JSX.Element {
+    const { t } = useTranslation('insightWebAgent');
+    const [copied, setCopied] = useState(false);
+    const timer = useRef<number>();
+    useEffect(() => () => window.clearTimeout(timer.current), []);
+
+    const copy = async (event: React.MouseEvent<HTMLButtonElement>): Promise<void> => {
+        const button = event.currentTarget;
+        const success = await copyToClipboard(url);
+        if (!success) showMessage('error', t('copyLinkFailed'));
+        if (!button.isConnected) return;
+        window.clearTimeout(timer.current);
+        setCopied(success);
+        if (success) timer.current = window.setTimeout(() => setCopied(false), 1500);
+    };
+
+    const label = t(copied ? 'codeCopied' : 'copyLink');
+    return <Tooltip title={label} trigger={['hover', 'focus']} zIndex={1080}>
+        <button type="button" className={`rag-citation-copy${copied ? ' is-copied' : ''}`} aria-label={label} onClick={copy} />
+    </Tooltip>;
+}
 
 export function CitationBadgeView({ url, number, title, docName }: {
     url: string; number: number; title: string; docName: string;
@@ -13,7 +39,7 @@ export function CitationBadgeView({ url, number, title, docName }: {
     const anchor = useRef<HTMLSpanElement>(null);
     const badge = useRef<HTMLAnchorElement>(null);
     const popup = useRef<HTMLDivElement>(null);
-    const menuOpen = useRef(false);
+    const { t } = useTranslation('insightWebAgent');
     const timer = useRef<ReturnType<typeof setTimeout>>();
     const id = useId();
     const [point, setPoint] = useState<{ x: number; y: number }>();
@@ -21,15 +47,12 @@ export function CitationBadgeView({ url, number, title, docName }: {
     const close = (): void => { cancelClose(); setPoint(undefined); };
     const scheduleClose = (): void => {
         cancelClose();
-        if (menuOpen.current) return;
         timer.current = setTimeout(() => {
-            if (!popup.current?.contains(document.activeElement) && document.activeElement !== badge.current) close();
+            // A mouse click can leave focus on the card or copy button after the pointer leaves.
+            const focused = document.activeElement;
+            if ((focused === badge.current || popup.current?.contains(focused)) && focused?.matches(':focus-visible')) return;
+            close();
         }, 300);
-    };
-    const onMenuOpenChange = (visible: boolean): void => {
-        menuOpen.current = visible;
-        if (visible) cancelClose();
-        else if (!badge.current?.matches(':hover') && !popup.current?.matches(':hover')) scheduleClose();
     };
     const open = (x?: number, y?: number): void => {
         cancelClose();
@@ -79,8 +102,6 @@ export function CitationBadgeView({ url, number, title, docName }: {
         const dismiss = (): void => setPoint(undefined);
         const key = (event: KeyboardEvent): void => { if (event.key === 'Escape') dismiss(); };
         const outside = (event: PointerEvent): void => {
-            // The dropdown lives in a separate portal and handles its own outside clicks.
-            if (menuOpen.current) return;
             if (event.target instanceof Node && !anchor.current?.contains(event.target) && !popup.current?.contains(event.target)) dismiss();
         };
         window.addEventListener('scroll', dismiss, true);
@@ -96,10 +117,18 @@ export function CitationBadgeView({ url, number, title, docName }: {
     }, [point]);
     useEffect(() => () => clearTimeout(timer.current), []);
 
-    const link = { href: url, target: '_blank', rel: 'noopener noreferrer' };
-    const citation = <span className="rag-citation-anchor" ref={anchor}>
-        <a {...link} ref={badge} className={`rag-citation-badge${point ? ' is-open' : ''}`}
-            aria-label={`${number}: ${docName}`} aria-describedby={point ? id : undefined}
+    const openSource = (event: React.MouseEvent<HTMLAnchorElement>): void => {
+        const request = requestHostOpenLink(url, 'citation');
+        if (!request) return;
+        event.preventDefault();
+        void request.then(accepted => {
+            if (!accepted) showMessage('error', t('linkOpenFailed'));
+        });
+    };
+    // React portal events bubble to this anchor, including context clicks on the copy button.
+    return <span className="rag-citation-anchor" ref={anchor} onContextMenu={event => event.preventDefault()}>
+        <a href={url} target="_blank" rel="noopener noreferrer" ref={badge} className={`rag-citation-badge${point ? ' is-open' : ''}`}
+            aria-label={`${number}: ${docName}`} aria-controls={point ? id : undefined} aria-expanded={Boolean(point)}
             onMouseEnter={(event) => open(event.clientX, event.clientY)} onMouseLeave={scheduleClose}
             onFocus={() => open()} onBlur={scheduleClose}
             onKeyDown={(event) => {
@@ -109,9 +138,9 @@ export function CitationBadgeView({ url, number, title, docName }: {
                 }
             }}
             onClick={(event) => { event.preventDefault(); open(); }}>{number}</a>
-        {point && createPortal(<div ref={popup} id={id} role="tooltip" className="rag-citation-popup"
+        {point && createPortal(<div ref={popup} id={id} role="group" aria-label={docName} className="rag-citation-popup"
             onMouseEnter={cancelClose} onMouseLeave={scheduleClose} onFocus={cancelClose} onBlur={scheduleClose}>
-            <a {...link} className="rag-citation-card" aria-label={title}>
+            <a href={url} target="_blank" rel="noopener noreferrer" className="rag-citation-card" aria-label={title} onClick={openSource}>
                 <span className="rag-citation-title" title={title}>{title}</span>
                 <span className="rag-citation-url" title={url}>
                     <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true">
@@ -120,7 +149,7 @@ export function CitationBadgeView({ url, number, title, docName }: {
                     </svg><span>{url}</span>
                 </span>
             </a>
+            <CopyLinkButton key={url} url={url} />
         </div>, document.body)}
     </span>;
-    return <LinkContextMenu url={url} kind="citation" onOpenChange={onMenuOpenChange}>{citation}</LinkContextMenu>;
 }

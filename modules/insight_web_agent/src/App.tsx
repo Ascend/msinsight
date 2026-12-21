@@ -19,7 +19,7 @@ import { Global, ThemeProvider } from '@emotion/react';
 import i18n from '@insight/lib/i18n';
 import { SharedConfigProvider } from '@insight/lib/SharedConfigProvider';
 import { GlobalStyles, themeInstance } from '@insight/lib/theme';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { isBackendUnavailableError, updateContext } from './api';
 import { ACP_NODE_VERSION, ACP_STATUS, apiBase } from './env';
 import { reportBackendUnavailable } from './backendConnection';
@@ -37,6 +37,11 @@ const App = (): JSX.Element => {
     const [themeName, setThemeName] = useState(themeInstance.getCurrentTheme());
     const [locale, setLocale] = useState<Locale>((i18n.language as Locale) || 'zhCN');
     const [project, setProject] = useState<ActiveProject>();
+
+    // Keep portal styles in sync with the restored theme before the first paint.
+    useLayoutEffect(() => {
+        themeInstance.setCurrentTheme(themeName);
+    }, [themeName]);
 
     useEffect(() => {
         if (ACP_STATUS !== 'ready' && ACP_STATUS !== 'starting') {
@@ -57,7 +62,6 @@ const App = (): JSX.Element => {
         };
         const applyTheme = (isDark: boolean): void => {
             const nextTheme = isDark ? 'dark' : 'light';
-            themeInstance.setCurrentTheme(nextTheme);
             localStorage.setItem('theme', JSON.stringify(nextTheme));
             setThemeName(nextTheme);
         };

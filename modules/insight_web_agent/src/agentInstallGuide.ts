@@ -15,7 +15,6 @@ const GUIDES = {
 export interface AgentInstallGuide {
     name: string;
     requiresAdapter: boolean;
-    guideUrl: string;
     rawUrl: string;
 }
 
@@ -28,7 +27,6 @@ export const resolveAgentInstallGuide = (name: string, language: string): AgentI
     return {
         name: guide.name,
         requiresAdapter: kind === 'claude' || kind === 'codex',
-        guideUrl: `https://gitcode.com/Ascend/msinsight/blob/${path}`,
         rawUrl: `https://raw.gitcode.com/Ascend/msinsight/raw/${path}`,
     };
 };

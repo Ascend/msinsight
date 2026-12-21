@@ -74,11 +74,28 @@
     background: #4a64ca;
 }
 
+body.theme_dark .rich-text a.rag-citation-badge {
+    background: #344777;
+    color: #e4ebff;
+}
+
+body.theme_dark .rich-text a.rag-citation-badge:is(:hover, :focus-visible, .is-open) {
+    background: #4861b5;
+    color: #fff;
+}
+
 .rag-citation-popup {
+    --citation-accent: #526dd1;
+    --citation-muted: #686d76;
     position: fixed;
     z-index: 1070;
     box-sizing: border-box;
     width: min(328px, calc(100vw - 24px));
+}
+
+body.theme_dark .rag-citation-popup {
+    --citation-accent: #a3b7ff;
+    --citation-muted: #b7becb;
 }
 
 .rag-citation-popup .rag-citation-card {
@@ -87,7 +104,7 @@
     cursor: pointer;
     text-decoration: none;
     border-radius: 16px;
-    background: #fff;
+    background: var(--mi-bg-color-lighter, #fff);
     box-shadow: 0 8px 32px #263c5420;
 }
 
@@ -97,7 +114,7 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
     overflow-wrap: anywhere;
-    color: #252525;
+    color: var(--mi-text-color-primary, #252525);
     font-size: 13px;
     font-weight: 600;
     line-height: 1.6;
@@ -109,7 +126,8 @@
     align-items: center;
     gap: 7px;
     margin-top: 7px;
-    color: #838383;
+    padding-right: 32px;
+    color: var(--citation-muted);
     font-size: 11px;
     line-height: 1.6;
     text-decoration: none;
@@ -123,5 +141,34 @@
     text-overflow: ellipsis;
 }
 
-.rag-citation-card:is(:hover, :focus-visible) .rag-citation-title,
-.rag-citation-card:is(:hover, :focus-visible) .rag-citation-url { color: #526dd1; }
+.rag-citation-card:is(:hover, :focus-visible) .rag-citation-title { color: var(--citation-accent); }
+
+.rag-citation-copy {
+    position: absolute;
+    right: 16px;
+    bottom: 11px;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--citation-muted);
+    cursor: pointer;
+}
+
+.rag-citation-copy::before {
+    content: '';
+    width: 14px;
+    height: 14px;
+    background: currentColor;
+    mask: url('../../icons/copy.svg') center / contain no-repeat;
+}
+
+.rag-citation-copy.is-copied::before { mask-image: url('../../icons/check.svg'); }
+.rag-citation-copy:is(:hover, :focus-visible, .is-copied) {
+    color: var(--citation-accent);
+    background: var(--mi-color-primary-light-5, #ecf5ff);
+}

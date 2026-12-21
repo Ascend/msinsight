@@ -1056,8 +1056,8 @@ test('copies only the selected unavailable agent installation prompt without cre
             expect(card).toHaveAttribute('title', 'This agent was not detected. Check that it is installed and the launch command is correct.');
             fireEvent.click(card);
             const path = `msinsight2.0/docs/en/install_guide/agents/${file}`;
-            expect(screen.getByRole('alert')).toHaveTextContent(`${name} was not detected. Click the button below to copy the installation prompt`);
-            expect(screen.getByRole('link', { name: /View installation guide/ })).toHaveAttribute('href', `https://gitcode.com/Ascend/msinsight/blob/${path}`);
+            expect(screen.getByRole('alert')).toHaveTextContent(`${name} was not detected. You can use the button below to copy the installation prompt and send it to any local AI assistant. Follow its instructions to complete installation and configuration.`);
+            expect(within(screen.getByRole('alert')).queryByRole('link')).not.toBeInTheDocument();
             expect(screen.queryByText('Copy as custom agent')).not.toBeInTheDocument();
             expect(screen.getByLabelText('Command')).toHaveProperty('readOnly', true);
             expect(screen.getByLabelText('Save and switch to selected agent')).toBeDisabled();
@@ -1071,11 +1071,11 @@ test('copies only the selected unavailable agent installation prompt without cre
             expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
         }
         await act(async () => { await i18n.changeLanguage('zhCN'); });
-        expect(screen.getByRole('alert')).toHaveTextContent('当前环境未检测到 OpenCode。请点击下方按钮复制安装提示词');
         for (const [name, file] of guides) {
             fireEvent.click(screen.getByRole('button', { name: new RegExp(name) }));
+            expect(screen.getByRole('alert')).toHaveTextContent(`当前环境未检测到 ${name}。可点击下方按钮复制安装提示词，发送给任意本地 AI 助手，按引导完成安装及配置。`);
             const path = `msinsight2.0/docs/zh/install_guide/agents/${file}`;
-            expect(screen.getByRole('link', { name: /查看安装指南/ })).toHaveAttribute('href', `https://gitcode.com/Ascend/msinsight/blob/${path}`);
+            expect(within(screen.getByRole('alert')).queryByRole('link')).not.toBeInTheDocument();
             fireEvent.click(screen.getByRole('button', { name: /复制安装提示词/ }));
             const url = `https://raw.gitcode.com/Ascend/msinsight/raw/${path}`;
             const target = name === 'Claude Code' || name === 'Codex' ? '独立 CLI 和 ACP 适配器' : ' CLI 和内置 ACP 功能';
@@ -1084,7 +1084,7 @@ test('copies only the selected unavailable agent installation prompt without cre
         writeText.mockRejectedValueOnce(new Error('Clipboard access denied'));
         fireEvent.click(screen.getByRole('button', { name: /复制安装提示词/ }));
         expect(await screen.findByText(/复制失败.*Clipboard access denied/)).toBeVisible();
-        expect(screen.getByRole('link', { name: /查看安装指南/ })).toBeVisible();
+        expect(within(screen.getByRole('alert')).getByRole('button', { name: /复制安装提示词/ })).toBeEnabled();
         expect(mockSaveAgentServersConfig).not.toHaveBeenCalled();
     } finally {
         if (original) Object.defineProperty(navigator, 'clipboard', original);
@@ -1103,7 +1103,7 @@ test('keeps the generic unavailable hint for catalog entries without a guide', a
     fireEvent.click(screen.getByRole('button', { name: 'Other Not detected' }));
     expect(screen.getByRole('alert')).toHaveTextContent('This agent was not detected');
     expect(screen.getByRole('button', { name: 'Copy as custom agent' })).toBeVisible();
-    expect(screen.queryByRole('link', { name: /View installation guide/ })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('alert')).queryByRole('link')).not.toBeInTheDocument();
 });
 
 test('shows available auto-detected agents as read-only and copies them into a custom draft', async () => {
