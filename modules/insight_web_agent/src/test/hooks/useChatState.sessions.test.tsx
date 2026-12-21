@@ -36,6 +36,7 @@ jest.mock('../../api', () => ({
     sendPrompt: jest.fn(),
     cancelPrompt: jest.fn(),
     setSessionMode: jest.fn(),
+    setSessionModel: jest.fn(),
     isBackendUnavailableError: jest.fn(() => false),
     claimFrontendCommand: jest.fn(),
     respondFrontendCommand: jest.fn(),
@@ -710,6 +711,27 @@ test('switching back to an agent does not accept its previous in-flight history 
     expect(chat.activeAgentName).toBe('agent-a');
     expect(chat.currentSessionId).toBe('shared-id');
     expect(chat.messages).toEqual(messages);
+});
+
+test('OpenCode switch notice uses the short label while the request uses the full id', async () => {
+    emit({
+        type: 'state',
+        state: {
+            agentInfo: { name: 'opencode' },
+            configOptions: [{
+                id: 'model',
+                category: 'model',
+                type: 'select',
+                name: 'Model',
+                currentValue: 'a/old',
+                options: [{ value: 'a/old', name: 'A / Old' }, { value: 'b/org/id', name: 'B / Org/Model' }],
+            }],
+        },
+    });
+    (api.setSessionModel as jest.Mock).mockResolvedValue({ ok: true });
+    await act(async () => { await chat.setModel('b/org/id'); });
+    expect(api.setSessionModel).toHaveBeenCalledWith('b/org/id', undefined);
+    expect(chat.notices[0]).toMatchObject({ type: 'model_switch', model: 'Org/Model' });
 });
 
 test('permission mode can change during a reply and becomes the next draft default', async () => {

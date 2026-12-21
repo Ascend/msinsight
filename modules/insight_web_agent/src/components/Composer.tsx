@@ -16,7 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import styled from '@emotion/styled';
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { ArrowUpOutlined } from '@ant-design/icons';
 import type { TFunction } from 'i18next';
@@ -30,6 +30,7 @@ import closeIcon from '../icons/close.svg';
 import stopIcon from '../icons/stop.svg';
 import agentIcon from '../icons/agent.svg';
 import modelIcon from '../icons/model.svg';
+import { modelDisplayOptions, type ModelOption } from '../modelDisplayName';
 import { CommandChip, CompletionIcon, findLeadingCompletion, getCompletionItems, type CompletionItem } from './CommandChip';
 import { AgentSelect } from './AgentSelect';
 
@@ -624,7 +625,7 @@ export const Composer = (): JSX.Element => {
     const [chipSelection, setChipSelection] = useState<'start' | 'selected'>();
     const [queueExpanded, setQueueExpanded] = useState(true);
     const { t } = useTranslation('insightWebAgent');
-    const { activeAgentName, addImages, availableCommands, availableSkills, browsingInputHistory, moveInputHistory, cancelMessage, clearQueuedPrompts, composerRef, configOptions, configOptionsLoading, contextUsage, currentSessionId, images, input, pendingPrompt, queuedCount, queuedPrompts, removeImage, removeQueuedPrompt, sendMessage, setInput, setMode, setModel } = useChatState();
+    const { activeAgentName, agentInfo, addImages, availableCommands, availableSkills, browsingInputHistory, moveInputHistory, cancelMessage, clearQueuedPrompts, composerRef, configOptions, configOptionsLoading, contextUsage, currentSessionId, images, input, pendingPrompt, queuedCount, queuedPrompts, removeImage, removeQueuedPrompt, sendMessage, setInput, setMode, setModel } = useChatState();
     const [typedDuringReply, setTypedDuringReply] = useState(false);
     const [inputFocused, setInputFocused] = useState(false);
     const draftChip = insertedItem && findLeadingCompletion(input, [insertedItem]);
@@ -666,7 +667,8 @@ export const Composer = (): JSX.Element => {
         return () => observer.disconnect();
     }, [composerRef, input, chip]);
     const modelConfig = getModelConfig(configOptions);
-    const modelOptions = flattenConfigValues(modelConfig?.options ?? []);
+    const modelOptions = useMemo(() => modelDisplayOptions(flattenConfigValues(modelConfig?.options ?? []),
+        agentInfo?.name ?? activeAgentName), [modelConfig, agentInfo?.name, activeAgentName]);
     const modeConfig = getModeConfig(configOptions);
     const modeOptionTitles: Record<string, string> = activeAgentName === 'msinsight-native'
         ? {
@@ -1055,7 +1057,7 @@ const readImageFile = (file: File): Promise<{ id: string; name: string; mimeType
 
 const createConfigPicker = (
     config: ConfigOption | undefined,
-    options: Array<ConfigOptionValue & { title?: string }>,
+    options: ModelOption[],
     disabled: boolean,
     onChange: (value: string) => Promise<void>,
     icon: string,
@@ -1074,6 +1076,8 @@ const createConfigPicker = (
                 value: option.value,
                 label: option.name || option.value,
                 title: option.title,
+                detail: option.detail,
+                group: search ? option.group : undefined,
                 warning: config.category === 'mode' && option.value === 'full-access',
             }))}
             placement="top"

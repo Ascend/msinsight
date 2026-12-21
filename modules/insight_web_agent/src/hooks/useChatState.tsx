@@ -29,6 +29,7 @@ import {
 } from 'react';
 import { t } from 'i18next';
 import { toCommandError } from '@insight/lib/FrontendAgentCommand';
+import { modelDisplayOptions } from '../modelDisplayName';
 import { cancelPrompt, claimFrontendCommand, deleteSession, exportSession, fetchAgents, fetchSessions, fetchState, isBackendUnavailableError, loadSession, renameSession, refreshAgents as requestAgentRefresh, respondFrontendCommand, respondPermission, sendPrompt, setSessionMode, setSessionModel, switchAgent } from '../api';
 import { downloadSessionExport } from '../sessionExportDownload';
 import type { ActiveProject } from '../connection';
@@ -983,7 +984,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         if (!model || activePendingPrompt(state)) return;
         const currentModel = getModelConfig(getActiveConfigOptions(state))?.currentValue;
         if (model === currentModel) return;
-        const modelLabel = resolveModelLabel(getActiveConfigOptions(state), model);
+        const modelLabel = resolveModelLabel(getActiveConfigOptions(state), model, state.agentInfo?.name ?? state.activeAgentName);
         try {
             const response = await setSessionModel(model, state.activeSessionId);
             setState((current) => {
@@ -1323,8 +1324,9 @@ export const createModelSwitchNotice = (model: string, messages: ChatMessage[]):
     afterMessageId: messages.at(-1)?.id,
 });
 
-export const resolveModelLabel = (configOptions: ConfigOption[], model: string): string => {
-    const option = flattenConfigValues(getModelConfig(configOptions)?.options ?? []).find((item) => item.value === model);
+export const resolveModelLabel = (configOptions: ConfigOption[], model: string, agentName?: string): string => {
+    const options = flattenConfigValues(getModelConfig(configOptions)?.options ?? []);
+    const option = modelDisplayOptions(options, agentName).find((item) => item.value === model);
     return option?.name || model;
 };
 

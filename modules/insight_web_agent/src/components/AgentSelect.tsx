@@ -16,7 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import styled from '@emotion/styled';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AriaAttributes, CSSProperties, FocusEventHandler, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import { createImeCompositionTracker } from '../imeComposition';
@@ -28,6 +28,8 @@ export interface AgentSelectOption {
     value: string;
     label: ReactNode;
     title?: string;
+    detail?: string;
+    group?: { id: string; label: string };
     icon?: ReactNode;
     disabled?: boolean;
     warning?: boolean;
@@ -279,6 +281,59 @@ const Container = styled.div`
         cursor: pointer;
     }
 
+    .agent-select-group {
+        min-width: 0;
+    }
+
+    .agent-select-group-heading {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        height: 28px;
+        padding: 0 8px;
+        background: ${(props): string => props.theme.mode === 'dark' ? props.theme.bgColorLight : props.theme.bgColor};
+        color: ${(props): string => props.theme.textColorSecondary};
+        font-size: 12px;
+        font-weight: 600;
+    }
+
+    .agent-select-group-heading span {
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+    }
+
+    .agent-select-group-heading small {
+        margin-left: auto;
+        padding: 0 6px;
+        border-radius: 8px;
+        line-height: 16px;
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+        background: ${(props): string => props.theme.agentWelcomeCardBackgroundColor};
+    }
+
+    .agent-select-group + .agent-select-group {
+        margin-top: 4px;
+        border-top: 1px solid ${(props): string => props.theme.borderColorLight};
+    }
+
+    .agent-select-group .agent-select-option {
+        padding-left: 16px;
+    }
+
+    .agent-select-detail {
+        max-width: 50%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: ${(props): string => props.theme.textColorSecondary};
+        font-size: 12px;
+    }
+
     .agent-select-option:hover,
     .agent-select-option.focused {
         background: ${(props): string => props.theme.agentWelcomeCardBackgroundColor};
@@ -396,12 +451,23 @@ export const AgentSelect = ({
         ?? (typeof selectedOption?.label === 'string' ? selectedOption.label : undefined);
     const searchable = Boolean(search);
     const positioned = Boolean(dropdownPosition);
-    const visibleOptions = useMemo<AgentSelectOption[]>(() => {
+    const sections = useMemo(() => {
         const keyword = searchable ? query.trim().toLowerCase() : '';
-        const filtered = keyword ? options.filter((option) => [option.value, option.title, typeof option.label === 'string' ? option.label : '']
-            .some((text) => text?.toLowerCase().includes(keyword))) : options;
-        return filtered;
+        const filtered = keyword
+            ? options.filter((option) => [option.value, option.title, option.group?.label, typeof option.label === 'string' ? option.label : '']
+                .some((text) => text?.toLowerCase().includes(keyword)))
+            : options;
+        const groups = new Map<string | undefined, AgentSelectOption[]>();
+        for (const option of filtered) {
+            const id = option.group?.id;
+            const items = groups.get(id) ?? [];
+            items.push(option);
+            groups.set(id, items);
+        }
+        return Array.from(groups.values());
     }, [options, query, searchable]);
+    // Focus indices follow rendered rows; headings never participate in keyboard selection.
+    const visibleOptions = useMemo(() => sections.flat(), [sections]);
 
     useEffect(() => {
         if (!open) {
@@ -502,7 +568,9 @@ export const AgentSelect = ({
             if (!optionsElement || !selectedElement) return;
             const optionTop = selectedElement.getBoundingClientRect().top - optionsElement.getBoundingClientRect().top + optionsElement.scrollTop;
             const optionBottom = optionTop + selectedElement.offsetHeight;
-            if (optionTop < optionsElement.scrollTop) optionsElement.scrollTop = optionTop;
+            const heading = selectedElement.closest('.agent-select-group')?.querySelector<HTMLElement>('.agent-select-group-heading');
+            const visibleTop = optionTop - (heading?.offsetHeight ?? 0);
+            if (visibleTop < optionsElement.scrollTop) optionsElement.scrollTop = visibleTop;
             if (optionBottom > optionsElement.scrollTop + optionsElement.clientHeight) {
                 optionsElement.scrollTop = optionBottom - optionsElement.clientHeight;
             }
@@ -564,6 +632,72 @@ export const AgentSelect = ({
         ? { top: dropdownPosition.top, left: dropdownPosition.left }
         : { top: 0, left: 0, visibility: 'hidden' };
 
+    const renderOption = (option: AgentSelectOption, index: number): JSX.Element => {
+        const selected = option.value === value;
+        // Only removal-enabled selects need a non-button option container.
+        const Option = onRemove ? 'div' : 'button';
+        return (
+            <Option
+                aria-selected={selected}
+                aria-label={onRemove ? option.title ?? (typeof option.label === 'string' ? option.label : undefined) : undefined}
+                aria-disabled={onRemove ? Boolean(option.disabled) : undefined}
+                className={`agent-select-option ${selected ? 'selected' : ''} ${focusedIndex === index ? 'focused' : ''} ${option.warning ? 'warning' : ''}`}
+                disabled={onRemove ? undefined : option.disabled}
+                tabIndex={onRemove ? option.disabled ? -1 : 0 : undefined}
+                id={`${listboxId}-${index}`}
+                key={option.value}
+                onClick={() => closeAndSelect(option)}
+                onFocus={onRemove ? () => setFocusedIndex(index) : undefined}
+                onMouseEnter={() => setFocusedIndex(index)}
+                onMouseDown={searchable ? (event: MouseEvent<HTMLElement>) => event.preventDefault() : undefined}
+                onKeyDown={onRemove
+                    ? (event: KeyboardEvent<HTMLElement>) => {
+                        if (event.target !== event.currentTarget) return;
+                        if (event.key === ' ' && !ime.shouldIgnoreShortcut(event)) {
+                            event.preventDefault();
+                            closeAndSelect(option);
+                        } else handleKeyDown(event);
+                    }
+                    : undefined}
+                role="option"
+                title={option.title}
+                type={onRemove ? undefined : 'button'}
+            >
+                {option.icon ? <span aria-hidden="true" className="agent-select-option-icon">{option.icon}</span> : null}
+                <span
+                    className="agent-select-label"
+                    title={option.title ?? (typeof option.label === 'string' ? option.label : undefined)}
+                >
+                    {option.label}
+                </span>
+                {option.detail && <span className="agent-select-detail" title={option.detail}>{option.detail}</span>}
+                {selected ? <img aria-hidden="true" className="agent-select-option-check" src={checkIcon} /> : null}
+                {onRemove && option.removal && <button
+                    aria-label={option.removal.label}
+                    className="agent-select-remove"
+                    disabled={disabled || Boolean(option.disabled) || Boolean(option.removal.disabledReason)}
+                    title={option.removal.disabledReason ?? option.removal.label}
+                    onMouseDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                        event.stopPropagation();
+                        if (disabled || Boolean(option.disabled) || option.removal?.disabledReason) return;
+                        onRemove(option.value);
+                        // Keep the list open and restore a stable focus after removing this button.
+                        (searchRef.current ?? triggerRef.current)?.focus({ preventScroll: true });
+                    }}
+                    onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+                        else handleKeyDown(event);
+                    }}
+                    type="button"
+                >
+                    <span aria-hidden="true" className="agent-select-remove-icon" />
+                </button>}
+            </Option>
+        );
+    };
+
+    let rowIndex = 0;
     const dropdown = open ? createPortal(
         <Container>
             <div className="agent-select-dropdown" ref={dropdownRef} style={{ ...dropdownStyle, width: dropdownWidth, zIndex: dropdownZIndex }}>
@@ -601,65 +735,17 @@ export const AgentSelect = ({
                     role="listbox"
                     style={dropdownPosition ? { maxHeight: dropdownPosition.maxOptionsHeight } : undefined}
                 >
-                    {visibleOptions.map((option, index) => {
-                        const selected = option.value === value;
-                        // Only removal-enabled selects need a non-button option container.
-                        const Option = onRemove ? 'div' : 'button';
+                    {sections.map((items) => {
+                        const group = items[0].group;
+                        const rows = items.map((option) => renderOption(option, rowIndex++));
+                        if (!group) return rows;
                         return (
-                            <Option
-                                aria-selected={selected}
-                                aria-label={onRemove ? option.title ?? (typeof option.label === 'string' ? option.label : undefined) : undefined}
-                                aria-disabled={onRemove ? Boolean(option.disabled) : undefined}
-                                className={`agent-select-option ${selected ? 'selected' : ''} ${focusedIndex === index ? 'focused' : ''} ${option.warning ? 'warning' : ''}`}
-                                disabled={onRemove ? undefined : option.disabled}
-                                tabIndex={onRemove ? option.disabled ? -1 : 0 : undefined}
-                                id={`${listboxId}-${index}`}
-                                key={option.value}
-                                onClick={() => closeAndSelect(option)}
-                                onFocus={onRemove ? () => setFocusedIndex(index) : undefined}
-                                onMouseEnter={() => setFocusedIndex(index)}
-                                onMouseDown={searchable ? (event: MouseEvent<HTMLElement>) => event.preventDefault() : undefined}
-                                onKeyDown={onRemove ? (event: KeyboardEvent<HTMLElement>) => {
-                                    if (event.target !== event.currentTarget) return;
-                                    if (event.key === ' ' && !ime.shouldIgnoreShortcut(event)) {
-                                        event.preventDefault();
-                                        closeAndSelect(option);
-                                    } else handleKeyDown(event);
-                                } : undefined}
-                                role="option"
-                                title={option.title}
-                                type={onRemove ? undefined : 'button'}
-                            >
-                                {option.icon ? <span aria-hidden="true" className="agent-select-option-icon">{option.icon}</span> : null}
-                                <span
-                                    className="agent-select-label"
-                                    title={option.title ?? (typeof option.label === 'string' ? option.label : undefined)}
-                                >
-                                    {option.label}
-                                </span>
-                                {selected ? <img aria-hidden="true" className="agent-select-option-check" src={checkIcon} /> : null}
-                                {onRemove && option.removal ? <button
-                                    aria-label={option.removal.label}
-                                    className="agent-select-remove"
-                                    disabled={disabled || option.disabled || Boolean(option.removal.disabledReason)}
-                                    title={option.removal.disabledReason ?? option.removal.label}
-                                    onMouseDown={(event) => event.stopPropagation()}
-                                    onClick={(event) => {
-                                        event.stopPropagation();
-                                        if (disabled || option.disabled || option.removal?.disabledReason) return;
-                                        onRemove(option.value);
-                                        // Keep the list open and restore a stable focus after removing this button.
-                                        (searchRef.current ?? triggerRef.current)?.focus({ preventScroll: true });
-                                    }}
-                                    onKeyDown={(event) => {
-                                        if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
-                                        else handleKeyDown(event);
-                                    }}
-                                    type="button"
-                                >
-                                    <span aria-hidden="true" className="agent-select-remove-icon" />
-                                </button> : null}
-                            </Option>
+                            <div className="agent-select-group" role="group" aria-label={group.label} key={group.id}>
+                                <div className="agent-select-group-heading" aria-hidden="true" title={group.label}>
+                                    <span>{group.label}</span><small>{items.length}</small>
+                                </div>
+                                {rows}
+                            </div>
                         );
                     })}
                 </div>

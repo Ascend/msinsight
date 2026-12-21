@@ -71,6 +71,72 @@ afterEach(() => {
     jest.clearAllMocks();
 });
 
+test('OpenCode aliases show compact names and searchable providers without changing selection values', async () => {
+    const { setModel } = renderComposer({
+        activeAgentName: 'My gateway',
+        agentInfo: { name: 'opencode' },
+        configOptions: [{
+            id: 'model',
+            category: 'model',
+            currentValue: 'a/id',
+            options: [
+                { value: 'a/id', name: 'East / Model' },
+                { value: 'b/org/id', name: 'West / Model' },
+                { value: 'b/other', name: 'West / Other' },
+            ],
+        }],
+    });
+    const button = screen.getByRole('button', { name: 'Model' });
+    expect(screen.getByText('Model')).toHaveAttribute('title', 'East / Model');
+    fireEvent.click(button);
+    const east = await screen.findByRole('group', { name: 'East' });
+    expect(east.querySelector('[aria-selected="true"]')).toHaveTextContent('Model');
+    const west = screen.getByRole('group', { name: 'West' });
+    expect(west.querySelector('small')).toHaveTextContent('2');
+    expect(screen.getByRole('option', { name: 'Other' })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'org/id' } });
+    expect(west.querySelector('small')).toHaveTextContent('1');
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'west' } });
+    expect(screen.queryByRole('group', { name: 'East' })).toBeNull();
+    fireEvent.click(screen.getByRole('option', { name: 'Model' }));
+    expect(setModel).toHaveBeenCalledWith('b/org/id');
+});
+
+test('interleaved providers follow first appearance and keyboard navigation skips headers', async () => {
+    const { setModel } = renderComposer({
+        activeAgentName: 'OpenCode',
+        configOptions: [{
+            id: 'model',
+            currentValue: 'b/1',
+            options: [
+                { value: 'b/1', name: 'Beta / One' },
+                { value: 'a/2', name: 'Alpha / Two' },
+                { value: 'b/3', name: 'Beta / Three' },
+            ],
+        }],
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'One' }));
+    const search = await screen.findByRole('combobox');
+    const rows = screen.getAllByRole('option');
+    expect(rows.map(row => row.textContent)).toEqual(['One', 'Three', 'Two']);
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    expect(search).toHaveAttribute('aria-activedescendant', rows[1].id);
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(setModel).toHaveBeenCalledWith('a/2');
+});
+
+test('other ACP agents keep their labels even when configured as OpenCode', () => {
+    renderComposer({
+        activeAgentName: 'OpenCode',
+        agentInfo: { name: 'codex' },
+        configOptions: [{
+            id: 'model', currentValue: 'a/m', options: [{ value: 'a/m', name: 'A / Model' }],
+        }],
+    });
+    expect(screen.getByRole('button', { name: 'A / Model' })).toBeInTheDocument();
+});
+
 test('model-only native config does not also render an assistant picker', () => {
     const { container } = renderComposer({
         configOptions: [{
