@@ -9,8 +9,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { createChatService } from "../../../services/chatService.mjs";
 import { createCitationService } from "../../../services/rag/citationService.mjs";
-import { createCitationCorrelation, citationReceiptBlock, visibleCitationResult } from "../../../services/rag/citationCorrelation.mjs";
+import { createCitationCorrelation, citationReceiptBlock, citationReceiptIds, visibleCitationResult } from "../../../services/rag/citationCorrelation.mjs";
 
 const fixture = async (t) => {
     const storeDir = await mkdtemp(join(tmpdir(), "citation-correlation-"));
@@ -33,7 +34,9 @@ const fixture = async (t) => {
     };
     const consume = (sessionId, output, name = "msinsight-capabilities_rag_retrieve") =>
         correlation.consume(sessionId, { name, rawOutput: output }, { status: "completed", name });
-    return { state, messages, events, service, correlation, issue, consume, advance: () => { clock += 60_001; } };
+    const chat = createChatService({ state, citationCorrelation: correlation, eventBus: { broadcast() {} } });
+    const notify = (update) => chat.handleAcpNotification({ method: "session/update", params: { sessionId: "a", update } });
+    return { state, messages, events, service, correlation, issue, consume, notify, advance: () => { clock += 60_001; } };
 };
 
 test("shared connection receipts bind only to the ACP owner, once, and restore from disk", async (t) => {
@@ -54,6 +57,97 @@ test("shared connection receipts bind only to the ACP owner, once, and restore f
     const restored = { ...message, citations: undefined };
     await f.service.restoreMessage("b", restored);
     assert.deepEqual(restored.citations, message.citations);
+});
+
+test("Codex ACP titles accept horizontal spacing after a colon only", async (t) => {
+    const f = await fixture(t);
+    const message = f.messages[0];
+    for (const name of ["server: rag_retrieve", "server:rag_retrieve", "server:\t execute"]) {
+        const issued = f.issue();
+        f.notify({ sessionUpdate: "tool_call", toolCallId: issued.id, title: name, status: "in_progress" });
+        f.notify({ sessionUpdate: "tool_call_update", toolCallId: issued.id, rawOutput: { result: issued.output }, status: "completed" });
+        await f.correlation.flush(message);
+        assert.ok(message.citations?.[issued.source.citationId], name);
+    }
+    for (const name of ["server rag_retrieve", "server:\nrag_retrieve", "server: shell"]) {
+        const issued = f.issue();
+        f.consume("a", issued.output, name);
+        assert.ok(f.correlation.has(issued.id), name);
+    }
+});
+
+const mergedText = (id, newline = "\n\n", tail = id) => {
+    const payload = { _insightCitationReceipt: citationReceiptBlock(id).text, status: "ok", sources: [] };
+    return JSON.stringify(payload, null, 2) + newline + citationReceiptBlock(tail).text;
+};
+
+for (const channel of ["rawOutput", "content", "both"]) {
+    test(`OpenCode merged MCP text in ${channel} binds once and hides both receipts`, async (t) => {
+        const f = await fixture(t);
+        const issued = f.issue();
+        const text = mergedText(issued.id);
+        const toolCallId = "retrieve";
+        f.notify({ sessionUpdate: "tool_call", toolCallId, title: "insight_rag_retrieve", status: "in_progress" });
+        f.notify({ sessionUpdate: "tool_call_update", toolCallId, status: "completed",
+            ...(channel !== "content" && { rawOutput: { output: text, metadata: { truncated: false } } }),
+            ...(channel !== "rawOutput" && { content: [{ type: "content", content: { type: "text", text } }] }),
+        });
+        await f.correlation.flush(f.messages[0]);
+        assert.deepEqual(Object.keys(f.messages[0].citations ?? {}), [issued.source.citationId]);
+        assert.equal(f.events.length, 1);
+        const visible = JSON.stringify(f.messages[0].content);
+        assert.doesNotMatch(visible, /_insightCitationReceipt|Insight citation receipt:/);
+        assert.ok(!visible.includes(issued.id));
+        assert.match(visible, /sources/);
+    });
+}
+
+test("merged receipts require a complete JSON envelope and an isolated last line", () => {
+    const id = randomUUID();
+    for (const gap of ["\n", "\n\n", "\r\n", "\r\n\r\n\t"]) {
+        const text = mergedText(id, gap) + "  \r\n";
+        assert.deepEqual([...citationReceiptIds({ output: text })], [id]);
+        assert.deepEqual(JSON.parse(visibleCitationResult(text)), { status: "ok", sources: [] });
+    }
+    const line = citationReceiptBlock(id).text;
+    const plain = JSON.stringify({ sources: [] });
+    const embedded = JSON.stringify({ _insightCitationReceipt: line, sources: [] });
+    for (const output of [embedded, `${plain}\n\n${line}`]) {
+        assert.deepEqual([...citationReceiptIds({ output })], [id]);
+        assert.equal(visibleCitationResult({ output }).output, plain);
+    }
+    for (const value of [`prose\n${line}`, `{broken\n${line}`, `{} ${line}`, `{}\n${line}`, `{}\n${line}\nmore`,
+        `{}\nInsight citation receipt: bad`, { input: { output: line } }, { metadata: { output: line } },
+        JSON.stringify({ sources: [{ text: line }] }), " ".repeat(1_000_001) + mergedText(id)]) {
+        assert.equal(citationReceiptIds(value).size, 0);
+    }
+});
+
+test("conflicting merged receipts cannot consume either pending result, even via a duplicate channel", async (t) => {
+    const f = await fixture(t);
+    const a = f.issue();
+    const b = f.issue();
+    const output = { output: mergedText(a.id, "\n", b.id) };
+    f.correlation.consume("a", { rawOutput: output, content: a.output.content }, { name: "rag_retrieve", status: "completed" });
+    await f.correlation.flush(f.messages[0]);
+    assert.equal(f.messages[0].citations, undefined);
+    assert.ok(f.correlation.has(a.id) && f.correlation.has(b.id));
+    assert.deepEqual(JSON.parse(visibleCitationResult(output).output), { status: "ok", sources: [] });
+});
+
+test("a conflicting progress result invalidates cached receipts only for that tool call", async (t) => {
+    const f = await fixture(t);
+    const a = f.issue();
+    const b = f.issue();
+    const call = { name: "rag_retrieve", toolCallId: "conflict", status: "in_progress" };
+    f.correlation.consume("a", { rawOutput: a.output }, call);
+    f.correlation.consume("a", { rawOutput: { output: mergedText(a.id, "\n", b.id) } }, call);
+    f.correlation.consume("a", { rawOutput: a.output }, { ...call, status: "completed" });
+    await f.correlation.flush(f.messages[0]);
+    assert.equal(f.messages[0].citations, undefined);
+    f.consume("a", b.output);
+    await f.correlation.flush(f.messages[0]);
+    assert.deepEqual(Object.keys(f.messages[0].citations), [b.source.citationId]);
 });
 
 test("ACP content and serialized wrapper envelopes retain receipts, UI output hides them", async (t) => {

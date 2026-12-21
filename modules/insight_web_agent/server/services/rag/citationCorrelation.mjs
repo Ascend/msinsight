@@ -46,17 +46,39 @@ export const embedCitationReceipt = (response, id) => {
     return response;
 };
 
+// OpenCode v1 joins MCP text blocks with blank lines. Only split a final receipt
+// when the entire preceding block is JSON, never search prose for receipt IDs.
+const parseEnvelope = (text) => {
+    if (text.length > 1_000_000) return undefined;
+    const trimmed = text.trim();
+    if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return undefined;
+    const lastBreak = trimmed.lastIndexOf("\n");
+    const tail = lastBreak < 0 ? undefined : receiptId(trimmed.slice(lastBreak + 1).trim());
+    try {
+        const payload = JSON.parse(tail ? trimmed.slice(0, lastBreak) : trimmed);
+        if (tail && !Object.hasOwn(payload, EMBEDDED_CITATION_RECEIPT) && !Array.isArray(payload.sources)) return undefined;
+        return { payload, tail };
+    } catch { return undefined; }
+};
+
 // Traverse tool-result envelopes only, never assistant prose or tool arguments.
-export const citationReceiptIds = (output) => {
+const collectReceipts = (outputs) => {
     const ids = new Set();
-    const queue = [output];
+    // Only the outer ACP result can wrap tool text in `output`.
+    const queue = outputs.flatMap((value) => typeof value?.output === "string" ? [value, value.output] : [value]);
     for (let i = 0; i < queue.length && i < 256; i++) {
         const value = queue[i];
         if (typeof value === "string") {
             const id = receiptId(value.trim());
             if (id) ids.add(id);
-            else if (value.length <= 1_000_000 && /^[\s]*[\[{]/.test(value)) {
-                try { queue.push(JSON.parse(value)); } catch { /* Ordinary tool text. */ }
+            else {
+                const envelope = parseEnvelope(value);
+                if (!envelope) continue;
+                const { payload, tail } = envelope;
+                if (tail && Object.hasOwn(payload, EMBEDDED_CITATION_RECEIPT)
+                    && receiptId(payload[EMBEDDED_CITATION_RECEIPT]) !== tail) return undefined;
+                if (tail) ids.add(tail);
+                queue.push(payload);
             }
         } else if (Array.isArray(value)) {
             queue.push(...value.slice(0, 128));
@@ -71,32 +93,25 @@ export const citationReceiptIds = (output) => {
     return ids;
 };
 
+export const citationReceiptIds = (output) => collectReceipts([output]) ?? new Set();
+
 export const visibleCitationResult = (value) => {
     if (typeof value === "string") {
         if (!value.includes(LABEL)) return value;
         if (receiptId(value.trim())) return undefined;
-        if (value.length <= 1_000_000) {
-            try {
-                const parsed = JSON.parse(value);
-                const visible = visibleCitationResult(parsed);
-                return JSON.stringify(visible);
-            } catch { /* Leave ordinary output intact. */ }
+        const envelope = parseEnvelope(value);
+        if (envelope) {
+            try { return JSON.stringify(visibleCitationResult(envelope.payload)); }
+            catch { return value; } // A deeply nested tool result may exceed the serializer's stack.
         }
     } else if (Array.isArray(value)) {
         return value.map(visibleCitationResult).filter((block) => block !== undefined);
     } else if (value && typeof value === "object") {
         if (value.type === "text" && receiptId(value.text)) return undefined;
-        if (value.type === "text" && typeof value.text === "string" && value.text.includes(EMBEDDED_CITATION_RECEIPT)) {
-            try {
-                const parsed = JSON.parse(value.text);
-                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-                    delete parsed[EMBEDDED_CITATION_RECEIPT];
-                    return { ...value, text: JSON.stringify(parsed) };
-                }
-            } catch { /* Leave ordinary output intact. */ }
-        }
         const copy = { ...value };
         delete copy[EMBEDDED_CITATION_RECEIPT];
+        if (value.type === "text" && typeof value.text === "string") copy.text = visibleCitationResult(value.text);
+        if (typeof value.output === "string") copy.output = visibleCitationResult(value.output);
         for (const key of ["content", "structuredContent", "result"]) {
             if (key in copy) copy[key] = visibleCitationResult(copy[key]);
         }
@@ -137,25 +152,28 @@ export const createCitationCorrelation = ({ state, citationService, now = Date.n
         consume(sessionId, source, toolCall) {
             if (!toolCall) return;
             const name = source.name ?? source.toolName ?? source.tool_name ?? toolCall.name;
-            if (!/(?:^|[.:_/-])(?:rag_retrieve|execute)$/.test(name ?? "")) return;
+            if (!/(?:^|[._/-]|:[ \t]*)(?:rag_retrieve|execute)$/.test(name ?? "")) return;
             const context = state.sessionContexts.get(sessionId);
             const message = context?.messages.at(-1);
             if (!eligible(context, message)) return;
             prune();
-            const currentIds = citationReceiptIds([source.output, source.rawOutput, source.raw_output, source.content]);
+            const currentIds = collectReceipts([source.output, source.rawOutput, source.raw_output, source.content]);
             let calls = toolReceipts.get(message);
             if (!calls) { calls = new Map(); toolReceipts.set(message, calls); }
             const callId = toolCall.toolCallId;
-            const ids = new Set([...(callId ? calls.get(callId) ?? [] : []), ...currentIds]);
+            // A later status-only update must not re-enable a conflicting tool result.
+            const previousIds = calls.get(callId);
+            const ids = currentIds && previousIds !== null ? new Set([...(previousIds ?? []), ...currentIds]) : null;
             if (toolCall.status !== "completed") {
                 if (callId && toolCall.status === "failed") calls.delete(callId);
-                else if (callId && ids.size) {
+                else if (callId && (!ids || ids.size)) {
                     if (calls.size >= LIMIT && !calls.has(callId)) calls.delete(calls.keys().next().value);
-                    calls.set(callId, [...ids].slice(0, LIMIT));
+                    calls.set(callId, ids ? [...ids].slice(0, LIMIT) : null);
                 }
                 return;
             }
             if (callId) calls.delete(callId);
+            if (!ids) return;
             for (const id of ids) {
                 const record = pending.get(id);
                 const owner = record?.owners.get(sessionId);
