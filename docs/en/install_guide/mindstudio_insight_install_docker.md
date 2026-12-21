@@ -34,8 +34,8 @@ Depending on the network environment of the server, you can pull the image onlin
 
     |Image Tag|Base Operating System|Python Version|
     |--|--|--|
-    | [`26.2.0-ubuntu22.04-py3.10`](https://www.hiascend.com/developer/ascendhub/detail/e40957c8eb4245e3a189b818b2408eb1?version=26.2.0-ubuntu22.04-py3.10) |Ubuntu 22.04|3.10|
-    | [`26.2.0-openeuler24.03-py3.11`](https://www.hiascend.com/developer/ascendhub/detail/e40957c8eb4245e3a189b818b2408eb1?version=26.2.0-openeuler24.03-py3.11) |openEuler 24.03 LTS|3.11|
+    | [`26.3.0-ubuntu22.04-py3.10`](https://www.hiascend.com/developer/ascendhub/detail/e40957c8eb4245e3a189b818b2408eb1?version=26.3.0-ubuntu22.04-py3.10) |Ubuntu 22.04|3.10|
+    | [`26.3.0-openeuler24.03-py3.11`](https://www.hiascend.com/developer/ascendhub/detail/e40957c8eb4245e3a189b818b2408eb1?version=26.3.0-openeuler24.03-py3.11) |openEuler 24.03 LTS|3.11|
 
 2. In the operation column of the corresponding tag on the image page, click **Download**, and follow the steps displayed on the page to copy and execute the image pull command.
 
