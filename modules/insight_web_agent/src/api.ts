@@ -63,6 +63,7 @@ interface SessionsResponse {
 
 interface OkResponse {
     ok?: boolean;
+    pendingModel?: boolean;
     discoveryId?: string;
     runtimeChanged?: boolean;
     sessionId?: string;
@@ -336,7 +337,7 @@ export const sendPrompt = async (
     mode?: string,
     pageObservation?: Record<string, unknown>,
     promptPreset?: PromptPreset,
-    binding?: (SelectionPrompt & { project?: ActiveProject; expectedAgent: string }) | { expectedAgent?: string; project?: never },
+    binding?: { effort?: { value: string; model?: string } } & ((SelectionPrompt & { project?: ActiveProject; expectedAgent: string }) | { expectedAgent?: string; project?: never }),
     signal?: AbortSignal,
 ): Promise<PromptResponse> => {
     const project = binding?.project ?? (window.parent === window ? undefined : await getProject(i18n.t('insightWebAgent:projectChanging')));

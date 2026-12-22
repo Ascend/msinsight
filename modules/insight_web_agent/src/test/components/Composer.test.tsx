@@ -60,6 +60,7 @@ const renderComposer = (overrides: Record<string, unknown> = {}) => {
         setInput: jest.fn(),
         setMode: jest.fn(),
         setModel: jest.fn(),
+        setEffort: jest.fn(),
         ...overrides,
     };
     mockUseChatState.mockReturnValue(state);
@@ -69,6 +70,60 @@ const renderComposer = (overrides: Record<string, unknown> = {}) => {
 
 afterEach(() => {
     jest.clearAllMocks();
+});
+
+const effort = {
+    id: 'reasoning_effort',
+    type: 'select',
+    currentValue: 'medium',
+    options: [{ value: 'medium', name: 'Medium' }, { value: 'deep_v2', name: 'Deep V2' }],
+};
+
+test('prefers a thought_level select and preserves provider-specific values and groups', async () => {
+    const { setEffort } = renderComposer({
+        configOptions: [effort, {
+            ...effort,
+            id: 'custom',
+            category: 'thought_level',
+            currentValue: 'deep_v2',
+            options: [{ name: 'Group', options: effort.options }],
+        }],
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Deep V2/ }));
+    const options = await screen.findAllByRole('option');
+    expect(options).toHaveLength(2);
+    fireEvent.click(options[0]);
+    expect(setEffort).toHaveBeenCalledWith('medium');
+});
+
+test('shows English effort labels on the trigger and menu without changing ACP values', async () => {
+    const { setEffort } = renderComposer({
+        configOptions: [{
+            ...effort,
+            options: ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map(value => ({ value, name: value })),
+        }],
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Medium/ }));
+    const options = await screen.findAllByRole('option');
+    expect(options.map(option => option.textContent)).toEqual(['Default', 'None', 'Minimal', 'Low', 'Medium', 'High', 'Xhigh', 'Max']);
+    fireEvent.click(screen.getByRole('option', { name: 'Xhigh' }));
+    expect(setEffort).toHaveBeenCalledWith('xhigh');
+});
+
+test.each(['effort', 'reasoning_effort'])('disables %s while generating', id => {
+    const { container } = renderComposer({ pendingPrompt: true, configOptions: [{ ...effort, id }] });
+    expect(container.querySelector('.effort-picker button')).toBeDisabled();
+});
+
+test('hides unsupported, non-select and single-level effort controls', () => {
+    const { container } = renderComposer({
+        configOptions: [
+            { ...effort, category: 'speed' },
+            { ...effort, type: 'boolean' },
+            { ...effort, options: effort.options.slice(0, 1) },
+        ],
+    });
+    expect(container.querySelector('.effort-picker')).toBeNull();
 });
 
 test('OpenCode aliases show compact names and searchable providers without changing selection values', async () => {
@@ -601,8 +656,18 @@ test('expands, collapses, and removes queued prompts', () => {
     expect(state.clearQueuedPrompts).toHaveBeenCalledTimes(1);
 });
 
-test.each(['sessionLoading', 'sessionLoadFailed'])('preserves drafts and blocks sending while %s', (status) => {
-    const state = renderComposer({ [status]: true });
+test.each(['sessionLoading', 'sessionLoadFailed'])('preserves drafts and blocks sending and configuration while %s', (status) => {
+    const state = renderComposer({
+        [status]: true,
+        configOptions: [
+            { id: 'mode', category: 'mode', currentValue: 'build', options: [{ value: 'build', name: 'Build' }] },
+            { id: 'model', category: 'model', currentValue: 'test', options: [{ value: 'test', name: 'Test Model' }] },
+            effort,
+        ],
+    });
+    expect(screen.getByRole('button', { name: 'Build' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Test Model' })).toBeDisabled();
+    expect(state.container.querySelector('.effort-picker button')).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter', code: 'Enter' });
     expect(state.sendMessage).not.toHaveBeenCalled();

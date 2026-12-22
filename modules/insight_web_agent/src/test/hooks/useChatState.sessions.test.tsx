@@ -37,11 +37,13 @@ jest.mock('../../api', () => ({
     refreshAgents: jest.fn(),
     switchAgent: jest.fn(),
     loadSession: jest.fn(),
+    deleteSession: jest.fn(),
     renameSession: jest.fn(),
     sendPrompt: jest.fn(),
     cancelPrompt: jest.fn(),
     setSessionMode: jest.fn(),
     setSessionModel: jest.fn(),
+    setSessionConfigOption: jest.fn(),
     isBackendUnavailableError: jest.fn(() => false),
     claimFrontendCommand: jest.fn(),
     respondFrontendCommand: jest.fn(),
@@ -1084,6 +1086,101 @@ test('switching back to an agent does not accept its previous in-flight history 
     expect(chat.activeAgentName).toBe('agent-a');
     expect(chat.currentSessionId).toBe('shared-id');
     expect(chat.messages).toEqual(messages);
+});
+
+const effortOptions = (model: string, currentValue = 'low'): ConfigOption[] => [
+    { id: 'model', category: 'model', name: 'Model', type: 'select', currentValue: model, options: [] },
+    {
+        id: 'reasoning_effort',
+        category: 'thought_level',
+        type: 'select',
+        name: 'Reasoning',
+        currentValue,
+        options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }],
+    },
+];
+
+test('draft effort travels with the first prompt and does not leak to another draft', async () => {
+    emit({ type: 'state', state: { configOptions: effortOptions('a') } });
+    await act(async () => { await chat.setEffort('high'); });
+    expect(chat.configOptions[1].currentValue).toBe('high');
+    expect(api.setSessionConfigOption).not.toHaveBeenCalled();
+    await send('hello');
+    expect(mockSendPrompt.mock.calls[0][7].effort).toEqual({ model: 'a', value: 'high' });
+    await act(async () => { await chat.createSession(); });
+    expect(chat.configOptions[1].currentValue).toBe('low');
+});
+
+test.each(['send', 'history'])('returning to a draft by deleting the last session after %s resets effort', async path => {
+    emit({ type: 'state', state: { configOptions: effortOptions('a') } });
+    await act(async () => { await chat.setEffort('high'); });
+    if (path === 'send') {
+        await send('first');
+        emit({ type: 'prompt_status', sessionId: 'session-a', pendingPrompt: false });
+    } else {
+        (api.loadSession as jest.Mock).mockResolvedValue({ messages: [], configOptions: effortOptions('a') });
+        await act(async () => { await chat.selectSession({ sessionId: 'session-a' }); });
+    }
+    await act(async () => { await chat.deleteSession({ sessionId: 'session-a' }); });
+    expect(chat.isDraftSession).toBe(true);
+    expect(chat.configOptions[1].currentValue).toBe('low');
+    await send('next');
+    expect(mockSendPrompt.mock.calls[mockSendPrompt.mock.calls.length - 1][7].effort).toBeUndefined();
+});
+
+test('an unrelated deletion and a failed first send preserve the active draft effort', async () => {
+    emit({ type: 'state', state: { configOptions: effortOptions('a') } });
+    await act(async () => { await chat.setEffort('high'); });
+    await act(async () => { await chat.deleteSession({ sessionId: 'other' }); });
+    expect(chat.configOptions[1].currentValue).toBe('high');
+    (api.fetchState as jest.Mock).mockResolvedValue({ initialized: true, activeAgentName: 'agent-a', configOptions: effortOptions('a') });
+    mockSendPrompt.mockRejectedValueOnce(new Error('first send failed'));
+    await send('failed');
+    expect(chat.isDraftSession).toBe(true);
+    expect(chat.configOptions[1].currentValue).toBe('high');
+});
+
+test('a delayed acknowledgement cannot clear a newer draft effort', async () => {
+    const pending = deferred();
+    emit({ type: 'state', state: { configOptions: effortOptions('a') } });
+    mockSendPrompt.mockReturnValueOnce(pending.promise);
+    await send('first');
+    await act(async () => { await chat.createSession(); });
+    await act(async () => { await chat.setEffort('high'); });
+    await act(async () => { pending.resolve({ sessionId: 'old' }); });
+    expect(chat.configOptions[1].currentValue).toBe('high');
+});
+
+test('pending model selection does not announce a confirmed switch', async () => {
+    emit({ type: 'state', state: { configOptions: effortOptions('a') } });
+    (api.setSessionModel as jest.Mock).mockResolvedValue({ pendingModel: true, configOptions: effortOptions('b').slice(0, 1) });
+    await act(async () => { await chat.setModel('b'); });
+    expect(chat.notices).toHaveLength(0);
+    expect(chat.configOptions).toHaveLength(1);
+    expect(message.warning).toHaveBeenCalled();
+});
+
+test('a draft model switch drops the previous selection even if both models support high', async () => {
+    emit({ type: 'state', state: { configOptions: effortOptions('a') } });
+    await act(async () => { await chat.setEffort('high'); });
+    (api.setSessionModel as jest.Mock).mockResolvedValue({ configOptions: effortOptions('b') });
+    await act(async () => { await chat.setModel('b'); });
+    expect(chat.configOptions[1].currentValue).toBe('low');
+    await send('hello');
+    expect(mockSendPrompt.mock.calls[0][7].effort).toBeUndefined();
+});
+
+test('a live effort change uses the ACP id and keeps the last acknowledged level on failure', async () => {
+    (api.loadSession as jest.Mock).mockResolvedValue({ configOptions: effortOptions('a'), messages: [] });
+    await act(async () => { await chat.selectSession({ sessionId: 'real' }); });
+    (api.setSessionConfigOption as jest.Mock).mockResolvedValueOnce({ configOptions: effortOptions('a', 'high') })
+        .mockRejectedValueOnce(new Error('unavailable'));
+    await act(async () => { await chat.setEffort('high'); });
+    expect(api.setSessionConfigOption).toHaveBeenCalledWith('reasoning_effort', 'high', 'real');
+    expect(chat.configOptions[1].currentValue).toBe('high');
+    await act(async () => { await chat.setEffort('low'); });
+    expect(chat.configOptions[1].currentValue).toBe('high');
+    expect(chat.updatingConfig).toBe(false);
 });
 
 test('OpenCode switch notice uses the short label while the request uses the full id', async () => {

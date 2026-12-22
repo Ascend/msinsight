@@ -423,6 +423,7 @@ export interface SessionConfigUpdateResult {
 export type PromptPreset = 'memory-tuning-assistant' | 'slow-card-analysis-assistant';
 
 export interface QueuedPrompt {
+    effort?: { value: string; model?: string };
     selectionProject?: import('./connection').ActiveProject;
     selection?: import('@insight/lib/selection/types').SelectionPrompt;
     pageObservation?: Record<string, unknown>;

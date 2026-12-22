@@ -23,13 +23,15 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Tooltip } from '@insight/lib/components';
 import { createImeCompositionTracker } from '../imeComposition';
-import type { AvailableCommand, AvailableSkill, ConfigOption, ConfigOptionValue, ContextUsage } from '../types';
+import type { AvailableCommand, AvailableSkill, ConfigOption, ContextUsage } from '../types';
 import { useChatState } from '../hooks/useChatState';
 import arrowDownIcon from '../icons/arrow-down.svg';
 import closeIcon from '../icons/close.svg';
 import stopIcon from '../icons/stop.svg';
 import agentIcon from '../icons/agent.svg';
 import modelIcon from '../icons/model.svg';
+import effortIcon from '../icons/effort.svg';
+import { effortLabel, flattenConfigValues, getEffortConfig, getModeConfig, getModelConfig } from '../sessionOptions';
 import { modelDisplayOptions, type ModelOption } from '../modelDisplayName';
 import { CommandChip, CompletionIcon, findLeadingCompletion, getCompletionItems, type CompletionItem } from './CommandChip';
 import { atomicRange } from '../selectionText';
@@ -367,6 +369,15 @@ const Container = styled.div`
         min-width: 0;
     }
 
+    .actions.with-effort {
+        gap: clamp(3px, 1.4vw, 10px);
+    }
+
+    .effort-picker {
+        flex: 0 0 auto;
+        max-width: min(108px, 34vw);
+    }
+
     .command-wrap {
         min-height: 0;
     }
@@ -645,7 +656,7 @@ export const Composer = (): JSX.Element => {
     const { t } = useTranslation('insightWebAgent');
     const {
         composerChips = [], undoSelectionEdit, redoSelectionEdit, canUndoSelection, canRedoSelection, recoverSelection, checkingAcceptance,
-        sessionLoading, sessionLoadFailed,
+        sessionLoading, sessionLoadFailed, setEffort, updatingConfig,
         activeAgentName, agentInfo, addImages, availableCommands, availableSkills, browsingInputHistory, moveInputHistory, cancelMessage, clearQueuedPrompts, composerRef, configOptions, configOptionsLoading, contextUsage, currentSessionId, images, input, pendingPrompt, queuedCount, queuedPrompts, removeImage, removeQueuedPrompt, sendMessage, setInput, setMode, setModel,
     } = useChatState();
     const [typedDuringReply, setTypedDuringReply] = useState(false);
@@ -703,10 +714,18 @@ export const Composer = (): JSX.Element => {
         title: modeOptionTitles[option.value],
     }));
     const sessionUnavailable = sessionLoading || sessionLoadFailed;
-    const modelPicker = createConfigPicker(modelConfig, modelOptions, pendingPrompt || configOptionsLoading || sessionUnavailable, setModel, modelIcon, {
+    const busy = configOptionsLoading || updatingConfig || sessionUnavailable;
+    const modelPicker = createConfigPicker(modelConfig, modelOptions, pendingPrompt || busy, setModel, modelIcon, {
         placeholder: t('searchModels'), noResultsText: t('noMatchingModels'),
     });
-    const modePicker = createConfigPicker(modeConfig, modeOptions, configOptionsLoading || sessionUnavailable, setMode, agentIcon);
+    const modePicker = createConfigPicker(modeConfig, modeOptions, busy, setMode, agentIcon);
+    const effort = getEffortConfig(configOptions);
+    const levels = flattenConfigValues(effort?.options ?? []).map(({ value, name, description }) => {
+        const label = effortLabel(value, name);
+        return { value, label, title: description ?? `${t('thinkingEffort')}: ${label}` };
+    });
+    const currentLevel = levels.find(level => level.value === effort?.currentValue);
+    const showEffort = currentLevel && levels.length > 1;
     const commandQuery = browsingInputHistory || draftChip ? undefined : getCommandQuery(input);
     const commandMatches = getCompletionMatches(availableCommands, availableSkills, commandQuery);
     const showCommandMenu = commandQuery !== undefined && commandMatches.length > 0;
@@ -1070,7 +1089,7 @@ export const Composer = (): JSX.Element => {
                         ))}
                     </div>
                 ) : null}
-                <div className="actions">
+                <div className={`actions${showEffort ? ' with-effort' : ''}`}>
                     {configOptionsLoading && !modePicker && !modelPicker ? (
                         <div className="model-picker" role="status" aria-live="polite">
                             <AgentSelect className="config-picker" compact disabled options={[]} onChange={() => {}} placeholder={t('loading')} placement="top" showArrow={false} />
@@ -1080,6 +1099,22 @@ export const Composer = (): JSX.Element => {
                     <div className="model-picker">
                         {modelPicker}
                     </div>
+                    {showEffort && <div className="effort-picker">
+                        <AgentSelect
+                            aria-label={`${t('thinkingEffort')}: ${currentLevel.label}`}
+                            className="config-picker"
+                            compact
+                            disabled={pendingPrompt || busy}
+                            dropdownWidth={180}
+                            onChange={value => { void setEffort(value); }}
+                            options={levels}
+                            placement="top"
+                            showArrow={false}
+                            title={t('thinkingEffort')}
+                            triggerIcon={<span className="config-picker-icon" style={{ maskImage: `url(${effortIcon})`, WebkitMaskImage: `url(${effortIcon})` }} />}
+                            value={currentLevel.value}
+                        />
+                    </div>}
                     {contextUsage ? (
                         <Tooltip title={contextUsageHint(contextUsage, t)}>
                             <span aria-label={contextUsageHint(contextUsage, t)} className="context-usage" role="status" tabIndex={0}>
@@ -1091,7 +1126,7 @@ export const Composer = (): JSX.Element => {
                     <button
                         aria-label={checkingAcceptance ? t('selection.check') : showStop ? t('cancel') : t('send')}
                         className={`send-button${showStop ? ' executing' : ''}`}
-                        disabled={sessionUnavailable || (!showStop && !hasDraft)}
+                        disabled={sessionUnavailable || (!showStop && (!hasDraft || updatingConfig))}
                         onClick={submitOrCancel}
                         title={checkingAcceptance ? t('selection.check') : showStop ? t('cancel') : t('send')}
                         type="button"
@@ -1240,21 +1275,4 @@ const createConfigPicker = (
             value={config.currentValue}
         />
     );
-};
-
-const getModelConfig = (configOptions: ConfigOption[]): ConfigOption | undefined => {
-    return configOptions.find((option) => option.category === 'model')
-        ?? configOptions.find((option) => option.id.toLowerCase().includes('model'));
-};
-
-const getModeConfig = (configOptions: ConfigOption[]): ConfigOption | undefined => {
-    return configOptions.find((option) => option.category === 'mode')
-        ?? configOptions.find((option) => option.id.toLowerCase() === 'mode');
-};
-
-const flattenConfigValues = (options: ConfigOptionValue[]): ConfigOptionValue[] => {
-    return options.flatMap((option) => {
-        if (Array.isArray(option.options)) return flattenConfigValues(option.options);
-        return option.value ? [option] : [];
-    });
 };

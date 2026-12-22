@@ -92,7 +92,7 @@ export async function sendSelectionPrompt(
         }
         try {
             const result = await sendPrompt(frozen.text, newSession, sessionId, frozen.images, frozen.mode,
-                frozen.pageObservation, frozen.promptPreset, { ...selection, project: binding, expectedAgent }, signal);
+                frozen.pageObservation, frozen.promptPreset, { ...selection, project: binding, expectedAgent, effort: frozen.effort }, signal);
             if (result?.ok === true && validReceipt(result)) return result;
         } catch (error) {
             if (signal?.aborted && error instanceof Error && error.name === 'AbortError') throw error;

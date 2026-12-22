@@ -222,7 +222,18 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
             ownedPromptContext = sessionContext;
             preparing.set(sessionContext, setup);
             const hiddenContext = await contextAssembler?.assemble?.(sessionContext, options.pageObservation, request?.activeContext);
-            if (!setup.cancelled && !validateOwner()) await sessionService.applyPreferredModel(sessionId);
+            if (!setup.cancelled && !validateOwner()) {
+                await sessionService.applyPreferredModel(sessionId, { preserveSessionModel: !options.newSession });
+            }
+            // Model and mode changes can replace the advertised effort levels.
+            if (options.newSession && options.effort && !setup.cancelled && !validateOwner()) {
+                const result = await sessionService.applyDraftEffort(options.effort, sessionId);
+                if (result.error) {
+                    sessionContext.pendingPrompt = false;
+                    preparing.delete(sessionContext);
+                    return result;
+                }
+            }
 
             if (setup.cancelled) {
                 return { status: 409, error: "prompt_cancelled", code: "prompt_cancelled" };
@@ -288,7 +299,7 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
                 preparing.delete(ownedPromptContext);
                 ownedPromptContext.pendingPrompt = false;
             }
-            const rejected = error?.ownerFailure ?? validateOwner();
+            const rejected = error?.ownerFailure ?? validateOwner() ?? error?.modelFailure;
             if (rejected) return rejected;
             const cause = errorCause(error);
             appendChunk(serviceContext, sessionId, "assistant", "text", `Error: ${cause}`);

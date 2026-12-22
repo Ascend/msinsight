@@ -19,7 +19,7 @@ import { assertSessionOwner } from "../capability-center/sessionIntegration.mjs"
 import { requestNewSession } from "./sessionManager.mjs";
 import { publicState } from "../state/runtimeState.mjs";
 import { supportsSessionDelete, supportsSessionList, supportsSessionLoad, supportsSessionResume, supportsSetConfigOption } from "./capabilityService.mjs";
-import { getModelConfig, normalizeModelValue, setConfigOptionCurrentValue, setConfigOptions } from "./configOptionService.mjs";
+import { findModelConfig, flattenConfigValues, getEffortConfig, getModelConfig, normalizeModelValue, setConfigOptions } from "./configOptionService.mjs";
 import { errorCause, errorResult } from "./errorResult.mjs";
 import { buildSessionExport, writeSessionExport } from "./sessionExport.mjs";
 import { validSessionTitle } from "./sessionTitleStore.mjs";
@@ -29,6 +29,7 @@ import { setLocalTitle } from "./messageService.mjs";
 export const createSessionService = ({ acpClient, config, eventBus, state, sessionManager, capabilitySessionIntegration, permissionService, titleStore, citationService, projectStore, actionStore, analysis, traceArchive }) => {
     let mutationQueue = Promise.resolve();
     const configSessionIds = new Set();
+    const retainedPreviews = new WeakMap();
 
     const getAgentCwd = () => config.cwd;
     const sessionTitle = (sessionId, fallback) => {
@@ -55,7 +56,7 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
             context.view = activeContext?.activeModule;
             context.agentId = acpClient.agentId ?? state.activeAgentName;
             context.runtime = acpClient.runtime ?? context.runtime;
-            context.configOptions = session?.configOptions ?? [];
+            context.configOptions = session?.configOptions ?? session?.config_options ?? [];
             return context;
         },
         async endSession(sessionId) {
@@ -153,32 +154,65 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
         }
     };
 
+    // A draft has no session yet. Ask the adapter for model-specific levels without sending a prompt.
+    const previewOptions = async (targetAdapter, preferred, { initial = false } = {}) => {
+        const owner = state.sessionContexts;
+        // Adapters without session/delete reuse the initial probe instead of leaking a session per switch.
+        let session = retainedPreviews.get(owner);
+        if (!session) {
+            try {
+                session = await targetAdapter.request("session/new", {
+                    cwd: getAgentCwd(), additionalDirectories: [], mcpServers: [],
+                });
+            } catch (error) {
+                if (initial) throw error;
+                return undefined;
+            }
+        }
+        if (owner !== state.sessionContexts) throw new Error("Agent changed during configuration preview");
+        const sessionId = session?.sessionId;
+        if (sessionId) configSessionIds.add(sessionId);
+        let options = session?.configOptions ?? session?.config_options ?? [];
+        try {
+            const model = findModelConfig(options);
+            if (!model || !sessionId) return initial ? options : undefined;
+            const value = normalizeModelValue(model, preferred);
+            if (!value || model.currentValue === value) return options;
+            if (state.activeAgentName === "msinsight-native") {
+                return options.map(option => option === model ? { ...option, currentValue: value } : option);
+            }
+            try {
+                const response = await targetAdapter.request("session/set_config_option", { sessionId, configId: model.id, value });
+                const updated = response?.configOptions ?? response?.config_options ?? [];
+                // An explicit reply must confirm the requested model. Never manufacture an acknowledgement.
+                if (findModelConfig(updated)) options = updated;
+                return initial ? options : updated;
+            } catch (error) {
+                if (initial) return options;
+                if (error.code === -32601 || /method[ _]not[ _]found|timed out|timeout/i.test(error.message)) return undefined;
+                throw error;
+            }
+        } finally {
+            if (sessionId && owner === state.sessionContexts) {
+                if (supportsSessionDelete(state)) {
+                    await targetAdapter.request("session/delete", { sessionId }).catch(() => console.warn("Config session cleanup failed"));
+                } else if (findModelConfig(options)) {
+                    retainedPreviews.set(owner, { sessionId, configOptions: options });
+                }
+            }
+        }
+    };
+
     const loadConfigOptions = async ({ targetAdapter = acpClient, broadcast = true } = {}) => {
         if (state.configOptions.length) return state.configOptions;
 
         try {
             console.log("Loading config options with temporary session");
-            const session = await targetAdapter.request("session/new", {
-                cwd: getAgentCwd(),
-                additionalDirectories: [],
-                mcpServers: [],
-            });
-            // Some agents cannot delete sessions; keep configuration probes out of the sidebar.
-            if (session?.sessionId) configSessionIds.add(session.sessionId);
-            state.configOptions = session?.configOptions ?? session?.config_options ?? [];
-            const modelConfig = getModelConfig(state);
-            const preferredModel = modelConfig && normalizeModelValue(modelConfig, state.preferredModel ?? config.defaultModel);
-            if (preferredModel) {
-                state.configOptions = state.configOptions.map((option) => option.id === modelConfig.id
-                    ? { ...option, currentValue: preferredModel }
-                    : option);
-            }
+            const owner = state.sessionContexts;
+            const options = await previewOptions(targetAdapter, state.preferredModel ?? config.defaultModel, { initial: true });
+            if (owner !== state.sessionContexts) return state.configOptions;
+            state.configOptions = options;
             if (broadcast) setConfigOptions({ eventBus, state }, state.configOptions, null);
-
-            if (session?.sessionId) {
-                console.log(`Cleaning up temporary config session: sessionId=${session.sessionId}`);
-                await cleanupSession(session.sessionId, targetAdapter);
-            }
         } catch (error) {
             console.warn(`Failed to load config options: ${error.message}`);
         }
@@ -211,6 +245,7 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
                 configOptions: state.sessionContexts.get(sessionId)?.configOptions ?? [],
             };
         } catch (error) {
+            if (error.modelFailure) return error.modelFailure;
             const cause = errorCause(error);
             console.error(`Create empty session failed: ${cause}`);
             return errorResult(
@@ -483,8 +518,10 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
             : restore([]);
     };
 
-    const setSessionConfigOption = async (configId, value, targetSessionId) => {
+    const setSessionConfigOption = async (configId, value, targetSessionId, { modelChange } = {}) => {
+        const owner = state.sessionContexts;
         return enqueueMutation(async () => {
+            if (owner !== state.sessionContexts) return errorResult("agent_busy", "Agent changed", 409);
             const sessionId = String(targetSessionId ?? "").trim();
             if (!sessionId) {
                 console.warn(`Set config option rejected: configId=${configId}, sessionId is required`);
@@ -502,8 +539,18 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
                     configId,
                     value,
                 });
+                if (owner !== state.sessionContexts) return errorResult("agent_busy", "Agent changed", 409);
                 const options = result?.configOptions ?? result?.config_options ?? [];
+                if (modelChange && findModelConfig(options)?.currentValue !== value) {
+                    return errorResult("model_unavailable", "Agent did not confirm the selected model", 400);
+                }
                 setConfigOptions({ eventBus, state }, options, sessionId);
+                if (modelChange === "explicit") {
+                    // Keep the preview in the same mutation queue as the explicit model switch.
+                    const effort = await previewDraftEffort(value, options);
+                    if (owner !== state.sessionContexts) return errorResult("agent_busy", "Agent changed", 409);
+                    updateDraftModel(value, effort);
+                }
                 if (state.activeAgentName === "msinsight-native") {
                     const selectedMode = getModeConfigFromOptions(options);
                     if (selectedMode?.id === configId) {
@@ -542,6 +589,31 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
         });
     };
 
+    const previewDraftEffort = async (value, sessionOptions) => {
+        // A live session may retain a user-selected effort. Only a draft probe can supply defaults.
+        if (!getEffortConfig(sessionOptions) || state.activeAgentName === "msinsight-native") return undefined;
+        const cached = getEffortConfig(state.configOptions);
+        if (cached && getModelConfig(state)?.currentValue === value) return cached;
+        try {
+            const options = await previewOptions(acpClient, value);
+            if (findModelConfig(options)?.currentValue === value) return getEffortConfig(options);
+        } catch {
+            console.warn("Model switched, but draft effort preview is unavailable");
+        }
+        // Do not roll back the successful switch or display another model's effort.
+        return undefined;
+    };
+
+    const updateDraftModel = (value, effort) => {
+        const model = getModelConfig(state);
+        const oldEffort = getEffortConfig(state.configOptions);
+        const defaults = state.configOptions.filter(option => option !== oldEffort)
+            .map(option => option === model ? { ...option, currentValue: value } : option);
+        if (effort) defaults.push(effort);
+        state.preferredModel = value;
+        setConfigOptions({ eventBus, state }, defaults, null);
+    };
+
     const setModel = async (model, sessionId) => {
         const targetSessionId = String(sessionId ?? "").trim() || undefined;
         const modelConfig = getModelConfig(state, targetSessionId);
@@ -563,15 +635,42 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
             );
         }
         if (!targetSessionId) {
-            state.preferredModel = value;
-            setConfigOptionCurrentValue({ eventBus, state }, modelConfig.id, value, null);
-            broadcastState();
-            console.log(`Preferred model set globally: model=${value}`);
-            return { ok: true, configOptions: state.configOptions };
+            const owner = state.sessionContexts;
+            return enqueueMutation(async () => {
+                if (owner !== state.sessionContexts) return errorResult("agent_busy", "Agent changed", 409);
+                let options = state.configOptions;
+                if (getModelConfig(state)?.currentValue !== value && state.activeAgentName !== "msinsight-native") {
+                    try {
+                        options = await previewOptions(acpClient, value);
+                    } catch {
+                        if (owner !== state.sessionContexts) return errorResult("agent_busy", "Agent changed", 409);
+                        return errorResult("config_option_update_failed", "Could not load model options", 502);
+                    }
+                    if (owner !== state.sessionContexts) return errorResult("agent_busy", "Agent changed", 409);
+                    if (options && findModelConfig(options)?.currentValue !== value) {
+                        return errorResult("model_unavailable", "Model unavailable", 400);
+                    }
+                }
+                updateDraftModel(value, getEffortConfig(options));
+                broadcastState();
+                return { ok: true, configOptions: state.configOptions, pendingModel: !options };
+            });
         }
-        const result = await setSessionConfigOption(modelConfig.id, value, targetSessionId);
-        // A rejected session change must not become the preference for future sessions.
-        if (result.ok) state.preferredModel = value;
+        return setSessionConfigOption(modelConfig.id, value, targetSessionId, { modelChange: "explicit" });
+    };
+
+    const applyDraftEffort = async (selection, sessionId) => {
+        const options = state.sessionContexts.get(sessionId)?.configOptions ?? [];
+        const effort = getEffortConfig(options);
+        if (!effort || selection.model !== findModelConfig(options)?.currentValue
+            || !flattenConfigValues(effort.options).some(level => level.value === selection.value)) {
+            return errorResult("invalid_config_option", "Reasoning effort unavailable for this model", 400);
+        }
+        if (selection.value === effort.currentValue) return { ok: true };
+        const result = await setSessionConfigOption(effort.id, selection.value, sessionId);
+        if (result.ok && getEffortConfig(result.configOptions)?.currentValue !== selection.value) {
+            return errorResult("config_option_update_failed", "Agent did not confirm reasoning effort", 502);
+        }
         return result;
     };
 
@@ -600,18 +699,19 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
         return setSessionConfigOption(modeConfig.id, targetMode, targetSessionId);
     };
 
-    const applyPreferredModel = async (sessionId) => {
-        const modelConfig = getModelConfig(state, sessionId);
-        const preferredModel = state.preferredModel ?? config.defaultModel;
-        if (!modelConfig || !preferredModel) return;
-        const value = normalizeModelValue(modelConfig, preferredModel);
-        if (!value || value === modelConfig.currentValue) return;
-
-        try {
-            await setSessionConfigOption(modelConfig.id, value, sessionId);
-        } catch (_err) {
-            // Ignore failure silently for implicit application
-        }
+    const applyPreferredModel = async (sessionId, { preserveSessionModel = false } = {}) => {
+        // A different session's default must not reset the current model and its reasoning level.
+        if (preserveSessionModel) return;
+        const modelConfig = findModelConfig(state.sessionContexts.get(sessionId)?.configOptions);
+        const explicitModel = state.preferredModel;
+        const preferredModel = explicitModel ?? config.defaultModel;
+        if (!preferredModel || modelConfig?.currentValue === preferredModel) return;
+        // Only an implicit environment default may fall back to the agent's model.
+        const value = modelConfig && normalizeModelValue(modelConfig, preferredModel);
+        const result = value && (!explicitModel || value === preferredModel)
+            ? await setSessionConfigOption(modelConfig.id, value, sessionId, { modelChange: "preference" })
+            : errorResult("model_unavailable", "The selected model is unavailable in this session", 400);
+        if (explicitModel && result.error) throw Object.assign(new Error(result.message), { modelFailure: result });
     };
 
     const getModeConfigFromOptions = (configOptions = []) => {
@@ -629,11 +729,6 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
                 pendingPrompt: context.pendingPrompt,
                 ...(context.createdAt ? { createdAt: new Date(context.createdAt).toISOString() } : {}),
             }));
-    };
-
-    const cleanupSession = async (sessionId, targetAdapter = acpClient) => {
-        if (!supportsSessionDelete(state)) return;
-        await targetAdapter.request("session/delete", { sessionId });
     };
 
     const configOptionErrorStatus = (message) => {
@@ -666,6 +761,7 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
     });
 
     return {
+        applyDraftEffort,
         applyPreferredModel,
         broadcastState,
         createEmptySession,

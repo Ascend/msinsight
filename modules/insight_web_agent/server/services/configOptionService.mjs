@@ -26,26 +26,20 @@ export const setConfigOptions = ({ eventBus, state }, configOptions = [], sessio
     eventBus.broadcast({ type: "config_options", sessionId, configOptions });
 };
 
-export const setConfigOptionCurrentValue = ({ eventBus, state }, configId, value, sessionId) => {
-    const context = sessionId ? state.sessionContexts.get(sessionId) : undefined;
-    const configOptions = context?.configOptions?.length ? context.configOptions : state.configOptions;
-    const nextConfigOptions = configOptions.map((option) => {
-        if (option?.id !== configId) return option;
-        return { ...option, currentValue: value };
-    });
-    if (context) {
-        context.configOptions = nextConfigOptions;
-    } else {
-        state.configOptions = nextConfigOptions;
-    }
-    eventBus.broadcast({ type: "config_options", sessionId, configOptions: nextConfigOptions });
-};
-
 export const getModelConfig = (state, sessionId) => {
     const context = sessionId ? state.sessionContexts.get(sessionId) : undefined;
-    const configOptions = context?.configOptions?.length ? context.configOptions : state.configOptions;
+    return findModelConfig(context?.configOptions?.length ? context.configOptions : state.configOptions);
+};
+
+export const findModelConfig = (configOptions = []) => {
     return configOptions.find((option) => option?.category === "model")
         ?? configOptions.find((option) => String(option?.id ?? "").toLowerCase().includes("model"));
+};
+
+export const getEffortConfig = (options = []) => {
+    const selects = options.filter(option => option?.type === "select" && Array.isArray(option.options));
+    return selects.find(option => option.category === "thought_level")
+        ?? selects.find(option => !option.category && /^(reasoning_)?effort$/i.test(option.id));
 };
 
 export const flattenConfigValues = (options = []) => {

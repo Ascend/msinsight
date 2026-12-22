@@ -30,8 +30,9 @@ import {
 import { t } from 'i18next';
 import { toCommandError } from '@insight/lib/FrontendAgentCommand';
 import { attachTextSelectionFloat } from '@insight/lib/selection';
+import { flattenConfigValues, getEffortConfig, getModeConfig, getModelConfig } from '../sessionOptions';
 import { modelDisplayOptions } from '../modelDisplayName';
-import { ApiRequestError, cancelPrompt, claimFrontendCommand, deleteSession, exportSession, fetchAgents, fetchSessions, fetchState, isBackendUnavailableError, loadSession, renameSession, refreshAgents as requestAgentRefresh, respondFrontendCommand, respondPermission, sendPrompt, setSessionMode, setSessionModel, switchAgent } from '../api';
+import { ApiRequestError, cancelPrompt, claimFrontendCommand, deleteSession, exportSession, fetchAgents, fetchSessions, fetchState, isBackendUnavailableError, loadSession, renameSession, refreshAgents as requestAgentRefresh, respondFrontendCommand, respondPermission, sendPrompt, setSessionConfigOption, setSessionMode, setSessionModel, switchAgent } from '../api';
 import { downloadSessionExport } from '../sessionExportDownload';
 import type { ActiveProject } from '../connection';
 import { cancelFrontendCommand, requestFrontendCommand } from '../bridge/frontendAgentCommandTransport';
@@ -43,7 +44,7 @@ import { useSelectionDraft, reportSelectionError } from './useSelectionDraft';
 import { freezeSelectionPrompt, refreshEvidence, type ComposerChip } from '../selectionText';
 import { resolveAcceptance, sendSelectionPrompt, UnknownAcceptance, type ReceiptPrompt } from '../selectionSend';
 import { getUserPromptText } from '../userPromptText';
-import type { AgentCapabilities, AgentConfigSnapshot, AgentInfo, AgentServerItem, AppState, AvailableCapability, AvailableCommand, AvailableSkill, ChatMessage, ConfigOption, ConfigOptionValue, ConversationNotice, ContextUsage, ImageAttachment, MessageContentBlock, PermissionDecision, QueuedPrompt, RagStatus, ServerEvent, SessionItem, SessionRecord, SessionStatus } from '../types';
+import type { AgentCapabilities, AgentConfigSnapshot, AgentInfo, AgentServerItem, AppState, AvailableCapability, AvailableCommand, AvailableSkill, ChatMessage, ConfigOption, ConversationNotice, ContextUsage, ImageAttachment, MessageContentBlock, PermissionDecision, QueuedPrompt, RagStatus, ServerEvent, SessionItem, SessionRecord, SessionStatus } from '../types';
 
 const EMPTY_NOTICES: ConversationNotice[] = [];
 
@@ -114,6 +115,8 @@ interface ChatStateValue {
     clearQueuedPrompts: () => void;
     removeQueuedPrompt: (index: number) => void;
     setModel: (model: string) => Promise<void>;
+    setEffort: (value: string) => Promise<void>;
+    updatingConfig: boolean;
     setMode: (mode: string, sessionId?: string) => Promise<void>;
     setAgent: (name: string) => Promise<void>;
     refreshAgents: () => Promise<void>;
@@ -136,6 +139,7 @@ interface ChatState {
     agentCapabilities?: AgentCapabilities;
     draftMode?: string;
     preferredMode?: string;
+    draftEffort?: QueuedPrompt['effort'];
     availableCommands: AvailableCommand[];
     availableSkills: AvailableSkill[];
     availableCapabilities: AvailableCapability[];
@@ -195,6 +199,7 @@ const projectKey = (agent: string | undefined, project: ActiveProject): string =
 
 export const ChatStateProvider = ({ children, project }: { children: ReactNode; project?: ActiveProject }): JSX.Element => {
     const [state, setState] = useState<ChatState>(initialState);
+    const [updatingConfig, setUpdatingConfig] = useState(false);
     const composerRef = useRef<HTMLTextAreaElement>(null);
     const editor = useSelectionDraft(composerRef, state.activeAgentName, state.activeSessionId);
     const { draft, setDraft, setInput, bridge, current: liveDraft, restore, setRecovery } = editor;
@@ -396,6 +401,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
                         isDraftSession: false,
                         draftMode: undefined,
                         preferredMode: undefined,
+                        draftEffort: undefined,
                         draftMessages: [],
                         draftPendingPrompt: false,
                         draftQueuedPrompts: [],
@@ -493,6 +499,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
                     isDraftSession: true,
                     draftMode: undefined,
                     preferredMode: undefined,
+                    draftEffort: undefined,
                     draftMessages: [],
                     draftPendingPrompt: false,
                     draftQueuedPrompts: [],
@@ -793,6 +800,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
             activeSessionId: undefined,
             isDraftSession: true,
             draftMode: current.activeAgentName === 'msinsight-native' ? undefined : current.preferredMode,
+            draftEffort: undefined,
             draftMessages: [],
             draftPendingPrompt: false,
             draftQueuedPrompts: [],
@@ -936,7 +944,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
     };
 
     const sendMessage = async (): Promise<void> => {
-        if (sessionLoading || sessionLoadFailed) return;
+        if (updatingConfig || sessionLoading || sessionLoadFailed) return;
         if (uncertain) return checkReceipt(uncertain);
         const attached = !history && draft.chips.length > 0;
         const text = attached ? input : input.trim();
@@ -947,6 +955,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
             promptPreset: history ? undefined : draft.promptPreset,
             selectionAgent: state.activeAgentName,
             mode: state.isDraftSession ? state.draftMode : undefined,
+            effort: state.isDraftSession ? activeDraftEffort(state) : undefined,
         };
         if (attached) {
             try {
@@ -1034,7 +1043,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
                 request = sendSelectionPrompt(prompt, Boolean(optimisticSession), target, () => bridge.resync(), controller.signal);
             } else {
                 request = sendPrompt(prompt.text, Boolean(optimisticSession), target, prompt.images, prompt.mode,
-                    prompt.pageObservation, prompt.promptPreset, { expectedAgent: agent }, controller.signal);
+                    prompt.pageObservation, prompt.promptPreset, { expectedAgent: agent, effort: prompt.effort }, controller.signal);
             }
             if (optimisticSession) sending.creation = request;
             const body = await request;
@@ -1144,19 +1153,25 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
     };
 
     const updateModel = async (model: string): Promise<void> => {
-        if (!model || activePendingPrompt(state)) return;
+        if (!model || updatingConfig || activePendingPrompt(state)) return;
         const currentModel = getModelConfig(getActiveConfigOptions(state))?.currentValue;
         if (model === currentModel) return;
         const modelLabel = resolveModelLabel(getActiveConfigOptions(state), model, state.agentInfo?.name ?? state.activeAgentName);
+        setUpdatingConfig(true);
         try {
             const response = await setSessionModel(model, state.activeSessionId);
+            if (response.pendingModel && stateRef.current.activeAgentName === state.activeAgentName && stateRef.current.isDraftSession) {
+                showMessage('warning', t('insightWebAgent:modelPending', { model: modelLabel }));
+            }
             setState((current) => {
+                if (current.activeAgentName !== state.activeAgentName || current.activeSessionId !== state.activeSessionId) return current;
                 const notice = createModelSwitchNotice(modelLabel, activeMessages(current));
                 if (!current.activeSessionId || current.isDraftSession) {
                     return {
                         ...current,
                         configOptions: response.configOptions ?? current.configOptions,
-                        draftNotices: [...current.draftNotices, notice],
+                        draftEffort: undefined,
+                        draftNotices: response.pendingModel ? current.draftNotices : [...current.draftNotices, notice],
                     };
                 }
                 const record = {
@@ -1172,6 +1187,37 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         } catch (error) {
             showError(error);
             await refreshInitialState();
+        } finally {
+            setUpdatingConfig(false);
+        }
+    };
+
+    const updateEffort = async (value: string): Promise<void> => {
+        const options = getActiveConfigOptions(state);
+        const effort = getEffortConfig(options);
+        if (updatingConfig || activePendingPrompt(state) || !effort || value === effort.currentValue) return;
+        if (!flattenConfigValues(effort.options).some(option => option.value === value)) return;
+        const sessionId = state.activeSessionId;
+        if (state.isDraftSession || !sessionId) {
+            const model = getModelConfig(options)?.currentValue;
+            setState(current => ({ ...current, draftEffort: { model, value } }));
+            return;
+        }
+        setUpdatingConfig(true);
+        try {
+            const response = await setSessionConfigOption(effort.id, value, sessionId);
+            setState(current => {
+                const record = current.sessionRecords[sessionId];
+                if (!record || current.activeAgentName !== state.activeAgentName || !response.configOptions) return current;
+                return {
+                    ...current,
+                    sessionRecords: { ...current.sessionRecords, [sessionId]: { ...record, configOptions: response.configOptions } },
+                };
+            });
+        } catch (error) {
+            showError(error);
+        } finally {
+            setUpdatingConfig(false);
         }
     };
 
@@ -1223,6 +1269,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
                 isDraftSession: false,
                 draftMode: undefined,
                 preferredMode: undefined,
+                draftEffort: undefined,
                 draftMessages: [],
                 draftPendingPrompt: false,
                 draftQueuedPrompts: [],
@@ -1349,6 +1396,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
                 isDraftSession: true,
                 draftMode: undefined,
                 preferredMode: undefined,
+                draftEffort: undefined,
                 draftMessages: [],
                 draftPendingPrompt: false,
                 draftQueuedPrompts: [],
@@ -1448,12 +1496,14 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         clearQueuedPrompts,
         removeQueuedPrompt,
         setModel: updateModel,
+        setEffort: updateEffort,
+        updatingConfig,
         setMode: updateMode,
         setAgent: updateAgent,
         refreshAgents,
         applyAgentConfigSnapshot,
         respondToPermission,
-    }), [images, draft, state, project, scrollToLatestRequest, welcomeAnimationRequest, editor.recovery]);
+    }), [images, draft, state, project, scrollToLatestRequest, welcomeAnimationRequest, editor.recovery, updatingConfig]);
 
     return <ChatStateContext.Provider value={value}>{children}</ChatStateContext.Provider>;
 };
@@ -1502,18 +1552,6 @@ export const resolveModelLabel = (configOptions: ConfigOption[], model: string, 
     return option?.name || model;
 };
 
-const getModelConfig = (configOptions: ConfigOption[]): ConfigOption | undefined => {
-    return configOptions.find((option) => option.category === 'model')
-        ?? configOptions.find((option) => option.id.toLowerCase().includes('model'));
-};
-
-const flattenConfigValues = (options: ConfigOptionValue[]): ConfigOptionValue[] => {
-    return options.flatMap((option) => {
-        if (Array.isArray(option.options)) return flattenConfigValues(option.options);
-        return option.value ? [option] : [];
-    });
-};
-
 const activePendingPrompt = (state: ChatState): boolean => {
     if (state.isDraftSession || !state.activeSessionId) return state.draftPendingPrompt;
     return getSessionRecord(state, state.activeSessionId).pendingPrompt;
@@ -1524,18 +1562,22 @@ const activeContextUsage = (state: ChatState): ContextUsage | undefined => {
     return state.sessionRecords[state.activeSessionId]?.contextUsage;
 };
 
-const getActiveConfigOptions = (state: ChatState): ConfigOption[] => {
-    if (state.isDraftSession || !state.activeSessionId) {
-        return state.draftMode
-            ? updateConfigCurrentValue(state.configOptions, getModeConfig(state.configOptions)?.id, state.draftMode)
-            : state.configOptions;
-    }
-    return getSessionRecord(state, state.activeSessionId).configOptions ?? state.configOptions;
+const activeDraftEffort = (state: ChatState): QueuedPrompt['effort'] => {
+    const selection = state.draftEffort;
+    if (!selection || selection.model !== getModelConfig(state.configOptions)?.currentValue) return undefined;
+    const levels = getEffortConfig(state.configOptions)?.options ?? [];
+    return flattenConfigValues(levels).some(level => level.value === selection.value) ? selection : undefined;
 };
 
-const getModeConfig = (configOptions: ConfigOption[]): ConfigOption | undefined => {
-    return configOptions.find((option) => option.category === 'mode')
-        ?? configOptions.find((option) => option.id.toLowerCase() === 'mode');
+const getActiveConfigOptions = (state: ChatState): ConfigOption[] => {
+    if (state.isDraftSession || !state.activeSessionId) {
+        const options = state.draftMode
+            ? updateConfigCurrentValue(state.configOptions, getModeConfig(state.configOptions)?.id, state.draftMode)
+            : state.configOptions;
+        const selection = activeDraftEffort(state);
+        return selection ? updateConfigCurrentValue(options, getEffortConfig(options)?.id, selection.value) : options;
+    }
+    return getSessionRecord(state, state.activeSessionId).configOptions ?? state.configOptions;
 };
 
 const updateConfigCurrentValue = (configOptions: ConfigOption[], configId: string | undefined, value: string): ConfigOption[] => {
@@ -1544,7 +1586,7 @@ const updateConfigCurrentValue = (configOptions: ConfigOption[], configId: strin
 };
 
 const activateSession = (state: ChatState, sessionId: string): ChatState => {
-    const active = { ...state, activeSessionId: sessionId, isDraftSession: false };
+    const active = { ...state, activeSessionId: sessionId, isDraftSession: false, draftEffort: undefined };
     const record = getSessionRecord(state, sessionId);
     if (record.loaded) return active;
     const sessionRecords = { ...state.sessionRecords, [sessionId]: { ...record, status: 'loading' as const, loadBlockedReason: undefined } };
@@ -1645,7 +1687,6 @@ const dequeuePrompt = (
         sessions: mergeSessionStatuses(state.sessions, sessionRecords),
     };
 };
-
 
 const appendContentBlock = (content: MessageContentBlock[], block: MessageContentBlock): MessageContentBlock[] => (
     content.some((item) => item.id === block.id) ? content : [...content, block]
@@ -1754,9 +1795,12 @@ const applyPromptSessionResult = (
     };
 
     const sessions = ensureCreatedSession(state.sessions, optimisticSession, sessionId, getPromptTitle(prompt));
+    // Only consume the effort of the acknowledged draft. A failed send must keep it for retry.
+    const acceptedDraft = optimisticSession && state.activeSessionId === optimisticSession.sessionId;
     return {
         ...state,
-        activeSessionId: optimisticSession && state.activeSessionId === optimisticSession.sessionId ? sessionId : state.activeSessionId,
+        activeSessionId: acceptedDraft ? sessionId : state.activeSessionId,
+        draftEffort: acceptedDraft ? undefined : state.draftEffort,
         sessionRecords,
         sessions: mergeSessionStatuses(sessions, sessionRecords).map(session =>
             session.sessionId === sessionId && projectName ? { ...session, projectName, projectPath } : session),
@@ -1921,6 +1965,7 @@ const getOptimisticDeleteState = (state: ChatState, deletedSession: SessionItem,
             ...state,
             activeSessionId: undefined,
             isDraftSession: true,
+            draftEffort: undefined,
             draftMessages: [],
             draftPendingPrompt: false,
             draftNotices: [],

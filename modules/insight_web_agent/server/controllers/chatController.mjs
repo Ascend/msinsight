@@ -66,6 +66,7 @@ export const createChatController = ({ chatService, state }) => ({
             sessionId: body?.sessionId,
             images: Array.isArray(body?.images) ? body.images : [],
             mode: body?.mode,
+            effort: body?.effort,
             pageObservation: body?.pageObservation,
             promptPreset: body?.promptPreset,
             protocolVersion: body?.protocolVersion,

@@ -49,7 +49,10 @@ for (const canDelete of [true, false]) {
             async request(method, params) {
                 calls.push({ method, params });
                 if (method === "initialize") return { agentCapabilities: { sessionCapabilities: { list: true, delete: canDelete, setConfigOption: true } } };
-                if (method === "session/new") return { sessionId: `session-${++created}`, configOptions: configOptions() };
+                if (method === "session/new") {
+                    currentModel = "model-a";
+                    return { sessionId: `session-${++created}`, configOptions: configOptions() };
+                }
                 if (method === "session/delete") return {};
                 if (method === "session/list") return { sessions: [{ sessionId: "session-1" }] };
                 if (method === "session/set_config_option") {
@@ -81,12 +84,222 @@ for (const canDelete of [true, false]) {
         assert.equal(currentModel, "model-b");
         assert.equal(currentMode, "bypass");
         assert.deepEqual(calls.filter(({ method }) => method === "session/set_config_option").map(({ params }) => params), [
+            { sessionId: "session-1", configId: "model", value: "model-b" },
             { sessionId: "session-2", configId: "model", value: "model-b" },
             { sessionId: "session-2", configId: "mode", value: "bypass" },
         ]);
         assert.equal(calls.find(({ method }) => method === "session/prompt").params.sessionId, "session-2");
     });
 }
+
+test("draft model previews refresh levels and apply effort after mode, before the first prompt", async () => {
+    const state = createRuntimeState();
+    state.initialized = true;
+    state.agentCapabilities = { session: { delete: true } };
+    const calls = [];
+    const sessions = new Map();
+    const options = ({ model, effort }) => [
+        modeConfig("default"),
+        { id: "model", category: "model", type: "select", currentValue: model, options: ["a", "b"].map(value => ({ value })) },
+        ...(model === "b" ? [{ id: "budget", category: "thought_level", type: "select", currentValue: effort,
+            options: [{ value: "low" }, { value: "high" }] }] : []),
+    ];
+    const acpClient = {
+        async request(method, params) {
+            calls.push([method, params.sessionId, params.configId, params.value]);
+            if (method === "session/new") {
+                const sessionId = `s${sessions.size + 1}`;
+                sessions.set(sessionId, { model: "a", effort: "low" });
+                return { sessionId, configOptions: options(sessions.get(sessionId)) };
+            }
+            if (method === "session/set_config_option") {
+                const session = sessions.get(params.sessionId);
+                if (params.configId === "model") session.model = params.value;
+                if (params.configId === "budget") session.effort = params.value;
+                return { configOptions: options(session) };
+            }
+            if (method === "session/prompt") return { stopReason: "end_turn" };
+            if (method === "session/delete") return {};
+            throw new Error(method);
+        },
+    };
+    const eventBus = { broadcast() {} };
+    const service = createSessionService({ state, config: { cwd: process.cwd() }, acpClient, eventBus });
+    const chat = createChatService({ state, acpClient, sessionService: service, eventBus });
+    await service.loadConfigOptions();
+    const draft = await service.setModel("b");
+    assert.equal(draft.configOptions.at(-1).id, "budget");
+    assert.equal(calls.at(-1)[0], "session/delete");
+    assert.equal(state.sessionContexts.size, 0);
+    const result = await chat.prompt("hello", { newSession: true, mode: "bypass", effort: { model: "b", value: "high" } });
+    assert.equal(result.ok, true);
+    assert.deepEqual(calls.filter(([, id]) => id === result.sessionId).map(([method, , key, value]) => key ? `${key}:${value}` : method),
+        ["model:b", "mode:bypass", "budget:high", "session/prompt"]);
+    assert.equal((await service.setModel("a")).configOptions.some(option => option.id === "budget"), false);
+    await service.applyPreferredModel(result.sessionId, { preserveSessionModel: true });
+    assert.deepEqual(sessions.get(result.sessionId), { model: "b", effort: "high" });
+    const rejected = await chat.prompt("bad", { newSession: true, effort: { model: "b", value: "high" } });
+    assert.equal(rejected.error, "invalid_config_option");
+    assert.equal(calls.filter(([method]) => method === "session/prompt").length, 1);
+});
+
+test("an adapter without delete reuses its configuration session and rejects stale effort values", async () => {
+    const state = createRuntimeState();
+    const model = { id: "model", category: "model", currentValue: "a", options: [{ value: "a" }, { value: "b" }] };
+    const effort = { id: "reasoning_effort", type: "select", currentValue: "low", options: [{ value: "low" }, { value: "high" }] };
+    let created = 0;
+    const acpClient = { async request(method, params) {
+        if (method === "session/new") {
+            created++;
+            return { sessionId: "preview", configOptions: [model] };
+        }
+        assert.equal(method, "session/set_config_option");
+        assert.equal(params.sessionId, "preview");
+        return { configOptions: [{ ...model, currentValue: params.value }, ...(params.value === "b" ? [effort] : [])] };
+    } };
+    const service = createSessionService({ state, config: {}, acpClient, eventBus: { broadcast() {} } });
+    await service.loadConfigOptions();
+    const selected = await service.setModel("b");
+    assert.equal(selected.configOptions.at(-1).id, "reasoning_effort");
+    state.sessionContexts.set("live", { configOptions: selected.configOptions });
+    const invalid = await service.applyDraftEffort({ model: "b", value: "max" }, "live");
+    assert.equal(invalid.error, "invalid_config_option");
+    assert.equal((await service.setModel("a")).configOptions.length, 1);
+    assert.equal(created, 1);
+});
+
+for (const preview of ["default", "unsupported", "failed"]) {
+    test(`live model switch keeps the session effort out of the next draft (${preview} preview)`, async () => {
+        const state = createRuntimeState();
+        state.initialized = true;
+        state.agentCapabilities = { session: { delete: true } };
+        const options = ({ model, effort }) => {
+            const list = [{ id: "model", category: "model", type: "select", currentValue: model,
+                options: ["a", "b"].map(value => ({ value })) }];
+            if (model === "a" || preview !== "unsupported") {
+                list.push({ id: "budget", category: "thought_level", type: "select", currentValue: effort,
+                    options: [{ value: "low" }, { value: "high" }] });
+            }
+            return list;
+        };
+        const live = { model: "a", effort: "low" };
+        state.configOptions = options(live);
+        state.sessionContexts.set("live", { configOptions: options(live) });
+        const sessions = new Map([["live", live]]);
+        const sent = [];
+        const acpClient = { async request(method, { sessionId, configId, value }) {
+            if (method === "session/new") {
+                const id = `new-${sessions.size}`;
+                const fresh = { model: "a", effort: "low" };
+                sessions.set(id, fresh);
+                return { sessionId: id, configOptions: options(fresh) };
+            }
+            const session = sessions.get(sessionId);
+            if (method === "session/set_config_option") {
+                if (preview === "failed" && sessionId === "new-1") throw new Error("preview unavailable");
+                if (configId === "model") session.model = value; // This adapter retains effort across models.
+                if (configId === "budget") session.effort = value;
+                return { configOptions: options(session) };
+            }
+            if (method === "session/delete") return {};
+            if (method === "session/prompt") {
+                sent.push({ ...session });
+                return { stopReason: "end_turn" };
+            }
+            throw new Error(method);
+        } };
+        const events = [];
+        const eventBus = { broadcast: event => events.push(event) };
+        const service = createSessionService({ state, config: { cwd: process.cwd() }, acpClient, eventBus });
+        const chat = createChatService({ state, acpClient, sessionService: service, eventBus });
+        await service.setConfigOption("budget", "high", "live");
+        const switched = await service.setModel("b", "live");
+        assert.equal(switched.ok, true);
+        assert.equal(state.preferredModel, "b");
+        const draft = events.findLast(event => event.type === "config_options" && !event.sessionId).configOptions;
+        assert.equal(draft[0].currentValue, "b");
+        assert.equal(draft.find(option => option.id === "budget")?.currentValue, preview === "default" ? "low" : undefined);
+        if (preview !== "unsupported") assert.equal(switched.configOptions[1].currentValue, "high");
+        assert.equal((await chat.prompt("first", { newSession: true })).ok, true);
+        assert.deepEqual(sent, [{ model: "b", effort: "low" }]);
+        assert.deepEqual(live, { model: "b", effort: "high" });
+    });
+}
+
+const modelSwitchFixture = (preview, live = "confirmed") => {
+    const state = createRuntimeState();
+    state.initialized = true;
+    const options = currentValue => [
+        { id: "model", category: "model", type: "select", currentValue, options: [{ value: "a" }, { value: "b" }] },
+        { id: "effort", category: "thought_level", type: "select", currentValue: "low", options: [{ value: "low" }, { value: "high" }] },
+    ];
+    state.configOptions = options("a");
+    state.sessionContexts.set("existing", { configOptions: options("a") });
+    const sent = [];
+    let created = 0;
+    const acpClient = { async request(method, { sessionId, value }) {
+        if (method === "session/new") {
+            const probe = ++created === 1;
+            if (probe && preview === "switched") state.sessionContexts = new Map();
+            if (probe && preview === "offline") throw new Error("temporary connection failure");
+            return { sessionId: probe ? "probe" : "real", configOptions: probe && preview === "no-options" ? [] : options("a") };
+        }
+        if (method === "session/set_config_option") {
+            const behavior = sessionId === "probe" ? preview : live;
+            if (behavior === "rejected") throw new Error("model unavailable");
+            if (behavior === "unsupported") throw new Error("Method not found");
+            if (behavior === "empty") return {};
+            return { configOptions: options(behavior === "unchanged" ? "a" : value) };
+        }
+        if (method === "session/prompt") {
+            sent.push(state.sessionContexts.get(sessionId).configOptions[0].currentValue);
+            return { stopReason: "end_turn" };
+        }
+        throw new Error(method);
+    } };
+    const eventBus = { broadcast() {} };
+    const service = createSessionService({ state, config: { cwd: process.cwd() }, acpClient, eventBus });
+    const chat = createChatService({ state, acpClient, sessionService: service, eventBus });
+    return { state, service, chat, sent };
+};
+
+for (const behavior of ["unchanged", "empty", "rejected"]) {
+    test(`unconfirmed model change (${behavior}) preserves the draft and the existing session`, async () => {
+        const { service, state } = modelSwitchFixture(behavior, behavior);
+        assert.ok((await service.setModel("b")).error);
+        assert.ok((await service.setModel("b", "existing")).error);
+        assert.equal(state.configOptions[0].currentValue, "a");
+        assert.equal(state.preferredModel, undefined);
+        assert.equal(state.sessionContexts.get("existing").configOptions[0].currentValue, "a");
+    });
+    test(`first prompt is not dispatched if the real model change is ${behavior}`, async () => {
+        const { service, chat, sent } = modelSwitchFixture("confirmed", behavior);
+        assert.ok((await service.setModel("b")).ok);
+        const result = await chat.prompt("first", { newSession: true });
+        assert.ok(result.error);
+        assert.deepEqual(sent, []);
+    });
+}
+
+for (const behavior of ["offline", "no-options", "unsupported"]) {
+    test(`unavailable preview (${behavior}) defers model confirmation and hides stale effort`, async () => {
+        const { service, chat, sent } = modelSwitchFixture(behavior);
+        const draft = await service.setModel("b");
+        assert.equal(draft.pendingModel, true);
+        assert.equal(draft.configOptions[0].currentValue, "b");
+        assert.equal(draft.configOptions.length, 1);
+        assert.ok((await chat.prompt("first", { newSession: true })).ok);
+        assert.deepEqual(sent, ["b"]);
+    });
+}
+
+test("a changed runtime invalidates a draft preview instead of deferring it", async () => {
+    const { state, service } = modelSwitchFixture("switched");
+    const result = await service.setModel("b");
+    assert.equal(result.status, 409);
+    assert.equal(result.error, "agent_busy");
+    assert.equal(state.preferredModel, undefined);
+});
 
 test("failed session model change does not pollute preferredModel or currentValue", async () => {
     const state = createRuntimeState();
