@@ -99,27 +99,29 @@ TEST_F(SummaryClusterDatabaseTest, AggregatesRankTraceTimesInMilliseconds) {
 
 TEST_F(SummaryClusterDatabaseTest, SumsCommunicationDomainsAndUsesPreferredStepKey) {
     ASSERT_TRUE(database.ExecSql(R"(
-        CREATE TABLE CommTimeStatistic(step TEXT, rank_id INTEGER, group_name TEXT, comm_transit_time REAL,
-            comm_wait_time REAL, comm_sync_time REAL, comm_free_time REAL);
+        CREATE TABLE CommTimeStatistic(step TEXT, rank_id INTEGER, group_name TEXT, comm_total_time REAL,
+            comm_transit_time REAL, comm_wait_time REAL, comm_sync_time REAL, comm_free_time REAL);
         INSERT INTO CommTimeStatistic VALUES
-            ('step2', 10, 'a', 0, NULL, 3, 4),
-            ('step2', 2, 'a', 1.25, 2, 3, 4),
-            ('step2', 2, 'b', 0.50, NULL, 2, 1),
-            ('step2', 2, 'c', NULL, NULL, NULL, NULL),
-            ('2', 2, 'a', 10, 20, 30, 40),
-            ('3', 2, 'a', 5, 4, 3, 2),
-            ('step', 2, 'a', 2, 3, 4, 5);
+            ('step2', 10, 'a', NULL, 0, NULL, NULL, 4),
+            ('step2', 2, 'a', 7.25, 1.25, 2, 1, 4),
+            ('step2', 2, 'b', 2.25, 0.50, NULL, 0.5, 1),
+            ('step2', 2, 'c', NULL, NULL, NULL, NULL, NULL),
+            ('2', 2, 'a', 70, 10, 20, 10, 40),
+            ('3', 2, 'a', 11, 5, 4, 3, 2),
+            ('step', 2, 'a', 10, 2, 3, 2, 5);
     )"));
 
     std::vector<Dic::Protocol::SummaryCommunicationTime> ranks;
     ASSERT_TRUE(database.QuerySummaryCommunicationTime("2", ranks));
     ASSERT_EQ(ranks.size(), 2);
     EXPECT_EQ(ranks[0].rankId, "2");
+    EXPECT_DOUBLE_EQ(ranks[0].total, 9.5);
     EXPECT_DOUBLE_EQ(ranks[0].transit, 1.75);
     EXPECT_DOUBLE_EQ(ranks[0].wait, 2.0);
-    EXPECT_DOUBLE_EQ(ranks[0].synchronization, 5.0);
+    EXPECT_DOUBLE_EQ(ranks[0].synchronization, 1.5);
     EXPECT_DOUBLE_EQ(ranks[0].free, 5.0);
     EXPECT_EQ(ranks[1].rankId, "10");
+    EXPECT_DOUBLE_EQ(ranks[1].total, 0.0);
     EXPECT_DOUBLE_EQ(ranks[1].wait, 0.0);
     ASSERT_TRUE(database.QuerySummaryCommunicationTime("step3", ranks));
     ASSERT_EQ(ranks.size(), 1);
@@ -129,6 +131,7 @@ TEST_F(SummaryClusterDatabaseTest, SumsCommunicationDomainsAndUsesPreferredStepK
     EXPECT_DOUBLE_EQ(ranks[0].transit, 2.0);
     ASSERT_TRUE(database.QuerySummaryCommunicationTime("all", ranks));
     ASSERT_EQ(ranks.size(), 2);
+    EXPECT_DOUBLE_EQ(ranks[0].total, 100.5);
     EXPECT_DOUBLE_EQ(ranks[0].transit, 18.75);
     EXPECT_DOUBLE_EQ(ranks[0].wait, 29.0);
 }
@@ -218,6 +221,8 @@ TEST_F(SummaryClusterDatabaseTest, DistinguishesAbsentTablesFromInvalidTableStru
     EXPECT_TRUE(database.QuerySummaryClusterBandwidth("all", bandwidths));
     EXPECT_TRUE(bandwidths.empty());
 
+    ASSERT_TRUE(database.ExecSql("CREATE TABLE CommTimeStatistic(step TEXT, rank_id INTEGER)"));
+    EXPECT_FALSE(database.QuerySummaryCommunicationTime("2", commTimes));
     ASSERT_TRUE(database.ExecSql("CREATE TABLE TransitStatistic(band_type TEXT, step TEXT)"));
     EXPECT_FALSE(database.QuerySummaryClusterBandwidth("2", bandwidths));
 }

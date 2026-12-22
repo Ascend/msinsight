@@ -55,6 +55,7 @@ struct SummaryRankTime {
 
 struct SummaryCommunicationTime {
     std::string rankId;
+    double total = 0;
     double transit = 0;
     double wait = 0;
     double synchronization = 0;

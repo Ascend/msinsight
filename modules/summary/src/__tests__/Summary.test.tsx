@@ -24,12 +24,13 @@ import { ThemeProvider } from '@emotion/react';
 import { runInAction } from 'mobx';
 import Summary from '../index';
 import { OverviewSession, connectOverviewContext } from '../session';
-import { chartOptions, sortRanks } from '../charts';
+import { bandwidthMetrics, chartOptions, sortRanks } from '../charts';
 import { parseSummaryResponse, type RankTime } from '../api';
 import { light } from '../../../lib/src/theme/light';
 import { dark } from '../../../lib/src/theme/dark';
 const { screen, waitFor } = testing;
 const time = { computingNotOverlapped: 2, communicationNotOverlapped: 3, computingCommunicationOverlapped: 4, free: 5, preparing: 1 };
+const communicationTime = { total: 7, transit: 1, wait: 2, synchronization: 1, free: 4 };
 const bandwidthUnits = { bandwidth: 'GB/s', transitSize: 'MB', transitTime: 'ms' };
 const transport = (transportType: string, bandwidth = 12.5, transitSize = 25, transitTime = 2): {
     transportType: string; bandwidth: number; transitSize: number; transitTime: number;
@@ -42,7 +43,7 @@ const responses: Record<string, unknown> = {
     },
     'summary/clusterTime': { units: { time: 'us' }, time },
     'summary/rankTime': { units: { time: 'us', ratio: 'percent' }, ranks: [{ rankId: '0', time: { ...time, total: 15, computing: 6, communication: 7 }, ratio: { compute: 40, communication: 46 } }] },
-    'summary/communicationTime': { units: { time: 'us' }, ranks: [{ rankId: '0', time: { transit: 1, wait: 2, synchronization: 3, free: 4 } }] },
+    'summary/communicationTime': { units: { time: 'ms' }, ranks: [{ rankId: '0', time: communicationTime }] },
     'summary/clusterBandwidth': { units: bandwidthUnits, transportTypes: [transport('HCCS')] },
 };
 jest.mock('@insight/lib/components', () => ({
@@ -133,6 +134,10 @@ it('reports only user selections, interpolates parsing labels and switches local
     expect(screen.getByRole('combobox', { name: '\u96c6\u7fa4' })).toHaveValue('/a');
     expect(screen.getByRole('option', { name: 'a\uff08\u89e3\u6790\u4e2d\uff09' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '\u96c6\u7fa4\u8017\u65f6\u5206\u6790' })).toBeInTheDocument();
+    const metrics = testing.within(screen.getByRole('radiogroup', { name: '显示指标' }));
+    expect(metrics.getByRole('radio', { name: '带宽' })).toBeChecked();
+    expect(metrics.getByRole('radio', { name: '传输量' })).toBeInTheDocument();
+    expect(metrics.getByRole('radio', { name: '传输时间' })).toBeInTheDocument();
 });
 it.each([[light, 'enUS', '#E4EAF1', 'Time metric definitions', 'Total Computing ='], [dark, 'zhCN', '#576372', '\u8017\u65f6\u6307\u6807\u8bf4\u660e', '\u8ba1\u7b97\u65f6\u95f4 =']] as const)(
     'preserves layout, readable borders and keyboard help in $0.mode', async (theme, locale, border, helpName, definition) => {
@@ -173,8 +178,10 @@ const label = (key: string): string => key;
 
 it('keeps exclusive segments, backend ratios and unclipped axis labels without a zoom slider', () => {
     const options = chartOptions('rankTime', { units, ranks: [rank('0', 100)] }, label, 'rank');
-    const series = options.series as Array<{ type: string; data: number[]; yAxisIndex?: number }>;
-    expect(series.filter(item => item.type === 'bar').map(item => item.data[0])).toEqual([40, 20, 20, 10, 10]);
+    const series = options.series as Array<{ type: string; data: number[]; yAxisIndex?: number; stack?: string }>;
+    const bars = series.filter(item => item.type === 'bar');
+    expect(bars.map(item => item.data[0])).toEqual([40, 20, 20, 10, 10]);
+    expect(bars.every(item => item.stack === 'time')).toBe(true);
     expect(series.filter(item => item.type === 'line').map(item => [item.data[0], item.yAxisIndex])).toEqual([[60, 1], [40, 1]]);
     expect(options.xAxis).toMatchObject({ nameLocation: 'middle', nameGap: 32 });
     expect(options.grid).toMatchObject({ bottom: 52 });
@@ -192,17 +199,18 @@ it.each(['rankTime', 'communicationTime'] as const)('opens a bounded horizontal 
     const data = kind === 'rankTime'
         ? { units, ranks: Array.from({ length: 10000 }, (_, i) => rank(String(i), i)) }
         : {
-            units: { time: 'us' },
-            ranks: Array.from({ length: 10000 }, (_, i) => ({ rankId: String(i), time: { transit: i + 1, wait: 2, synchronization: 3, free: 4 } })),
+            units: { time: 'ms' },
+            ranks: Array.from({ length: 10000 }, (_, i) => ({ rankId: String(i), time: { ...communicationTime, total: i + 7, transit: i + 1 } })),
         };
     const plot = chartOptions(kind, data, label, 'rank');
+    const endValue = kind === 'rankTime' ? 39 : 9;
     expect(plot.xAxis).toMatchObject({ data: expect.arrayContaining(['0', '9999']) });
     expect(plot.dataZoom).toEqual(expect.arrayContaining([
-        expect.objectContaining({ type: 'slider', xAxisIndex: 0, startValue: 0, endValue: 39 }),
+        expect.objectContaining({ type: 'slider', xAxisIndex: 0, startValue: 0, endValue }),
         expect.objectContaining({ type: 'inside', xAxisIndex: 0 }),
     ]));
     const bars = (plot.series as Array<{ type: string; data: number[] }>).filter(series => series.type === 'bar');
-    expect(bars.map(series => series.data[39])).toEqual(kind === 'rankTime' ? [40, 20, 20, 10, 10] : [40, 2, 3, 4]);
+    expect(bars.map(series => series.data[endValue])).toEqual(kind === 'rankTime' ? [40, 20, 20, 10, 10] : [16, 10, 2, 1, 4]);
 });
 it.each([
     ['rankTime', 'Rank time analysis'],
@@ -210,35 +218,77 @@ it.each([
 ] as const)('sorts the highest-time Top 10 independently of the display order in %s', async (kind, title) => {
     const ranks = Array.from({ length: 12 }, (_, i) => kind === 'rankTime'
         ? rank(String(i), i)
-        : { rankId: String(i), time: { transit: 1, wait: 1, synchronization: i, free: 1 } });
+        : { rankId: String(i), time: { total: 20 + i, transit: 5 + i, wait: 12, synchronization: i === 0 ? 12 : 0, free: 3 } });
     window.requestData = jest.fn(async command => command === `summary/${kind}` ? { units, ranks } : responses[command]);
     render(<Summary session={session()} />);
     const panel = testing.within(screen.getByRole('region', { name: title }));
     await waitFor(() => expect(panel.getByRole('status')).not.toHaveTextContent('loading'));
+    if (kind === 'communicationTime') {
+        expect(JSON.parse(panel.getByRole('status').textContent ?? '').dataZoom[0]).toMatchObject({ startValue: 0, endValue: 9 });
+    }
     fireEvent.change(panel.getByRole('combobox', { name: `${title} Top N` }), { target: { value: '10' } });
     fireEvent.change(panel.getByRole('combobox', { name: `${title} Sort` }), { target: { value: 'totalAsc' } });
-    expect(JSON.parse(panel.getByRole('status').textContent ?? '').xAxis.data).toEqual(['2', '3', '4', '5', '6', '7', '8', '9', '10', '11']);
+    const options = JSON.parse(panel.getByRole('status').textContent ?? '');
+    expect(options.xAxis.data).toEqual(['2', '3', '4', '5', '6', '7', '8', '9', '10', '11']);
+    expect(options.dataZoom).toEqual([]);
     expect(window.requestData).toHaveBeenCalledTimes(5);
 });
-it('counts synchronization in communication totals', () => {
+it('groups five communication bars by rank and sorts by the reported total without counting synchronization twice', () => {
     const options = chartOptions('communicationTime', {
-        units,
+        units: { time: 'ms' },
         ranks: [
-            { rankId: '0', time: { transit: 1, wait: 2, synchronization: 100, free: 3 } },
-            { rankId: '1', time: { transit: 4, wait: 5, synchronization: 6, free: 7 } },
+            { rankId: '0', time: { total: 10, transit: 2, wait: 6, synchronization: 5, free: 2 } },
+            // A missing transit metric is reported as zero while the recorded total remains available.
+            { rankId: '1', time: { total: 12, transit: 0, wait: 3, synchronization: 1, free: 3 } },
         ],
     }, label, 'total');
-    expect(options.xAxis).toMatchObject({ data: ['0', '1'], nameLocation: 'middle', nameGap: 32 });
-    expect((options.series as Array<{ data: number[] }>).map(item => item.data[0])).toEqual([1, 2, 100, 3]);
+    expect(options.xAxis).toMatchObject({ data: ['1', '0'], nameLocation: 'middle', nameGap: 32 });
+    expect(options.color).toEqual(['#FF5432', '#0062DC', '#38B5FA', '#29B383', '#BA43E8']);
+    expect(options.series).toMatchObject([
+        { type: 'bar', name: 'total', data: [12, 10] },
+        { type: 'bar', name: 'transit', data: [0, 2] },
+        { type: 'bar', name: 'wait', data: [3, 6] },
+        { type: 'bar', name: 'synchronization', data: [1, 5] },
+        { type: 'bar', name: 'free', data: [3, 2] },
+    ]);
+    for (const series of options.series as Array<{ stack?: string }>) expect(series.stack).toBeUndefined();
 });
-it('puts RDMA, SDMA and HCCS first and shows the selected transport totals and their units', () => {
+it.each([undefined, -1, NaN, Infinity])('rejects an invalid communication total %s', total => {
+    expect(() => parseSummaryResponse('communicationTime', {
+        units: { time: 'ms' }, ranks: [{ rankId: '0', time: { ...communicationTime, total } }],
+    })).toThrow('Invalid summary metric: total');
+});
+it('switches bandwidth metrics locally and keeps the selection across step and cluster changes', async () => {
+    render(<Summary session={session()} />);
+    const panel = (): ReturnType<typeof testing.within> => testing.within(screen.getByRole('region', { name: 'Cluster bandwidth analysis' }));
+    await waitFor(() => expect(panel().getByRole('status')).toHaveTextContent('Bandwidth (GB/s)'));
+    const metrics = testing.within(panel().getByRole('radiogroup', { name: 'Displayed metric' }));
+    expect(metrics.getByRole('radio', { name: 'Bandwidth' })).toBeChecked();
+    fireEvent.click(metrics.getByRole('radio', { name: 'Transit size' }));
+    expect(panel().getByRole('status')).toHaveTextContent('Transit size (MB)');
+    fireEvent.click(metrics.getByRole('radio', { name: 'Transit time' }));
+    expect(panel().getByRole('status')).toHaveTextContent('Transit time (ms)');
+    expect(window.requestData).toHaveBeenCalledTimes(5);
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Step' }), { target: { value: '2' } });
+    await waitFor(() => expect(panel().getByRole('status')).toHaveTextContent('Transit time (ms)'));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Cluster' }), { target: { value: '/b' } });
+    await waitFor(() => expect(panel().getByRole('status')).toHaveTextContent('Transit time (ms)'));
+    expect(panel().getByRole('radio', { name: 'Transit time' })).toBeChecked();
+});
+it.each([
+    [bandwidthMetrics[0], 'Bandwidth', 'GB/s', [7.5, 12.5, 12.5, 12.5]],
+    [bandwidthMetrics[1], 'Transit size', 'MB', [30, 25, 25, 25]],
+    [bandwidthMetrics[2], 'Transit time', 'ms', [4, 2, 2, 2]],
+] as const)('plots %j in transport order and keeps all three metrics in the tooltip', (metric, name, unit, values) => {
     const plot = chartOptions('clusterBandwidth', {
         units: bandwidthUnits,
         transportTypes: [transport('HCCS'), transport('PCIE'), transport('SDMA'), transport('RDMA', 7.5, 30, 4)],
-    }, label, 'rank');
+    }, label, 'rank', undefined, undefined, metric);
     expect(plot.xAxis).toMatchObject({ data: ['RDMA', 'SDMA', 'HCCS', 'PCIE'] });
-    expect(plot.series).toMatchObject([{ data: [7.5, 12.5, 12.5, 12.5] }]);
-    expect(plot.yAxis).toMatchObject({ name: 'Bandwidth (GB/s)' });
+    expect(plot.series).toMatchObject([{ type: 'bar', name, data: values }]);
+    expect(Array.isArray(plot.color) && plot.color[0]).toBe('#0062DC');
+    expect(plot.yAxis).toMatchObject({ name: `${name} (${unit})` });
     const tooltip = plot.tooltip as { formatter: (params: Array<{ dataIndex: number }>) => string };
     expect(tooltip.formatter([{ dataIndex: 0 }])).toBe('RDMA\nBandwidth: 7.500 GB/s\nTransit size: 30.000 MB\nTransit time: 4.000 ms');
 });
@@ -262,7 +312,7 @@ it('formats all Cartesian tooltips and numeric axes but preserves rank IDs and p
     row.ratio.compute = 55.78706471792149;
     const charts = [
         chartOptions('rankTime', { units, ranks: [row] }, label, 'rank'),
-        chartOptions('communicationTime', { units, ranks: [{ rankId: '2', time: { transit: 1, wait: 2, synchronization: 3, free: 4 } }] }, label, 'rank'),
+        chartOptions('communicationTime', { units, ranks: [{ rankId: '2', time: communicationTime }] }, label, 'rank'),
         chartOptions('clusterBandwidth', { units: bandwidthUnits, transportTypes: [transport('HCCS', 24.123456)] }, label, 'rank'),
     ];
     for (const options of charts) {

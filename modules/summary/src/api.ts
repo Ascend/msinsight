@@ -27,7 +27,7 @@ export const timeFields = [
     'computingNotOverlapped', 'communicationNotOverlapped',
     'computingCommunicationOverlapped', 'free', 'preparing',
 ] as const;
-export const communicationFields = ['transit', 'wait', 'synchronization', 'free'] as const;
+export const communicationFields = ['total', 'transit', 'wait', 'synchronization', 'free'] as const;
 
 export type TimeField = typeof timeFields[number];
 type TimeSegments = Record<TimeField, number>;

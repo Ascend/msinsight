@@ -24,23 +24,30 @@ import {
 
 export type RankOrder = 'rank' | 'rankDesc' | 'total' | 'totalAsc';
 
+export const bandwidthMetrics = [
+    { value: 'bandwidth', label: 'Bandwidth' },
+    { value: 'transitSize', label: 'Transit size' },
+    { value: 'transitTime', label: 'Transit time' },
+] as const;
+export type BandwidthMetric = typeof bandwidthMetrics[number];
+
 const TIME_COLORS = ['#0062DC', '#29B383', '#2A7BE4', '#BA43E8', '#FF5432'];
+const COMMUNICATION_COLORS = ['#FF5432', '#0062DC', '#38B5FA', '#29B383', '#BA43E8'];
 const LEGEND_ITEM_GAP = 22;
-const VISIBLE_RANKS = 40;
+const VISIBLE_RANKS = { rankTime: 40, communicationTime: 10 };
 const rankIds = new Intl.Collator(undefined, { numeric: true });
 const formatValue = (value: unknown): string => typeof value === 'number' && Number.isFinite(value) ? value.toFixed(3) : '-';
 const formatPercent = (value: unknown): string => `${formatValue(value)}%`;
 
-export function sortRanks<T extends { rankId: string; time: Record<string, number> }>(ranks: T[], order: RankOrder, top?: number): T[] {
-    const total = (row: T): number => row.time.total ?? communicationFields.reduce((sum, key) => sum + row.time[key], 0);
+export function sortRanks<T extends { rankId: string; time: { total: number } }>(ranks: T[], order: RankOrder, top?: number): T[] {
     const byRank = (a: T, b: T): number => rankIds.compare(a.rankId, b.rankId);
-    const byTotal = (a: T, b: T): number => total(b) - total(a) || byRank(a, b);
+    const byTotal = (a: T, b: T): number => b.time.total - a.time.total || byRank(a, b);
     // Top N is based on elapsed time, regardless of the display order.
     const selected = top !== undefined && top < ranks.length ? [...ranks].sort(byTotal).slice(0, top) : [...ranks];
     switch (order) {
         case 'rank': return selected.sort(byRank);
         case 'rankDesc': return selected.sort((a, b) => byRank(b, a));
-        case 'totalAsc': return selected.sort((a, b) => total(a) - total(b) || byRank(a, b));
+        case 'totalAsc': return selected.sort((a, b) => a.time.total - b.time.total || byRank(a, b));
         case 'total': return selected.sort(byTotal);
     }
 }
@@ -53,7 +60,7 @@ const transportPriority = (type: string): number => {
 
 export function chartOptions(
     kind: SummaryKind, response: SummaryResponse, label: (key: string) => string, order: RankOrder,
-    selectedTimeField?: TimeField, top?: number,
+    selectedTimeField?: TimeField, top?: number, bandwidthMetric: BandwidthMetric = bandwidthMetrics[0],
 ): EChartsOption {
     const opacity = (field?: string): number => selectedTimeField === undefined || selectedTimeField === field ? 1 : 0.2;
     if (kind === 'clusterTime') {
@@ -115,12 +122,14 @@ export function chartOptions(
     if (kind === 'clusterBandwidth') {
         const data = response as SummaryResponses['clusterBandwidth'];
         const rows = [...data.transportTypes].sort((a, b) => transportPriority(a.transportType) - transportPriority(b.transportType));
+        const field = bandwidthMetric.value;
+        const name = label(bandwidthMetric.label);
         return {
             ...base,
             xAxis: { type: 'category', data: rows.map(row => row.transportType) },
             yAxis: {
                 type: 'value',
-                name: `${label('Bandwidth')} (${data.units.bandwidth})`,
+                name: `${name} (${data.units[field]})`,
                 nameTextStyle: { align: 'left' },
                 axisLabel: { formatter: formatValue },
             },
@@ -132,33 +141,32 @@ export function chartOptions(
                     const point = Array.isArray(params) ? params[0] : params;
                     const row = rows[point?.dataIndex];
                     if (!row) return '';
-                    const { units } = data;
                     return [
                         row.transportType,
-                        `${label('Bandwidth')}: ${formatValue(row.bandwidth)} ${units.bandwidth}`,
-                        `${label('Transit size')}: ${formatValue(row.transitSize)} ${units.transitSize}`,
-                        `${label('Transit time')}: ${formatValue(row.transitTime)} ${units.transitTime}`,
+                        ...bandwidthMetrics.map(metric => `${label(metric.label)}: ${formatValue(row[metric.value])} ${data.units[metric.value]}`),
                     ].join('\n');
                 },
             },
-            series: [{ type: 'bar', name: label('Bandwidth'), barMaxWidth: 48, data: rows.map(row => row.bandwidth) }],
+            series: [{ type: 'bar', name, barMaxWidth: 48, data: rows.map(row => row[field]) }],
         };
     }
     const data = response as SummaryResponses['rankTime'] | SummaryResponses['communicationTime'];
     const ranks = sortRanks<RankTime | CommunicationTime>(data.ranks, order, top);
-    const zoomable = ranks.length > VISIBLE_RANKS;
+    const visibleRanks = VISIBLE_RANKS[kind];
+    const zoomable = ranks.length > visibleRanks;
     const fields = kind === 'communicationTime' ? communicationFields : timeFields;
     const series: SeriesOption[] = fields.map(key => ({
         type: 'bar',
         name: label(key),
-        stack: 'time',
         barMaxWidth: 48,
         data: ranks.map(row => (row.time as Record<string, number>)[key]),
         ...(kind === 'rankTime'
             ? {
-                itemStyle: { opacity: opacity(key) }, emphasis: { itemStyle: { opacity: opacity(key) } },
+                stack: 'time',
+                itemStyle: { opacity: opacity(key) },
+                emphasis: { itemStyle: { opacity: opacity(key) } },
             }
-            : {}),
+            : { barGap: '10%', barCategoryGap: '25%' }),
     }));
     if (kind === 'rankTime') {
         (['compute', 'communication'] as const).forEach(key => {
@@ -183,11 +191,11 @@ export function chartOptions(
     return {
         ...base,
         animation: false,
-        ...(kind === 'rankTime' ? { color: [...TIME_COLORS, '#0077FF', '#FF4D8D'] } : {}),
+        color: kind === 'rankTime' ? [...TIME_COLORS, '#0077FF', '#FF4D8D'] : COMMUNICATION_COLORS,
         grid: { ...base.grid, bottom: zoomable ? 84 : 52 },
         dataZoom: zoomable
             ? [
-                { type: 'slider', xAxisIndex: 0, startValue: 0, endValue: VISIBLE_RANKS - 1, bottom: 8, height: 18 },
+                { type: 'slider', xAxisIndex: 0, startValue: 0, endValue: visibleRanks - 1, bottom: 8, height: 18 },
                 { type: 'inside', xAxisIndex: 0, zoomOnMouseWheel: 'ctrl', moveOnMouseWheel: false },
             ]
             : [],

@@ -11,7 +11,8 @@
 ### 新版概览的图表交互
 
 - `modules/summary` 在两个 Rank 图上先按各自的总耗时选取 Top N，再按用户选择的字段和方向排序。筛选、排序和横轴缩放都在前端完成，不发起额外的查询。
-- `summary/clusterBandwidth` 按链路类型从 `TransitStatistic` 汇总 `transitSize`（MB）和 `transitTime`（ms）。任一指标为负的记录不参与汇总，空值沿用 SQLite 的 `TOTAL` 聚合语义。`bandwidth`（GB/s）为传输大小总和除以传输时长总和；时长为零时返回零。前端按 RDMA、SDMA、HCCS 优先展示，悬浮提示显示三个指标。
+- `summary/clusterBandwidth` 按链路类型从 `TransitStatistic` 汇总 `transitSize`（MB）和 `transitTime`（ms）。任一指标为负的记录不参与汇总，空值沿用 SQLite 的 `TOTAL` 聚合语义。`bandwidth`（GB/s）为传输量总和除以传输时间总和，时间为零时返回零。
+- 集群带宽图默认展示带宽，优先按 RDMA、SDMA、HCCS 排列链路。切换指标时，前端复用当前响应更新柱高、图例和纵轴单位，不发起额外查询。切换集群或迭代时保留所选指标，悬浮提示始终显示三项指标。
 
 ## 2. 数据来源与预处理
 
@@ -228,8 +229,8 @@ TEXT 数据来源示意：
 | --- | --- | --- |
 | `summary/clusterTime` | `ClusterStepTraceTime` | `units.time` 和 `time`。对 `rank` 行累计纯计算、未重叠通信、计算与通信重叠、空闲和准备耗时。 |
 | `summary/rankTime` | `ClusterStepTraceTime` | `units.time`、`units.ratio` 和 `ranks[]`。每项包含字符串 `rankId`、耗时对象 `time` 和占比对象 `ratio`。 |
-| `summary/communicationTime` | `CommTimeStatistic` | `units.time` 和 `ranks[]`。每项包含字符串 `rankId`，以及跨通信域累计的 `time.transit`、`time.wait`、`time.synchronization` 和 `time.free`。 |
-| `summary/clusterBandwidth` | `TransitStatistic` | `units.bandwidth` 和 `transportTypes[]`。每项包含 `transportType` 和 `bandwidth`。同一传输类型的总传输量除以总传输耗时。 |
+| `summary/communicationTime` | `CommTimeStatistic` | `units.time` 和 `ranks[]`。每项包含字符串 `rankId`，以及跨通信域分别累计的 `time.total`、`time.transit`、`time.wait`、`time.synchronization` 和 `time.free`。 |
+| `summary/clusterBandwidth` | `TransitStatistic` | `units` 提供三项指标的单位。`transportTypes[]` 每项包含 `transportType`、`bandwidth`、`transitSize` 和 `transitTime`。 |
 
 三个耗时接口均返回 `ms`。查询将 `ClusterStepTraceTime` 中的微秒值除以 1000，直接使用 `CommTimeStatistic`
 中的毫秒值。纯计算耗时为计算总耗时减去重叠耗时。Rank 总耗时为计算总耗时、未重叠通信、空闲和非负准备耗时之和。
@@ -237,6 +238,8 @@ TEXT 数据来源示意：
 带宽以 MB 除以 ms，单位为 `GB/s`。
 
 总耗时为零时占比为零。各项通信耗时按 Rank 累加非 `NULL` 值，某项耗时全部缺测时返回零。
+通信图的 `time.total` 由 `TOTAL(comm_total_time)` 得出，用于总时间柱、总耗时排序和 Top N 筛选。
+等待时间已包含同步时间，前端将五项指标并排展示。
 带宽分传输类型分别累加非 `NULL` 的传输量和耗时。总传输耗时不大于零时，返回零带宽。
 
 数据表缺失、表存在性检查失败或所选迭代没有记录时，`clusterTime` 返回五项零值，其他接口返回空数组。

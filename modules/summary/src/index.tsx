@@ -22,12 +22,13 @@ import { runInAction } from 'mobx';
 import type { OverviewSession } from './session';
 import { useTranslation } from 'react-i18next';
 import styled from '@emotion/styled';
+import { Segmented } from 'antd';
 import { Button, Empty, FormItem, MIChart, Select, Spin, Tooltip } from '@insight/lib/components';
 import { HelpIcon } from '@insight/lib/icon';
 import i18n from '@insight/lib/i18n';
 import { customConsole as console } from '@insight/lib/utils';
 import { timeFields, useSummaryData, type SummaryKind, type SummaryResponse } from './api';
-import { chartOptions, type RankOrder } from './charts';
+import { bandwidthMetrics, chartOptions, type BandwidthMetric, type RankOrder } from './charts';
 
 const ChartGrid = styled.div<{ $time?: boolean }>`
     display: grid;
@@ -89,6 +90,25 @@ const RankControls = styled.div`
     gap: 8px 16px;
 `;
 
+const MetricSwitch = styled(Segmented)`
+    &&, &&:hover, &&:focus {
+        max-width: 100%;
+        background-color: ${(props): string => props.theme.bgColorLight};
+        color: ${(props): string => props.theme.textColorSecondary};
+    }
+    && .ant-segmented-item { min-width: 0; }
+    && .ant-segmented-item-label { padding: 0 8px; }
+    && .ant-segmented-item:hover { color: ${(props): string => props.theme.textColorPrimary}; }
+    && .ant-segmented-item-selected, && .ant-segmented-item-selected:hover, && .ant-segmented-thumb {
+        color: ${(props): string => props.theme.primaryColor};
+        background-color: ${(props): string => props.theme.bgColor};
+    }
+    && .ant-segmented-item-input:focus-visible + .ant-segmented-item-label {
+        outline: 2px solid ${(props): string => props.theme.primaryColor};
+        outline-offset: -2px;
+    }
+`;
+
 const HelpButton = styled.button`
     display: inline-flex;
     align-items: center;
@@ -143,14 +163,17 @@ interface ChartPanelProps {
     session: OverviewSession;
     label: (key: string) => string;
     help?: React.ReactNode;
+    bandwidth?: { metric: BandwidthMetric; onChange: (metric: BandwidthMetric) => void };
 }
 
-const ChartPanel = observer(({ kind, title, session, label, help }: ChartPanelProps): JSX.Element => {
+const ChartPanel = observer(({ kind, title, session, label, help, bandwidth }: ChartPanelProps): JSX.Element => {
     const [order, setOrder] = useState<RankOrder>(kind === 'communicationTime' ? 'total' : 'rank');
     const [top, setTop] = useState('all');
     const { status, data, retry } = useSummaryData(kind, { clusterPath: session.selectedClusterPath, step: session.summaryStep }, session.ready);
     const selected = kind === 'clusterTime' || kind === 'rankTime' ? session.selectedTimeField : undefined;
-    const options = useMemo(() => data && chartOptions(kind, data, label, order, selected, top === 'all' ? undefined : Number(top)), [kind, data, label, order, selected, top]);
+    const options = useMemo(() => data && chartOptions(
+        kind, data, label, order, selected, top === 'all' ? undefined : Number(top), bandwidth?.metric,
+    ), [kind, data, label, order, selected, top, bandwidth?.metric]);
     const events = useMemo(() => kind === 'clusterTime'
         ? {
             click: (event?: { componentType?: string; seriesType?: string; dataIndex?: number }): void => {
@@ -164,6 +187,16 @@ const ChartPanel = observer(({ kind, title, session, label, help }: ChartPanelPr
     return <section aria-label={label(title)}>
         <ChartHeading $alignPlot={kind === 'communicationTime'}>
             <h3>{label(title)}{help}</h3>
+            {bandwidth && <MetricSwitch
+                role="radiogroup"
+                aria-label={label('Displayed metric')}
+                options={bandwidthMetrics.map(metric => ({ value: metric.value, label: label(metric.label) }))}
+                value={bandwidth.metric.value}
+                onChange={value => {
+                    const metric = bandwidthMetrics.find(item => item.value === value);
+                    if (metric) bandwidth.onChange(metric);
+                }}
+            />}
             {sortable && <RankControls>
                 <FormItem label={label('Sort')}>
                     <Select
@@ -208,6 +241,7 @@ export default observer(function Summary({ session, onClusterChange }: {
     session: OverviewSession; onClusterChange?: (path: string) => void;
 }): JSX.Element {
     const locale = session.language;
+    const [bandwidthMetric, setBandwidthMetric] = useState<BandwidthMetric>(bandwidthMetrics[0]);
     const { t: label } = useTranslation('summary', { lng: locale, keyPrefix: 'modern' });
     const descriptions = i18n.getFixedT(locale, 'summary')('Computation/CommunicationDescribeWithPreparing', { returnObjects: true }) as string[];
     const shared = { session, label };
@@ -256,7 +290,8 @@ export default observer(function Summary({ session, onClusterChange }: {
             </ChartGrid>
             <ChartGrid>
                 <ChartPanel {...shared} kind="communicationTime" title="Communication time analysis" />
-                <ChartPanel {...shared} kind="clusterBandwidth" title="Cluster bandwidth analysis" />
+                <ChartPanel {...shared} kind="clusterBandwidth" title="Cluster bandwidth analysis"
+                    bandwidth={{ metric: bandwidthMetric, onChange: setBandwidthMetric }} />
             </ChartGrid>
         </Content>
     </Surface></Page>;

@@ -101,9 +101,9 @@ TEST_F(SummaryClusterStatisticsHandlerTest, RoutesAndSerializesAllFourCommands) 
         CREATE TABLE ClusterStepTraceTime(step TEXT, type TEXT, "index" TEXT, computing REAL,
             communication_not_overlapped REAL, overlapped REAL, communication REAL, free REAL, preparing REAL);
         INSERT INTO ClusterStepTraceTime VALUES ('2', 'rank', '9', 600, 200, 200, 400, 100, 100);
-        CREATE TABLE CommTimeStatistic(step TEXT, rank_id INTEGER, comm_transit_time REAL, comm_wait_time REAL,
-            comm_sync_time REAL, comm_free_time REAL);
-        INSERT INTO CommTimeStatistic VALUES ('step2', 9, 1.25, NULL, 0.5, 1);
+        CREATE TABLE CommTimeStatistic(step TEXT, rank_id INTEGER, comm_total_time REAL, comm_transit_time REAL,
+            comm_wait_time REAL, comm_sync_time REAL, comm_free_time REAL);
+        INSERT INTO CommTimeStatistic VALUES ('step2', 9, 4.25, 1.25, NULL, 0.5, 1);
         CREATE TABLE TransitStatistic(step TEXT, band_type TEXT, transit_size REAL, transit_time REAL);
         INSERT INTO TransitStatistic VALUES ('step2', 'RDMA', 100, 20);
     )"));
@@ -132,8 +132,11 @@ TEST_F(SummaryClusterStatisticsHandlerTest, RoutesAndSerializesAllFourCommands) 
     EXPECT_STREQ((*comm)["body"]["units"]["time"].GetString(), "ms");
     const auto commRows = (*comm)["body"]["ranks"].GetArray();
     ASSERT_EQ(commRows.Size(), 1u);
+    EXPECT_DOUBLE_EQ(commRows[0]["time"]["total"].GetDouble(), 4.25);
     EXPECT_DOUBLE_EQ(commRows[0]["time"]["transit"].GetDouble(), 1.25);
     EXPECT_DOUBLE_EQ(commRows[0]["time"]["wait"].GetDouble(), 0.0);
+    EXPECT_DOUBLE_EQ(commRows[0]["time"]["synchronization"].GetDouble(), 0.5);
+    EXPECT_DOUBLE_EQ(commRows[0]["time"]["free"].GetDouble(), 1.0);
 
     auto bandwidth = Query(REQ_RES_SUMMARY_CLUSTER_BANDWIDTH, params);
     ASSERT_TRUE(bandwidth.has_value());

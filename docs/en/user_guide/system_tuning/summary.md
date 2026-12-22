@@ -17,8 +17,11 @@ The **Summary** tab page provides the communication group identification, divisi
 After importing cluster data in DB format, open **Summary**, switch to the new overview, and select a cluster and step. Switch back to the legacy view to use parallel strategy analysis or MoE expert load balancing analysis.
 
 - **Cluster time analysis** breaks down total cluster time. Legend items wrap without pagination.
-- In **Rank time analysis** and **Communication time analysis**, sort by rank ID or total time in either direction. **Top N** always selects the N ranks with the highest total time in that chart; sorting only changes the display order. When there are more than 40 ranks, use the slider below the chart to zoom or pan the horizontal axis.
-- **Cluster bandwidth analysis** shows available transport types with RDMA, SDMA, and HCCS first, in that order. Hover over a bar for bandwidth (GB/s), transit size (MB), and transit time (ms).
+- **Rank time analysis** initially shows up to 40 ranks.
+- **Communication time analysis** initially shows up to 10 ranks in descending order of total time. The five bars for each rank show total time, transit time, wait time, synchronization time, and idle time from left to right. Wait time already includes synchronization time.
+- **Cluster bandwidth analysis** shows **Bandwidth** (GB/s) by default. Select **Transit size** (MB) or **Transit time** (ms) beside the title to change the metric. The selection stays active when you switch clusters or steps. The chart lists RDMA, SDMA, and HCCS first when available. Hover over a bar to see all three metrics.
+
+In **Rank time analysis** and **Communication time analysis**, **Top N** selects the N ranks with the highest total time in the chart. Sorting by rank ID or total time in either direction changes only the display order. When the number of ranks exceeds the initial view, use the slider below the chart to zoom or pan the horizontal axis.
 
 ## GUI Description
 

@@ -224,8 +224,8 @@ statistics produced from source data without step IDs.
 | --- | --- | --- |
 | `summary/clusterTime` | `ClusterStepTraceTime` | `units.time` and `time`, with five time metrics summed over rank rows. |
 | `summary/rankTime` | `ClusterStepTraceTime` | `units.time`, `units.ratio`, and `ranks[]` containing `rankId`, `time`, and `ratio`. |
-| `summary/communicationTime` | `CommTimeStatistic` | `units.time` and `ranks[]` containing `rankId` and the sum of transit, wait, synchronization, and idle times across communication domains. |
-| `summary/clusterBandwidth` | `TransitStatistic` | `units.bandwidth` and `transportTypes[]` containing `transportType` and `bandwidth`. Bandwidth is the total transfer size divided by the total transfer time for each transport type. |
+| `summary/communicationTime` | `CommTimeStatistic` | `units.time` and `ranks[]` containing `rankId`, `time.total`, `time.transit`, `time.wait`, `time.synchronization`, and `time.free`. Each metric is summed separately across communication domains. |
+| `summary/clusterBandwidth` | `TransitStatistic` | `units` gives the unit of each metric. Each entry in `transportTypes[]` contains `transportType`, `bandwidth`, `transitSize`, and `transitTime`. |
 
 All durations are returned in `ms`. Queries divide the source microsecond values in `ClusterStepTraceTime` by 1000 and
 use the millisecond values in `CommTimeStatistic` directly. Pure compute time is total compute time minus overlapped
@@ -234,8 +234,15 @@ clamped to zero for the total calculation. The compute and communication ratios 
 and are returned in `percent`. Bandwidth is calculated in MB per ms and returned in `GB/s`.
 
 A zero total duration gives zero ratios. Each communication time metric sums the available values for its rank and
-returns zero when all values are missing. For each transport type, the bandwidth query sums the available transfer
-sizes and times independently. A nonpositive total transfer time yields zero bandwidth.
+returns zero when all values are missing. The communication chart uses `time.total` from `TOTAL(comm_total_time)`
+for the total time bar, sorting by total time, and Top N selection. The chart displays the five metrics side by side
+because wait time includes synchronization time. For each transport type, the bandwidth query sums the available transfer
+sizes and times independently. Bandwidth is the total transfer size divided by the total transfer time for each
+transport type. A nonpositive total transfer time yields zero bandwidth.
+
+The cluster bandwidth chart defaults to bandwidth. Changing the metric updates the bars, legend, and vertical axis
+using the current response without another request. The selection persists across cluster and step changes.
+The tooltip always shows all three metrics.
 
 If the table is absent, the table existence check fails, or the selected step has no records, `clusterTime` returns
 five zero values and the other commands return empty arrays. Invalid parameters, connection failures, and statistics

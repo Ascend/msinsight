@@ -827,6 +827,7 @@ bool DbClusterDataBase::QuerySummaryCommunicationTime(
     const auto [preferredStep, fallbackStep] = SummaryStepKeys(step, false);
     std::string sql = R"(
         SELECT t.rank_id AS rankId,
+               TOTAL(t.comm_total_time) AS total,
                TOTAL(t.comm_transit_time) AS transit,
                TOTAL(t.comm_wait_time) AS wait,
                TOTAL(t.comm_sync_time) AS synchronization,
@@ -855,8 +856,8 @@ bool DbClusterDataBase::QuerySummaryCommunicationTime(
         return false;
     }
     while (result->Next()) {
-        ranks.push_back({result->GetString("rankId"), result->GetDouble("transit"), result->GetDouble("wait"),
-            result->GetDouble("synchronization"), result->GetDouble("free")});
+        ranks.push_back({result->GetString("rankId"), result->GetDouble("total"), result->GetDouble("transit"),
+            result->GetDouble("wait"), result->GetDouble("synchronization"), result->GetDouble("free")});
     }
     if (result->GetErrorCode() != SQLITE_DONE) {
         ServerLog::Error("Failed to query Summary communication time: ", result->GetErrorMessage());

@@ -495,6 +495,7 @@ std::optional<document_t> ToResponseJson<SummaryCommunicationTimeResponse>(
     for (const auto &rank : response.body) {
         json_t item(kObjectType);
         json_t time(kObjectType);
+        JsonUtil::AddMember(time, "total", rank.total, allocator);
         JsonUtil::AddMember(time, "transit", rank.transit, allocator);
         JsonUtil::AddMember(time, "wait", rank.wait, allocator);
         JsonUtil::AddMember(time, "synchronization", rank.synchronization, allocator);
