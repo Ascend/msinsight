@@ -11,7 +11,7 @@
 
 ## Glossary
 
-| Acronym | Full Name | Chinese Explanation |
+| Acronym | Full Name | Description |
 | --- | --- | --- |
 | msInsight | MindStudio Insight | MindStudio Insight performance analysis tool |
 | Snapshot | PyTorch Memory Snapshot | PyTorch memory snapshot data |
@@ -20,7 +20,7 @@
 
 # 1. Feature Overview
 
-In large model training or inference performance tuning scenarios, device-side memory optimization is a key direction. Developers need to understand memory allocation, deallocation, peak usage, fragmentation, call stacks, and memory pool status to identify issues such as OOM, memory leaks, and inefficient device memory usage. MindStudio Insight provides graphical memory analysis capabilities to help developers analyze device-side memory usage.
+In foundation model training or inference performance tuning scenarios, device-side memory optimization is a key direction. Developers need to understand memory allocation, deallocation, peak usage, fragmentation, call stacks, and memory pool status to identify issues such as OOM, memory leaks, and inefficient device memory usage. MindStudio Insight provides graphical memory analysis capabilities to help developers analyze device-side memory usage.
 
 ## 1.1 Scope
 
@@ -43,7 +43,7 @@ This document does not supplement internal database schemas, algorithm details, 
 
 ## 2.1 Feature Requirement Sources and Value Overview
 
-In reinforcement learning, large model training, and inference scenarios, memory changes may fluctuate with phase transitions. For example, phases such as `generate_sequence` and `actor_update` may exhibit different memory peaks or fragmentation characteristics. Using Snapshot or msMemScope data, developers can identify OOM, memory fragmentation, memory peaks, and inefficient device memory usage.
+In reinforcement learning, foundation model training, and inference scenarios, memory changes may fluctuate with phase transitions. For example, phases such as `generate_sequence` and `actor_update` may exhibit different memory peaks or fragmentation characteristics. Using Snapshot or msMemScope data, developers can identify OOM, memory fragmentation, memory peaks, and inefficient device memory usage.
 
 ## 2.2 Typical Use Scenarios
 
@@ -131,11 +131,11 @@ torch_npu.npu.memory._dump_snapshot("model_memory_snapshot.pickle")
 
 The Snapshot page can display:
 
-- Memory Block Lifetime Graph.
-- Memory Pool Status Diagram.
-- Memory Block View.
-- Memory Event view.
-- Selected details.
+- Memory block timeline graph.
+- Memory pool state diagram.
+- Block View.
+- Event View.
+- Slice Detail tab.
 - Automatically filter unreleased memory blocks within the interval.
 
 For field meanings and user operations, refer to the "PyTorch Snapshot Data Memory Details (Memory Snapshot)" section in `docs/en/user_guide/memory_tuning/pytorch_snapshot_memory_tuning.md`.
@@ -225,7 +225,7 @@ Recommended test coverage:
 
 ## 7.2 Functional Verification
 
-- Import a PyTorch Snapshot `pickle` file and verify the lifetime diagram, memory block lifetime graph, and details table.
+- Import a PyTorch Snapshot `pickle` file and verify the lifetime graph, memory pool state graph, and details table.
 - Import an msMemScope DB file and verify the call stack flame graph, memory block lifetime graph, exploded view, and details table.
 - Verify the prompts for abnormal files, empty data, and missing field scenarios.
 

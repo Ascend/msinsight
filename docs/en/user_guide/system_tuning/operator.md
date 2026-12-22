@@ -33,13 +33,13 @@ The **Operator** tab page consists of the parameter configuration area (area 1),
 
 **Computing Operator**
 
-This page is displayed when **Group By** is set to **Computing Operator**. You can view details about a single computing operator to quickly locate performance problems, as shown in [Figure 1 Computing Operator](#computing-operator). [**Table 1** Computing Operator fields](#computing-operator-fields) describes the fields in **Operator Details**. You can click ![icon](../figures/system_tuning/en-us_image_0000002531920231.png) next to a field to perform fuzzy search on the field.
+This page is displayed when **Group By** is set to **Computing Operator**. You can view details about a single computing operator to quickly locate performance problems, as shown in [Figure 2 Computing Operator](#computing-operator). [**Table 2** Computing Operator fields](#computing-operator-fields) describes the fields in **Operator Details**. You can click ![icon](../figures/system_tuning/en-us_image_0000002531920231.png) next to a field to perform fuzzy search on the field.
 
-**Figure 1** Computing Operator <a id="computing-operator"></a>
+**Figure 2** Computing Operator <a id="computing-operator"></a>
 
 ![](../figures/system_tuning/compute_operator_2.png "Computing Operator")
 
-**Table 1** Computing Operator fields <a id="computing-operator-fields"></a>
+**Table 2** Computing Operator fields <a id="computing-operator-fields"></a>
 
 |Field|Description|
 |--|--|
@@ -63,13 +63,13 @@ This page is displayed when **Group By** is set to **Computing Operator**. You c
 
 **Computing Operator Type**
 
-This page is displayed when **Group By** is set to **Computing Operator Type**. You can view the duration percentage and detailed data of different computing operator types to quickly locate performance problems, as shown in [**Figure 2** Computing Operator Type](#computing-operator-type). [Table 2 Computing Operator Type fields](#computing-operator-type-fields) describes the fields in the **Operator Details** area. You can click ![](../figures/system_tuning/en-us_image_0000002531920231.png) next to the field to perform fuzzy search on the related field.
+This page is displayed when **Group By** is set to **Computing Operator Type**. You can view the duration percentage and detailed data of different computing operator types to quickly locate performance problems, as shown in [**Figure 3** Computing Operator Type](#computing-operator-type). [Table 3 Computing Operator Type fields](#computing-operator-type-fields) describes the fields in the **Operator Details** area. You can click ![](../figures/system_tuning/en-us_image_0000002531920231.png) next to the field to perform fuzzy search on the related field.
 
-**Figure 2** Computing Operator Type<a id="computing-operator-type"></a>
+**Figure 3** Computing Operator Type<a id="computing-operator-type"></a>
 
 ![Computing Operator Type](../figures/system_tuning/compute_operator_type_1.png "Computing Operator Type")
 
-**Table 2** Computing Operator Type fields <a id="computing-operator-type-fields"></a>
+**Table 3** Computing Operator Type fields <a id="computing-operator-type-fields"></a>
 
 |Field|Description|
 |--|--|
@@ -80,17 +80,17 @@ This page is displayed when **Group By** is set to **Computing Operator Type**. 
 |Avg Time(μs)|Average operator execution time.|
 |Max Time(μs)|Maximum operator execution time.|
 |Min Time(μs)|Minimum operator execution time.|
-|Details|Click `See more` in the **Details** column to display details about a single computing operator. For details, see [**Table 1** Computing Operator fields](#computing-operator-fields).|
+|Details|Click `See more` in the **Details** column to display details about a single computing operator. For details, see [**Table 2** Computing Operator fields](#computing-operator-fields).|
 
 **Computing Operator Name and Input Shape**
 
-This page is displayed when **Group By** is set to **Computing Operator Name and Input Shape**. You can view the time consumption proportion and detailed data of computing operators of different types under a specific input shape to quickly find operator performance problems, as shown in [**Figure 3** Computing Operator Name and Input Shape](#computing-operator-name-and-input-shape). For details about the fields in **Operator Details**, see [**Table 3** Computing Operator Name and Input Shape fields](#computing-operator-name-and-input-shape-fields). You can click ![icon](../figures/system_tuning/en-us_image_0000002531920231.png) next to a field to perform fuzzy search on the field.
+This page is displayed when **Group By** is set to **Computing Operator Name and Input Shape**. You can view the time consumption proportion and detailed data of computing operators of different types under a specific input shape to quickly find operator performance problems, as shown in [**Figure 4** Computing Operator Name and Input Shape](#computing-operator-name-and-input-shape). For details about the fields in **Operator Details**, see [**Table 4** Computing Operator Name and Input Shape fields](#computing-operator-name-and-input-shape-fields). You can click ![icon](../figures/system_tuning/en-us_image_0000002531920231.png) next to a field to perform fuzzy search on the field.
 
-**Figure 3** Computing Operator Name and Input Shape<a id="computing-operator-name-and-input-shape"></a>
+**Figure 4** Computing Operator Name and Input Shape<a id="computing-operator-name-and-input-shape"></a>
 
 ![](../figures/system_tuning/compute_operator_name_and_input_shape_1.png "Computing Operator Name and Input Shape")
 
-**Table 3** Computing Operator Name and Input Shape fields<a id="computing-operator-name-and-input-shape-fields"></a>
+**Table 4** Computing Operator Name and Input Shape fields<a id="computing-operator-name-and-input-shape-fields"></a>
 
 |Field|Description|
 |--|--|
@@ -102,17 +102,17 @@ This page is displayed when **Group By** is set to **Computing Operator Name and
 |Avg Time(μs)|Average operator execution time.|
 |Max Time(μs)|Maximum operator execution time.|
 |Min Time(μs)|Minimum operator execution time.|
-|Details|Click `See more` in the **Details** column to display details about a single operator. For details, see [**Table 1** Computing Operator fields](#computing-operator-fields).|
+|Details|Click `See more` in the **Details** column to display details about a single operator. For details, see [**Table 2** Computing Operator fields](#computing-operator-fields).|
 
 **Communication Operator**
 
-This page is displayed when **Group By** is set to **Communication Operator**. You can view details about a single communication operator to quickly locate performance problems, as shown in [**Figure 4** Communication Operator](#communication-operator). [**Table 4** Communication Operator fields](#communication-operator-fields) describes the fields in **Operator Details**. You can click ![icon](../figures/system_tuning/en-us_image_0000002531920231.png) next to a field to perform fuzzy search on the field.
+This page is displayed when **Group By** is set to **Communication Operator**. You can view details about a single communication operator to quickly locate performance problems, as shown in [**Figure 5** Communication Operator](#communication-operator). [**Table 5** Communication Operator fields](#communication-operator-fields) describes the fields in **Operator Details**. You can click ![icon](../figures/system_tuning/en-us_image_0000002531920231.png) next to a field to perform fuzzy search on the field.
 
-**Figure 4** Communication Operator <a id="communication-operator"></a>
+**Figure 5** Communication Operator <a id="communication-operator"></a>
 
 ![Communication Operator](../figures/system_tuning/communication_operator_1.png "Communication Operator")
 
-**Table 4** Communication Operator fields <a id="communication-operator-fields"></a>
+**Table 5** Communication Operator fields <a id="communication-operator-fields"></a>
 
 |Field|Description|
 |--|--|
@@ -124,13 +124,13 @@ This page is displayed when **Group By** is set to **Communication Operator**. Y
 
 **Communication Operator Type**
 
-This page is displayed when **Group By** is set to **Communication Operator Type**. You can view the duration percentage and detailed data of different communication operator types to quickly locate performance problems, as shown in [**Figure 5** Communication Operator Type](#communication-operator-type). [**Table 5** Communication Operator Type fields](#communication-operator-type-fields) describes the fields in the **Operator Details** area. You can click ![icon](../figures/system_tuning/en-us_image_0000002531920231.png) next to the field to perform fuzzy search on the related field.
+This page is displayed when **Group By** is set to **Communication Operator Type**. You can view the duration percentage and detailed data of different communication operator types to quickly locate performance problems, as shown in [**Figure 6** Communication Operator Type](#communication-operator-type). [**Table 6** Communication Operator Type fields](#communication-operator-type-fields) describes the fields in the **Operator Details** area. You can click ![icon](../figures/system_tuning/en-us_image_0000002531920231.png) next to the field to perform fuzzy search on the related field.
 
-**Figure 5** Communication Operator Type <a id="communication-operator-type"></a>
+**Figure 6** Communication Operator Type <a id="communication-operator-type"></a>
 
 ![](../figures/system_tuning/communication_operator_type_1.png "Communication Operator Type")
 
-**Table 5** Communication Operator Type fields <a id="communication-operator-type-fields"></a>
+**Table 6** Communication Operator Type fields <a id="communication-operator-type-fields"></a>
 
 |Field|Description|
 |--|--|
@@ -140,7 +140,7 @@ This page is displayed when **Group By** is set to **Communication Operator Type
 |Avg Time(μs)|Average execution time of the communication operator.|
 |Max Time(μs)|Maximum execution time of the communication operator.|
 |Min Time(μs)|Minimum execution time of the communication operator.|
-|Details|Click `See more` in the **Details** column to display details about a single communication operator. For details, see [**Table 4** Communication Operator fields](#communication-operator-fields).|
+|Details|Click `See more` in the **Details** column to display details about a single communication operator. For details, see [**Table 5** Communication Operator fields](#communication-operator-fields).|
 
 **Comparing Data Between Two Ranks**
 
@@ -148,8 +148,8 @@ MindStudio Insight allows developers to compare the operator performance between
 
 In inter-rank comparison mode, the **Operator** page does not display the duration percentage pie chart. Only the operator details table is displayed. The value of **Rank ID** is fixed and cannot be switched. **Group By** can be selected as required. Top *N* data records can be displayed.
 
-The operator details table displays the difference between two ranks. You can click `See more` in the **Details** column to view the baseline data and comparison data details, as shown in [**Figure 6** Operator comparison](#operator-comparison). For details about the fields, see the field description corresponding to each value of **Group By**. The following figure shows the data comparison details when **Group By** is set to **Computing Operator Type**.
+The operator details table displays the difference between two ranks. You can click `See more` in the **Details** column to view the baseline data and comparison data details, as shown in [**Figure 7** Operator comparison](#operator-comparison). For details about the fields, see the field description corresponding to each value of **Group By**. The following figure shows the data comparison details when **Group By** is set to **Computing Operator Type**.
 
-**Figure 6** Operator comparison<a id="operator-comparison"></a>
+**Figure 7** Operator comparison<a id="operator-comparison"></a>
 
 ![Operator comparison](../figures/system_tuning/operator_comparison_1.png "Operator comparison")

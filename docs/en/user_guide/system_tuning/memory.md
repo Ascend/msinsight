@@ -61,21 +61,21 @@ The **Memory** tab page consists of the parameter configuration area (area 1), o
 
 **Switching Ranks**
 
-MindStudio Insight allows you to switch **Rank ID** to view the memory information of different ranks. Click the **Rank ID** text box in the upper part of the page and select the rank number to be viewed from the drop-down list. After the switching, the operator memory curve and memory allocation/release details table of the corresponding rank are displayed, as shown in [**Figure 1** Switching ranks](#switching-ranks)
+MindStudio Insight allows you to switch **Rank ID** to view the memory information of different ranks. Click the **Rank ID** text box in the upper part of the page and select the rank number to be viewed from the drop-down list. After the switching, the operator memory curve and memory allocation/release details table of the corresponding rank are displayed, as shown in [**Figure 3** Switching ranks](#switching-ranks)
 
-**Figure 1** Switching ranks <a id="switching-ranks"></a>
+**Figure 3** Switching ranks <a id="switching-ranks"></a>
 
 ![Switching ranks](../figures/system_tuning/switch_card_index_1.png "Switching ranks")
 
 Switching the Display Dimension
 
-MindStudio Insight allows you to switch **Group By** to view the operator memory curve in different dimensions. Click the **Group By** text box in the upper part of the page and select the dimension to be viewed from the drop-down list, as shown in [**Figure 2** Switching the dimension](#switching-the-dimension). This function is supported only in the dynamic curve scenario.
+MindStudio Insight allows you to switch **Group By** to view the operator memory curve in different dimensions. Click the **Group By** text box in the upper part of the page and select the dimension to be viewed from the drop-down list, as shown in [**Figure 4** Switching the dimension](#switching-the-dimension). This function is supported only in the dynamic curve scenario.
 
 - Global: collects statistics on the memory size of operators in the reserved, allocated, and held states, and the total reserved memory size of PyTorch.
 - Stream: collects statistics on the operator memory size in the reserved, allocated, and held states by stream.
 - Component: collects statistics on the memory size of PyTorch operators in the reserved, allocated, and held states, and the memory size of GE in the reserved, allocated, and held states.
 
-**Figure 2** Switching the dimension<a id="switching-the-dimension"></a>
+**Figure 4** Switching the dimension<a id="switching-the-dimension"></a>
 
 ![Switching the dimension](../figures/system_tuning/switch_dimension_1.png "Switching dimension")
 
@@ -83,8 +83,9 @@ MindStudio Insight allows you to switch **Group By** to view the operator memory
 
 MindStudio Insight allows you to left-click to drag select and zoom in on the selected part of the curve and right-click to zoom out on the curve. To improve the display performance, most points are hidden in the curve when the data volume is large. You can select a fine area to display all points or right-click the selected part to restore the original display effect.
 
-In the curve, click and drag the mouse to the end point to be zoomed in and release the mouse. The selected region is zoomed in. If some points are still hidden, repeat the zoom-in operation to display the hidden points. [**Figure 3** Selected zoom-in region](#selected-zoom-in-region) shows the selected zoom-in region.
-**Figure 3** Selected zoom-in region<a id="selected-zoom-in-region"></a>
+In the curve, click and drag the mouse to the end point to be zoomed in and release the mouse. The selected region is zoomed in. If some points are still hidden, repeat the zoom-in operation to display the hidden points. [**Figure 5** Selected zoom-in region](#selected-zoom-in-region) shows the selected zoom-in region.
+
+**Figure 5** Selected zoom-in region<a id="selected-zoom-in-region"></a>
 
 ![Selected zoom-in region](../figures/system_tuning/selected_zoom_region_1.png "Selected zoom-in region")
 
@@ -92,6 +93,8 @@ In the curve, click and drag the mouse to the end point to be zoomed in and rele
 >
 > - Click ![icon](../figures/system_tuning/en-us_image_0000002500040358.png) in the upper right corner of the curve. If the button is dimmed, the curve is locked and cannot be zoomed in by clicking and dragging the mouse. You can click the button again or right-click the curve to restore the chart. The zoom-in function is enabled by default.
 > - Click ![icon](../figures/system_tuning/en-us_image_0000002532040259.png) in the upper right corner of the curve. The curve is restored to the initial state.
+> - Click ![icon](../figures/system_tuning/back.png) in the upper right corner of the curve to return to the previous operation. (Beta feature)
+> - Click ![icon](../figures/system_tuning/go_to_timeline.png) in the upper right corner of the curve to jump to the Timeline tab page for the corresponding time domain. (Beta feature)
 
 **Searching for Operators**
 
@@ -104,11 +107,11 @@ In the memory allocation/release details table, operators can be searched in dyn
 
 - Dynamic Curve
 
-    In the table header, click ![icon](../figures/system_tuning/en-us_image_0000002531920231.png) next to a parameter name to search for related information. You can enter an operator name in the **Name** column for fuzzy search. Other parameters such as **Size** and **Duration** support range search, as shown in [**Figure 4** Searching for operators](#searching-for-operators-1). For details about the parameters, see [**Table 1** Dynamic curve fields](#dynamic-curve-fields)
+    In the table header, click ![icon](../figures/system_tuning/en-us_image_0000002531920231.png) next to a parameter name to search for related information. You can enter an operator name in the **Name** column for fuzzy search. Other parameters such as **Size** and **Duration** support range search, as shown in [**Figure 6** Searching for operators](#searching-for-operators-1). For details about the parameters, see [**Table 1** Dynamic curve fields](#dynamic-curve-fields)
 
     If you select **Only show allocated or released within the selected interval** above the table, the operators are those allocated or released within the selected interval in the curve.
 
-    **Figure 4** Searching for operators<a id="searching-for-operators-1"></a>
+    **Figure 6** Searching for operators<a id="searching-for-operators-1"></a>
 
     ![Searching for operators](../figures/system_tuning/search_operators_1_1.png "Searching for operators-1")
 
@@ -134,9 +137,9 @@ In the memory allocation/release details table, operators can be searched in dyn
 
 - Static Curve
 
-    In the filter bar, enter the operator name and the range of the memory occupied by the operator (minimum and maximum values), and click `Query`. You can also click `Reset` to reset the search criteria. By default, the minimum and maximum memory sizes occupied by the operators in the selected rank are displayed in the filter bar. You can adjust them according to the actual situation. As shown in [**Figure 5** Searching for operators (static curve)](#searching-for-operators-static-curve), search for operators whose names contain data and whose memory size ranges from 0 KB to 35 KB. [Table 2 Static curve fields](#static-curve-fields) describes the fields in the table.
+    In the filter bar, enter the operator name and the range of the memory occupied by the operator (minimum and maximum values), and click `Query`. You can also click `Reset` to reset the search criteria. By default, the minimum and maximum memory sizes occupied by the operators in the selected rank are displayed in the filter bar. You can adjust them according to the actual situation. As shown in [**Figure 7** Searching for operators (static curve)](#searching-for-operators-static-curve), search for operators whose names contain data and whose memory size ranges from 0 KB to 35 KB. [Table 2 Static curve fields](#static-curve-fields) describes the fields in the table.
 
-    **Figure 5** Searching for operators (static curve)<a id="searching-for-operators-static-curve"></a>
+    **Figure 7** Searching for operators (static curve)<a id="searching-for-operators-static-curve"></a>
 
     ![Searching for operators](../figures/system_tuning/static_graph_search_operators_1.png "Searching for operators (static curve)")
 
@@ -151,9 +154,9 @@ In the memory allocation/release details table, operators can be searched in dyn
     |Size(MB)|Size of the memory to be allocated, in MB.|
     |Operation|Click `Show in Timeline` to view the corresponding operator on the timeline page.|
 
-- When **Group By** is set to **Component**, the operator search function is not supported. [**Figure 6** Component-level memory allocation/release details](#component-level-memory-application-release-details) shows the page. [**Table 3** Field description](#field-description) describes the fields.
+- When **Group By** is set to **Component**, the operator search function is not supported. [**Figure 8** Component-level memory allocation/release details](#component-level-memory-application-release-details) shows the page. [**Table 3** Field description](#field-description) describes the fields.
 
-    **Figure 6** Component-level memory application/release details <a id="component-level-memory-application-release-details"></a>
+    **Figure 8** Component-level memory application/release details <a id="component-level-memory-application-release-details"></a>
 
     ![](../figures/system_tuning/component_level_memory_allocation_deallocation_details_1.png "Component-level memory allocation/release details")
 
@@ -169,9 +172,9 @@ In the memory allocation/release details table, operators can be searched in dyn
 
 When **Group By** is set to **Overall** and you move the pointer to a data record in the table (the curve is zoomed in to display all operators in the table), if the point (including the allocation time and release time) corresponding to the data record is displayed above the curve, the corresponding point on the curve is highlighted. This helps you quickly locate the operator.
 
-Move the pointer to the red box in the table. The operator position is highlighted in the curve, as shown in [**Figure 7** Highlighting an operator](#highlighting-an-operator).
+Move the pointer to the red box in the table. The operator position is highlighted in the curve, as shown in [**Figure 9** Highlighting an operator](#highlighting-an-operator).
 
-**Figure 7** Highlighting an operator<a id="highlighting-an-operator"></a>
+**Figure 9** Highlighting an operator<a id="highlighting-an-operator"></a>
 
 ![Highlighting an operator](../figures/system_tuning/highlight_operators_1.png "Highlighting an operator")
 
@@ -179,10 +182,10 @@ Move the pointer to the red box in the table. The operator position is highlight
 
 MindStudio Insight allows you to compare the memory performance of ranks. For details about how to set the comparison data, see [Data Comparison](../basic_operations.md#managing-data).
 
-In inter-rank performance comparison mode, the value of **Rank ID** is fixed and cannot be switched. **Group By** can be set only to **Global** or **Component**. The operator memory curve displays the memory changes of two ranks, so that you can view the memory comparison trend between the two ranks. The memory allocation/release details table displays the data difference between two ranks. When **Group By** is set to **Global**, you can search for operators by name and memory size. The minimum memory size can be a negative value, and the search criteria are limited to the comparison result, as shown in [**Figure 8** Performance comparison](#performance-comparison).
+In inter-rank performance comparison mode, the value of **Rank ID** is fixed and cannot be switched. **Group By** can be set only to **Global** or **Component**. The operator memory curve displays the memory changes of two ranks, so that you can view the memory comparison trend between the two ranks. The memory allocation/release details table displays the data difference between two ranks. When **Group By** is set to **Global**, you can search for operators by name and memory size. The minimum memory size can be a negative value, and the search criteria are limited to the comparison result, as shown in [**Figure 10** Performance comparison](#performance-comparison).
 
 You can click `See more` in the **Details** column of the memory allocation/release details table to view the baseline data and comparison data details.
 
-**Figure 8** Performance comparison<a id="performance-comparison"></a>
+**Figure 10** Performance comparison<a id="performance-comparison"></a>
 
 ![Performance comparison](../figures/system_tuning/performance_comparison_1.png "Performance comparison")

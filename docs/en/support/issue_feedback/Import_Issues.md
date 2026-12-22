@@ -95,11 +95,11 @@ msprof collects data within an NPU rank. **Summary** and **Communication** displ
 
 ### Problem Description
 
-The collection configuration is as follows.
+The collection configuration is shown in the following figure.
 
 ![image](figures/Import_Issues/l1-cluster-config.png)
 
-After data is imported into msInsight, the page displays.
+After data is imported into msInsight, the following page appears.
 
 ![image](figures/Import_Issues/l1-cluster-no-data.png)
 
@@ -379,19 +379,19 @@ msprof --analyze=on --output=<dir>
 
 ---
 
-## Unable to Import Raw Profiling Data Collected from a vLLM Service
+## Unable to Import Raw Profile Data Collected from a vLLM Service
 
 ### Problem Description
 
-After profiling a vLLM service using the `/start_profile` API, MindStudio Insight may display `No parsable files found` when you import a directory or file containing unparsed profiling data.
+After profiling a vLLM service using the `/start_profile` API, MindStudio Insight may display `No parsable files found` when you import a directory or file containing unparsed profile data.
 
-![No parsable files found error when importing raw profiling data](figures/Import_Issues/nodata-6.png)
+![No parsable files found error when importing raw profile data](figures/Import_Issues/nodata-6.png)
 
 ### Solution
 
 1. Check whether the profiling directory contains importable results, such as `trace_view.json` or the main profiler database in `ASCEND_PROFILER_OUTPUT`. If it contains only raw data such as `PROF_*` and `FRAMEWORK`, parse the data offline first.
 2. [Ascend PyTorch Profiler Offline Parsing](https://www.hiascend.com/en-sg/document/detail/en/mindstudio/latest/TITools/ascend_pytorch_profiler/docs/en/developer_notes/ascend_pytorch_profiler_user_guide.md#offline-parsing-)
-3. When offline parsing is complete, import the profiling directory that contains the parsed results. In the figure below, ① marks the raw profiling data and ② marks the offline parsing results.
+3. When offline parsing is complete, import the profiling directory that contains the parsed results. In the figure below, ① marks the raw profile data and ② marks the offline parsing results.
 
    ![Raw Ascend PyTorch Profiler data and offline parsing results](figures/Import_Issues/profiling-parsing-flow.png)
 
@@ -491,7 +491,7 @@ Upon inspecting `communication_group.json`, the original file indeed contains a 
 
 [Error Cause]
 
-During cluster import, the `cluster_communication_matrix.json` file was not recognized (the import logic did not account for the case where only `cluster_communication.json` exists without `cluster_communication_matrix.json`, i.e., it was not adapted to the time mode of mstt cluster analysis). The mstt cluster analysis function was re-invoked for the imported 0 ranks, and **the 0-rank cluster analysis result erroneously overwrote the full-rank cluster analysis result**, causing **Communication** to display only 0 ranks.
+During cluster import, the `cluster_communication_matrix.json` file was not recognized (the import logic did not account for the case where only `cluster_communication.json` exists without `cluster_communication_matrix.json`, that is, it was not adapted to the time mode of mstt cluster analysis). The mstt cluster analysis function was re-invoked for the imported 0 ranks, and **the 0-rank cluster analysis result erroneously overwrote the full-rank cluster analysis result**, causing **Communication** to display only 0 ranks.
 
 [Workaround]
 

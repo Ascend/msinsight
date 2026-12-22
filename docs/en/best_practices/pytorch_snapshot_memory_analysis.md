@@ -6,7 +6,7 @@ In scenarios such as reinforcement learning and multimodal training, the trainin
 
 PyTorch Snapshot data records memory allocation and deallocation events, as well as the memory pool status at the time of collection. After importing the Snapshot data into MindStudio Insight, you can use the memory block lifetime graph, memory pool status graph, and call stack information to further analyze the phase in which the memory issue occurs, identify abnormal memory blocks, trace allocation sources, and examine memory pool fragmentation.
 
-**Figure 1**  Linked display of the memory block lifetime graph and memory pool status diagram<a id="linked-display-of-the-memory-block-lifecycle-diagram-and-memory-pool-status-diagram"></a>
+**Figure 1** Linked display of the memory block lifetime graph and memory pool status diagram<a id="linked-display-of-the-memory-block-lifecycle-diagram-and-memory-pool-status-diagram"></a>
 ![](./figures/pytorch_snapshot_memory_analysis/snapshot_dual_chart_linkage.png "Linked display of the memory block lifetime graph and memory pool status diagram")
 
 ## Analysis Methodology
@@ -64,7 +64,7 @@ An OOM occurred after a long training session of a model demo. Based on the symp
 2. View the memory block lifetime graph to observe the changes in memory allocation and deallocation at each step.
 3. You can observe that each step allocates a distinct memory block, yet these blocks persist after the step completes and are not released during training.
 
-    **Figure 2**  Obvious unreleased memory blocks during the training process<a id="obvious-unreleased-memory-blocks-during-the-training-process"></a>
+    **Figure 2** Obvious unreleased memory blocks during the training process<a id="obvious-unreleased-memory-blocks-during-the-training-process"></a>
     ![](./figures/pytorch_snapshot_memory_analysis/snapshot_memory_leak_blocks.webp "Obvious unreleased memory blocks during the training process")
 
 4. Select the abnormal Step and view the unreleased memory blocks in the interval to confirm that the unreleased memory blocks accumulate as the Step increases.

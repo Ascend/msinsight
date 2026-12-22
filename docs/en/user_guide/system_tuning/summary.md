@@ -138,7 +138,6 @@ If **Dump** is selected, the MoE model expert load balancing heatmap is displaye
 ![MoE expert load balancing analysis](../figures/system_tuning/moe_large_model_expert_load_balancing_analysis_1.png "MoE expert load balancing analysis")
 
 **Table 5** Parameters for MoE expert load balancing analysis <a id="parameters-for-moe-expert-load-balancing-analysis"></a>
-**Table 5** Parameters for MoE expert load balancing analysis <a id="parameters-for-moe-expert-load-balancing-analysis"></a>
 
 |Field|Description|
 |--|--|
@@ -157,7 +156,7 @@ The **Summary** tab page supports the management of parallel strategy settings, 
 - If the profile data contains the collected parallel strategy parameter values, the values can be automatically read and filled in the page. The page information is automatically updated based on the input values. If you need to reset the parallel parameter values, enter the correct values and click `Generate`. In the dialog box that is displayed, confirm the information and click `Confirm`. The page information is updated accordingly.
 - If the profile data does not contain the collected parallel strategy parameter values, enter the correct values of **PP Size**, **TP Size**, **CP Size**, **DP Size**, **MoE-TP Size**, and **EP Size** as required and click `Generate`. The page information is updated accordingly.
 
-Configure the parallel strategy as follows: **PP Size** = **4**, **TP Size** = **4**, **CP Size** = **4**, **DP Size** = **8**, and **EP Size** = **4**. Click `Generate`. The parallel strategy chart is updated based on the input values, as shown in [**Figure 1** Data parallel strategy](#data-parallel-strategy).
+Configure the parallel strategy as follows: **PP Size** = **4**, **TP Size** = **4**, **CP Size** = **4**, **DP Size** = **8**, and **EP Size** = **4**. Click `Generate`. The parallel strategy chart is updated based on the input values, as shown in [**Figure 8** Data parallel strategy](#data-parallel-strategy).
 
 When selecting different dimensions, you can select pipeline parallelism, tensor parallelism, context parallelism, data parallelism, or expert parallelism as required. The parallel strategy chart displays the division policy check box based on the selected options. When you click the check box, the page below is updated accordingly.
 
@@ -165,7 +164,7 @@ You can also select **Performance Metric** and **Visible Range** to color the ta
 
 You can set the selected performance metric of any target index as the minimum or maximum filter value to quickly locate and analyze issues. In all dimensions, select a performance metric, right-click a target index in the parallel strategy chart, and choose the minimum or maximum filter value setting from the shortcut menu. The rendering color of the chart and the filter range change accordingly.
 
-**Figure 1** Data parallel strategy<a id="data-parallel-strategy"></a>
+**Figure 8** Data parallel strategy<a id="data-parallel-strategy"></a>
 
 ![Data parallel strategy](../figures/system_tuning/data_parallel_strategy_1.png "Data parallel strategy")
 
@@ -173,23 +172,23 @@ You can set the selected performance metric of any target index as the minimum o
 
 - Flow linkage
 
-    After the parallel strategy is set, if **DP + PP + CP + TP** is selected, you can click the target index in the strategy chart display area to show the related flow. When you click the flow, the lower part of the page changes accordingly, as shown in [**Figure 2** Linkage](#linkage). This function facilitates developers to view data differences.
+    After the parallel strategy is set, if **DP + PP + CP + TP** is selected, you can click the target index in the strategy chart display area to show the related flow. When you click the flow, the lower part of the page changes accordingly, as shown in [**Figure 9** Linkage](#linkage). This function facilitates developers to view data differences.
 
     You can also click the target index in the **DP + PP + TP** or **DP + PP + CP + TP** dimension to display flows. Right-click a flow and choose the option for viewing communication duration analysis. Then, the communication page is displayed, showing details about the communication group to which the target index belongs.
 
     In the DP + PP + CP + TP area, click the tensor parallel flow related to rank 0 in the strategy chart. The **Computation/Communication Overview**, **Computing Detail (Rank** *ID***)**, and **Communication Detail (Rank** *ID***)** areas are updated. **Computation/Communication Overview** displays details about the communication groups (0, 1, 2, 3) related to rank 0. **Computing Detail (Rank ***ID***)** and **Communication Detail (Rank ***ID***)** display the computing details and communication details of the corresponding rank, respectively. When you click the bar chart of any rank in the **Computation/Communication Overview** area, the computing details and communication details of the corresponding rank are displayed.
 
-    **Figure 2** Linkage<a id="linkage"></a>
+    **Figure 9** Linkage<a id="linkage"></a>
 
     ![Linkage](../figures/system_tuning/linkage_functionality_1.png "Linkage")
 
 - Box selection linkage
 
-    Select any dimension. When pipeline parallelism, tensor parallelism, context parallelism, or data parallelism is selected, the parallel strategy chart displays the division strategy according to the selected option. The box selection area is displayed. Click the box, and the lower part of the page changes accordingly, as shown in [**Figure 3** Box selection linkage](#box-selection-linkage).
+    Select any dimension. When pipeline parallelism, tensor parallelism, context parallelism, or data parallelism is selected, the parallel strategy chart displays the division strategy according to the selected option. The box selection area is displayed. Click the box, and the lower part of the page changes accordingly, as shown in [**Figure 10** Box selection linkage](#box-selection-linkage).
 
     In the **DP + PP + CP** dimension, select **Pipeline Parallelism**. The parallel strategy chart is updated, and the box is displayed. Click the **Pipeline Parallelism** box, and the **Computation/Communication Overview** is updated.
 
-    **Figure 3** Box selection linkage <a id="box-selection-linkage"></a>
+    **Figure 10** Box selection linkage <a id="box-selection-linkage"></a>
 
     ![](../figures/system_tuning/selection_linkage_1.png "Box selection linkage")
 
@@ -206,41 +205,41 @@ The details of each dimension are as follows.
 
 - DP + PP
 
-    If the **DP + PP** dimension is selected, you can select **Pipeline Parallelism** and **Data Parallelism**. When you click a box in the strategy chart, the **Computation/Communication Overview** bar chart changes accordingly. When you select performance metrics, the strategy chart is rendered accordingly to facilitate analysis, as shown in [**Figure 4** DP + PP dimension](#dp-+-ppdimension). You can set the visible range corresponding to a performance metric and enter the required index in the **Target Index** text box to accurately locate the target.
+    If the **DP + PP** dimension is selected, you can select **Pipeline Parallelism** and **Data Parallelism**. When you click a box in the strategy chart, the **Computation/Communication Overview** bar chart changes accordingly. When you select performance metrics, the strategy chart is rendered accordingly to facilitate analysis, as shown in [**Figure 11** DP + PP dimension](#dp-+-ppdimension). You can set the visible range corresponding to a performance metric and enter the required index in the **Target Index** text box to accurately locate the target.
 
     You can click the icon of a data type on the top of the bar chart to hide or display the corresponding data in the bar chart.
 
-    **Figure 4** DP + PP dimension <a id="dp-+-ppdimension"></a>
+    **Figure 11** DP + PP dimension <a id="dp-+-ppdimension"></a>
 
     ![DP + PP dimension](../figures/system_tuning/dp_pp_dimension_1.png "DP-+-PP dimension")
 
 - DP + PP + CP
 
-    When **Algorithm** is set to **Megatron-LM\(tp-cp-ep-dp-pp\)**, **Megatron-LM\(tp-cp-pp-ep-dp\)**, or **MindSpeed\(tp-cp-ep-dp-pp\)**, the **DP + PP + CP** dimension is displayed. You can select **Pipeline Parallelism**, **Context Parallelism**, and **Data Parallelism**. Click the check box in the strategy chart, and the **Computation/Communication Overview** bar chart changes accordingly. When you select performance metrics, the strategy chart is rendered accordingly to facilitate analysis, as shown in [**Figure 5** DP + PP + CP dimension](#dp-+-PP-+-CP-dimension). You can set the visible range corresponding to a performance metric and enter the required index in the **Target Index** text box to accurately locate the target.
+    When **Algorithm** is set to **Megatron-LM\(tp-cp-ep-dp-pp\)**, **Megatron-LM\(tp-cp-pp-ep-dp\)**, or **MindSpeed\(tp-cp-ep-dp-pp\)**, the **DP + PP + CP** dimension is displayed. You can select **Pipeline Parallelism**, **Context Parallelism**, and **Data Parallelism**. Click the check box in the strategy chart, and the **Computation/Communication Overview** bar chart changes accordingly. When you select performance metrics, the strategy chart is rendered accordingly to facilitate analysis, as shown in [**Figure 12** DP + PP + CP dimension](#dp-+-PP-+-CP-dimension). You can set the visible range corresponding to a performance metric and enter the required index in the **Target Index** text box to accurately locate the target.
 
     You can click the icon of a data type on the top of the bar chart to hide or display the corresponding data in the bar chart.
 
-    **Figure 5** DP + PP + CP dimension <a id="dp-+-PP-+-CP-dimension"></a>
+    **Figure 12** DP + PP + CP dimension <a id="dp-+-PP-+-CP-dimension"></a>
 
     ![DP + PP + CP dimension](../figures/system_tuning/dp_pp_cp_dimension_1.png "DP-+-PP-+-CP dimension")
 
 - DP + PP + TP
 
-    When **Algorithm** is set to **MindIE-LLM\(tp-dp-ep-pp-moetp\)** or**vLLM\(tp-pp-dp-ep\)**, the **DP + PP + TP** dimension is displayed. You can select **Pipeline Parallelism**, **Tensor Parallelism**, **Data Parallelism**, and **Expert Parallelism**. Click the check box in the strategy chart, and the **Computation/Communication Overview** bar chart changes accordingly. When you select performance metrics, the strategy chart is rendered accordingly to facilitate analysis, as shown in [**Figure 6** DP + PP + TP dimension](#dp-+-pp-+-tp-dimension). You can set the visible range corresponding to a performance metric and enter the required index in the **Target Index** text box to accurately locate the target.
+    When **Algorithm** is set to **MindIE-LLM\(tp-dp-ep-pp-moetp\)** or**vLLM\(tp-pp-dp-ep\)**, the **DP + PP + TP** dimension is displayed. You can select **Pipeline Parallelism**, **Tensor Parallelism**, **Data Parallelism**, and **Expert Parallelism**. Click the check box in the strategy chart, and the **Computation/Communication Overview** bar chart changes accordingly. When you select performance metrics, the strategy chart is rendered accordingly to facilitate analysis, as shown in [**Figure 13** DP + PP + TP dimension](#dp-+-pp-+-tp-dimension). You can set the visible range corresponding to a performance metric and enter the required index in the **Target Index** text box to accurately locate the target.
 
     You can click a rank and select the corresponding flow to display **Computation/Communication Overview**, **Computing Detail**, and **Communication Detail** under the strategy chart. You can also click a data type icon on the top of the bar chart to hide or display the data in the bar chart.
 
-    **Figure 6** DP + PP + TP dimension <<a id="dp-+-pp-+-tp-dimension"></a>
+    **Figure 13** DP + PP + TP dimension <<a id="dp-+-pp-+-tp-dimension"></a>
 
     ![](../figures/system_tuning/dp_pp_tp_dimension_1.png "DP-+-PP-+-TP dimension")
 
 - DP + PP + CP + TP
 
-    When **Algorithm** is set to **Megatron-LM\(tp-cp-ep-dp-pp\)**, **Megatron-LM\(tp-cp-pp-ep-dp\)**, or **MindSpeed\(tp-cp-ep-dp-pp\)**, the **DP + PP + CP + TP** dimension is displayed. You can select **Pipeline Parallelism**, **Tensor Parallelism**, **Context Parallelism**, and **Data Parallelism**. Click the check box in the strategy chart, and the **Computation/Communication Overview** bar chart changes accordingly. When you select performance metrics, the strategy chart is rendered accordingly to facilitate analysis, as shown in [**Figure 7** DP + PP + CP + TP dimension](#dp-+-pp-+-cp-+-tp-dimension). You can set the visible range corresponding to a performance metric and enter the required index in the **Target Index** text box to accurately locate the target.
+    When **Algorithm** is set to **Megatron-LM\(tp-cp-ep-dp-pp\)**, **Megatron-LM\(tp-cp-pp-ep-dp\)**, or **MindSpeed\(tp-cp-ep-dp-pp\)**, the **DP + PP + CP + TP** dimension is displayed. You can select **Pipeline Parallelism**, **Tensor Parallelism**, **Context Parallelism**, and **Data Parallelism**. Click the check box in the strategy chart, and the **Computation/Communication Overview** bar chart changes accordingly. When you select performance metrics, the strategy chart is rendered accordingly to facilitate analysis, as shown in [**Figure 14** DP + PP + CP + TP dimension](#dp-+-pp-+-cp-+-tp-dimension). You can set the visible range corresponding to a performance metric and enter the required index in the **Target Index** text box to accurately locate the target.
 
     You can click a rank and select the corresponding flow to display **Computation/Communication Overview**, **Computing Detail**, and **Communication Detail** under the strategy chart. You can also click a data type icon on the top of the bar chart to hide or display the data in the bar chart.
 
-    **Figure 7** DP + PP + CP + TP dimension <a id="dp-+-pp-+-cp-+-tp-dimension"></a>
+    **Figure 14** DP + PP + CP + TP dimension <a id="dp-+-pp-+-cp-+-tp-dimension"></a>
 
     ![DP + PP + CP + TP dimension](../figures/system_tuning/dp_pp_cp_tp_dimension_1.png "DP-+-PP-+-CP-+-TP dimension")
 
@@ -252,9 +251,9 @@ In comparison mode, the **Base Info** area on the **Summary** tab page displays 
 
 In the **Parallel Strategy Analysis** area, the parallel strategy configuration parameters must be set according to the rules. The number of imported ranks is determined by the maximum number of devices in the comparison data or baseline data. When you select the target index in the parallel strategy chart, the details displayed indicate the comparison data and the data in the brackets indicates the difference.
 
-In the bar chart details in the **Computation/Communication Overview** area, the difference between the comparison data and baseline data is displayed, as shown in [**Figure 8** Comparison mode on the overview page](#comparison-mode-on-the-overview-page).
+In the bar chart details in the **Computation/Communication Overview** area, the difference between the comparison data and baseline data is displayed, as shown in [**Figure 15** Comparison mode on the overview page](#comparison-mode-on-the-overview-page).
 
-**Figure 8** Comparison mode on the overview page <a id="comparison-mode-on-the-overview-page"></a>
+**Figure 15** Comparison mode on the overview page <a id="comparison-mode-on-the-overview-page"></a>
 
 ![Comparison mode on the overview page](../figures/system_tuning/overview_interface_comparison_mode_1.png "Comparison mode on the overview page")
 
@@ -268,12 +267,12 @@ In the **MoE Expert Load Balancing Analysis** area, you can choose to display th
 
 - Expert load balancing heatmap
 
-    To import the balanced or unbalanced dump data, set **Data Version** to **Dump balanced** or **Dump unbalanced** and click ![icon](../figures/system_tuning/en-us_image_0000002532040275.png) to import the corresponding file to display the MoE expert load balancing heatmap, as shown in [**Figure 9** MoE expert load balancing analysis](#moe-expert-load-balancing-analysis). After the file is imported successfully, the default values of the parameters are automatically set.
+    To import the balanced or unbalanced dump data, set **Data Version** to **Dump balanced** or **Dump unbalanced** and click ![icon](../figures/system_tuning/en-us_image_0000002532040275.png) to import the corresponding file to display the MoE expert load balancing heatmap, as shown in [**Figure 16** MoE expert load balancing analysis](#moe-expert-load-balancing-analysis). After the file is imported successfully, the default values of the parameters are automatically set.
 
 The vertical coordinate indicates the total number of model layers (MoE layers + non-MoE layers), and the horizontal coordinate indicates the expert sequence number. When you select a cell in the chart, the details of the cell are displayed, including the expert index, ID, layer ID, rank ID, and access traffic.
 
 You can hold down **Ctrl** and scroll the mouse wheel to zoom in or out the heatmap.
 
-**Figure 9** MoE expert load balancing analysis<a id="moe-expert-load-balancing-analysis"></a>
+**Figure 16** MoE expert load balancing analysis<a id="moe-expert-load-balancing-analysis"></a>
 
 ![MoE expert load balancing analysis](../figures/system_tuning/moe_model_expert_load_balancing_analysis_1.png "MoE expert load balancing analysis")

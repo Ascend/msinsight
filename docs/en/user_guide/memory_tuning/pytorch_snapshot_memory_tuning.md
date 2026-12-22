@@ -2,6 +2,8 @@
 
 ## Overview
 
+MindStudio Insight graphically presents detailed device-side memory allocation information. It currently supports two memory data sources: MemScope and PyTorch Snapshot. This document focuses on the PyTorch Snapshot data source. For the MemScope data source, see [MindStudio Insight Memory Tuning (MemScope)](./memscope_memory_tuning.md).
+
 ### PyTorch Snapshot Data Source
 
 Based on the visualization of the memory allocation and release lifetime, the tool locates and tunes memory fragmentation problems based on the **memory pool allocation status**.
@@ -89,8 +91,8 @@ The **PyTorch Snapshot** page consists of the Memory Block Timeline Graph (area 
 
   > [!NOTE]
   >
-  > reserved line chart: a trend chart of the total PTA cache pool size (Operator Reserved), showing the change trend of the total PTA Caching pool size. It intuitively presents the actual cache pool size requested and managed by PTA from the driver, which is the sum of all segment sizes at any given moment.
-  >2. reserved trend line: The trend of the total PTA cache pool size (Operator Reserved), indicating the change trend of the total PTA Caching cache pool size. It intuitively presents the size of the cache pool actually requested from and managed by the driver, which is the sum of all segment sizes at any time.
+  > 1. The data window bar divides each device snapshot into multiple windows based on a fixed number of events. Currently, each window contains at most 500,000 raw trace events by default. Windows are generated in reverse event ID order from right to left so that the window closest to the snapshot time is available first.
+  > 2. reserved trend line: The trend of the total PTA cache pool size (Operator Reserved), indicating the change trend of the total PTA Caching cache pool size. It intuitively presents the size of the cache pool actually requested from and managed by the driver, which is the sum of all segment sizes at any time.
 
   **Figure 1** Memory Snapshot Memory Block Timeline Graph<a id="memory-snapshot-memory-block-timeline-graph"></a>
 
@@ -120,9 +122,9 @@ In the Memory Block Timeline Graph of MindStudio Insight, you can select a range
 
 **The Memory Block Timeline Graph supports viewing data in a specified time range**
 
-In MindStudio Insight, the Memory Block Timeline Graph displays data in a specified range by selecting an area on the memory snapshot trend chart zoom slider below, as shown in [**Figure 5** Zoom slider in the memory snapshot trend chart](#zoom-slider-in-the-memory-snapshot-trend-chart).
+In MindStudio Insight, the Memory Block Timeline Graph displays data in a specified range by selecting an area on the memory snapshot trend chart zoom slider below, as shown in [**Figure 5** Zoom slider in the memory snapshot trend chart](#zoom-slider-selected-range).
 
-**Figure 5** Zoom slider in the memory snapshot trend chart <a id="zoom-slider-in-the-memory-snapshot-trend-chart"></a>
+**Figure 5** Zoom slider in the memory snapshot trend chart <a id="zoom-slider-selected-range"></a>
 
 ![](../figures/memory_tuning/trend_zoom_select_2.png "Zoom slider in the memory snapshot trend chart")
 
@@ -251,7 +253,7 @@ The memory details include the slice detail and system view. The slice detail di
 
     > [!NOTE]
     >
-    > For details about the values of **Event**, **Event Type**, and **Name** fields, see the description of the **msmemscope\_dump\_\{timestamp\}.csv** result file in section [Collection via CLI](https://gitcode.com/Ascend/msmemscope/blob/master/docs/en/user_guide/memory_profile.md#collection-via-cli) in *msMemScope Memory Collection*.
+    > For details about the values of **Event**, **Event Type**, and **Name** fields, see the description of the **msmemscope\_dump\_\{timestamp\}.csv** result file in section [Collection via CLI](https://gitcode.com/Ascend/msmemscope/blob/26.3.0/docs/en/user_guide/memory_profile.md#collection-via-cli) in *msMemScope Memory Collection*.
 
 - **Slice Detail**: You can view multiple detail entries by clicking a color block in the Memory Block Timeline Graph, an event in the event list on the left side of the Memory Pool State Diagram, or a color block in the Memory Pool State Diagram. The detail information is divided into the following three categories:
   - Event-type: As shown in [**Figure 14** Event Type Selected Details](#event-type-selected-details). The field descriptions are provided in [**Table 3** Event-type Slice Detail fields](#event-type-slice-detail-fields). Basic event information is displayed in the left area, and specific event information can be viewed by switching the event type.
@@ -304,7 +306,7 @@ The memory details include the slice detail and system view. The slice detail di
     |Address|Required|Segment memory address, in hexadecimal.|
     |Stream|Required|Stream ID, which together with the address uniquely identifies a segment.|
     |Segment Size(MBytes)|Required|Total segment size, in MBytes.|
-    |Allocated Size(MBytes)|Required|The memory within the segment that has been sub-allocated (in the form of blocks), i.e., the memory that is actually occupied and temporarily unavailable for reuse. It equals the sum of all active block sizes, in MBytes.|
+    |Allocated Size(MBytes)|Required|The memory within the segment that has been sub-allocated (in the form of blocks), that is, the memory that is actually occupied and temporarily unavailable for reuse. It equals the sum of all active block sizes, in MBytes.|
     |Gap Size(MBytes)|Required|The total size of gaps caused by discontinuous addresses between blocks within the segment. This value indicates the total gap size in the memory segment, equal to "Segment Size - Allocated Size", in MBytes.|
     |Block Count|Required|The number of active blocks that have been sub-allocated.|
     |Gap Count|Required|The number of gaps between blocks.|

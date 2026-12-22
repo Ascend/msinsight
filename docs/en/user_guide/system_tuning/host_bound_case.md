@@ -6,4 +6,4 @@ In a foundation model system, the CPU is responsible for task delivery, and the 
 
 MindStudio Insight provides a complete set of data collection and conversion scripts. It can collect Linux kernel ftrace data and convert it into the supported JSON file format. Additionally, this tool allows you to import both the converted Linux kernel ftrace data and profile data, displaying them on the same interface for joint analysis. This improves the efficiency of locating host bound issues.
 
-For details about how to analyze host bound issues, see [Host Bound Issue Analysis Cases](https://gitcode.com/Ascend/msinsight/blob/master/scripts/ftrace_tools/ReadMe.md).
+For details about how to analyze host bound issues, see [Host Bound Issue Analysis Cases](../../../../scripts/ftrace_tools/ReadMe.md).

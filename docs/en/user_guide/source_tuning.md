@@ -6,7 +6,7 @@ Operator execution is a multi-core concurrent process, so the first-level units 
 
 ## Unit Introduction
 
-Units can be classified into 3 categories: data transfer, control flow, computing flow, and statistical events
+Units can be classified into 4 categories: data transfer, control flow, computing flow, and statistical events
 
 **Data Transfer Flow**
 
@@ -20,11 +20,11 @@ MTE3 unit: UB --> GM
 
 FixPipe unit: L0 -> GM/L1
 
-> For an introduction to the storage and transfer units, see [Storage Units and DMA Units](https://gitcode.com/cann/asc-devkit/blob/9.2.0/docs/en/guide/programming_guide/advanced_programming/hardware_implementation/basic_architecture.md#storage-units-and-dma-units).
+> For an introduction to the storage and transfer units, see [Storage Units and DMA Units](https://gitcode.com/cann/asc-devkit/blob/9.3.0/docs/en/guide/programming_guide/advanced_programming/hardware_implementation/basic_architecture.md#storage-units-and-dma-units).
 
 **Control Flow**
 
-The control unit provides instruction control for the whole computation process and is responsible for the operation control of the entire Ai Core. The control flow unit reflects branches, loops, and other conditions during the computation.
+The control unit provides instruction control for the whole computation process and is responsible for the operation control of the entire AI Core. The control flow unit reflects branches, loops, and other conditions during the computation.
 
 FLOWCTRL unit: control flow instruction pipeline
 
@@ -42,7 +42,7 @@ CACHE_MISS unit: indicates the occurrence of a cache_miss event
 
 # Tuning Principles
 
-AscendC is an SPMD model, that is, the same kernel runs on multiple cores and uses block_idx to process different data slices. Therefore, pipeline coverage is very important for AscendC tuning.
+Ascend C is an SPMD model, that is, the same kernel runs on multiple cores and uses block_idx to process different data slices. Therefore, pipeline coverage is very important for Ascend C tuning.
 
 The goal of pipeline graph tuning is not to make a certain pipeline the shortest, but to make the computing flow wait less, the transfer flow block less, and the multi-core load balanced. The ideal state is that the computing flow and the transfer flow cover each other as fully as possible.
 
@@ -118,7 +118,7 @@ sequenceDiagram
 
 If computation starts long after MTE2 finishes, or transfer starts long after computation ends, the common causes are queue synchronization, buffer count, stage arrangement, or an unreasonable loop structure.
 
-**. Serial CopyIn / Compute / CopyOut**
+**1. Serial CopyIn / Compute / CopyOut**
 
 Problematic code: the three stages of each tile are serial; Vector starts only after MTE2 finishes, and MTE3 writes only after Vector finishes.
 

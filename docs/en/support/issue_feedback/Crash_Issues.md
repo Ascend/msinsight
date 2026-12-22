@@ -4,7 +4,7 @@
 
 ### Problem Description
 
-When opening MindStudio Insight, it crashes immediately. How can I resolve this issue?
+MindStudio Insight crashes immediately after startup. How can I resolve this issue? Installing Edge WebView2 Runtime reports the following error.
 
 ![image](figures/Crash_Issues/webview2-install-error.png)
 
@@ -20,7 +20,7 @@ Operating system: Windows 11
 
 After Insight is installed, the application crashes on startup and cannot be used normally. Attempting to install the dependency WebView2 Runtime also reports the error "already installed".
 
-**Scoping  Progress**
+**Troubleshooting Progress**
 
 1. When the crash on startup occurred, no `profiler_server_x_x.log` was generated, scoping the issue to an OS-related dependency problem at startup.
 
@@ -38,20 +38,12 @@ After Insight is installed, the application crashes on startup and cannot be use
 
 ### Problem Description
 
-MindStudio Insight crashes on startup continuously, and reinstallation fails to resolve the issue.
+MindStudio Insight crashes on startup even after reinstallation.
 
-[Solution]
+### Problem Analysis
 
-In a restricted network zone, contact the customer service 12345 to obtain a proxy for downloading the Edge WebView2 Runtime tool.
+On the affected Windows 11 system, the `.mindstudio_insight` folder was missing from the installation directory, and Microsoft Edge would not open. MindStudio Insight relies on the Edge WebView2 Runtime to display its interface. A damaged installation can prevent Insight from starting.
 
-Download the startup package from the official Windows website.
+### Solution
 
-### Problem Description
-
-[Problem Analysis]
-
-It was found that MindStudio Insight crashed immediately upon startup.
-
-The user was using Windows 11. The .mindstudio_insight folder was missing from the installation directory, and the Edge browser was also found to be unable to open. It was initially suspected that the Edge browser was corrupted, preventing Insight from launching.
-
-The Insight frontend depends on the Edge browser to launch. If the Edge browser is corrupted, Insight cannot start properly.
+Download the Edge WebView2 Runtime installer from the official Microsoft website. If your network restricts downloads, contact customer service at 12345 for proxy access.

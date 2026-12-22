@@ -8,7 +8,7 @@ MindStudio Insight allows you to import profile data files and provides the time
 
 **Environment Setup**
 
-Install MindStudio Insight fi**Analysis Mode Description**rst. For details, see [MindStudio Insight Installation Guide](../../install_guide/mindstudio_insight_install_overview.md).
+Install MindStudio Insight first. For details, see [MindStudio Insight Installation Guide](../../install_guide/mindstudio_insight_install_overview.md).
 
 **Data Preparation**
 
@@ -52,10 +52,11 @@ Profile data is classified into single-rank scenario and cluster scenario. For d
 - You can import the operator dotting data file. For details about how to obtain the file, see "msprof\_tx" in "Ascend PyTorch Profiler" in the *Profiling Tool Guide*. After the file is imported, the dotting data is displayed on **Timeline**.
 - When cluster data is imported, if the profile data file contains the **cluster\_analysis\_output** directory file, related information is displayed on the **Summary** and **Communication** tab pages based on the **cluster\_analysis\_output** directory file after the import is successful. If the profile data file does not contain the **cluster\_analysis\_output** directory file, the corresponding **cluster\_analysis\_output** directory file is generated when data is imported to MindStudio Insight.
 - In the cluster scenario, if the profile data collected by Ascend PyTorch Profiler or MindSpore Profiler needs to be displayed using MindStudio Insight, you are advised to set **repeat** to **1**. The value **0** is not recommended. If **repeat** is greater than **1**, the collected profile data folder needs to be divided into **repeat** equal parts. The files need to be stored in different folders based on the timestamp in the folder name and re-imported. In this way, the data can be properly displayed.
-- If the msprof-analyze tool has been installed in Linux when you use MindStudio Insight to analyze cluster data, check the tool version and upgrade it to the latest version. For details about how to install the msprof-analyze tool of the latest version, see [msprof-analyze](https://gitcode.com/Ascend/msprof-analyze/blob/master/docs/en/install_guide/msprof-analyze_install_guide.md#5-upgrade).
+- If the msprof-analyze tool has been installed in Linux when you use MindStudio Insight to analyze cluster data, check the tool version and upgrade it to the latest version. For details about how to install the msprof-analyze tool of the latest version, see [msprof-analyze](https://gitcode.com/Ascend/msprof-analyze/blob/26.3.0/docs/en/install_guide/msprof-analyze_install_guide.md#5-upgrade).
 - A single JSON file containing ACLGraph graph construction process data can be imported.
 - If both single-rank data and cluster data exist in the directory of the imported data, MindStudio Insight parses and displays only the cluster data.
 - You can import both profile data (.text format and .db format) and ftrace data (.json format and .db format). First add a data project for one collection method, and then add data files from the other collection method within that project.
+- Supports automatic import of Host ftrace data contained in msprof profiling DB files without additional conversion or separately appending ftrace files.
 - Supports the visual display of NPU data collected by PyTorch Profiler (based on the mspti + kineto plugin). The file format is `.pt.trace.json`. For multi-rank scenarios, importing multiple files from the same directory in batches is not supported at present; only single-rank append import is supported: import the `.pt.trace.json` files of other ranks into an already imported single-rank `.pt.trace.json` project to visualize the data.
 
 **Collection Configuration and Parameter Description**
@@ -77,7 +78,7 @@ When collecting profile data, different collection levels and parameter configur
 > [!NOTE]
 >
 > - When importing single-rank scenario data, the **Summary** and **Communication** views are not displayed even if the profiling level is **Level1** or **Level2**.
-> - AI Core performance metrics in `kernel_details.csv` (such as `aicore_time`, `aic_mac_ratio`, etc.) are collected only when `aic_metrics=torch_npu.profiler.AiCMetrics.PipeUtilization` is configured and the profiling level is **Level1** or higher.
+> - AI Core performance metrics in `kernel_details.csv` (such as `aicore_time`, `aic_mac_ratio`) are collected only when `aic_metrics=torch_npu.profiler.AiCMetrics.PipeUtilization` is configured and the profiling level is **Level1** or higher.
 > - The **Memcpy Overall** view is displayed in the system view of the **Timeline** only when the profiling level is **Level2**.
 
 **_ExperimentalConfig Parameter Description**
@@ -90,7 +91,7 @@ When using the Ascend PyTorch Profiler interface to collect profile data, you ca
 |--|--|--|--|--|
 |export_type|List[ExportType]|[Text, Db]|Export format. Supports Text and DB.|Data in DB format additionally displays the **Process** unit in the **Timeline**. The amount of information parsed from Text and DB formats differs.|
 |profiler_level|ProfilerLevel|Level0|Profiling level. Options: Level_none, Level0, Level1, and Level2.|Different levels correspond to different generated files and displayable views. For details, see [Table 2 Correspondence Between Profiling Levels and Data](#mapping-between-profiling-levels-and-data).|
-|aic_metrics|AiCMetrics|AiCoreNone|AI Core performance metric collection item. Options: AiCoreNone, PipeUtilization, etc.|When set to PipeUtilization and profiler_level is Level1 or higher, AI Core performance metric fields (such as aicore_time, aic_mac_ratio, etc.) are displayed in operator details.|
+|aic_metrics|AiCMetrics|AiCoreNone|AI Core performance metric collection item. Options: AiCoreNone, PipeUtilization|When set to PipeUtilization and profiler_level is Level1 or higher, AI Core performance metric fields (such as aicore_time, aic_mac_ratio) are displayed in operator details.|
 |msprof_tx|bool|False|Whether to enable msprof_tx trace collection.|When set to True, trace data is displayed in the **Timeline** view.|
 |mstx_domain_include|List[str]|[]|Domains included in MSTX tracing.|Only MSTX trace data of the specified domains is displayed.|
 |mstx_domain_exclude|List[str]|[]|Domains excluded from MSTX tracing.|MSTX trace data of the specified domains is excluded.|
@@ -139,7 +140,7 @@ Different collection parameter configurations affect how fields are displayed on
 |Timeline - Python GC Unit|GC Events|gc_detect_threshold is set|
 |Timeline - Host-Side System Data Unit|CPU/Memory Utilization|host_sys includes CPU and/or MEM|
 |Timeline - MSTX Mark Data|MSTX Events|msprof_tx=True or mstx_domain_include is not empty|
-|Operator - Compute Operator Details|AI Core Performance Metrics (aicore_time, etc.)|aic_metrics=PipeUtilization and profiler_level >= Level1|
+|Operator - Compute Operator Details|AI Core Performance Metrics (such as `aicore_time`)|aic_metrics=PipeUtilization and profiler_level >= Level1|
 |Operator - Compute Operator Details|Input Shapes|profiler_level >= Level0, and the operator is on an NPU accelerator core|
 |Operator - Compute Operator Details|Attr Info|op_attr=True and profiler_level >= Level2|
 |Memory|Operator Memory Line Chart|profile_memory=True, and both memory_record.csv and operator_memory.csv exist|
@@ -218,9 +219,9 @@ In the single-rank scenario, profile data can be classified into the following t
 
 - npumonitor data: Supports importing profile data collected by npumonitor. npumonitor is a lightweight online monitoring tool based on the dynolog open-source project, supporting two modes: NPU Monitor (routine monitoring) and NPU Trace-dump (precise collection). For collection methods and installation guides, see:
 
-  - [npumonitor Tool Feature Description](https://gitcode.com/Ascend/msmonitor/blob/master/docs/en/user_guide/npumonitor_instruct.md)
-  - [msMonitor Product Documentation](https://gitcode.com/Ascend/msmonitor/blob/master/docs/en/quick_start/msmonitor_quick_start.md)
-  - [msMonitor Tool Download](https://gitcode.com/Ascend/msmonitor/blob/master/docs/en/install_guide/msmonitor_install_guide.md)
+  - [npumonitor Tool Feature Description](https://gitcode.com/Ascend/msmonitor/blob/26.3.0/docs/en/user_guide/npumonitor_instruct.md)
+  - [msMonitor Product Documentation](https://gitcode.com/Ascend/msmonitor/blob/26.3.0/docs/en/quick_start/msmonitor_quick_start.md)
+  - [msMonitor Tool Download](https://gitcode.com/Ascend/msmonitor/blob/26.3.0/docs/en/install_guide/msmonitor_install_guide.md)
 
   For details about profile data files, see <a href="#profile-data-file-details">Table 9 Profile data file details</a>.
 
@@ -244,7 +245,7 @@ In the single-rank scenario, profile data can be classified into the following t
     |Scenario|Rank Count|Importing Data|GUI|
     |--|--|--|--|
     |Small cluster|Up to 32 ranks|All collected raw data can be imported.|Timeline<br>Memory<br>Operator<br>Summary<br>Communication|
-    |Large cluster|More than 32 ranks, thousands of ranks, and tens of thousands of ranks.|Use the cluster analysis capability of msprof-analyze in the mstt toolset to preprocess the raw profile data, obtain the communication group-based communication analysis and step duration analysis results, and import the preprocessed data.<br> For details about how to download and use the msprof-analyze tool, see [msprof-analyze](https://gitcode.com/Ascend/msprof-analyze/blob/master/docs/en/install_guide/msprof-analyze_install_guide.md).<br> 1. Save all directories whose names end with **ascend_pt** or **ascend_ms** to the same folder.<br> 2. Use the msprof-analyze tool to generate the communication-related **cluster_analysis_output** directory. For details about the data files in this directory, see [**Table 18** Files in the cluster\_analysis\_output directory](#directory-files).<br> 3. Copy the generated **cluster_analysis_output** directory to the local PC and import the directory to MindStudio Insight.<br> 4. Go to the **Communication** tab page, analyze the data, import the corresponding small cluster data or single-rank data, and analyze the data again.|Summary<br>Communication|
+    |Large cluster|More than 32 ranks, thousands of ranks, and tens of thousands of ranks.|Use the cluster analysis capability of msprof-analyze in the mstt toolset to preprocess the raw profile data, obtain the communication group-based communication analysis and step duration analysis results, and import the preprocessed data.<br> For details about how to download and use the msprof-analyze tool, see [msprof-analyze](https://gitcode.com/Ascend/msprof-analyze/blob/26.3.0/docs/en/install_guide/msprof-analyze_install_guide.md).<br> 1. Save all directories whose names end with **ascend_pt** or **ascend_ms** to the same folder.<br> 2. Use the msprof-analyze tool to generate the communication-related **cluster_analysis_output** directory. For details about the data files in this directory, see [**Table 18** Files in the cluster\_analysis\_output directory](#directory-files).<br> 3. Copy the generated **cluster_analysis_output** directory to the local PC and import the directory to MindStudio Insight.<br> 4. Go to the **Communication** tab page, analyze the data, import the corresponding small cluster data or single-rank data, and analyze the data again.|Summary<br>Communication|
 
     In a large cluster scenario, directly importing all raw data collected by the performance tuning tool is not recommended, as the parsing process is time-consuming.
 
@@ -252,7 +253,7 @@ In the single-rank scenario, profile data can be classified into the following t
 
 In a cluster scenario, you need to first use the performance tuning tool to collect profile data from each rank, then use the msprof-analyze tool to preprocess the multi-rank data, generate cluster analysis data, and import it into the MindStudio Insight tool for visual display.
 
-> The following content is sourced from the *[msprof-analyze Tool](https://gitcode.com/Ascend/msprof-analyze/blob/master/README.md)* document. In case of updates, refer to the source document.
+> The following content is sourced from the *[msprof-analyze Tool](https://gitcode.com/Ascend/msprof-analyze/blob/26.3.0/README.md)* document. In case of updates, refer to the source document.
 
 1. Install the msprof-analyze tool.
 
@@ -363,7 +364,7 @@ The `kernel_details.csv` file records information about all operators executed o
 |HF32 Eligible|Whether HF32 is supported (YES/NO).|
 |Input Shapes|Input shapes.|
 |Input Data Types|Input data types.|
-|Input Formats|Input data formats (NCHW, NC1HWC0, FRACTAL_Z, FORMAT_ND, etc.).|
+|Input Formats|Input data formats (such as NCHW, NC1HWC0, FRACTAL_Z, and FORMAT_ND).|
 |Output Shapes|Output shapes.|
 |Output Data Types|Output data types.|
 |Output Formats|Output data formats.|
@@ -447,8 +448,8 @@ The MindStudio Insight tool supports importing profile data in TEXT format (CSV/
 > [!NOTE]
 >
 > - When export_type includes both Text and DB, MindStudio Insight preferentially parses data in DB format.
-> - Data tables in DB format (such as PYTORCH_API, CANN_API, TASK, etc.) are internal data structures. Users do not need to operate them directly; MindStudio Insight automatically parses and displays them.
-> - It is recommended to export both Text and Db formats simultaneously when collecting profile data (i.e., export_type=[Text, Db]) for use in different analysis scenarios.
+> - Data tables in DB format (such as PYTORCH_API, CANN_API, TASK) are internal data structures. Users do not need to operate them directly; MindStudio Insight automatically parses and displays them.
+> - It is recommended to export both Text and Db formats simultaneously when collecting profile data (that is, export_type=[Text, Db]) for use in different analysis scenarios.
 
 **Table 18** Files in the `cluster\_analysis\_output` directory<a id="directory-files"></a>
 
@@ -461,4 +462,4 @@ The MindStudio Insight tool supports importing profile data in TEXT format (CSV/
 
 - The cluster data is simplified based on the **ascend\_pytorch\_profiler\_***\{*rank\_id*\}***.db** file. Large communication operators, key compute functions, and key framework functions are extracted to simplify the data, saving memory and enabling quick global analysis. After the simplified cluster data is imported, only the **Timeline** tab page is displayed in MindStudio Insight.
 
-    The msprof-analyze tool in the MSTT tool set can be used to generate reduced cluster data by setting **-m filter_db**. For details about how to install the msprof-analyze tool, see [Installing msprof-analyze](https://gitcode.com/Ascend/msprof-analyze/blob/master/docs/en/install_guide/msprof-analyze_install_guide.md). For details about how to set **-m filter_db**, see "filter_db" in [Table Structure Description of the Recipe Result and cluster_analysis.db Deliverable](https://gitcode.com/ascend/mstt/blob/pre-research/profiler/msprof_analyze/docs/recipe_output_format.md#filter_db). The cluster data reduction function supports only the unified DB scenario.
+    The msprof-analyze tool in the MSTT tool set can be used to generate reduced cluster data by setting **-m filter_db**. For details about how to install the msprof-analyze tool, see [Installing msprof-analyze](https://gitcode.com/Ascend/msprof-analyze/blob/26.3.0/docs/en/install_guide/msprof-analyze_install_guide.md). For details about how to set **-m filter_db**, see "filter_db" in [Table Structure Description of the Recipe Result and cluster_analysis.db Deliverable](https://gitcode.com/ascend/mstt/blob/pre-research/profiler/msprof_analyze/docs/recipe_output_format.md#filter_db). The cluster data reduction function supports only the unified DB scenario.

@@ -6,7 +6,7 @@ MindStudio Insight displays the end-to-end request execution in the timeline vie
 
 ## Preparations
 
-**Environment Preparation**
+**Environment Setup**
 
 Install MindStudio Insight first. For details, see [MindStudio Insight Installation Guide](../install_guide/mindstudio_insight_install_overview.md).
 
@@ -148,7 +148,7 @@ When you select a serving data type, the corresponding details are displayed in 
 |real_start_time_ms|Time when the device memory usage changes, in milliseconds.|
 |device_kvcache_left|Number of left blocks in the device memory.|
 |kvcache_usage_rate|KV cache usage.|
-|**batch_info**|Detailed data at the batch granularity for serving inference, including the duration of batch grouping and batch execution.|
+|**batch_info**|Detailed data at the batch granularity for inference serving, including the duration of batch grouping and batch execution.|
 |name|Batch grouping or execution. **batchFrameworkProcessing** refers to batch grouping, while **modelExec** refers to batch execution.|
 |res_list|Batch composition information.|
 |start_time_ms|Start time of batch grouping or batch execution, in milliseconds.|
@@ -159,7 +159,7 @@ When you select a serving data type, the corresponding details are displayed in 
 |dp*_rid|ID of the request contained in the DP domain. The asterisk (*) indicates the DP domain ID, and the value range is [0, n-1].|
 |dp*_size|Batch size of the DP domain. The asterisk (*) indicates the DP domain ID, and the value range is [0, n-1].|
 |dp*_forward_ms|The longest forward execution time in the DP domain, in milliseconds. The asterisk (*) indicates the DP domain ID, and the value range is [0, n-1].|
-|**request_data**|Detailed data at the request granularity for serving inference, including TTFT and the input and output lengths of requests.|
+|**request_data**|Detailed data at the request granularity for inference serving, including TTFT and the input and output lengths of requests.|
 |http_rid|HTTP request ID.|
 |start_time_ms|Request arrival time, in milliseconds.|
 |recv_token_size|Input token length of a request.|
@@ -167,7 +167,7 @@ When you select a serving data type, the corresponding details are displayed in 
 |execution_time_ms|End-to-end request duration, in ms.|
 |queue_wait_time_ms|The total waiting time of a request in the queue throughout the inference process includes both waiting and pending periods, measured in milliseconds.|
 |first_token_latency|Time to first token (TTFT), in milliseconds.|
-|**forward_info**|Detailed data about the forward execution process of the serving inference model.|
+|**forward_info**|Detailed data about the forward execution process of the inference serving model.|
 |name|Labels a forward event, indicating the model forward execution process.|
 |relative_start_time(ms)|Time elapsed since the initial forward on each device.|
 |start_time(ms)|Forward start time.|

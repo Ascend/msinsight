@@ -66,5 +66,5 @@ This document describes the data sources, interface commands, and frontend/backe
 - W/S zoom the visible time range by a factor of 1.2. A/D pan by 10% of that range, clamped to the full extent.
 - Shift+W/S zoom the Rank axis using whole rows, keeping at least one row visible. Up/Down pan by approximately 10% of the visible rows, with a minimum of one row and support for an inverted axis.
 - The zoom anchor comes from the pointer position within the plotting rectangle, falling back to the view center outside the plot. Reset restores both axes to 0%-100% in one batch action.
-- Shortcuts require focus on the chart itself. Composition input, child-control events, Ctrl/Meta/Alt combinations, loading states, and open context menus are excluded. Esc releases focus.
+- Shortcuts are processed only when the chart itself has focus. Composition input, child-control events, Ctrl/Meta/Alt combinations, loading states, and open context menus are excluded. Esc releases focus.
 - A `datazoom` listener updates the reset icon state and is removed when the chart is disposed. Coverage is in `CommunicationTimeAnalysisChart.test.tsx` and `communicationChartNavigation.test.ts`.

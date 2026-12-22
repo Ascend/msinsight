@@ -11,10 +11,10 @@ For single-rank performance issues, a top-down analysis approach is recommended:
 For single-rank top-down analysis, it is recommended to proceed in the following order:
 
 1. **First, examine the overall proportion**: Observe the proportions of Computing, Communication, and Free Time in Overlap Analysis or the statistics view.
-2. **Determine the bottleneck type**: If Computing accounts for a high proportion, prioritize analyzing compute operators; if Communication accounts for a high proportion, prioritize analyzing communication or synchronization; if Free Time accounts for a high proportion, prioritize analyzing dispatch, scheduling, or data transfer.
+2. **Determine the bottleneck type**: If Computing accounts for a high proportion, prioritize analyzing computing operators; if Communication accounts for a high proportion, prioritize analyzing communication or synchronization; if Free Time accounts for a high proportion, prioritize analyzing dispatch, scheduling, or data transfer.
 3. **Expand Timeline details**: In the abnormal time range, examine the gaps between units such as host-side API, NPU Runtime, and Ascend Hardware.
 4. **Locate operators using the system view**: Search for abnormal operators in the Stats System View or the detail table, and examine operator duration, start time, and dispatch relationships.
-5. **Trace the dispatch link**: Enable the async_npu dispatch connection to correlate NPU-layer tasks with Python APIs, and determine whether there is frequent HostToDevice copy, synchronization, or slow host-side dispatch.
+5. **Trace the dispatch path**: Select the async_npu dispatch connection to correlate NPU-layer tasks with Python APIs, and determine whether there are frequent HostToDevice copies or synchronization operations, or slow host-side dispatch.
 
 Operator dispatch links can generally be classified into two types: ACLOP and ACLNN. During analysis, you do not need to determine the operator type first. Instead, first confirm whether the device idle gap corresponds to the host-side dispatch gap, and then identify the specific dispatch path based on the call chain in the Timeline.
 
@@ -73,10 +73,10 @@ Through the System View, the idle gaps observed in the Timeline can be further a
 
 To determine which Python API triggers a task on the device, you can enable async_npu dispatch connections in the Timeline. These connections help developers correlate NPU-layer hardware tasks with host-side call paths, thereby identifying whether the dispatch bottleneck originates from a specific segment of business code.
 
-**Figure 4**  async_npu dispatch connections<a id="async-npu-dispatch-connections"></a>
+**Figure 4** async_npu dispatch connections<a id="async-npu-dispatch-connections"></a>
 ![](./figures/Single_Card_Top_Down_Dispatch_Analysis/async_npu_dispatch_link.png "async_npu dispatch connections")
 
-**Figure 5**  Frequent interleaving of HostToDevice<a id="hosttodevice-frequent-interleaving"></a>
+**Figure 5** Frequent interleaving of HostToDevice<a id="hosttodevice-frequent-interleaving"></a>
 ![](./figures/Single_Card_Top_Down_Dispatch_Analysis/host_to_device_frequent_link.png "Frequent interleaving of HostToDevice")
 
 In Figure 5, HostToDevice connections appear frequently between computing tasks, indicating that multiple Host-to-Device data transfers occur within a Step. Such transfers consume dispatch windows and may prevent subsequent computing tasks from being queued in advance.
@@ -106,14 +106,14 @@ Therefore, this issue is a typical single-rank dispatch bottleneck. The direct c
 For operator dispatch bottlenecks, optimization can be pursued in the following directions:
 
 - Reduce HostToDevice data transfer in the training or inference main loop, and avoid frequently creating or copying device tensors within a step.
-- Avoid unnecessary synchronization operations, such as frequent scalar retrieval, printing device tensors, blocking data reads, and so on.
+- Avoid unnecessary synchronization operations, such as frequent scalar retrieval, printing device tensors, and blocking data reads.
 - Merge excessively fine-grained small operators or small-scale API calls to reduce host-side scheduling and dispatch overhead.
 - Check the data preprocessing and input pipeline to prevent host-side data preparation from blocking device-side computation.
 - Review dynamic graph control flows or conditional branches to reduce unstable dispatch paths within each step.
 
 After optimization, it is recommended to re-collect profile data and compare the Overlap Analysis before and after optimization: the Free Time proportion should decrease, the Computing proportion should increase, and the idle gaps between hardware tasks in the Timeline should be reduced.
 
-## Reference
+## References
 
 - [System Tuning](../user_guide/system_tuning/system_tuning_overview.md)
 - [Common Units and Interfaces Introduction](./Timeline_Common_Lanes_and_Interface.md)

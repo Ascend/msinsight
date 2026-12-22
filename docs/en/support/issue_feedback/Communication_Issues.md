@@ -4,7 +4,7 @@
 
 ### Problem Description
 
-For a job with four A3 ranks and eight dies, there are abnormally large values in the Communication Domain. The tool version is 8.2.RC1.
+For a job with four A3 ranks and eight dies, there are abnormally large values in the Communication Group. The tool version is 8.2.RC1.
 
 ![image.png](figures/Communication_Issues/a3-allgather-aicpu-kernel.png)
 
@@ -14,7 +14,7 @@ This string is not an abnormal value. It is a hash value collected by profiling 
 
 ---
 
-## A3 aicpu Related Operator Collection Issues
+## A3 AICPU Related Operator Collection Issues
 
 ### Problem Description
 
@@ -30,9 +30,9 @@ Tool Version: 8.1.RC1
 
 ### Solution
 
-As shown in the screenshot, the A3 operators include allgatherAicpuKernel, whose name contains "Aicpu" and is reported as the aicpu type, so it is classified under aicpu operations.
+As shown in the screenshot, the A3 operators include allgatherAicpuKernel, whose name contains "Aicpu" and is reported as the AICPU type, so it is classified under AICPU operations.
 
-By analyzing the names, it can be determined that these operators are communication operators executed through the aicpu path.
+By analyzing the names, it can be determined that these operators are communication operators executed through the AICPU path.
 
 ---
 
@@ -155,11 +155,11 @@ The user wants to find the receive communication operator corresponding to hcom_
 
 ### Problem Description
 
-When right-clicking a communication operator, the context menu lacks the options to jump to the communication and pin the same communication domain.
+When right-clicking a communication operator, the context menu lacks the options to jump to the communication and pin the same communication group.
 
 ![image.png](figures/Communication_Issues/missing-jump-to-communication.png)
 
-The corresponding communication domain cannot be found in the **Communication** tab.
+The corresponding communication group cannot be found in the **Communication** tab.
 
 ![image.png](figures/Communication_Issues/communication-domain-not-found.png)
 

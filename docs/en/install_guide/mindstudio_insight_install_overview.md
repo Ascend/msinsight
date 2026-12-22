@@ -4,11 +4,14 @@
 
 MindStudio Insight is a visual tuning tool for developers. It presents profile data in easy-to-understand charts such as timing diagrams and heatmaps, helping developers quickly identify performance bottlenecks and complete performance optimization. This document mainly describes how to install MindStudio Insight.
 
-MindStudio Insight can be used in the following scenarios:
+MindStudio Insight can be used in the following scenarios. For package download instructions, see [Preparing Software Packages](#preparing-software-packages).
 
-- Supported on Windows, Linux, and macOS systems;<br>
-- Supported as a JupyterLab plugin;<br>
-- Supported for direct access by deploying a Docker image.
+- Supported for installation and use on Windows. For details, see [Installation Guide - Windows](./mindstudio_insight_install_windows.md);<br>
+- Supported for installation and use on Linux. For details, see [Installation Guide - Linux](./mindstudio_insight_install_linux.md);<br>
+- Supported for installation and use on macOS. For details, see [Installation Guide - macOS](./mindstudio_insight_install_macos.md);<br>
+- Supported through installation of the JupyterLab plugin. For details, see [Installation Guide - JupyterLab Plugin](./mindstudio_insight_install_jupyterlab.md);<br>
+- Supported through direct access after deploying the Docker image. For details, see [Installation Guide - Docker Image](./mindstudio_insight_install_docker.md);<br>
+- Supports plugin development so that developers can develop and install their own plugin packages. For details, see [Installation Guide - Plugin Development](./mindstudio_insight_install_plugin_dev.md).
 
 After installation, see [Connect a third-party agent](./agents/README.md) to use OpenCode, Codex, Claude Code, or TRAE in the Agent panel.
 

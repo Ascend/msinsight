@@ -1,8 +1,8 @@
 # Joint ftrace and Profiling Analysis Example for vllm-ascend
 
-[Simplified Chinese](vllm_ascend_example.zh-CN.md) | English
+[简体中文](vllm_ascend_example.zh-CN.md) | English
 
-This document uses a vllm-ascend offline inference workload running in a Docker container as an example. It shows how to collect ftrace data on the host, import the data into MindStudio Insight together with Profiling data, and perform joint analysis for Host Bound issues.
+This document uses a vllm-ascend offline inference workload running in a Docker container as an example. It shows how to collect ftrace data on the host, import the data into MindStudio Insight together with profile data, and perform joint analysis for Host Bound issues.
 
 ## 1. Prerequisites
 
@@ -71,6 +71,8 @@ llm.stop_profile()
 for output in outputs:
     print(f"Prompt: {output.prompt!r}, Generated text: {output.outputs[0].text!r}")
 ```
+
+> Note: This inference script has been verified on vLLM 0.11.0 and is provided for reference only. Use the profiling collection method of the latest vLLM version. For an example, see <https://github.com/vllm-project/vllm/blob/main/examples/features/profiling/simple_profiling_offline.py>.
 
 ## 4. Start ftrace Collection on the Host
 
@@ -158,7 +160,7 @@ Note: `--format` must match the suffix of `--output`.
 
 The current version supports importing ftrace DB data and Profiling TEXT/DB data into the same project. The recommended workflow is as follows:
 
-1. Open MindStudio Insight and import the Profiling data directory first.
+1. Open MindStudio Insight and import the profile data directory first.
 
    <img src="../assets/en/import_profiling_data.png" width="500">
 
@@ -187,7 +189,7 @@ Use the lane pinning feature in MindStudio Insight to place lanes of interest to
 
 Analysis approach:
 
-- First locate the Host Bound or task dispatch bottleneck period in Profiling data.
+- First locate the Host Bound or task dispatch bottleneck period in profile data.
 - Use the CPU Scheduling lane to review hot threads, preemption, and IRQ/SoftIRQ activity in the corresponding time range.
 - Use the Process Scheduling lane to inspect Running, Runnable, and Sleeping state changes of key processes.
 - Use the findings to adjust CPU affinity, CPU isolation, pipeline concurrency, or memory allocation strategies.
@@ -196,5 +198,5 @@ Analysis approach:
 
 - It is recommended that no more than 64 CPU cores be collected and that the collection duration be around 30 seconds. Long collection periods or large CPU ranges may produce large files and slow conversion.
 - If the collection log reports lost or overwritten events, the ring buffer was overwritten or events were lost. Increase `--bf_size` or narrow the collection scope.
-- In container scenarios, enable `--NSpid`. Otherwise, host PIDs in ftrace may not align with container PIDs in Profiling data.
+- In container scenarios, enable `--NSpid`. Otherwise, host PIDs in ftrace may not align with container PIDs in profile data.
 - The debugfs backend usually outputs `trace.txt`. Do not forget to specify `--input=trace.txt` during conversion.

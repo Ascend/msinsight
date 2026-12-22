@@ -4,7 +4,7 @@
 
 In the Ascend heterogeneous compute architecture, MindStudio Insight displays the running details of the host and device during training or inference in the timeline view, displays the API time consumption on the host and the task time consumption on the device, and associates the host with the device. This helps you quickly identify host or device bottlenecks. In addition, the tool provides various filtering categories and advice to support in-depth tuning.
 
-Check the time consumption and interval at each layer in the timeline view to determine whether the corresponding component and operator have performance problems. For example, check whether there is a bottleneck in operator delivery, whether there is a time-consuming kernel, and whether there are redundant conversion operators.
+Check the time consumption and interval at each layer in the timeline view to determine whether the corresponding component and operator have performance problems. For example, check whether there is a bottleneck in operator dispatch, whether there is a time-consuming kernel, and whether there are redundant conversion operators.
 
 > [!NOTE]
 >
@@ -94,7 +94,7 @@ The following table describes the unit information displayed on the **Timeline**
     <tr>
     <td class="tg-0pky">CCU</td>
     <td class="tg-0pky">Communication</td>
-    <td class="tg-0pky">Contains collective communication instruction data, including the start and end times of CCU tasks and the start and end times of first-level index instructions of CCU tasks, as well as synchronization and data transfer duration.<br>The CCU unit only supports displaying profile data exported from <term>Ascend 950PR&950DT products</term>.</td>
+    <td class="tg-0pky">Contains collective communication instruction data, including the start and end times of CCU tasks and the start and end times of first-level index instructions of CCU tasks, as well as synchronization and data transfer duration.<br>The CCU unit only supports displaying profile data exported from Ascend 950PR&950DT products.</td>
   </tr>
     <tr>
     <td class="tg-0pky" rowspan="4">Overlap Analysis</td>
@@ -116,7 +116,7 @@ The following table describes the unit information displayed on the **Timeline**
   <tr>
     <td class="tg-0pky" rowspan="2">Communication</td>
     <td class="tg-0pky">Group &lt;id&gt; Communication</td>
-    <td class="tg-0pky">Communication operators within a communication domain. A rank can exist in different communication groups, and a Group identifies the behavior of the current rank in the current communication domain.</td>
+    <td class="tg-0pky">Communication operators within a communication group. A rank can exist in different communication groups, and a Group identifies the behavior of the current rank in the current communication group.</td>
   </tr>
   <tr>
     <td class="tg-0pky">Plane &lt;id&gt;</td>
@@ -125,19 +125,19 @@ The following table describes the unit information displayed on the **Timeline**
   <tr>
     <td class="tg-0pky" rowspan="22">NPU Metrics</td>
     <td class="tg-0pky">Low Power</td>
-    <td class="tg-0pky">Low-power data, including power consumption, bandwidth, frequency, temperature, and other data. By presenting frequency variation curves, it accurately identifies frequency changes during operator execution.<br>The Low Power unit only supports displaying profile data exported from <term>Ascend 950PR&950DT products</term>.</td>
+    <td class="tg-0pky">Low-power data, including power consumption, bandwidth, frequency, temperature, and other data. By presenting frequency variation curves, it accurately identifies frequency changes during operator execution.<br>The Low Power unit only supports displaying profile data exported from Ascend 950PR&950DT products.</td>
   </tr>
   <tr>
     <td class="tg-0pky">Biu Perf</td>
-    <td class="tg-0pky">Presents the execution time of instructions such as SU, VEC, CUBE, and MTE, as well as instrumentation data.<br>The Biu Perf unit only supports displaying profile data exported from <term>Ascend 950PR&950DT products</term>.</td>
+    <td class="tg-0pky">Presents the execution time of instructions such as SU, VEC, CUBE, and MTE, as well as instrumentation data.<br>The Biu Perf unit only supports displaying profile data exported from Ascend 950PR&950DT products.</td>
   </tr>
   <tr>
     <td class="tg-0pky">UB</td>
-    <td class="tg-0pky">Presents the overall UB transmit and receive bandwidth for two data types: UDMA and UNIC. In DB-format files, each Port corresponds to one UB Port &lt;id&gt; unit, which displays both Rx Bandwidth and Tx Bandwidth.<br>The UB unit only supports displaying profile data exported from <term>Ascend 950PR&950DT products</term>.</td>
+    <td class="tg-0pky">Presents the overall UB transmit and receive bandwidth for two data types: UDMA and UNIC. In DB-format files, each Port corresponds to one UB Port &lt;id&gt; unit, which displays both Rx Bandwidth and Tx Bandwidth.<br>The UB unit only supports displaying profile data exported from Ascend 950PR&950DT products.</td>
   </tr>
   <tr>
     <td class="tg-0pky">Block Detail</td>
-    <td class="tg-0pky">Displays the execution time of each operator on the earliest and latest AI Core or AI Vector Core. When the operator is of the Mix type, it executes on both AI Core and AI Vector Core simultaneously.<br>The Block Detail unit only supports displaying profile data exported from <term>Ascend 950PR&950DT products</term>.</td>
+    <td class="tg-0pky">Displays the execution time of each operator on the earliest and latest AI Core or AI Vector Core. When the operator is of the Mix type, it executes on both AI Core and AI Vector Core simultaneously.<br>The Block Detail unit only supports displaying profile data exported from Ascend 950PR&950DT products.</td>
   </tr>
   <tr>
     <td class="tg-0pky">HBM</td>
@@ -169,7 +169,7 @@ The following table describes the unit information displayed on the **Timeline**
   </tr>
   <tr>
     <td class="tg-0pky">AI Core Freq</td>
-    <td class="tg-0pky">Displays the frequency changes of the AI Core chip during AI task execution. When the DB-format file of <term>Ascend 950PR&950DT products</term> is imported, the AI Core Freq Die &lt;id&gt; unit is displayed for each Die ID.<br>The AI Core Freq unit supports displaying profile data exported from <term>Atlas A2 training products/Atlas A2 inference products</term> and <term>Ascend 950PR&950DT products</term>.</td>
+    <td class="tg-0pky">Displays the frequency changes of the AI Core chip during AI task execution. When the DB-format file of Ascend 950PR&950DT products is imported, the AI Core Freq Die &lt;id&gt; unit is displayed for each Die ID.<br>The AI Core Freq unit supports displaying profile data exported from Atlas A2 training products/Atlas A2 inference products and Ascend 950PR&950DT products.</td>
   </tr>
   <tr>
     <td class="tg-0pky">SIO</td>
@@ -177,7 +177,7 @@ The following table describes the unit information displayed on the **Timeline**
   </tr>
   <tr>
     <td class="tg-0pky">QoS</td>
-    <td class="tg-0pky">Device QoS bandwidth information. When the DB-format file of <term>Ascend 950PR&950DT products</term> is imported, the QoS &lt;id&gt;:OTHERS/Die &lt;id&gt;/Bandwidth unit is displayed for each Die ID.</td>
+    <td class="tg-0pky">Device QoS bandwidth information. When the DB-format file of Ascend 950PR&950DT products is imported, the QoS &lt;id&gt;:OTHERS/Die &lt;id&gt;/Bandwidth unit is displayed for each Die ID.</td>
   </tr>
   <tr>
     <td class="tg-0pky">NIC</td>
@@ -373,7 +373,7 @@ The following table describes the unit information displayed on the **Timeline**
   <tr>
     <td class="tg-0pky" rowspan="4">SIO</td>
     <td class="tg-0pky">dat_rx, dat_tx<br>dat_rx/&lt;name&gt;, dat_tx/&lt;name&gt; (DB format)</td>
-    <td class="tg-0pky">Rx and Tx bandwidths of the data stream channel. The SIO unit can be displayed in text-format files and, for <term>Ascend 950PR&950DT products</term>, also in DB-format files. In DB format, "/&lt;name&gt;" is appended to the end of each sub-unit name to distinguish SIO channels.<br>The SIO unit supports displaying only the inter-die transmission bandwidth information of <term>Atlas A2 training products/Atlas A2 inference products</term> and <term>Ascend 950PR&950DT products</term>.</td>
+    <td class="tg-0pky">Rx and Tx bandwidths of the data stream channel. The SIO unit can be displayed in text-format files and, for Ascend 950PR&950DT products, also in DB-format files. In DB format, "/&lt;name&gt;" is appended to the end of each sub-unit name to distinguish SIO channels.<br>The SIO unit supports displaying only the inter-die transmission bandwidth information of Atlas A2 training products/Atlas A2 inference products and Ascend 950PR&950DT products.</td>
   </tr>
   <tr>
     <td class="tg-0pky">req_rx, req_tx<br>req_rx/&lt;name&gt;, req_tx/&lt;name&gt; (DB format)</td>
@@ -390,27 +390,27 @@ The following table describes the unit information displayed on the **Timeline**
   <tr>
     <td class="tg-0pky">QoS</td>
     <td class="tg-0pky">QoS &lt;id&gt;:OTHERS<br>QoS &lt;id&gt;:OTHERS/Die &lt;id&gt;/Bandwidth</td>
-    <td class="tg-0pky">Device QoS bandwidth information. When the DB-format file of <term>Ascend 950PR&950DT products</term> is imported, the QoS &lt;id&gt;:OTHERS/Die &lt;id&gt;/Bandwidth unit is displayed for each Die ID.</td>
+    <td class="tg-0pky">Device QoS bandwidth information. When the DB-format file of Ascend 950PR&950DT products is imported, the QoS &lt;id&gt;:OTHERS/Die &lt;id&gt;/Bandwidth unit is displayed for each Die ID.</td>
   </tr>
   <tr>
     <td class="tg-0pky">NIC</td>
-    <td class="tg-0pky">For details about the units, see:<br>1. The "<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/en/user_guide/profile_data_file_references_db.md#nic">NIC</a>" section, field name column of "Table 1 Format" in the *DB Format Performance Data File Reference* document;<br>2. The "<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/en/user_guide/profile_data_file_references.md#nic-nic-summary">nic (NIC Summary)</a>" section of "Text Format Performance Data" in the *Performance Data File Reference* document, field name column of "Table 1 Field Description" and "Table 2 Field Description".</td>
-    <td class="tg-0pky">For the meaning of the units, see:<br>1. The "<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/en/user_guide/profile_data_file_references_db.md#nic">NIC</a>" section, meaning column of "Table 1 Format" in the *DB Format Performance Data File Reference* document;<br>2. The "<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/en/user_guide/profile_data_file_references.md#nic-nic-summary">nic (NIC Summary)</a>" section of "Text Format Performance Data" in the *Performance Data File Reference* document, meaning column of "Table 1 Field Description" and "Table 2 Field Description".</td>
+    <td class="tg-0pky">For details about the units, see:<br>1. The "<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/en/user_guide/profile_data_file_references_db.md#nic">NIC</a>" section, field name column of "Table 1 Format" in the *DB Format Performance Data File Reference* document;<br>2. The "<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/en/user_guide/profile_data_file_references.md#nic-nic-summary">nic (NIC Summary)</a>" section of "Text Format Performance Data" in the *Performance Data File Reference* document, field name column of "Table 1 Field Description" and "Table 2 Field Description".</td>
+    <td class="tg-0pky">For the meaning of the units, see:<br>1. The "<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/en/user_guide/profile_data_file_references_db.md#nic">NIC</a>" section, meaning column of "Table 1 Format" in the *DB Format Performance Data File Reference* document;<br>2. The "<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/en/user_guide/profile_data_file_references.md#nic-nic-summary">nic (NIC Summary)</a>" section of "Text Format Performance Data" in the *Performance Data File Reference* document, meaning column of "Table 1 Field Description" and "Table 2 Field Description".</td>
   </tr>
   <tr>
     <td class="tg-0pky">RoCE</td>
-    <td class="tg-0pky">For details about the units, see:<br>1. The "<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/en/user_guide/profile_data_file_references_db.md#roce">ROCE</a>" section, field name column of "Table 1 Format" in the *DB Format Performance Data File Reference* document;<br>2. The "<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/en/user_guide/profile_data_file_references.md#roce-roce-bandwidth">roce (RoCE Bandwidth)</a>" section of "Text Format Performance Data" in the *Performance Data File Reference* document, field name column of "Table 1 Field Description" and "Table 2 Field Description".</td>
-    <td class="tg-0pky">For the meaning of the units, see:<br>1. The "<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/en/user_guide/profile_data_file_references_db.md#roce">ROCE</a>" section, meaning column of "Table 1 Format" in the *DB Format Performance Data File Reference* document;<br>2. The "<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/en/user_guide/profile_data_file_references.md#roce-roce-bandwidth">roce (RoCE Bandwidth)</a>" section of "Text Format Performance Data" in the *Performance Data File Reference* document, meaning column of "Table 1 Field Description" and "Table 2 Field Description".</td>
+    <td class="tg-0pky">For details about the units, see:<br>1. The "<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/en/user_guide/profile_data_file_references_db.md#roce">ROCE</a>" section, field name column of "Table 1 Format" in the *DB Format Performance Data File Reference* document;<br>2. The "<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/en/user_guide/profile_data_file_references.md#roce-roce-bandwidth">roce (RoCE Bandwidth)</a>" section of "Text Format Performance Data" in the *Performance Data File Reference* document, field name column of "Table 1 Field Description" and "Table 2 Field Description".</td>
+    <td class="tg-0pky">For the meaning of the units, see:<br>1. The "<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/en/user_guide/profile_data_file_references_db.md#roce">ROCE</a>" section, meaning column of "Table 1 Format" in the *DB Format Performance Data File Reference* document;<br>2. The "<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/en/user_guide/profile_data_file_references.md#roce-roce-bandwidth">roce (RoCE Bandwidth)</a>" section of "Text Format Performance Data" in the *Performance Data File Reference* document, meaning column of "Table 1 Field Description" and "Table 2 Field Description".</td>
   </tr>
   <tr>
     <td class="tg-0pky">NetDev Stats</td>
-    <td class="tg-0pky">For details about the units, see the "<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/en/user_guide/profile_data_file_references_db.md#netdev_stats">NETDEV_STATS</a>" section, field name column of "Table 1 Format" in the *DB Format Performance Data File Reference* document.</td>
-    <td class="tg-0pky">For the meaning of the units, see the "<a href="https://gitcode.com/Ascend/msprof/blob/master/docs/en/user_guide/profile_data_file_references_db.md#netdev_stats">NETDEV_STATS</a>" section, meaning column of "Table 1 Format" in the *DB Format Performance Data File Reference* document.</td>
+    <td class="tg-0pky">For details about the units, see the "<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/en/user_guide/profile_data_file_references_db.md#netdev_stats">NETDEV_STATS</a>" section, field name column of "Table 1 Format" in the *DB Format Performance Data File Reference* document.</td>
+    <td class="tg-0pky">For the meaning of the units, see the "<a href="https://gitcode.com/Ascend/msprof/blob/26.3.0/docs/en/user_guide/profile_data_file_references_db.md#netdev_stats">NETDEV_STATS</a>" section, meaning column of "Table 1 Format" in the *DB Format Performance Data File Reference* document.</td>
   </tr>
   <tr>
     <td class="tg-0pky" rowspan="4">PCIe</td>
     <td class="tg-0pky">PCIe_cpl</td>
-    <td class="tg-0pky">Completion packets that receives write requests, in MB/s. `Tx` indicates transmit, and `Rx` indicates receive.</td>
+    <td class="tg-0pky">Completion packets that receive write requests, in MB/s. `Tx` indicates transmit, and `Rx` indicates receive.</td>
   </tr>
   <tr>
     <td class="tg-0pky">PCIe_nonpost</td>
@@ -551,7 +551,7 @@ The following table describes the unit information displayed on the **Timeline**
 
 **Floating Toolbar**
 
-The **Timeline** interface supports adjusting the view through the mouse toolbar, as shown in [Figure 1 Floating toolbar](#Floating_Toolbar). The main functions are as follows:
+The **Timeline** interface supports adjusting the view through the mouse toolbar, as shown in [Figure 2 Floating toolbar](#Floating_Toolbar). The main functions are as follows:
 
 1. Default mode: The mouse can be used to click flexibly and freely select units by dragging a box.
 2. Drag mode: Freely drag the timeline chart horizontally to flexibly view and locate operators.
@@ -559,7 +559,7 @@ The **Timeline** interface supports adjusting the view through the mouse toolbar
 4. Floating toolbar guidance: Provides illustrated descriptions of the floating toolbar functions.
 5. The floating toolbar can be hidden and shown using keyboard shortcuts.
 
-    **Figure 1** Floating toolbar<a id="Floating_Toolbar"></a>
+    **Figure 2** Floating toolbar<a id="Floating_Toolbar"></a>
 
     ![](../figures/system_tuning/floating_toolbar_1.png "Floating Toolbar")
 
@@ -579,55 +579,55 @@ The **Timeline** tab page supports zooming in, zooming out, and moving left and 
     >
     > On macOS, you need to press the Command key on the keyboard and scroll the mouse wheel to zoom in or out, and press the Command key and left mouse button to drag the unit chart left or right.
 
-- In the graphical pane, right-click to zoom in or out. For details, see [**Table 1** Right-click menu functions](#right-click-menu-functions).
+- In the graphical pane, right-click to zoom in or out. For details, see [**Table 4** Right-click menu functions](#right-click-menu-functions).
 
-    **Table 1** Right-click menu functions <a id="right-click-menu-functions"></a>
+    **Table 4** Right-click menu functions <a id="right-click-menu-functions"></a>
 
     |Menu|Description|Operation|
     |--|--|--|
     |Fit to screen|Enlarges a single operator to the maximum width of the visible range of the screen. If no operator is selected, this parameter is not displayed.|Select an operator and right-click it. In the displayed menu, click `Fit to screen` to enlarge the selected operator to fit the maximum visible width of the screen.|
     |Zoom into selection|Zooms in on the selected area to the maximum width of the visible range of the screen. If no area is selected, this parameter is not displayed.|Select an area and right-click it. In the displayed menu, click `Zoom into selection` to enlarge the selected area to the maximum width of the visible range of the screen.|
     |Undo Zoom(0)|Undoes the zoom. The number in the parentheses changes with the number of zoom operations. The initial value is **0**.|On the zoomed-in **Timeline** page, right-click to display a shortcut menu. Click `Undo Zoom(0)` to cancel the zooming. The page is zoomed out once, and the number in the brackets decreases by one accordingly.|
-    |Reset Zoom|Resets the zoom to restore the chart to the initial state.|On the zoomed-in Timeline page, right-click and choose **Reset Zoom** from the shortcut menu. The chart is reset to the initial state.|
+    |Reset Zoom|Resets the zoom to restore the chart to the initial state.|On the zoomed-in Timeline page, right-click and select **Reset Zoom** from the shortcut menu. The chart is reset to the initial state.|
 
 **Search**
 
 On the **Timeline** tab page, you can search for operators and APIs by name.
 
-- Click ![icon](../figures/system_tuning/en-us_image_0000002500040294.png) on the toolbar in the upper left corner of the page. In the text box that is displayed, enter the content to be searched for and press **Enter**. The corresponding operators or APIs are matched. The total number of matched operators and APIs is displayed. The matched operators or APIs are highlighted, as shown in [**Figure 1** Searching for operators](#searching-for-operators).
+- Click ![icon](../figures/system_tuning/en-us_image_0000002500040294.png) on the toolbar in the upper left corner of the page. In the text box that is displayed, enter the content to be searched for and press **Enter**. The corresponding operators or APIs are matched. The total number of matched operators and APIs is displayed. The matched operators or APIs are highlighted, as shown in [**Figure 3** Searching for operators](#searching-for-operators).
 
-    Click the dropdown menu in front of the search box to select different ranks for viewing, or select "ALL" to view all ranks. The system selects the first rank by default, as shown in [**Figure 2** Rank selection function](#rank-selection-function).
+    Click the dropdown menu in front of the search box to select different ranks for viewing, or select "ALL" to view all ranks. The system selects the first rank by default, as shown in [**Figure 4** Rank selection function](#rank-selection-function).
 
     Click the switch button next to the search box to view the previous or next matched operator or API. Alternatively, enter a number next to the text box to search for the corresponding operator or API. The operator or API is selected.
 
-    **Figure 1** Searching for operators<a id="searching-for-operators"></a>
+    **Figure 3** Searching for operators<a id="searching-for-operators"></a>
 
     ![Searching for operators](../figures/system_tuning/search_operators_2.png "Searching for operators")
 
 - Click ![icon](../figures/system_tuning/en-us_image_0000002500040294.png) on the toolbar in the upper left corner of the page and click ![icon](../figures/system_tuning/en-us_image_0000002531920185.png) and ![icon](../figures/system_tuning/en-us_image_0000002500040296.png) on the left of the search box to enable case-sensitive matching and full-word matching, respectively.
 
-    - Click the dropdown menu in front of the search box to select different ranks for viewing, or select "ALL" to view all ranks. The system selects the first rank by default, as shown in [**Figure 2** Rank selection function](#rank-selection-function).
+    - Click the dropdown menu in front of the search box to select different ranks for viewing, or select "ALL" to view all ranks. The system selects the first rank by default, as shown in [**Figure 4** Rank selection function](#rank-selection-function).
 
-      **Figure 2** Rank selection function<a id="rank-selection-function"></a>
+      **Figure 4** Rank selection function<a id="rank-selection-function"></a>
 
       ![](../figures/system_tuning/search_operators_select_2.png "Card selection function")
 
-    - Click ![](../figures/system_tuning/en-us_image_0000002531920185.png) to enable case-sensitive matching. In the pop-up input box, enter the content to be searched and press Enter. Operators or APIs whose names contain the search term will be matched, as shown in [**Figure 3** Enabling case-sensitive or whole-word matching](#enabling-case-sensitive-matching-or-full-word-matching).
+    - Click ![](../figures/system_tuning/en-us_image_0000002531920185.png) to enable case-sensitive matching. In the pop-up input box, enter the content to be searched and press Enter. Operators or APIs whose names contain the search term will be matched, as shown in [**Figure 5** Enabling case-sensitive or whole-word matching](#enabling-case-sensitive-matching-or-full-word-matching).
 
-      **Figure 3** Enabling case-sensitive matching or whole word matching<a id="enabling-case-sensitive-matching-or-full-word-matching"></a>
+      **Figure 5** Enabling case-sensitive matching or whole word matching<a id="enabling-case-sensitive-matching-or-full-word-matching"></a>
 
       ![Enabling case-sensitive matching or whole word matching](../figures/system_tuning/enable_case_or_whole_word_matching_1.png "Enabling case-sensitive matching or whole word matching")
 
-    - Click ![icon](../figures/system_tuning/en-us_image_0000002500040296.png) to enable whole word matching. In the displayed text box, enter the search term and press **Enter**. The system will match operators or APIs with names corresponding to the search term, ignoring case, as shown in [**Figure 3** Enabling case-sensitive matching or whole word matching](#enabling-case-sensitive-matching-or-full-word-matching).
+    - Click ![icon](../figures/system_tuning/en-us_image_0000002500040296.png) to enable whole word matching. In the displayed text box, enter the search term and press **Enter**. The system will match operators or APIs with names corresponding to the search term, ignoring case, as shown in [**Figure 5** Enabling case-sensitive matching or whole word matching](#enabling-case-sensitive-matching-or-full-word-matching).
     - When both ![](../figures/system_tuning/en-us_image_0000002531920185.png) and ![](../figures/system_tuning/en-us_image_0000002500040296.png) are selected, case matching and whole word matching are enabled. Enter the content to search in the pop-up input box and press Enter; operators or APIs whose names exactly match the search term are then matched.
 
-    - Click `Open in Find Window` next to the search box. The **Find** tab page is displayed in the lower part of the page, showing the information about the search term, as shown in [**Figure 4** Open in the Find Window](#open-in-the-find-window). For details about the fields, see [Table 2 Fields on the Find tab page](#fields-on-the-find-tab-page). Click `Click` in the **Click to Timeline** column to go to the specific location of the operator or API in the timeline view.
+    - Click `Open in Find Window` next to the search box. The **Find** tab page is displayed in the lower part of the page, showing the information about the search term, as shown in [**Figure 6** Open in the Find Window](#open-in-the-find-window). For details about the fields, see [Table 5 Fields on the Find tab page](#fields-on-the-find-tab-page). Click `Click` in the **Click to Timeline** column to go to the specific location of the operator or API in the timeline view.
 
-      **Figure 4** Open in the Find Window <a id="open-in-the-find-window"></a>
+      **Figure 6** Open in the Find Window <a id="open-in-the-find-window"></a>
 
       ![Open in the Find Window](../figures/system_tuning/open_in_search_window_1.png "Open in the Find Window")
 
-      **Table 2** Fields on the Find tab page <a id="fields-on-the-find-tab-page"></a>
+      **Table 5** Fields on the Find tab page <a id="fields-on-the-find-tab-page"></a>
 
       |Field|Description|
       |--|--|
@@ -641,28 +641,28 @@ On the **Timeline** tab page, you can search for operators and APIs by name.
 
 **Previewing on the GUI**
 
-- In a thread-level unit, if a unit contains multiple rows of data, the data distribution in the unit is displayed in thumbnail mode without expanding the unit, as shown by 1 in [**Figure 1** Timeline preview](#timeline-preview).
-- If the process-level unit is not expanded, the data distribution within the thread-level unit is visualized by filling the process-level unit in gray, based on the data along the timeline at the thread level, as shown by 2 in [**Figure 1** Timeline preview](#timeline-preview).
+- In a thread-level unit, if a unit contains multiple rows of data, the data distribution in the unit is displayed in thumbnail mode without expanding the unit, as shown by 1 in [**Figure 7** Timeline preview](#timeline-preview).
+- If the process-level unit is not expanded, the data distribution within the thread-level unit is visualized by filling the process-level unit in gray, based on the data along the timeline at the thread level, as shown by 2 in [**Figure 7** Timeline preview](#timeline-preview).
 
-    **Figure 1** Timeline preview<a id="timeline-preview"></a>
+    **Figure 7** Timeline preview<a id="timeline-preview"></a>
 
     ![Timeline preview](../figures/system_tuning/timeline_interface_preview_1.png "timeline_interface_preview_1")
 
     > [!NOTE]
     >
-    > CPU, Memory, and Network usage data, that is, numeric events, are displayed in bar charts on the timeline and cannot be previewed, as shown by 3 in [**Figure 1** Timeline preview](#timeline-preview).
+    > CPU, Memory, and Network usage data, that is, numeric events, are displayed in bar charts on the timeline and cannot be previewed, as shown by 3 in [**Figure 7** Timeline preview](#timeline-preview).
 
 **Displaying Data in the Cluster Scenario**
 
-You can import and display cluster data to MindStudio Insight without manually merging multiple single-rank data. MindStudio Insight supports multiple hosts and ranks in the training scenario and multiple ranks in the inference scenario. It can automatically identify all **trace\_view.json** and **msprof\*******.json** files in the imported folder. [**Figure 2** Timeline data in the cluster scenario](#timeline-data-in-the-cluster-scenario) uses 16 ranks as an example.
+You can import and display cluster data to MindStudio Insight without manually merging multiple single-rank data. MindStudio Insight supports multiple hosts and ranks in the training scenario and multiple ranks in the inference scenario. It can automatically identify all **trace\_view.json** and **msprof\*******.json** files in the imported folder. [**Figure 8** Timeline data in the cluster scenario](#timeline-data-in-the-cluster-scenario) uses 16 ranks as an example.
 
-**Figure 2** Timeline data in the cluster scenario<a id="timeline-data-in-the-cluster-scenario"></a>
+**Figure 8** Timeline data in the cluster scenario<a id="timeline-data-in-the-cluster-scenario"></a>
 
 ![Timeline data in the cluster scenario](../figures/system_tuning/cluster_scenario_timeline_data_display_1.png "Timeline data in cluster scenarios")
 
-In a cluster scenario, you can hover the pointer over the rank number to quickly locate the file directory corresponding to the rank data. For example, if you hover the pointer over **0**, the file directory corresponding to the rank is displayed, as shown in [Figure 3 Locating a folder](#locating-a-folder).
+In a cluster scenario, you can hover the pointer over the rank number to quickly locate the file directory corresponding to the rank data. For example, if you hover the pointer over **0**, the file directory corresponding to the rank is displayed, as shown in [Figure 9 Locating a folder](#locating-a-folder).
 
-**Figure 3** Locating a folder<a id="locating-a-folder"></a>
+**Figure 9** Locating a folder<a id="locating-a-folder"></a>
 
 ![Locating a folder](../figures/system_tuning/locate_folder_1.png "Locating a folder")
 
@@ -674,15 +674,15 @@ When cluster data is imported, a large amount of timeline information is display
 >
 > When filtering data by rank and unit, you can select the rank and unit in sequence to display the filtering information.
 
-- Display by rank: displays only one rank. Click ![icon](../figures/system_tuning/en-us_image_0000002532040213.png) in the upper left corner of the page, select **Rank Filter**, click the text box, and select **1** from the drop-down list. The timeline information of rank 1 is displayed, as shown in [**Figure 4** Rank filtering](#rank-filtering).
+- Display by rank: displays only one rank. Click ![icon](../figures/system_tuning/en-us_image_0000002532040213.png) in the upper left corner of the page, select **Rank Filter**, click the text box, and select **1** from the drop-down list. The timeline information of rank 1 is displayed, as shown in [**Figure 10** Rank filtering](#rank-filtering).
 
-    **Figure 4** Rank filtering <a id="rank-filtering"></a>
+    **Figure 10** Rank filtering <a id="rank-filtering"></a>
 
     ![](../figures/system_tuning/card_filter_1.png "Rank filtering")
 
-- Display by unit: [**Figure 5** Unit filtering](#unit-filtering) displays only the **Overlap Analysis** unit of a rank as an example. Click ![](../figures/system_tuning/en-us_image_0000002532040213.png) on the toolbar in the upper left corner of the page, select **Units Filter**, click the text box, and select **Overlap Analysis** from the drop-down list box.
+- Display by unit: [**Figure 11** Unit filtering](#unit-filtering) displays only the **Overlap Analysis** unit of a rank as an example. Click ![](../figures/system_tuning/en-us_image_0000002532040213.png) on the toolbar in the upper left corner of the page, select **Units Filter**, click the text box, and select **Overlap Analysis** from the drop-down list box.
 
-    **Figure 5** Unit filtering <a id="unit-filtering"></a>
+    **Figure 11** Unit filtering <a id="unit-filtering"></a>
 
     ![](../figures/system_tuning/lane_filter_1.png "Unit filtering")
 
@@ -694,9 +694,9 @@ When cluster data is imported, a large amount of timeline information is display
     >
     > If the level-2 and level-3 units in the pinned rank are also pinned, you can only drag and drop the rank-level units. Similarly, if the level-3 units in the pinned level-2 units are also pinned, you can only drag and drop the level-2 units.
 
-    For example, click ![](../figures/system_tuning/en-us_image_0000002532040217.png) next to a level-3 unit name in ranks 0, 1, and 2 to pin the unit name. Click ![](../figures/system_tuning/en-us_image_0000002531920195.png) again to unpin the unit name, as shown in [**Figure 6** Pinning and comparing](#pinning-and-comparing).
+    For example, click ![](../figures/system_tuning/en-us_image_0000002532040217.png) next to a level-3 unit name in ranks 0, 1, and 2 to pin the unit name. Click ![](../figures/system_tuning/en-us_image_0000002531920195.png) again to unpin the unit name, as shown in [**Figure 12** Pinning and comparing](#pinning-and-comparing).
 
-    **Figure 6** Pinning and comparing<a id="pinning-and-comparing"></a>
+    **Figure 12** Pinning and comparing<a id="pinning-and-comparing"></a>
 
     ![Pinning and comparing](../figures/system_tuning/pin_comparison_to_top_1.png "Pinning and comparing")
 
@@ -704,19 +704,19 @@ When cluster data is imported, a large amount of timeline information is display
 
   Select the units with the same name that you want to pin, right-click any unit with the same name, and choose **Pin Same-named Unit (*unit name*)**. All units with the same name will be pinned together, facilitating viewing, comparison, and analysis of units with the same name. The following is an operation example of this feature:
 
-    Right-click on a child unit under a parent unit and select "Pin Same-named Unit (*unit name*)". All units with the same name under this communication group will be pinned to the top for easy viewing and comparison, as shown in [**Figure 7** Choosing Pin Same-named Unit](#pinning-units-with-the-same-name-to-top) and [**Figure 8** Pin Same-named Unit](#effect-of-pinning-units-with-the-same-name-to-top).
+    Right-click on a child unit under a parent unit and select "Pin Same-named Unit (*unit name*)". All units with the same name under this communication group will be pinned to the top for easy viewing and comparison, as shown in [**Figure 13** Choosing Pin Same-named Unit](#pinning-units-with-the-same-name-to-top) and [**Figure 14** Pin Same-named Unit](#effect-of-pinning-units-with-the-same-name-to-top).
 
-    **Figure 7** Choosing Pin Same-named Unit<a id="pinning-units-with-the-same-name-to-top"></a>
+    **Figure 13** Choosing Pin Same-named Unit<a id="pinning-units-with-the-same-name-to-top"></a>
 
     ![](../figures/system_tuning/pin_samename_lane_to_top_1.png "Pinning communication units to top")
 
-     **Figure 8** Pin Same-named Unit<a id="effect-of-pinning-units-with-the-same-name-to-top"></a>
+     **Figure 14** Pin Same-named Unit<a id="effect-of-pinning-units-with-the-same-name-to-top"></a>
 
     ![](../figures/system_tuning/pin_samename_lane_to_top_2.png "Effect of pinning communication units to top")
 
-    Right-click on a pinned unit and select "Unpin Same-named Unit (*unit name*)" or "Unpin (All)" to cancel unit pinning, as shown in [**Figure 9** Unpinning units with the same name](#unpinning-units-with-the-same-name). "Unpin Units with Same Name (Unit Name)" unpins all units under this communication domain (group), while "Unpin (All)" unpins all pinned units.
+    Right-click on a pinned unit and select "Unpin Same-named Unit (*unit name*)" or "Unpin (All)" to cancel unit pinning, as shown in [**Figure 15** Unpinning units with the same name](#unpinning-units-with-the-same-name). "Unpin Units with Same Name (Unit Name)" unpins all units under this communication group, while "Unpin (All)" unpins all pinned units.
 
-    **Figure 9** Unpin Same-named Unit<a id="unpinning-units-with-the-same-name"></a>
+    **Figure 15** Unpin Same-named Unit<a id="unpinning-units-with-the-same-name"></a>
 
     ![](../figures/system_tuning/cancel_pin_to_top_1.png "Unpinning units with the same name")
 
@@ -732,45 +732,46 @@ When cluster data is imported, a large amount of timeline information is display
 > - If an offset is set for a unit and the offset is not 0, a highlighted blue dot is displayed after the unit name.
 
 - Manually aligning the relative positions to the start position
+
     In the **Offset** dialog box, click ![](../figures/system_tuning/en-us_image_0000002531920197.png) (**Align to Start**). The offset of the leftmost thread data in the rank from the initial position (00:00.000) of the timeline is displayed in the **Timestamp Offset\(ns\)** text box. Then press **Enter**. The **Timeline** tab page aligns the thread data with the initial position of the timeline.
 
-    As shown in [**Figure 10** Initial position offset](#initial-position-offset), the offset between the leftmost thread data in rank 0 and the initial position of the timeline is 7293500 ns.
+    As shown in [**Figure 16** Initial position offset](#initial-position-offset), the offset between the leftmost thread data in rank 0 and the initial position of the timeline is 7293500 ns.
 
-    **Figure 10** Initial position offset <a id="initial-position-offset"></a>
+    **Figure 16** Initial position offset <a id="initial-position-offset"></a>
 
     ![Initial position offset](../figures/system_tuning/initial_position_offset_1.png "Initial position offset")
 
 - Manually setting the offset
 
-    In the multi-host multi-rank scenario, the time on the host may be inaccurate. As a result, the relative positions of timelines of multiple ranks may be inaccurate. MindStudio Insight supports time calibration in the single-rank dimension, as shown in [**Figure 11** Single-rank time adjustment](#single-device-time-adjustment). You can set the offset to move the timeline of a single rank leftward or rightward to calibrate the time. The unit of the offset is ns. A negative value indicates rightward movement, and a positive value indicates leftward movement.
+    In the multi-host multi-rank scenario, the time on the host may be inaccurate. As a result, the relative positions of timelines of multiple ranks may be inaccurate. MindStudio Insight supports time calibration in the single-rank dimension, as shown in [**Figure 17** Single-rank time adjustment](#single-device-time-adjustment). You can set the offset to move the timeline of a single rank leftward or rightward to calibrate the time. The unit of the offset is ns. A negative value indicates rightward movement, and a positive value indicates leftward movement.
 
-    **Figure 11** Single-rank time adjustment <a id="single-device-time-adjustment"></a>
+    **Figure 17** Single-rank time adjustment <a id="single-device-time-adjustment"></a>
 
     ![](../figures/system_tuning/single_card_time_adjustment_1.png "Single-rank time adjustment")
 
 **Aligning Time**
 
-To facilitate more intuitive data viewing and comparison, time alignment of operators across multiple units is supported. Select the unit operators you want to align, right-click, and choose "**Align Left**" or "**Align Right**" on the right side of the "**Time Alignment**" function in the function menu. This is shown in [**Figure 1 Time alignment**](#time-alignment).
+To facilitate more intuitive data viewing and comparison, time alignment of operators across multiple units is supported. Select the unit operators you want to align, right-click, and choose "**Align Left**" or "**Align Right**" on the right side of the "**Time Alignment**" function in the function menu. This is shown in [**Figure 18 Time alignment**](#time-alignment).
 
-**Figure 1**  Time alignment<a id="time-alignment"></a>
+**Figure 18** Time alignment<a id="time-alignment"></a>
 
 ![](../figures/system_tuning/timeline_align_1.png "Time alignment")
 
-- After selecting "Align Left", the result is shown in [**Figure 2 Time left alignment**](#time-left-alignment).
+- After selecting "Align Left", the result is shown in [**Figure 19 Time left alignment**](#time-left-alignment).
 
-  **Figure 2** Left alignment<a id="time-left-alignment"></a>
+  **Figure 19** Left alignment<a id="time-left-alignment"></a>
 
   ![](../figures/system_tuning/timeline_left_align_1.png "Time left alignment")
 
-- After selecting "Align Right", the result is shown in [**Figure 3 Time right alignment**](#time-right-alignment).
+- After selecting "Align Right", the result is shown in [**Figure 20 Time right alignment**](#time-right-alignment).
 
-  **Figure 3** Right alignment<a id="time-right-alignment"></a>
+  **Figure 20** Right alignment<a id="time-right-alignment"></a>
 
   ![](../figures/system_tuning/timeline_right_align_1.png "Time right alignment")
 
 **Displaying Multiple Hosts and Ranks**
 
-When multiple hosts and ranks are imported, data can be displayed by host in MindStudio Insight, as shown in [Figure 4 Displaying multiple hosts and ranks](#Displaying-multiple-hosts-and-ranks).
+When multiple hosts and ranks are imported, data can be displayed by host in MindStudio Insight, as shown in [Figure 21 Displaying multiple hosts and ranks](#Displaying-multiple-hosts-and-ranks).
 
 - In the figure, **1** indicates the host name, which consists of **hostName** and **hostUid**.
 - In the figure, **2** indicates the rank layer, which displays the corresponding unit based on the rank sequence number of the current host.
@@ -782,7 +783,7 @@ When multiple hosts and ranks are imported, data can be displayed by host in Min
 >
 > This function can be displayed only in the unified DB scenario.
 
-**Figure 4** Displaying multiple hosts and ranks <a id="Displaying-multiple-hosts-and-ranks"></a>
+**Figure 21** Displaying multiple hosts and ranks <a id="Displaying-multiple-hosts-and-ranks"></a>
 
 ![](../figures/system_tuning/multi_node_multi_card_display_1.png "Displaying multiple hosts and cards")
 
@@ -790,23 +791,23 @@ When multiple hosts and ranks are imported, data can be displayed by host in Min
 
 - Region marker
 
-    On the **Timeline** tab page, select a region and click ![](../figures/system_tuning/2023-08-10_175758.png) or press **K** to mark and save the selected region, as shown in [Figure 5 Region marker](#Region-marker).
+    On the **Timeline** tab page, select a region and click ![](../figures/system_tuning/2023-08-10_175758.png) or press **K** to mark and save the selected region, as shown in [Figure 22 Region marker](#Region-marker).
 
-    **Figure 5** Region marker <a id="Region-marker"></a>
+    **Figure 22** Region marker <a id="Region-marker"></a>
 
     ![](../figures/system_tuning/region_marker_1.png "Region marker")
 
-    Double-click a marker to set the marker pair attributes. You can modify the marker pair name and color, and delete the marker pair, as shown in [Figure 6 Modifying marker pair attributes](#Modifying-marker-pair-attributes).
+    Double-click a marker to set the marker pair attributes. You can modify the marker pair name and color, and delete the marker pair, as shown in [Figure 23 Modifying marker pair attributes](#Modifying-marker-pair-attributes).
 
-    **Figure 6** Modifying marker pair attributes <a id="Modifying-marker-pair-attributes"></a>
+    **Figure 23** Modifying marker pair attributes <a id="Modifying-marker-pair-attributes"></a>
 
     ![](../figures/system_tuning/modify_marker_pair_attributes_1.png "Modifying marker pair attributes")
 
 - Single-point marker
 
-    Click anywhere in the uppermost empty unit or press **K** to generate a single-point marker, as shown in [**Figure 7** Single-point marker](#Single-point-marker).
+    Click anywhere in the uppermost empty unit or press **K** to generate a single-point marker, as shown in [**Figure 24** Single-point marker](#Single-point-marker).
 
-    **Figure 7** Single-point marker <a id="Single-point-marker"></a>
+    **Figure 24** Single-point marker <a id="Single-point-marker"></a>
 
     ![](../figures/system_tuning/single_point_marker_1.png "Single-point marker")
 
@@ -814,9 +815,9 @@ When multiple hosts and ranks are imported, data can be displayed by host in Min
 
 - Marker management
 
-    Click ![](../figures/system_tuning/en-us_image_0000002500040314.png) on the toolbar in the upper left corner to show all marker information, as shown in [**Figure 8** Viewing mark information](#Viewing-mark-information).
+    Click ![](../figures/system_tuning/en-us_image_0000002500040314.png) on the toolbar in the upper left corner to show all marker information, as shown in [**Figure 25** Viewing mark information](#Viewing-mark-information).
 
-    **Figure 8** Viewing mark information <a id="Viewing-mark-information"></a>
+    **Figure 25** Viewing mark information <a id="Viewing-mark-information"></a>
 
     ![](../figures/system_tuning/view_marker_info_1.png "Viewing mark information")
 
@@ -830,9 +831,9 @@ When multiple hosts and ranks are imported, data can be displayed by host in Min
 
 - MindStudio Insight displays the operator flows. You can click an operator with a flow to display the flow associated with the operator. Even if the process at the start point or end point of the flow is folded, the flow does not disappear. In addition, you can locate other operators associated with the operator and view their details.
     1. Click an operator with a flow to display the flow.
-    2. Right-click and choose the option for going to the flowed operator from the shortcut menu. In the operator list, click the operator name or connection mode under the source or target to go to the corresponding operator. The operator is automatically highlighted, and the operator details are displayed on the **Slice Detail** tab page. See [**Figure 9** Operator flows](#operator-flows).
+    2. Right-click and choose the option for going to the flowed operator from the shortcut menu. In the operator list, click the operator name or connection mode under the source or target to go to the corresponding operator. The operator is automatically highlighted, and the operator details are displayed on the **Slice Detail** tab page. See [**Figure 26** Operator flows](#operator-flows).
 
-        **Figure 9** Operator flows<a id="operator-flows"></a>
+        **Figure 26** Operator flows<a id="operator-flows"></a>
 
         ![](../figures/system_tuning/operator_connection_relationship_1.png "Operator flows")
 
@@ -841,13 +842,13 @@ When multiple hosts and ranks are imported, data can be displayed by host in Min
         > - If the processes at the start point and end point of a flow are collapsed, the flow disappears.
         > - In MindStudio Insight, flows are connected only to the first operator delivered in the same batch. In the Ascend hardware unit, if you click an operator and find that the associated flow is connected to another operator, the two operators are delivered in the same batch.
 
-- MindStudio Insight supports full flows. You can click ![](../figures/system_tuning/en-us_image_0000002500200298.png) on the toolbar in the upper left corner of the page. In the dialog box that is displayed, you can select one or more flow types. Alternatively, you can search for a flow type by keyword in the search box and select the corresponding flow type. All flows of the corresponding type are displayed in the graphical pane, as shown in [**Figure 10** Full flows](#Full-flows).
+- MindStudio Insight supports full flows. You can click ![](../figures/system_tuning/en-us_image_0000002500200298.png) on the toolbar in the upper left corner of the page. In the dialog box that is displayed, you can select one or more flow types. Alternatively, you can search for a flow type by keyword in the search box and select the corresponding flow type. All flows of the corresponding type are displayed in the graphical pane, as shown in [**Figure 27** Full flows](#Full-flows).
 
     > [!NOTE]
     >
     > A maximum of 10 flow types can be selected.
 
-    **Figure 10** Full flows<a id="Full-flows"></a>
+    **Figure 27** Full flows<a id="Full-flows"></a>
 
     ![](../figures/system_tuning/full_connection_1.png "Full flows")
 
@@ -877,21 +878,21 @@ When multiple hosts and ranks are imported, data can be displayed by host in Min
 
 When data of more than 16 ranks is imported to MindStudio Insight, you can selectively analyze the data on the **Timeline** tab page. You can perform one-click global analysis or partial analysis.
 
-- One-click global analysis: On the **Timeline** tab page, click `Start Global Analysis` to analyze all rank data, as shown in [**Figure 11** Global analysis](#Global-analysis). After all rank data is analyzed, the **Start Global Analysis** button disappears.
+- One-click global analysis: On the **Timeline** tab page, click `Start Global Analysis` to analyze all rank data, as shown in [**Figure 28** Global analysis](#Global-analysis). After all rank data is analyzed, the **Start Global Analysis** button disappears.
 
-    **Figure 11** Global analysis <a id="Global-analysis"></a>
+    **Figure 28** Global analysis <a id="Global-analysis"></a>
 
     ![](../figures/system_tuning/global_parsing_1.png "Global analysis")
 
-- Partial analysis: If you only need to analyze the data of some ranks, click ![](../figures/system_tuning/en-us_image_0000002500040320.png) next to the rank number to analyze the data of the selected rank, as shown in [**Figure 12** Single-rank analysis](#Single-rank-analysis). After the rank data is analyzed, the button disappears, as shown in rank 0 and rank 1 in the figure.
+- Partial analysis: If you only need to analyze the data of some ranks, click ![](../figures/system_tuning/en-us_image_0000002500040320.png) next to the rank number to analyze the data of the selected rank, as shown in [**Figure 29** Single-rank analysis](#Single-rank-analysis). After the rank data is analyzed, the button disappears, as shown in rank 0 and rank 1 in the figure.
 
-    **Figure 12** Single-rank analysis <a id="Single-rank-analysis"></a>
+    **Figure 29** Single-rank analysis <a id="Single-rank-analysis"></a>
 
     ![](../figures/system_tuning/single_card_parsing_1.png "Single-rank analysis")
 
-    If a large number of ranks are imported, you can use the rank filter function to locate the ranks whose data needs to be analyzed. On the toolbar of the **Timeline** tab page, click ![](../figures/system_tuning/en-us_image_0000002532040213.png), select **Rank Filter**, click the text box next to it, and select the rank to be displayed from the drop-down list box. The corresponding information is displayed on the **Timeline** tab page. Click ![](../figures/system_tuning/en-us_image_0000002500040320.png) next to the rank number to analyse the data. As shown in [**Figure 13** Filtering, displaying, and analyzing](#Filtering-displaying-and-analyzing), ranks 2, 5, and 7 are selected for analysis.
+    If a large number of ranks are imported, you can use the rank filter function to locate the ranks whose data needs to be analyzed. On the toolbar of the **Timeline** tab page, click ![](../figures/system_tuning/en-us_image_0000002532040213.png), select **Rank Filter**, click the text box next to it, and select the rank to be displayed from the drop-down list box. The corresponding information is displayed on the **Timeline** tab page. Click ![](../figures/system_tuning/en-us_image_0000002500040320.png) next to the rank number to analyse the data. As shown in [**Figure 30** Filtering, displaying, and analyzing](#Filtering-displaying-and-analyzing), ranks 2, 5, and 7 are selected for analysis.
 
-    **Figure 13** Filtering, displaying, and parsing <a id="Filtering-displaying-and-analyzing"></a>
+    **Figure 30** Filtering, displaying, and parsing <a id="Filtering-displaying-and-analyzing"></a>
 
     ![](../figures/system_tuning/filter_display_and_parse_1.png "Filtering, displaying, and analyzing")
 
@@ -899,9 +900,9 @@ When data of more than 16 ranks is imported to MindStudio Insight, you can selec
     >
     > In the partial analysis scenario, click `Start Global Analysis`. All rank data is parsed.
 
-- Rank parsing in the same communication group: After a rank is parsed, right-click the **Group** sub-unit in the communication group and choose **Parse Ranks of Related Group** from the shortcut menu. All ranks related to the communication group of the unit are parsed, as shown in [**Figure 14** Parsing ranks in the related communication group](#parsing-ranks-in-the-related-communication-group). After the parsing is complete, the shortcut menu changes to **Parsed All Ranks of Related Group** and is dimmed.
+- Rank parsing in the same communication group: After a rank is parsed, right-click the **Group** sub-unit in the communication group and choose **Parse Ranks of Related Group** from the shortcut menu. All ranks related to the communication group of the unit are parsed, as shown in [**Figure 31** Parsing ranks in the related communication group](#parsing-ranks-in-the-related-communication-group). After the parsing is complete, the shortcut menu changes to **Parsed All Ranks of Related Group** and is dimmed.
 
-    **Figure 14** Parsing ranks in the related communication group <a id="parsing-ranks-in-the-related-communication-group"></a>
+    **Figure 31** Parsing ranks in the related communication group <a id="parsing-ranks-in-the-related-communication-group"></a>
 
     ![](../figures/system_tuning/parse_cards_in_related_communication_domain_1.png "Parsing cards in the related communication group")
 
@@ -910,22 +911,22 @@ When data of more than 16 ranks is imported to MindStudio Insight, you can selec
 MindStudio Insight supports aligning the time of selected operators using the shortcut keys, which facilitates operator information comparison.
 
 - **Aligning the operator time**
-    1. On the **Timeline** tab page, right-click an operator and choose **Set base slice** from the shortcut menu to set the selected operator as the base slice, as shown in [**Figure 15** Setting the base slice](#setting-the-base-slice).
+    1. On the **Timeline** tab page, right-click an operator and choose **Set base slice** from the shortcut menu to set the selected operator as the base slice, as shown in [**Figure 32** Setting the base slice](#setting-the-base-slice).
 
-        **Figure 15** Setting the base slice <a id="setting-the-base-slice"></a>
+        **Figure 32** Setting the base slice <a id="setting-the-base-slice"></a>
 
         ![](../figures/system_tuning/set_baseline_operator_1.png "Setting the base slice")
 
     2. Select the operator in the level-2 unit that is different from the base slice.
-    3. Press **L** (left alignment) to align the selected operator with the left boundary of the base slice, as shown in [**Figure 16** Aligning the left boundary of the operator](#Aligning-the-left-boundary-of-the-operator).
+    3. Press **L** (left alignment) to align the selected operator with the left boundary of the base slice, as shown in [**Figure 33** Aligning the left boundary of the operator](#Aligning-the-left-boundary-of-the-operator).
 
-        **Figure 16** Aligning the left boundary of the operator <a id="Aligning-the-left-boundary-of-the-operator"></a>
+        **Figure 33** Aligning the left boundary of the operator <a id="Aligning-the-left-boundary-of-the-operator"></a>
 
         ![](../figures/system_tuning/align_operator_left_boundary_1.png "Aligning the left boundary of the operator")
 
-        Press **R** (right alignment) to align the selected operator with the right boundary of the base slice, as shown in [**Figure 17** Aligning the right boundary of the operator](#Aligning-the-right-boundary-of-the-operator).
+        Press **R** (right alignment) to align the selected operator with the right boundary of the base slice, as shown in [**Figure 34** Aligning the right boundary of the operator](#Aligning-the-right-boundary-of-the-operator).
 
-        **Figure 17** Aligning the right boundary of the operator <a id="Aligning-the-right-boundary-of-the-operator"></a>
+        **Figure 34** Aligning the right boundary of the operator <a id="Aligning-the-right-boundary-of-the-operator"></a>
 
         ![](../figures/system_tuning/align_operator_right_boundary_1.png "Aligning the right boundary of the operator")
 
@@ -935,29 +936,29 @@ MindStudio Insight supports aligning the time of selected operators using the sh
 
 - **Clearing base slice**
 
-    Right-click any position in the unit and choose **Clear base slice** from the shortcut menu to cancel the base slice, as shown in [**Figure 18** Clearing the base slice](#clearing-the-base-slice).
+    Right-click any position in the unit and choose **Clear base slice** from the shortcut menu to cancel the base slice, as shown in [**Figure 35** Clearing the base slice](#clearing-the-base-slice).
 
-    **Figure 18** Clearing the base slice <a id="clearing-the-base-slice"></a>
+    **Figure 35** Clearing the base slice <a id="clearing-the-base-slice"></a>
 
     ![](../figures/system_tuning/cancel_baseline_operator_1.png "Clearing the base slice")
 
 - **Recovering ranks default offset**
 
-    If the operator time alignment operation has been performed, right-click any position in the unit and choose **Recover ranks default offset** from the shortcut menu to restore the default offset, as shown in [**Figure 19** Recovering ranks default offset](#recovering-ranks-default-offset).
+    If the operator time alignment operation has been performed, right-click any position in the unit and choose **Recover ranks default offset** from the shortcut menu to restore the default offset, as shown in [**Figure 36** Recovering ranks default offset](#recovering-ranks-default-offset).
 
-    **Figure 19** Recovering ranks default offset <a id="recovering-ranks-default-offset"></a>
+    **Figure 36** Recovering ranks default offset <a id="recovering-ranks-default-offset"></a>
 
     ![](../figures/system_tuning/reset_all_cards_to_default_offset_1.png "Recovering cards default offset")
 
 - **Support for Jump to Corresponding Stream**
 
-    Click the selected operator `MODEL_EXECUTE`, right-click, and choose **Jump to Corresponding Stream** to jump directly to the corresponding unit and highlight it, as shown in [**Figure 20** Jump to Corresponding Stream](#jump-to-corresponding-stream) and [**Figure 21** Effect of Jump to Corresponding Stream](#effect-of-jump-to-corresponding-stream).
+    Click the selected operator `MODEL_EXECUTE`, right-click, and select **Jump to Corresponding Stream** to jump directly to the corresponding unit and highlight it, as shown in [**Figure 37** Jump to Corresponding Stream](#jump-to-corresponding-stream) and [**Figure 38** Effect of Jump to Corresponding Stream](#effect-of-jump-to-corresponding-stream).
 
-    **Figure 20** Jump to Corresponding Stream<a id="jump-to-corresponding-stream"></a>
+    **Figure 37** Jump to Corresponding Stream<a id="jump-to-corresponding-stream"></a>
 
     ![](../figures/system_tuning/jump_to_stream_1.png "Jump to Corresponding Stream")
 
-    **Figure 21** Effect of Jump to Corresponding Stream<a id="effect-of-jump-to-corresponding-stream"></a>
+    **Figure 38** Effect of Jump to Corresponding Stream<a id="effect-of-jump-to-corresponding-stream"></a>
 
     ![](../figures/system_tuning/jump_to_stream_2.png "Effect of Jump to Corresponding Stream")
 
@@ -973,9 +974,9 @@ On the **Timeline** tab page, units can be hidden and expanded.
 
 - Hide Unit
 
-    On the **Timeline** tab page, hover the pointer over the unit to be hidden, select one or more units, or drag select multiple units. Automatically select the selected unit, right-click the unit, and choose **Hide** from the shortcut menu to hide the unit. The *x***units hidden** row is displayed under the layer, as shown in [**Figure 1** Hide](#Hide). *x* indicates the number of hidden units.
+    On the **Timeline** tab page, hover the pointer over the unit to be hidden, select one or more units, or drag select multiple units. Automatically select the selected unit, right-click the unit, and choose **Hide** from the shortcut menu to hide the unit. The *x***units hidden** row is displayed under the layer, as shown in [**Figure 39** Hide](#Hide). *x* indicates the number of hidden units.
 
-    **Figure 1** Hide Unit <a id="Hide"></a>
+    **Figure 39** Hide Unit <a id="Hide"></a>
 
     ![](../figures/system_tuning/hide_lanes_1.png "Hide Unit")
 
@@ -983,17 +984,17 @@ On the **Timeline** tab page, units can be hidden and expanded.
 
     Right-click the **units hidden** row that contains hidden units and choose **Show All** from the shortcut menu to display all hidden units at the selected level.
 
-    If hidden units exist at both the parent and child layers, right-click the **units hidden** row of the parent layer and choose **Show All** from the shortcut menu to display all hidden units at the parent layer, as shown in [**Figure 2** Showing hidden units](#Showing-hidden-units).
+    If hidden units exist at both the parent and child layers, right-click the **units hidden** row of the parent layer and choose **Show All** from the shortcut menu to display all hidden units at the parent layer, as shown in [**Figure 40** Showing hidden units](#Showing-hidden-units).
 
-    **Figure 2** Showing hidden units <a id="Showing-hidden-units"></a>
+    **Figure 40** Showing hidden units <a id="Showing-hidden-units"></a>
 
     ![](../figures/system_tuning/show_hidden_lanes_1.png "Showing hidden units")
 
 **Independent Displaying Python Call Stack Unit**
 
-To facilitate detailed location of problematic code positions, the Python call stack is presented as an independent unit, as shown in [**Figure 3** Python call stack](#python-call-stack).
+To facilitate detailed location of problematic code positions, the Python call stack is presented as an independent unit, as shown in [**Figure 41** Python call stack](#python-call-stack).
 
-**Figure 3** Python call stack<a id="python-call-stack"></a>
+**Figure 41** Python call stack<a id="python-call-stack"></a>
 
 ![](../figures/system_tuning/python_call_stack_1.png "Python call stack")
 
@@ -1001,17 +1002,17 @@ To facilitate detailed location of problematic code positions, the Python call s
 
 On the **Timeline** tab page, you can right-click to expand or collapse all units.
 
-- Expand all units: Right-click the unit to be expanded and choose **Expand all** from the shortcut menu to expand all sub-units under the selected unit. As shown in [**Figure 4** Expand all](#Expand-all), all units of rank 0 are expanded.
+- Expand all units: Right-click the unit to be expanded and select **Expand all** from the shortcut menu to expand all sub-units under the selected unit. As shown in [**Figure 42** Expand all](#Expand-all), all units of rank 0 are expanded.
 
     If the selected unit and sub-units are already expanded, the **Expand all** option is not displayed in the shortcut menu.
 
-    **Figure 4** Expand all <a id="Expand-all"></a>
+    **Figure 42** Expand all <a id="Expand-all"></a>
 
     ![](../figures/system_tuning/expand_all_children_1.png "Expand all")
 
-- Collapse all units: Right-click an expanded unit and choose **Collapse all** from the shortcut menu to collapse all sub-units under the selected unit. As shown in [**Figure 5** Collapse all](#Collapse-all), all units of rank 0 are collapsed.
+- Collapse all units: Right-click an expanded unit and choose **Collapse all** from the shortcut menu to collapse all sub-units under the selected unit. As shown in [**Figure 43** Collapse all](#Collapse-all), all units of rank 0 are collapsed.
 
-    **Figure 5** Collapse all <a id="Collapse-all"></a>
+    **Figure 43** Collapse all <a id="Collapse-all"></a>
 
     ![](../figures/system_tuning/collapse_all_children_1.png "Collapse all")
 
@@ -1019,15 +1020,15 @@ On the **Timeline** tab page, you can right-click to expand or collapse all unit
 
 On the **Timeline** tab page, you can right-click to enable or disable the auto unit height function.
 
-- Enable auto unit height: Right-click the expanded unit and choose **Enable auto unit height** from the shortcut menu. The unit height is automatically adjusted to adapt to the current page, as shown in [**Figure 6** Enable auto unit height](#Enable-auto-unit-height).
+- Enable auto unit height: Right-click the expanded unit and choose **Enable auto unit height** from the shortcut menu. The unit height is automatically adjusted to adapt to the current page, as shown in [**Figure 44** Enable auto unit height](#Enable-auto-unit-height).
 
-    **Figure 6** Enable auto unit height <a id="Enable-auto-unit-height"></a>
+    **Figure 44** Enable auto unit height <a id="Enable-auto-unit-height"></a>
 
     ![](../figures/system_tuning/enable_lane_height_auto_adjust_1.png "Enable auto unit height")
 
-- Disable auto unit height: Right-click a unit where the auto unit height function is enabled and choose **Disable auto unit height** from the shortcut menu. The auto unit height function is disabled, and the unit height is restored to the initial height, as shown in [**Figure 7** Disable auto unit height](#disable-auto-unit-height).
+- Disable auto unit height: Right-click a unit where the auto unit height function is enabled and choose **Disable auto unit height** from the shortcut menu. The auto unit height function is disabled, and the unit height is restored to the initial height, as shown in [**Figure 45** Disable auto unit height](#disable-auto-unit-height).
 
-    **Figure 7** Disable auto unit height <a id="disable-auto-unit-height"></a>
+    **Figure 45** Disable auto unit height <a id="disable-auto-unit-height"></a>
 
     ![Disable auto unit height](../figures/system_tuning/disable_lane_height_auto_adjust_1.png "Disable auto unit height")
 
@@ -1035,17 +1036,17 @@ On the **Timeline** tab page, you can right-click to enable or disable the auto 
 
 - Locking the selected area
 
-    On the **Timeline** tab page, select some operators on a unit by drawing a rectangle, right-click the selected area, and choose **Lock selection area** from the shortcut menu. Operators in the selected area can be searched, and the flows of operators whose flow start or end point is in the selected area are displayed, as shown in [**Figure 8** Lock selection area](#Lock-selection-area). You can also select an area across multiple units at the single-rank level and lock the area.
+    On the **Timeline** tab page, select some operators on a unit by drawing a rectangle, right-click the selected area, and choose **Lock selection area** from the shortcut menu. Operators in the selected area can be searched, and the flows of operators whose flow start or end point is in the selected area are displayed, as shown in [**Figure 46** Lock selection area](#Lock-selection-area). You can also select an area across multiple units at the single-rank level and lock the area.
 
-    **Figure 8** Lock selection area <a id="Lock-selection-area"></a>
+    **Figure 46** Lock selection area <a id="Lock-selection-area"></a>
 
     ![](../figures/system_tuning/lock_selected_region_1.png "Lock selection area")
 
 - Unlocking the selected area
 
-    To cancel the selection, right-click the area and choose **Unlock selection area** from the shortcut menu, as shown in [**Figure 9** Unlock selection area](#Unlock-selection-area).
+    To cancel the selection, right-click the area and choose **Unlock selection area** from the shortcut menu, as shown in [**Figure 47** Unlock selection area](#Unlock-selection-area).
 
-    **Figure 9** Unlock selection area <a id="Unlock-selection-area"></a>
+    **Figure 47** Unlock selection area <a id="Unlock-selection-area"></a>
 
     ![](../figures/system_tuning/unlock_selected_region_1.png "Unlock selection area")
 
@@ -1055,17 +1056,17 @@ On the **Timeline** page, you can merge multiple Stream units for data analysis.
 
 - Merging units
 
-    On the same rank, select multiple Stream units to be merged, right-click the selected units, and choose **Merge Units** from the shortcut menu. The selected units are merged into a new unit, as shown in [**Figure 10** Merge Units](#Merge-Units). After the Stream units are merged, the flow function, operator search function, and operator redirection function can be used properly.
+    On the same rank, select multiple Stream units to be merged, right-click the selected units, and choose **Merge Units** from the shortcut menu. The selected units are merged into a new unit, as shown in [**Figure 48** Merge Units](#Merge-Units). After the Stream units are merged, the flow function, operator search function, and operator redirection function can be used properly.
 
-    **Figure 10** Merge Units<a id="Merge-Units"></a>
+    **Figure 48** Merge Units<a id="Merge-Units"></a>
 
     ![](../figures/system_tuning/merge_lanes_1.png "Merge Units")
 
 - Unmerging units
 
-    To unmerge Stream units, right-click the merged Stream units and choose **Unmerge Units** from the shortcut menu, as shown in [**Figure 11** Unmerge Units](#Unmerge-Units).
+    To unmerge Stream units, right-click the merged Stream units and choose **Unmerge Units** from the shortcut menu, as shown in [**Figure 49** Unmerge Units](#Unmerge-Units).
 
-    **Figure 11** Unmerge Units<a id="Unmerge-Units"></a>
+    **Figure 49** Unmerge Units<a id="Unmerge-Units"></a>
 
     ![](../figures/system_tuning/cancel_merge_lanes_1.png "Unmerge Units")
 
@@ -1075,7 +1076,7 @@ On the **Timeline** page, you can merge multiple Stream units for data analysis.
 
 MindStudio Insight allows you to view operator statistics and details about a single operator.
 
-- After you selecting some operators in a single level-3 unit or selecting some operators across multiple units at the single-rank level, the operator statistics are displayed on the **Slice List** tab page in the lower part, as shown in [**Figure 1** Slice List](#slice-list). For details about the fields, see [**Table 1** Fields on the Slice List tab page](#fields-on-the-slice-list-tab-page).
+- After you selecting some operators in a single level-3 unit or selecting some operators across multiple units at the single-rank level, the operator statistics are displayed on the **Slice List** tab page in the lower part, as shown in [**Figure 50** Slice List](#slice-list). For details about the fields, see [**Table 6** Fields on the Slice List tab page](#fields-on-the-slice-list-tab-page).
 
     You can move the cursor to the **Slice List** tab page and click ![icon](../figures/system_tuning/en-us_image_0000002500040346.png) in the upper right corner of the table to copy the content displayed in the **Slice List** tab page and paste the content to an Excel file for analysis.
 
@@ -1085,11 +1086,11 @@ MindStudio Insight allows you to view operator statistics and details about a si
 
     Click an operator in the**Slice List** column. All operators with the same name as the operator are displayed in the **More**list on the right. Click a row in the **More**list to locate the operator in the timeline view, and go to the **Slice Detail** page, where you can view the details about the operator.
 
-    **Figure 1** Slice List<a id="slice-list"></a>
+    **Figure 50** Slice List<a id="slice-list"></a>
 
     ![Slice List](../figures/system_tuning/selected_list_1.png "Slice List")
 
-    **Table 1** Fields on the Slice List tab page<a id="fields-on-the-slice-list-tab-page"></a>
+    **Table 6** Fields on the Slice List tab page<a id="fields-on-the-slice-list-tab-page"></a>
 
     |Field|Description|
     |--|--|
@@ -1104,7 +1105,7 @@ MindStudio Insight allows you to view operator statistics and details about a si
     |Start Time|Timestamp in the graphical pane.|
     |Duration(ms)|Execution duration.|
 
-    Select a level-3 unit. You can select operators by depth in the unit. The operators in the selected area are displayed on the **Slice List** tab page, as shown in [Figure 2 Operator Selection Mode](#Operator-Selection-Mode).
+    Select a level-3 unit. You can select operators by depth in the unit. The operators in the selected area are displayed on the **Slice List** tab page, as shown in [Figure 51 Operator Selection Mode](#Operator-Selection-Mode).
 
     1. Select and expand a level-3 unit, right-click any position, and select **Operator Selection Mode** to enable the function of selecting operators by depth.
 
@@ -1113,24 +1114,25 @@ MindStudio Insight allows you to view operator statistics and details about a si
     2. In the expanded level-3 unit, select some operators in any position. The operator list in the selected area is displayed on the **Selected List** tab page.
     3. Right-click and deselect **Operator Selection Mode**, or deselect it on the right of the title bar in the data pane to disable the function of selecting operators by depth.
 
-        **Figure 2** Operator Selection Mode <a id="Operator-Selection-Mode"></a>
+        **Figure 51** Operator Selection Mode <a id="Operator-Selection-Mode"></a>
+
         ![](../figures/system_tuning/operator_selection_mode_1.png "Operator Selection Mode")
 
-- If you select a single operator, you can view the operator details in the **Slice Detail** area, as shown in [Figure 3 Slice Detail](#Slice-Detail). [Table 2 Slice Detail fields](#Slice-Detail-fields) describes the fields.
+- If you select a single operator, you can view the operator details in the **Slice Detail** area, as shown in [Figure 52 Slice Detail](#Slice-Detail). [Table 7 Slice Detail fields](#Slice-Detail-fields) describes the fields.
 
     Select a single operator and press **M** to select the **Timeline** area to which the operator belongs. Press **M** again to cancel the selection.
 
-    **Figure 3** Slice Detail <a id="Slice-Detail"></a>
+    **Figure 52** Slice Detail <a id="Slice-Detail"></a>
+
     ![](../figures/system_tuning/selected_details_1.png "Slice Detail")
 
-    **Table 2** Slice Detail fields <a id="Slice-Detail-fields"></a>
+    **Table 7** Slice Detail fields <a id="Slice-Detail-fields"></a>
 
     |Field|Description|
     |--|--|
     |Title|Name.|
     |Start|Start time.|
     |Start(Raw Timestamp)|Original start time of data collection.|
-    |Wall Duration|Total duration.|
     |Wall Duration|Total duration.|
     |Transit Time(ms)|Transmission time of the HCCL Group communication operator recorded in Communication Analysis. This parameter is displayed only when the selected Group Slice can be uniquely associated with a communication analysis record.|
     |Wait Time(ms)|Wait time of the HCCL Group communication operator recorded in Communication Analysis. This parameter is displayed only when the selected Group Slice can be uniquely associated with a communication analysis record.|
@@ -1149,6 +1151,18 @@ MindStudio Insight allows you to view operator statistics and details about a si
     |Bandwidth(GB/s)|Bandwidth of the corresponding communication bandwidth record, in GB/s.|
     |Args|Related parameter information of the operator.|
 
+- The selected list supports filtering operators by field. Click the filter icon after the name, enter a field in the text box, and confirm it with Enter or comma. Click Search to show or exclude operators that contain the field. Click Reset to clear the entered fields, as shown in [**Figure 53** Operator filter](#operator-filter). (Beta feature)
+
+  > [!NOTE]
+  >
+  > - Filtering supports a maximum of 20 fields, and the total length of the fields cannot exceed 200 characters.
+  > - Field filtering is case-insensitive.
+  > - Multi-field filtering shows or excludes operators that match all entered fields.
+
+  **Figure 53** Operator filter<a id="operator-filter"></a>
+
+  ![](../figures/system_tuning/operator_name_include.png "Operator filter")
+
 **System View**
 
 The **System View** tab page contains the **Stats System View**, **Expert System View**, and **Events View**.
@@ -1160,9 +1174,9 @@ The **System View** tab page contains the **Stats System View**, **Expert System
 The information on the **System View** tab page can display only the information about the selected area. The procedure is as follows:
 
 1. On the **Timeline** tab page, use the left mouse button to select some areas of the unit.
-2. Right-click the mouse and choose a menu as required for analysis, as shown in [**Table 3** Time range analysis](#time-range-analysis) and [**Figure 4** Time range analysis](#time-range-analysis-1).
+2. Right-click the mouse and choose a menu as required for analysis, as shown in [**Table 8** Time range analysis](#time-range-analysis) and [**Figure 54** Time range analysis](#time-range-analysis-1).
 
-    **Table 3** Time range analysis <a id="time-range-analysis"></a>
+    **Table 8** Time range analysis <a id="time-range-analysis"></a>
 
     |Menu|Description|
     |--|--|
@@ -1170,7 +1184,8 @@ The information on the **System View** tab page can display only the information
     |Time Range Analysis and Zoom in|Zooms the selected area to fit the current screen, and navigates to the **System View** tab page.|
     |Apply Time Range Analysis|After you select an operator or right-click an operator in the selected area, the **Apply Time Range Analysis** menu is displayed. After you select this menu, the **System View** tab page is displayed, showing the time range of the operator and the information about the time range.|
 
-    **Figure 4** Time range analysis<a id="time-range-analysis-1"></a>
+    **Figure 54** Time range analysis<a id="time-range-analysis-1"></a>
+
     ![Time range analysis](../figures/system_tuning/time_range_analysis_1.png "Time range analysis")
 
 3. After this function is enabled, you can right-click a unit and choose **Remove Time Range Analysis** from the shortcut menu to disable this function.
@@ -1186,12 +1201,13 @@ On the **System View** tab page, when you select **Stats System View**, the tab 
 
 - Overall Metrics
 
-  The **Overall Metrics** tab page displays the overall information about all operators, as shown in [**Figure 5** Overall Metrics](#overall-metrics). For details about the fields, see [**Table 4** Overall Metrics fields](#overall-metrics-fields). When you select a sub-layer in the **Computing Time** column, you can click any operator in the **More** area to go to the specific location of the operator in the timeline view.
+  The **Overall Metrics** tab page displays the overall information about all operators, as shown in [**Figure 55** Overall Metrics](#overall-metrics). For details about the fields, see [**Table 9** Overall Metrics fields](#overall-metrics-fields). When you select a sub-layer in the **Computing Time** column, you can click any operator in the **More** area to go to the specific location of the operator in the timeline view.
 
-  **Figure 5** Overall Metrics<a id="overall-metrics"></a>
+  **Figure 55** Overall Metrics<a id="overall-metrics"></a>
+
   ![Overall Metrics](../figures/system_tuning/comprehensive_metrics_2.png "Overall Metrics")
 
-  **Table 4** Overall Metrics fields <a id="overall-metrics-fields"></a>
+  **Table 9** Overall Metrics fields <a id="overall-metrics-fields"></a>
 
   |Field|Description|
   |--|--|
@@ -1208,14 +1224,15 @@ On the **System View** tab page, when you select **Stats System View**, the tab 
 
   > [!NOTE]
   >
-  > The memory copy data can be collected only when the `profiler_level` parameter is set to `Level2`. For details, see [Ascend PyTorch profiling data collection](https://gitcode.com/Ascend/pytorch/blob/v2.7.1-26.1.0/docs/en/ascend_pytorch_profiler/ascend_pytorch_profiler_user_guide.md#profiling-and-automatic-parsing).
+  > The memory copy data can be collected only when the `profiler_level` parameter is set to `Level2`. For details, see [Ascend PyTorch profile data collection](https://gitcode.com/Ascend/pytorch/blob/v2.7.1-26.1.0/docs/en/ascend_pytorch_profiler/ascend_pytorch_profiler_user_guide.md#profiling-and-automatic-parsing).
 
-  The **Memcpy Overall** tab page displays details about the memory copy operator, as shown in [**Figure 6** Memcpy Overview](#memcpy-overview). For details about the fields, see [**Table 5** Memcpy Overview fields](#memcpy-overview-fields). When you select a category, you can click any memory copy operator in the **More** area to go to the specific location of the operator in the timeline view.
+  The **Memcpy Overall** tab page displays details about the memory copy operator, as shown in [**Figure 56** Memcpy Overview](#memcpy-overview). For details about the fields, see [**Table 10** Memcpy Overview fields](#memcpy-overview-fields). When you select a category, you can click any memory copy operator in the **More** area to go to the specific location of the operator in the timeline view.
 
-  **Figure 6** Memcpy Overview<a id="memcpy-overview"></a>
+  **Figure 56** Memcpy Overview<a id="memcpy-overview"></a>
+
   ![Memcpy Overview](../figures/system_tuning/memory_copy_overview_2.png "Memcpy Overview")
 
-  **Table 5** Memcpy Overview Fields<a id="memcpy-overview-fields"></a>
+  **Table 10** Memcpy Overview Fields<a id="memcpy-overview-fields"></a>
 
   |Field|Description|
   |--|--|
@@ -1233,12 +1250,13 @@ On the **System View** tab page, when you select **Stats System View**, the tab 
 
 - Operator type
 
-  The operator types include **Python API Summary**, **CANN API Summary**, **Ascend HardWare Task Summary**, **Communication Summary**, and **Overlap Analysis**, as shown in [**Figure 7** Operator type summary tab page](#operator-summary-tab-page). For details about the fields, see [**Table 6** Stats System View fields](#stats-system-view-fields).
+  The operator types include **Python API Summary**, **CANN API Summary**, **Ascend HardWare Task Summary**, **Communication Summary**, and **Overlap Analysis**, as shown in [**Figure 57** Operator type summary tab page](#operator-summary-tab-page). For details about the fields, see [**Table 11** Stats System View fields](#stats-system-view-fields).
 
-  **Figure 7** Operator type summary tab page<a id="operator-summary-tab-page"></a>
+  **Figure 57** Operator type summary tab page<a id="operator-summary-tab-page"></a>
+
   ![Operator summary tab page](../figures/system_tuning/operator_summary_tab_2.png "Operator summary tab page")
 
-  **Table 6** Operator type fields <a id="stats-system-view-fields"></a>
+  **Table 11** Operator type fields <a id="stats-system-view-fields"></a>
 
   |Field|Description|
   |--|--|
@@ -1250,14 +1268,65 @@ On the **System View** tab page, when you select **Stats System View**, the tab 
   |Min(μs)|Minimum time of the category.|
   |Max(μs)|Maximum time of the category.|
 
+- Free Time Attribution (Beta feature)
+
+  On the **Stats System View** tab page, select **Free Time Attribution** to view the PyTorch Host APIs associated with Free events on the current rank. The analysis uses the first computing or communication behavior immediately after Free in Overlap Analysis to find a device operator with the same start time, and then traces back to the Host API along the connection. The analysis result is for reference only and must be further verified against actual execution in the Timeline. Expand a group to view the start time, duration, subsequent behavior, and association status of the API and Free interval, and jump to the corresponding API or Free interval. When multiple candidate APIs exist, you can jump to each candidate separately. The summary and expanded details support sorting, pagination, and copying the current page. Free time attribution is shown in [**Figure 58** Free time attribution](#free-time-attribution). For field descriptions, see [**Table 12** Free time attribution field description](#free-time-attribution-field-description).
+
+  **Figure 58** Free time attribution<a id="free-time-attribution"></a>
+
+  ![](../figures/system_tuning/free_time_attribution.png "Free time attribution")
+
+  **Table 12** Free time attribution field description<a id="free-time-attribution-field-description"></a>
+
+  |Field|Description|
+  |--|--|
+  |Host API|Groups records by the complete API name. Free intervals that cannot be uniquely associated are displayed in the unassociated, incomplete association, or non-unique association groups.|
+  |Cumulative Free Duration (μs)|Sum of the complete durations of the associated Free events in the group. This is not the duration of the API itself.|
+  |Cumulative Free Interval Count|Number of Free idle intervals in the current group. Each interval is counted only once.
+
+  **Second-Level Table Field Description**
+
+  Click the expand button to the left of a group in the primary table to view its second-level table. Each row corresponds to one Free idle interval. Even if multiple candidate APIs exist, the same Free interval is not split into multiple rows.
+
+  |Field|Description|
+  |--|--|
+  |Host API Name|Name of the associated PyTorch Host API. When a unique association cannot be established, the candidate APIs that were found are displayed. If no API is found, `--` is displayed.|
+  |API Start Time (μs)|Start time of the associated or candidate Host API in the Timeline, in μs. If no API is found, `--` is displayed.|
+  |API Duration (μs)|Duration of the associated or candidate Host API itself, in μs. This is not the duration of the corresponding Free interval. If no API is found, `--` is displayed.|
+  |Free Start Time (μs)|Start time of the current Free idle interval in the Timeline, in μs.|
+  |Free Duration (μs)|Complete duration of the current Free idle interval, in μs. The cumulative Free duration in the primary table is the sum of these Free durations in the group.|
+  |Next Behavior|Type of the first behavior after Free. The value can be Computing, Communication, or both. This column describes the subsequent behavior, not the type of the API. It is empty when there is no subsequent behavior.|
+  |Association Status|Displays **Uniquely associated** for a unique association. For non-unique, incomplete, or missing associations, displays the specific reason. For details, see the association status descriptions below.|
+  |Actions|Click **Jump to API** to locate the associated or candidate API, or click **Jump to Free** to locate the current Free interval. When multiple candidate APIs exist, numbered jump buttons are provided for each candidate. If there is no API target, **Jump to API** is hidden, but you can still jump to Free.|
+
+  When multiple candidate APIs exist, the Host API Name, API Start Time, and API Duration columns display a summary in the form of "first value and N others". Hover over the summary to view the complete content. Copying preserves all candidate values. N indicates the number of candidate API instances; different instances can have the same name, start time, or duration.
+
+  The start times of APIs and Free intervals are adjusted according to the corresponding Host and Device time offsets, while durations are not shifted. After time range analysis is applied, records are filtered based on whether a Free interval intersects the selected range. The Free duration remains the complete interval duration and is not clipped to the intersection. The start time of an associated API can also be outside the selected range.
+
+  **Association Status Description**
+
+  |Displayed Value|Meaning|
+  |--|--|
+  |Uniquely associated|The association chain is complete and exactly one PyTorch Host API instance is found. If multiple subsequent tasks trace back to the same API instance, the association is still considered unique.|
+  |Multiple candidate API instances|The association chain is complete, but multiple different PyTorch Host API instances are found and a unique target cannot be determined. Different API instances with the same name also count as multiple candidates.|
+  |Partial candidate chain missing|A candidate API has been found, but part of the association chain is still missing, so the complete association result cannot be confirmed.|
+  |No subsequent behavior|No computing or communication behavior is found after Free.|
+  |Subsequent behavior not contiguous with Free|A subsequent behavior is found, but its start time is not equal to the end time of Free, so it cannot be attributed by adjacency.|
+  |Device operator with the same start time not found|A subsequent behavior is found, but no corresponding computing or communication operator with the same start time is found.|
+  |Association link missing|The corresponding device operator is found, but the association link required for tracing back is missing.|
+  |PyTorch Host API not found|An association link is found, but the corresponding PyTorch Host API is not found.|
+
+  When the reason is missing or cannot be identified, the association status falls back to **Non-unique association**, **Incomplete association**, or **Unassociated**. The presence of candidate APIs only indicates association clues for verification; the actual execution in the Timeline must still be used to confirm the result.
+
 - Operator Trace
 
-  Operator Trace includes Python API Trace, CANN API Trace, Ascend Hardware Task Trace, and Communication Trace. The operator information is shown in [**Figure 8** Operator Trace](#operator-trace), and the field descriptions are provided in [**Table 7** Operator Trace field description](#operator-trace-field-description).
+  Operator Trace includes Python API Trace, CANN API Trace, Ascend Hardware Task Trace, and Communication Trace. The operator information is shown in [**Figure 59** Operator Trace](#operator-trace), and the field descriptions are provided in [**Table 13** Operator Trace field description](#operator-trace-field-description).
 
-  **Figure 8** Operator Trace<a id="operator-trace"></a>
+  **Figure 59** Operator Trace<a id="operator-trace"></a>
+
   ![](../figures/system_tuning/operator_trace_tab_2.png "Operator Trace")
 
-  **Table 7** Operator Trace field description<a id="operator-trace-field-description"></a>
+  **Table 13** Operator Trace field description<a id="operator-trace-field-description"></a>
 
   |Field|Description|
   |--|--|
@@ -1267,32 +1336,34 @@ On the **System View** tab page, when you select **Stats System View**, the tab 
 
 - Operator Type Summary (by Type)
 
-  The statistical results of the operator detail table summarized by type. The collected items are the same as those in the operator detail table. The operator information is shown in [**Figure 9** Operator Type Summary (by Type)](#operator-type-summary), and the field description is shown in [**Table 8** Operator Type Summary (by Type) field description](#operator-type-summary-field-description).
+  The statistical results of the operator detail table summarized by type. The collected items are the same as those in the operator detail table. The operator information is shown in [**Figure 60** Operator Type Summary (by Type)](#operator-type-summary), and the field description is shown in [**Table 14** Operator Type Summary (by Type) field description](#operator-type-summary-field-description).
 
-  **Figure 9** Operator Type Summary (by Type)<a id="operator-type-summary"></a>
+  **Figure 60** Operator Type Summary (by Type)<a id="operator-type-summary"></a>
+
   ![](../figures/system_tuning/operator_type_summary_2.png "Operator Type Summary (by Type)")
 
-  **Table 8** Field description of operator type summary (by type)<a id="operator-type-summary-field-description"></a>
+  **Table 14** Field description of operator type summary (by type)<a id="operator-type-summary-field-description"></a>
 
   |Field|Description|
   |--|--|
   |Type|Operator type.|
-  |Accelerator Core|AI accelerator core type, including AI Core, AICPU, etc.|
+  |Accelerator Core|AI accelerator core type, such as AI Core and AICPU|
   |Count|Operator execution count.|
   |Total Time(μs)|Total operator execution time.|
   |Avg Time(μs)|Average operator execution time.|
   |Max Time(μs)|Maximum operator execution time.|
   |Min Time(μs)|Minimum operator execution time.|
-  |Details|Click `View More` in the Details column to display specific information of a single compute operator. For details, see [**Table 1** Compute operator fields](operator.md#computing-operator-fields).|
+  |Details|Click `View More` in the Details column to display specific information of a single compute operator. For details, see [**Table 2** Compute operator fields](operator.md#computing-operator-fields).|
 
 - Kernel Details
 
-  The **Kernel Details** area displays the details of the operator on the NPU, as shown in [**Figure 10** Kernel Details](#kernel-details). For details about the fields, see [**Table 9** Kernel Details fields](#kernel-details-fields). Click `Click` in the `Click to Timeline` column to go to the specific location of the operator in the timeline view. Area 4 (data pane) displays the details of the operator. You can click ![icon](../figures/system_tuning/en-us_image_0000002531920231.png) next to a field name in the operator details table to perform fuzzy search on the related field.
+  The **Kernel Details** area displays the details of the operator on the NPU, as shown in [**Figure 61** Kernel Details](#kernel-details). For details about the fields, see [**Table 15** Kernel Details fields](#kernel-details-fields). Click `Click` in the `Click to Timeline` column to go to the specific location of the operator in the timeline view. Area 4 (data pane) displays the details of the operator. You can click ![icon](../figures/system_tuning/en-us_image_0000002531920231.png) next to a field name in the operator details table to perform fuzzy search on the related field.
 
-  **Figure 10** Kernel Details<a id="kernel-details"></a>
+  **Figure 61** Kernel Details<a id="kernel-details"></a>
+
   ![Kernel Details](../figures/system_tuning/operator_detail_display_2.png "Kernel Details")
 
-  **Table 9** Kernel Details fields <a id="kernel-details-fields"></a>
+  **Table 15** Kernel Details fields <a id="kernel-details-fields"></a>
 
   |Field|Description|
   |--|--|
@@ -1314,12 +1385,13 @@ On the **System View** tab page, when you select **Stats System View**, the tab 
 
 - Ftrace Task Summary
 
-  **Ftrace Task Summary** provides statistical information on scheduling, context switch count, interrupt preemption count, and duration from Ftrace-collected data. It is used to help quickly identify key metrics such as top CPU-side time-consuming processes, top interrupt sources, and process preemption frequency, as shown in [**Figure 11** Ftrace Task Summary](#ftrace-task-summary). For field descriptions, see [**Table 10** Ftrace Task Summary field description](#ftrace-task-statistics-field-description).
+  **Ftrace Task Summary** provides statistical information on scheduling, context switch count, interrupt preemption count, and duration from Ftrace-collected data. It is used to help quickly identify key metrics such as top CPU-side time-consuming processes, top interrupt sources, and process preemption frequency, as shown in [**Figure 62** Ftrace Task Summary](#ftrace-task-summary). For field descriptions, see [**Table 16** Ftrace Task Summary field description](#ftrace-task-statistics-field-description).
 
-  **Figure 11** Ftrace Task Summary<a id="ftrace-task-summary"></a>
+  **Figure 62** Ftrace Task Summary<a id="ftrace-task-summary"></a>
+
   ![](../figures/system_tuning/ftrace_task_summary_1.png "Ftrace Task Summary")
 
-  **Table 10** Ftrace task statistics field description<a id="ftrace-task-statistics-field-description"></a>
+  **Table 16** Ftrace task statistics field description<a id="ftrace-task-statistics-field-description"></a>
 
   |Field|Description|
   |--|--|
@@ -1337,12 +1409,13 @@ On the **System View** tab page, when you select **Stats System View**, the tab 
 
 - Operator Dispatch Duration Statistics
 
-  Operator dispatch issues are common and typical Host Bound problems. The tool supports breakdown analysis of primary and secondary pipeline durations, helping tuning personnel quickly locate dispatch anomalies, as shown in [**Figure 12** Operator dispatch duration statistics](#operator-dispatch-duration-statistics). For field descriptions, see [**Table 11** Operator dispatch duration statistics field description](#operator_dispatch_duration_statistics_fields).
+  Operator dispatch issues are common and typical Host Bound problems. The tool supports breakdown analysis of primary and secondary pipeline durations, helping tuning personnel quickly locate dispatch anomalies, as shown in [**Figure 63** Operator dispatch duration statistics](#operator-dispatch-duration-statistics). For field descriptions, see [**Table 17** Operator dispatch duration statistics field description](#operator_dispatch_duration_statistics_fields).
 
-  **Figure 12** Operator dispatch duration statistics<a id="operator-dispatch-duration-statistics"></a>
+  **Figure 63** Operator dispatch duration statistics<a id="operator-dispatch-duration-statistics"></a>
+
   ![](../figures/system_tuning/operator_kernel_time_1.png "Operator dispatch duration statistics")
 
-  **Table 11** Description of operator dispatch duration statistics fields<a id="operator_dispatch_duration_statistics_fields"></a>
+  **Table 17** Description of operator dispatch duration statistics fields<a id="operator_dispatch_duration_statistics_fields"></a>
 
   |Field|Description|
   |--|--|
@@ -1358,13 +1431,13 @@ On the **System View** tab page, when you select **Stats System View**, the tab 
 
 - Operator MFU Analysis
 
-  Operator MFU analysis analyzes the model FLOPs utilization (MFU) of operators from profiling data to help identify whether core compute operators make full use of the theoretical computing power of the chip. The data is generated by msprof-analyze and shows the OperatorMFU table of cluster_analysis.db, as shown in [**Figure 13** Operator MFU Analysis](#operator-mfu-analysis). For details about the fields, see [**Table 12** Operator MFU Analysis fields](#operator-mfu-analysis-fields).
+  Operator MFU analysis analyzes the model FLOPs utilization (MFU) of operators from profile data to help identify whether core compute operators make full use of the theoretical computing power of the chip. The data is generated by msprof-analyze and shows the OperatorMFU table of cluster_analysis.db, as shown in [**Figure 64** Operator MFU Analysis](#operator-mfu-analysis). For details about the fields, see [**Table 18** Operator MFU Analysis fields](#operator-mfu-analysis-fields).
 
-  **Figure 13** Operator MFU Analysis<a id="operator-mfu-analysis"></a>
+  **Figure 64** Operator MFU Analysis<a id="operator-mfu-analysis"></a>
 
   ![](../figures/system_tuning/operator_mfu_analysis_1.png "Operator MFU Analysis")
 
-  **Table 12** Operator MFU Analysis fields<a id="operator-mfu-analysis-fields"></a>
+  **Table 18** Operator MFU Analysis fields<a id="operator-mfu-analysis-fields"></a>
 
   |Field|Description|
   |--|--|
@@ -1388,15 +1461,15 @@ On the **System View** tab, when **Expert System View** is selected, the page co
 
 The **Expert Analysis** tab page displays the abnormal metrics in the unit.
 
-There are six types of expert advice systems: **Affinity API**, **Affinity Optimizer**, **AICPU Operators**, **ACLNN Operators**, **Operators Fusion**, and **Operators Dispatch**, as shown in [**Figure 13** Expert System View](#expert-system-view). For details about the fields, see [**Table 12** Expert System View fields](#expert-system-view-fields).
+There are six types of expert advice systems: **Affinity API**, **Affinity Optimizer**, **AICPU Operators**, **ACLNN Operators**, **Operators Fusion**, and **Operators Dispatch**, as shown in [**Figure 65** Expert System View](#expert-system-view). For details about the fields, see [**Table 19** Expert System View fields](#expert-system-view-fields).
 
 If you select any advice system, the details about the advice system are displayed in the right pane. Click `Click` in the **Click to Timeline** column to go to the specific location of the operator in the timeline view. The **Slice Detail** tab page in area 4 (data pane) displays the details about the operator.
 
-**Figure 13** Expert System View <a id="expert-system-view"></a>
+**Figure 65** Expert System View <a id="expert-system-view"></a>
 
 ![Expert System View](../figures/system_tuning/expert_system_view_1.png "Expert System View")
 
-**Table 12** Expert System View fields <a id="expert-system-view-fields"></a>
+**Table 19** Expert System View fields <a id="expert-system-view-fields"></a>
 
 |Field|Description|
 |--|--|
@@ -1418,13 +1491,13 @@ If you select any advice system, the details about the advice system are display
 
 On the **Timeline** tab page, operator information can be displayed in the event view.
 
-On the **Timeline** tab page, right-click the required unit and choose **Show in Events View** from the shortcut menu. The **System View** tab page is displayed. By default, **Events View** is selected in the left pane. The details about all operators of the unit are displayed in the right pane, as shown in [**Figure 14** Events View](#events-view). For details about the fields, see [**Table 13** Events View fields](#events-view-fields).
+On the **Timeline** tab page, right-click the required unit and select **Show in Events View** from the shortcut menu. The **System View** tab page is displayed. By default, **Events View** is selected in the left pane. The details about all operators of the unit are displayed in the right pane, as shown in [**Figure 66** Events View](#events-view). For details about the fields, see [**Table 20** Events View fields](#events-view-fields).
 
-**Figure 14** Events View <a id="events-view"></a>
+**Figure 66** Events View <a id="events-view"></a>
 
 ![Events View](../figures/system_tuning/event_view_1.png "Events View")
 
-**Table 13** Events View fields <a id="events-view-fields"></a>
+**Table 20** Events View fields <a id="events-view-fields"></a>
 
 |Field|Description|
 |--|--|

@@ -10,14 +10,16 @@
   [![Exact Search](https://badgen.net/badge/Exact%20Search/ReadTheDocs/blue)](https://msinsight.readthedocs.io/zh-cn/latest/)
   [![Ascend Community](https://badgen.net/badge/Ascend%20Community/Community/blue)](https://www.hiascend.com/en/developer/software/mindstudio)
   [![Report Issues](https://badgen.net/badge/Report%20Issues/Issues/blue)](https://gitcode.com/Ascend/msinsight/issues)
-  [![Version](https://badgen.net/badge/Version/26.2.0/blue)](https://gitcode.com/Ascend/msinsight/releases)
+  [![Version](https://badgen.net/badge/Version/26.3.0/blue)](https://gitcode.com/Ascend/msinsight/releases)
 </div>
 
-English | [简体中文](https://gitcode.com/Ascend/msinsight/blob/master/README.md)
+English | [简体中文](./README.md)
 
 ## ✨ Latest News
 
 <span style="font-size:14px;">
+
+🔹 **[2026.12.19]**: MindStudio Insight 26.3.0 improves device idle time attribution, navigation between Memory and Timeline, msprof Ftrace import, and cluster communication analysis.
 
 🔹 **[2026.10.19]**: MindStudio Insight 26.2.0 is released, with continuous enhancements in native PyTorch Trace import, memory snapshot analysis, Timeline hardware metrics, and the operator tuning experience.
 
@@ -78,7 +80,7 @@ For detailed usage and feature descriptions of the tool, see the following docum
 
 ## 💡 Typical Cases
 
-Help users understand and master the tool through typical problem scenarios:<br>
+Help users understand and master the tool through typical problem scenarios. For details, see [MindStudio Insight Case Studies](./docs/en/best_practices/README.md).<br>
 
 ## ❓ FAQs
 
@@ -94,16 +96,16 @@ To improve document lookup efficiency, we provide multiple efficient search meth
 ## 🛠️ Contribution
 
 Welcome to contribute to the MindStudio Insight project:<br>
-🔹 For the contribution process, see [Contributing Guide](https://gitcode.com/Ascend/msinsight/blob/master/CONTRIBUTING.md).<br>
+🔹 For the contribution process, see [Contributing Guide](./CONTRIBUTING.md).<br>
 🔹 For the development environment, build method, and project structure, see [Development Guide](./docs/en/development_guide/develop_guide.md).
 
 ## ⚖️ Related Notes
 
 🔹 [Release Notes](https://gitcode.com/Ascend/msinsight/releases)<br>
-🔹 [Project License](https://gitcode.com/Ascend/msinsight/blob/master/License)<br>
-🔹 [Documentation License](https://gitcode.com/Ascend/msinsight/blob/master/docs/LICENSE)<br>
+🔹 [Project License](./License)<br>
+🔹 [Documentation License](./docs/LICENSE)<br>
 🔹 [Security Statement](./docs/en/legal/security_statement.md)<br>
-🔹 [Disclaimer](https://gitcode.com/Ascend/msinsight/blob/master/DISCLAIMER.md)
+🔹 [Disclaimer](./DISCLAIMER.md)
 
 ## 🤝 Suggestions and Communication
 

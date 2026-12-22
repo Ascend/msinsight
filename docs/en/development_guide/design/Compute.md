@@ -108,7 +108,7 @@ A 4096-byte additional data block (storing file path information):
 /home/matmul_leakyrelu_custom.cpp
 ```
 
-Data block content description (i.e., the C++ source code content):
+Data block content description (that is, the C++ source code content):
 
 ```C++
 # include "kernel_operator.h"\n# include "lib/matmul_intf.h"\n\nusing namespace ...
@@ -1075,9 +1075,9 @@ Data Type Table
 
 | Type | Name | Data Content |
 | --- | --- | --- |
-| 0x01 | SOURCE | Operator source code, i.e., the content of the cpp file |
-| 0x03 | API_FILE | Source code line information, i.e., the files section of api.json |
-| 0x04 | API_INSTR | Instruction line information, i.e., the instructions section of api.json |
+| 0x01 | SOURCE | Operator source code, that is, the content of the cpp file |
+| 0x03 | API_FILE | Source code line information, that is, the files section of api.json |
+| 0x04 | API_INSTR | Instruction line information, that is, the instructions section of api.json |
 
 ### Data Body Format
 
@@ -1091,7 +1091,7 @@ Binary Structure Description
 /home/matmul_leakyrelu_custom.cpp
 ```
 
-Data Block Content Description (i.e., cpp source code content):
+Data Block Content Description (that is, cpp source code content):
 
 ```text
 #include "kernel_operator.h"\n#include "lib/matmul_intf.h"\n\nusing namespace ...
@@ -1102,7 +1102,7 @@ Data Block Content Description (i.e., cpp source code content):
 Binary Structure Description
 
 ![compute_hot_instructions_api_file_binary](./figures/compute_hot_instructions_api_file_binary.png)
-Data Block Content Description (i.e., the files section in api.json):
+Data Block Content Description (that is, the files section in api.json):
 
 ```json
 {
@@ -1151,7 +1151,7 @@ Data Block Content Description (i.e., the files section in api.json):
 Binary Structure Description
 
 ![compute_hot_instructions_api_instr_binary](./figures/compute_hot_instructions_api_instr_binary.png)
-Data Block Content Description (i.e., the Instructions section in api.json):
+Data Block Content Description (that is, the Instructions section in api.json):
 
 ```json
 {

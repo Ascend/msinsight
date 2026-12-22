@@ -38,7 +38,7 @@ In addition, the Timeline provides the connection relationship `async_npu` from 
 
 ## What Is Overlap Analysis?
 
-Events at the NPU layer (i.e., the Ascend Hardware layer) can be broadly classified into two types: computing events and communication events. Overlap Analysis refers to the categorized statistics obtained after vertical projection of the NPU layer. Computing represents the vertical projection of computing operators.
+Events at the NPU layer (that is, the Ascend Hardware layer) can be broadly classified into two types: computing events and communication events. Overlap Analysis refers to the categorized statistics obtained after vertical projection of the NPU layer. Computing represents the vertical projection of computing operators.
 
 ![image.png](figures/Timeline_Common_Lanes_and_Interface/overlap-computing.png)
 
@@ -50,7 +50,7 @@ Communication Not Overlapped refers to the communication time not covered by com
 
 ![image.png](figures/Timeline_Common_Lanes_and_Interface/overlap-communication-not-overlapped.png)
 
-Free represents the time during which the NPU is neither computing nor communicating, i.e., idle time. In an ideal scenario, the pipeline on the NPU side should avoid idle time as much as possible, minimizing scenarios where the NPU waits for the host. If the Free Time proportion is high (for example, exceeding 10%), it indicates a Host dispatch bottleneck, where the NPU is waiting for the host to dispatch tasks. In such cases, optimization should focus on the host, such as pipeline optimization, core binding optimization, and enabling CPU high-performance mode.
+Free represents the time during which the NPU is neither computing nor communicating, that is, idle time. In an ideal scenario, the pipeline on the NPU side should avoid idle time as much as possible, minimizing scenarios where the NPU waits for the host. If the Free Time proportion is high (for example, exceeding 10%), it indicates a Host dispatch bottleneck, where the NPU is waiting for the host to dispatch tasks. In such cases, optimization should focus on the host, such as pipeline optimization, CPU pinning optimization, and enabling CPU high-performance mode.
 
 ![image.png](figures/Timeline_Common_Lanes_and_Interface/overlap-free-time.png)
 
@@ -87,4 +87,4 @@ The typical manifestations of a dispatch bottleneck on the Timeline are as follo
 
 ![/ad4f2978-a0c3-4ddb-bea8-2ac5754b4cb8.png](figures/Timeline_Common_Lanes_and_Interface/dispatch-bottleneck-async-npu.png)
 
-For dispatch bottlenecks, refer to [Scheduling Optimization](https://www.hiascend.com/document/detail/en/Pytorch/latest/ptmoddevg/trainingmigrguide/FrameworkPTAdapter/26.0.0/en/pytorch_model_migration_fine_tuning/pipeline_opt.md) for general optimization approaches in PyTorch scenarios, and refer to [Delivery Exception Analysis](https://gitcode.com/Ascend/mstt/blob/master/docs/en/best_practices/general_performance_issue_troubleshooting_guide/solution_to_top3.md#dispatch-anomaly-analysis) for troubleshooting approaches.
+For dispatch bottlenecks, refer to [Scheduling Optimization](https://www.hiascend.com/document/detail/en/Pytorch/latest/ptmoddevg/trainingmigrguide/FrameworkPTAdapter/26.0.0/en/pytorch_model_migration_fine_tuning/pipeline_opt.md) for general optimization approaches in PyTorch scenarios, and refer to [Delivery Exception Analysis](https://gitcode.com/Ascend/mstt/blob/26.3.0/docs/en/best_practices/general_performance_issue_troubleshooting_guide/solution_to_top3.md#dispatch-anomaly-analysis) for troubleshooting approaches.

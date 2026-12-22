@@ -63,7 +63,7 @@ The **Communication Matrix** tab page displays information about communication o
 |Wait Time(ms)|Waiting duration. Synchronization is performed before two nodes communicate with each other to ensure that communication is established after the two nodes are synchronized.|
 |Synchronization Time Ratio|Synchronization duration ratio. **Synchronization Time Ratio** = **Synchronization Time**/(**Synchronization Time** + **Transit Time**). A larger synchronization duration ratio before communication indicates a lower communication efficiency, which may be caused by slow ranks.|
 |Wait Time Ratio|Wait time ratio of a communication operator. **Wait Time Ratio** = **Wait Time**/(**Wait Time** + **Transit Time**). A larger wait time ratio indicates that the wait time of the node accounts for a larger proportion of the total communication duration, and the communication efficiency is lower.|
-|Idle Time(ms)|Duration for communication operator delivery. **Idle Time** = **Elapsed Time** – **Transit Time** – **Wait Time**|
+|Idle Time(ms)|Duration for communication operator dispatch. **Idle Time** = **Elapsed Time** – **Transit Time** – **Wait Time**|
 |SDMA BW(GB)|SDMA bandwidth.|
 |RDMA BW(GB)|RDMA bandwidth.|
 |Bandwidth Analysis|Bandwidth analysis. Click `See more` to view the bandwidth details of the specified operator on the corresponding node, as shown in [**Figure 3** Bandwidth analysis](#bandwidth-analysis).|
@@ -108,29 +108,28 @@ This column displays communication performance by operator, including the commun
 |Wait Time(ms)|Wait duration (ms). Synchronization is performed before two ranks communicate with each other.|
 |Synchronization Time Ratio|Synchronization duration ratio. The calculation formula is **Synchronization Time**/(**Synchronization Time** + **Transit Time**).|
 |Wait Time Ratio|Waiting duration ratio. The calculation formula is **Wait Time**/(**Wait Time** + **Transit Time**).|
-|Idle Time(ms)|Duration for communication operator delivery. **Idle Time** = **Elapsed Time** – **Transit Time** – **Wait Time**|
+|Idle Time(ms)|Duration for communication operator dispatch. **Idle Time** = **Elapsed Time** – **Transit Time** – **Wait Time**|
 |SDMA BW(GB)|SDMA bandwidth.|
 |RDMA BW(GB)|RDMA bandwidth.|
 |Operation|Click `Show in Timeline` to view the corresponding communication operator on the timeline page. Click `Show in Thumbnail` to view the operator in the communication operator thumbnail.|
 
 The advice provides data analysis including bandwidth description, byte alignment analysis, communication retransmission analysis, and communication packet analysis, and suggestions. You can further locate the slow rank and specific operator based on the advice in the parallel strategy analysis on the overview page.
 
--
+**Communication Link Type Description**<a id="communication-link-type-description"></a>
 
-> The following content is sourced from the communication link type chapter of *Performance Tuning Tool Guide*. In case of updates, refer to the source document.
 > The following content is sourced from the "Communication Link Type" chapter of the *Performance Tuning Tool Guide*. If it is updated, the source document prevails.
 
-In communication analysis, data transmission is completed through different link types. The description of each link type is shown in [**Table 19** Communication link type description](#communication-link-type-description).
+In communication analysis, data transmission is completed through different link types. The description of each link type is shown in [**Table 5** Communication link type description](#communication-link-type-description).
 
-**Table 19** Communication link type description<a id="communication-link-type-description"></a>
+**Table 5** Communication link type description<a id="communication-link-type-description"></a>
 
 |Link Type|Full Name|Description|Applicable Scenario|Empirical Bandwidth Reference (GB/s)|
 |--|--|--|--|--|
-|SDMA|Shared Direct Memory Access|Intra-node inter-device communication link, i.e., data transmission between different NPUs within the same server.|Single-machine multi-rank scenario, communication between NPUs within the same server.|-|
+|SDMA|Shared Direct Memory Access|Intra-node inter-device communication link, that is, data transmission between different NPUs within the same server.|Single-machine multi-rank scenario, communication between NPUs within the same server.|-|
 |HCCS|Huawei Cache Coherence System|A subtype of SDMA, an intra-node communication link based on the Huawei Cache Coherence System.|Communication between NPUs interconnected via HCCS within the same server.|18|
 |PCIe|Peripheral Component Interconnect Express|A subtype of SDMA, an intra-node communication link based on the PCIe bus.|Communication between NPUs connected via PCIe within the same server.|20|
 |SIO|Serial Input/Output|A subtype of SDMA, an intra-node communication link based on serial input/output.|Intra-node communication under specific hardware topologies.|-|
-|RDMA|Remote Direct Memory Access|Cross-node inter-device communication link, i.e., direct memory access between NPUs on different servers.|Multi-machine multi-rank scenario, communication between NPUs across servers.|12.5|
+|RDMA|Remote Direct Memory Access|Cross-node inter-device communication link, that is, direct memory access between NPUs on different servers.|Multi-machine multi-rank scenario, communication between NPUs across servers.|12.5|
 |UB|Unified Bus|A high-speed interconnect dedicated to Ascend SuperPoDs for communication between devices in the same SuperPoD.|NPU communication over UB within the same SuperPoD.|-|
 
 > [!NOTE]
@@ -154,13 +153,13 @@ Bandwidth description: displays the maximum, minimum, and average values of the 
 
 - The **Communication** tab page supports the display of communication operator thumbnails.
     - On the **Communication** tab page, select the required information from the drop-down lists in the upper part of the page. The corresponding communication operator thumbnail is displayed.
-    - Click a single operator in the communication operator thumbnail. The rank ID, operator name, start time, and elapsed time of the operator are displayed, as shown in [**Figure 1** Communication operator thumbnail](#communication-operator-thumbnail). For details about the fields in the figure, see [**Table 1** Operator fields displayed in the hover box](#operator-fields-displayed-in-the-hover-box).
+    - Click a single operator in the communication operator thumbnail. The rank ID, operator name, start time, and elapsed time of the operator are displayed, as shown in [**Figure 6** Communication operator thumbnail](#communication-operator-thumbnail). For details about the fields in the figure, see [**Table 6** Operator fields displayed in the hover box](#operator-fields-displayed-in-the-hover-box).
 
-        **Figure 1** Communication operator thumbnail<a id="communication-operator-thumbnail"></a>
+        **Figure 6** Communication operator thumbnail<a id="communication-operator-thumbnail"></a>
 
         ![Communication operator thumbnail](../figures/system_tuning/communication_operator_thumbnail_1.png "Communication operator thumbnail")
 
-        **Table 1** Operator fields displayed in the hover box <a id="operator-fields-displayed-in-the-hover-box"></a>
+        **Table 6** Operator fields displayed in the hover box <a id="operator-fields-displayed-in-the-hover-box"></a>
 
       |Field|Description|
       |--|--|
@@ -192,19 +191,19 @@ Zoom is anchored at the pointer inside the plot, or at the view center when the 
 
 On the **Communication** tab page, the operators in the communication operator thumbnail can be found in the timeline view.
 
-On the **Communication** tab page, right-click a single operator in the communication operator thumbnail display area and choose **Find in Timeline** from the shortcut menu. The operator is displayed in the timeline view, as shown in [**Figure 2** Find in Timeline](#find-in-timeline).
+On the **Communication** tab page, right-click a single operator in the communication operator thumbnail display area and choose **Find in Timeline** from the shortcut menu. The operator is displayed in the timeline view, as shown in [**Figure 7** Find in Timeline](#find-in-timeline).
 
-**Figure 2** Find in Timeline<a id="find-in-timeline"></a>
+**Figure 7** Find in Timeline<a id="find-in-timeline"></a>
 
 ![Find in Timeline](../figures/system_tuning/jump_to_timeline_view_1.png "Find in Timeline")
 
-On the **Timeline** tab page, right-click a communication operator and choose **Find in Communication** from the shortcut menu. The communication operator thumbnail is displayed on the **Communication** tab page. The filter box automatically matches the operator information, as shown in [**Figure 3** Find in Communication](#find-in-communication).
+On the **Timeline** tab page, right-click a communication operator and select **Find in Communication** from the shortcut menu. The communication operator thumbnail is displayed on the **Communication** tab page. The filter box automatically matches the operator information, as shown in [**Figure 8** Find in Communication](#find-in-communication).
 
 > [!NOTE]
 >
 > The communication operator in the **Plane** unit does not support the **Find in Communication** function. The communication operator thumbnail on the **Communication** tab page cannot be displayed.
 
-**Figure 3** Find in Communication <a id="find-in-communication"></a>
+**Figure 8** Find in Communication <a id="find-in-communication"></a>
 
 ![](../figures/system_tuning/jump_to_communication_operator_thumbnail_1.png "Find in Communication")
 
@@ -212,19 +211,19 @@ On the **Timeline** tab page, right-click a communication operator and choose **
 
 In the communication operator thumbnail of the same communication group, you can align the names of communication operators by one click to view the communication status of the same operator in each rank.
 
-On the **Communication** tab page, select the required communication group. In the communication operator thumbnail display area, right-click a single operator and choose **Align according to selected operator** from the shortcut menu. The operators with the same name in the communication group are aligned by time. The alignment policy is to align the tail time with the last operator, as shown in [**Figure 4** Operator alignment](#operator-alignment).
+On the **Communication** tab page, select the required communication group. In the communication operator thumbnail display area, right-click a single operator and select **Align according to selected operator** from the shortcut menu. The operators with the same name in the communication group are aligned by time. The alignment policy is to align the tail time with the last operator, as shown in [**Figure 9** Operator alignment](#operator-alignment).
 
 To cancel operator alignment, right-click any operator and choose **Restore default state** from the shortcut menu. The initial communication operator thumbnail is displayed.
 
-**Figure 4** Operator alignment<a id="operator-alignment"></a>
+**Figure 9** Operator alignment<a id="operator-alignment"></a>
 
 ![Operator alignment](../figures/system_tuning/operator_alignment_1.png "Operator alignment")
 
 **Filtering the Data Visible Range**
 
-When **Communication Matrix** is selected, enter a visible range next to **Visible Range** and click `Confirm`. The communication matrix model graph is dynamically refreshed based on the selected range, as shown in [**Figure 5** Visible Range](#visible-range).
+When **Communication Matrix** is selected, enter a visible range next to **Visible Range** and click `Confirm`. The communication matrix model graph is dynamically refreshed based on the selected range, as shown in [**Figure 10** Visible Range](#visible-range).
 
-**Figure 5** Visible Range<a id="visible-range"></a>
+**Figure 10** Visible Range<a id="visible-range"></a>
 
 ![visible Range](../figures/system_tuning/filter_range_1.png "Visible Range")
 
@@ -232,9 +231,9 @@ When **Communication Matrix** is selected, enter a visible range next to **Visib
 
 When **Communication Duration Analysis** is selected, you can quickly analyze and locate abnormal operators through the communication operator thumbnail.
 
-MindStudio Insight automatically checks if slow ranks and abnormal operator exist. It can display the top 3 slowest ranks and top 3 most abnormal operators on the communication operator thumbnail, as shown in [**Figure 6** Slow rank list](#slow-rank-list). [**Table 2** Fields in the slow rank list](#fields-in-the-slow-rank-list) describes the fields about slow ranks and abnormal operators. You can analyze and optimize operator performance based on the information.
+MindStudio Insight automatically checks if slow ranks and abnormal operator exist. It can display the top 3 slowest ranks and top 3 most abnormal operators on the communication operator thumbnail, as shown in [**Figure 11** Slow rank list](#slow-rank-list). [**Table 7** Fields in the slow rank list](#fields-in-the-slow-rank-list) describes the fields about slow ranks and abnormal operators. You can analyze and optimize operator performance based on the information.
 
-**Figure 6** Slow rank list <a id="slow-rank-list"></a>
+**Figure 11** Slow rank list <a id="slow-rank-list"></a>
 
 ![Slow rank list](../figures/system_tuning/slow_card_list_1.png "Slow rank list")
 
@@ -243,7 +242,7 @@ MindStudio Insight automatically checks if slow ranks and abnormal operator exis
 > - When **Operator Name** is set to **Total Op Info**, the slow rank and abnormal operator list can be displayed in the **Communication** thumbnail. Otherwise, the list is not displayed.
 > - The communication analysis is not supported for the communication group that contains the P2P or alltoallv operator, and the slow rank and abnormal operator list is not displayed.
 
-**Table 2** Fields in the slow rank list <a id="fields-in-the-slow-rank-list"></a>
+**Table 7** Fields in the slow rank list <a id="fields-in-the-slow-rank-list"></a>
 
 |Field|Description|
 |--|--|
@@ -265,9 +264,9 @@ MindStudio Insight allows developers to compare cluster data to intuitively and 
 
 - Communication Matrix
 
-    In comparison mode, if you select **Communication Matrix**, the differences in the communication matrix model graph are displayed. If you select any model box, the comparison data and baseline data are displayed, as shown in [**Figure 7** Communication matrix comparison mode](#communication-matrix-comparison-mode).
+    In comparison mode, if you select **Communication Matrix**, the differences in the communication matrix model graph are displayed. If you select any model box, the comparison data and baseline data are displayed, as shown in [**Figure 12** Communication matrix comparison mode](#communication-matrix-comparison-mode).
 
-    **Figure 7** Communication matrix comparison mode<a id="communication-matrix-comparison-mode"></a>
+    **Figure 12** Communication matrix comparison mode<a id="communication-matrix-comparison-mode"></a>
 
     ![Communication matrix comparison mode](../figures/system_tuning/communication_matrix_comparison_mode_1.png "Communication matrix comparison mode")
 
@@ -275,14 +274,14 @@ MindStudio Insight allows developers to compare cluster data to intuitively and 
 
     In comparison mode, if you select **Communication Duration Analysis**, the **Communication** tab page displays the comparison step ID and baseline step ID. **Communication Group** displays the union set of the comparison data and baseline data, and **Operator Name** is fixed to **Total Op Info**.
 
-    In the communication operator thumbnail, select the corresponding operator to display the details of the comparison data and baseline data. In the communication duration bar chart, select a bar chart to display the difference between the comparison data and baseline data, as shown in [**Figure 8** Communication in comparison mode](#communication-in-comparison-mode).
+    In the communication operator thumbnail, select the corresponding operator to display the details of the comparison data and baseline data. In the communication duration bar chart, select a bar chart to display the difference between the comparison data and baseline data, as shown in [**Figure 13** Communication in comparison mode](#communication-in-comparison-mode).
 
-    **Figure 8** Communication in comparison mode<a id="communication-in-comparison-mode"></a>
+    **Figure 13** Communication in comparison mode<a id="communication-in-comparison-mode"></a>
 
     ![Communication in comparison mode](../figures/system_tuning/communication_interface_comparison_mode_1.png "Communication in comparison mode")
 
-    In the **Data Analysis of Communication Time** area, no **Bandwidth Analysis** parameter is displayed, but the difference between the comparison data and the baseline data is displayed. Click `see more` in the **Details** column to display the details about the comparison data and baseline data, as shown in [**Figure 9** Comparison details in the Data Analysis of Communication Time area](#comparison-details-in-the-data-analysis-of-communication-time-area).
+    In the **Data Analysis of Communication Time** area, no **Bandwidth Analysis** parameter is displayed, but the difference between the comparison data and the baseline data is displayed. Click `see more` in the **Details** column to display the details about the comparison data and baseline data, as shown in [**Figure 14** Comparison details in the Data Analysis of Communication Time area](#comparison-details-in-the-data-analysis-of-communication-time-area).
 
-    **Figure 9** Comparison details in the Data Analysis of Communication Time area <a id="comparison-details-in-the-data-analysis-of-communication-time-area"></a>
+    **Figure 14** Comparison details in the Data Analysis of Communication Time area <a id="comparison-details-in-the-data-analysis-of-communication-time-area"></a>
 
     ![Comparison details in the Data Analysis of Communication Time area](../figures/system_tuning/communication_duration_data_analysis_comparison_details_1.png "Comparison details in the Data Analysis of Communication Time area")

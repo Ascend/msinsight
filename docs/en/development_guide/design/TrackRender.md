@@ -10,9 +10,7 @@ Unit rendering in the Timeline involves the following areas:
 
 ## 2. Component Relationship
 
-![Component Relationship Diagram (UI hierarchy)](./figures/track-render/components-en-us.png "Component Relationship Diagram (UI hierarchy)")
-
-![Component Relationship Diagram (class hierarchy)](./figures/track-render/components-en.png "Component Relationship Diagram (class hierarchy)")
+![Component Relationship Diagram](./figures/track-render/components-en.png "Component Relationship Diagram")
 
 ## 3. Timeline Area
 
@@ -100,7 +98,7 @@ Unit classes are defined in AscendUnit.tsx. The following lists the chart type r
 
    ![Card-type unit initialization](./figures/track-render/content-1.png)
 
-2. Single-rank parsing success (parse/success): After each rank is successfully parsed, the backend returns a parsing success event containing the rank's detailed data (such as child unit data children, metadata, etc.). Iterate through children, instantiate different unit types based on the data type type, and add the child units to the corresponding parent unit in session.units.
+2. Single-rank parsing success (parse/success): After each rank is successfully parsed, the backend returns a parsing success event containing the rank's detailed data (such as child unit data children, metadata). Iterate through children, instantiate different unit types based on the data type type, and add the child units to the corresponding parent unit in session.units.
 
    ![Sub-unit type](./figures/track-render/content-2.png)
 

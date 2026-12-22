@@ -2,7 +2,7 @@
 
 MindStudio Insight supports importing system profile data of models running on Ascend AI Processors, collected by the [msProf](https://gitcode.com/Ascend/msprof) tool. Based on the key performance metrics displayed, you can quickly identify software and hardware performance bottlenecks of the model and perform system performance tuning.
 
-This document uses two-server 16-rank sample data as an example to demonstrate how to progressively locate system performance bottlenecks caused by fast/slow ranks (i.e., performance imbalance among ranks) from the **Summary**, **Communication**, and **Timeline** tabs.
+This document uses two-server 16-rank sample data as an example to demonstrate how to progressively locate system performance bottlenecks caused by fast/slow ranks (that is, performance imbalance among ranks) from the **Summary**, **Communication**, and **Timeline** tabs.
 
 ## 1. Scope and Prerequisites
 
@@ -33,7 +33,7 @@ This document is intended for developers who want to quickly experience the syst
 
 Click to download the [system data](https://gitcode.com/zhangruoyu2/msinsight-quick-start-demo/blob/main/system).
 
-After downloading, verify that the directory contains the following structure:
+The downloaded `system` directory contains six `multi-node-*.zip` packages. Extract all of them into the same directory, and then verify that the directory contains the following structure:
 
 ```text
 └─system

@@ -77,9 +77,29 @@ It is recommended to read the developer documentation in the following order.
 
 When reading design documents, first verify whether the code paths, interface commands, and data structures in the documents are still consistent with the source code. If you modify interfaces, data fields, or page interactions, update the corresponding design documents accordingly.
 
+### 1.4 Backend Text and Windows Boundary Encoding
+
+Backend business text, path strings, and frontend/backend JSON messages use UTF-8 consistently, usually through `std::string`.
+Windows file, plugin, command-line, and environment variable interfaces are explicitly converted to UTF-16 at adaptation boundaries; wide-character names and paths are converted back to UTF-8 when returned to the business layer.
+On Windows, `StringUtil::String2WString` and `WString2String` perform UTF-8 to UTF-16 and UTF-16 to UTF-8 conversion, respectively.
+They use strict conversion: an empty input returns an empty string, and invalid input or conversion failure also returns an empty string.
+
+- SQLite file names, text binding, and query results use the UTF-8 APIs and are not converted according to the Windows local code page.
+- JSON files and JSON fragments in binary formats are processed as UTF-8 bytes. Wide-character paths affect only how files are opened; ordinary file streams and binary data are not transcoded.
+- File streams are opened consistently through `FileUtil::OpenRead` and `FileUtil::OpenWrite`, and C standard library file APIs use
+  `FileUtil::OpenCFile`; callers still call `fclose()` explicitly. Path parameters are consistently UTF-8; the caller's open mode is preserved and file contents are not transcoded.
+  The basic open APIs do not perform security checks or call the logging system. Business code retains existing path validation and continues to use
+  `OpenReadFileSafely` when safe reads are required. Business code does not duplicate platform branches that combine `ConvertToLongPathW` with file stream `open()` or `_wfopen()`.
+  The few locations that call Win32 APIs directly continue to use `ConvertToLongPathW`; existing long-path prefix rules remain unchanged.
+- Requests are parsed directly as UTF-8, and ordinary responses, basic error responses, and events are serialized directly as UTF-8.
+  The WebSocket send layer sends the serialized result directly and follows the UTF-8 convention of the business layer without scanning the message encoding again.
+- Logs and CSV exports retain UTF-8 business text; redirected subprocess output remains in its original bytes, and its encoding must be handled separately according to the specific program's contract.
+  Snapshot progress logs are explicitly written as UTF-8 by `scripts/MemSnapDump/util/logger.py`; redirected logs for cluster analysis are not transcoded generically.
+- Do not rely on changing the system code page or the global locale. Windows boundaries use the existing strict UTF-8/UTF-16 conversion APIs to handle conversion failures.
+
 ## 2. Quickly Setting Up and Running the Tool in Linux Environment
 
-MindStudio Insight is a cross-platform tool. This document uses the **Linux development environment** as the main line to describe the local development, debugging, and submission process. For Windows, macOS, CLion toolchain configuration, and packaging environment preparation on each platform, see [Development Environment Setup](./environment_setup.md).
+MindStudio Insight is a cross-platform tool. This document uses the **Linux development environment** as the main line to describe the local development, debugging, and submission process. For Windows, macOS, CLion toolchain configuration, and packaging environment setup on each platform, see [Development Environment Setup](./environment_setup.md).
 
 ### 2.1 Preparing Basic Dependencies
 
@@ -1083,7 +1103,7 @@ bash cpp_coverage.sh
 | workers | 1 | Number of parallel workers |
 | baseURL | `http://localhost:5174` | Frontend development service address |
 | headless | true | Default headless mode |
-| viewport | 1920x1080 | Browser viewport size |
+| viewport | 1920×1080 | Browser viewport size |
 | webServer[0] | profiler_server --wsPort=9000 | Automatically starts the backend service |
 | webServer[1] | framework npm run staging | Automatically starts the frontend development service |
 
@@ -1209,7 +1229,7 @@ bash build/mindstudio_insight_gui_run.sh
 
 ##### Windows Environment
 
-- For dependency installation, refer to the [GUI Guide](https://gitcode.com/Ascend/msinsight/blob/master/e2e/README.md)
+- For dependency installation, refer to the [GUI Guide](../../../e2e/README.md)
 
 ```bash
 cd e2e
@@ -1260,7 +1280,7 @@ Example: `[Timeline] Add support for the xxx unit`
 
 ### 5.3 PR Template
 
-Follow the [Pull Request template](https://gitcode.com/Ascend/msinsight/blob/master/.gitcode/PULL_REQUEST_TEMPLATE.md) and fill in the following:
+Follow the [Pull Request template](https://gitcode.com/Ascend/msinsight/blob/26.3.0/.gitcode/PULL_REQUEST_TEMPLATE.md) and fill in the following:
 
 - **PR description**: Describes the changes and the reasons for them, and associates the issue number (if any).
 - **User-facing changes**: Whether API, UI, or other behavioral changes are included.

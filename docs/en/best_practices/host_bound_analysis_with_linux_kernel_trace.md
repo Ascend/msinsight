@@ -1,27 +1,27 @@
-# Host Bound Issue Analysis Based on Linux Kernel Trace
+# Host Bound Issue Analysis Based on Linux Kernel ftrace
 
 ## Background
 
-In large models, the CPU is primarily responsible for task dispatch, while the NPU handles task execution. In live network issues, Host Bound is a frequently occurring issue in both inference and training domains. In profiling, a Host Bound model often manifests as prolonged dispatch time, with corresponding large idle gaps appearing on both the device and host, as shown in the following figure.
+In foundation models, the CPU is primarily responsible for task dispatch, while the NPU handles task execution. In live network issues, Host Bound is a frequently occurring issue in both inference and training domains. In profiling, a Host Bound model often manifests as prolonged dispatch time, with corresponding large idle gaps appearing on both the device and host, as shown in the following figure.
 
 ![Host Bound idle gap example](figures/Host_Bound_Analysis_with_Linux_Kernel_Trace/host-bound-bubble.png)
 
-When analyzing Host Bound issues, Linux kernel ftrace data usually needs to be collected to observe process scheduling on the CPU. MindStudio Insight provides [`ftrace_tools`](https://gitcode.com/Ascend/msinsight/blob/master/scripts/ftrace_tools/ReadMe.md), in which `trace_record.py` collects ftrace data, `trace_convert.py` converts the data format, and `trace_analyze.py` performs offline statistical analysis. These scripts support importing ftrace data and profiling data into the same project for joint analysis.
+When analyzing Host Bound issues, Linux kernel ftrace data usually needs to be collected to observe process scheduling on the CPU. MindStudio Insight provides [`ftrace_tools`](../../../scripts/ftrace_tools/ReadMe.md), in which `trace_record.py` collects ftrace data, `trace_convert.py` converts the data format, and `trace_analyze.py` performs offline statistical analysis. These scripts support importing ftrace data and profile data into the same project for joint analysis.
 
 ## Identification Approach
 
-1. Try general scheduling optimization methods such as core binding, pipeline optimization, and memory allocation library replacement. For scheduling optimization methods of Ascend Extension for PyTorch, see [Scheduling Optimization](https://www.hiascend.com/document/detail/en/Pytorch/latest/ptmoddevg/trainingmigrguide/FrameworkPTAdapter/26.0.0/en/pytorch_model_migration_fine_tuning/pipeline_opt.md).
-2. If the general optimization does not achieve the expected effect, collect ftrace data and profiling data within the same service running period.
+1. Try general scheduling optimization methods such as CPU pinning, pipeline optimization, and memory allocation library replacement. For scheduling optimization methods of Ascend Extension for PyTorch, see [Scheduling Optimization](https://www.hiascend.com/document/detail/en/Pytorch/latest/ptmoddevg/trainingmigrguide/FrameworkPTAdapter/26.0.0/en/pytorch_model_migration_fine_tuning/pipeline_opt.md).
+2. If the general optimization does not achieve the expected effect, collect ftrace data and profile data within the same service running period.
 3. Convert the raw ftrace data to an SQLite DB that MindStudio Insight can import, with priority; use the JSON format only when JSON data already exists, Chrome Trace JSON is required, or an external tool supports only JSON.
-4. Import the converted ftrace data and the profiling data into the same project, and analyze task scheduling with the CPU Scheduling, Process Scheduling, and profiling views.
+4. Import the converted ftrace data and the profile data into the same project, and analyze task scheduling with the CPU Scheduling, Process Scheduling, and profiling views.
 
-> In container scenarios, it is recommended to collect ftrace on the host and profiling in the service container; the two types of data do not need to be collected in the same container. An ordinary unprivileged container usually cannot collect ftrace directly; if collection inside a container is required, additional permission and tracing file system mount requirements must be met. For details, see [FAQ 8.5 in the `ftrace_tools` README](https://gitcode.com/Ascend/msinsight/blob/master/scripts/ftrace_tools/ReadMe.md#85-can-ftrace-collection-be-used-directly-inside-a-container). If the service container does not use the host PID namespace, PID mapping must also be completed as described in [In-Container Collection](#4-in-container-collection).
+> In container scenarios, it is recommended to collect ftrace on the host and profiling in the service container; the two types of data do not need to be collected in the same container. An ordinary unprivileged container usually cannot collect ftrace directly; if collection inside a container is required, additional permission and tracing file system mount requirements must be met. For details, see [FAQ 8.5 in the `ftrace_tools` README](../../../scripts/ftrace_tools/ReadMe.md#85-can-ftrace-collection-be-used-directly-inside-a-container). If the service container does not use the host PID namespace, PID mapping must also be completed as described in [In-Container Collection](#4-in-container-collection).
 
-## Model Profiling Data Collection
+## Model Profile Data Collection
 
-For profiling data collection methods, see the following documents:
+For profile data collection methods, see the following documents:
 
-- [MindStudio Profiler Tool Guide](https://gitcode.com/Ascend/msprof/blob/master/README.md)
+- [MindStudio Profiler Tool Guide](https://gitcode.com/Ascend/msprof/blob/26.3.0/README.md)
 - [msprof General Collection Commands](https://www.hiascend.com/document/detail/en/canncommercial/latest/devaids/Profiling/atlasprofiling_16_0010.html)
 - [PyTorch Training/Online Inference Scenario Performance Analysis](https://www.hiascend.com/document/detail/en/canncommercial/latest/devaids/Profiling/atlasprofiling_16_0006.html)
 
@@ -73,8 +73,8 @@ ftrace usually provides control interfaces and trace data through the tracefs vi
 
 - Use Python 3.10 or later.
 - Run the collection script as the `root` user with ftrace control permissions.
-- Obtain the scripts in the [`scripts/ftrace_tools`](https://gitcode.com/Ascend/msinsight/tree/master/scripts/ftrace_tools) directory from the MindStudio Insight repository.
-- `trace-cmd` is an optional dependency, but it is strongly recommended for this case. The script has a built-in fallback: it prefers `trace-cmd` by default and falls back to reading and writing the tracing file system directly when `trace-cmd` is unavailable. For the collection and conversion methods of the fallback, see the [`ftrace_tools` README](https://gitcode.com/Ascend/msinsight/blob/master/scripts/ftrace_tools/ReadMe.md).
+- Obtain the scripts in the [`scripts/ftrace_tools`](../../../scripts/ftrace_tools/) directory from the MindStudio Insight repository.
+- `trace-cmd` is an optional dependency, but it is strongly recommended for this case. The script has a built-in fallback: it prefers `trace-cmd` by default and falls back to reading and writing the tracing file system directly when `trace-cmd` is unavailable. For the collection and conversion methods of the fallback, see the [`ftrace_tools` README](../../../scripts/ftrace_tools/ReadMe.md).
 
 To install `trace-cmd`, run:
 
@@ -94,21 +94,21 @@ Go to the `scripts/ftrace_tools` directory and start ftrace collection. The foll
 sudo python trace_record.py --record_time=30 --cpu=0-15 --output=trace.dat
 ```
 
-Start the service and collect profiling data within this collection window to ensure that the time periods of the two types of data overlap. If the service runtime is uncertain, you can set `--record_time=-1` for continuous collection and press `Ctrl+C` to stop after the service and profiling collection are finished.
+Start the service and collect profile data within this collection window to ensure that the time periods of the two types of data overlap. If the service runtime is uncertain, you can set `--record_time=-1` for continuous collection and press `Ctrl+C` to stop after the service and profiling collection are finished.
 
-For complete parameters, backend differences, and event loss handling, see the ["Collecting ftrace Data" chapter in the `ftrace_tools` README](https://gitcode.com/Ascend/msinsight/blob/master/scripts/ftrace_tools/ReadMe.md#3-collecting-ftrace-data).
+For complete parameters, backend differences, and event loss handling, see the ["Collecting ftrace Data" chapter in the `ftrace_tools` README](../../../scripts/ftrace_tools/ReadMe.md#3-collecting-ftrace-data).
 
 ### 4. In-Container Collection
 
 It is recommended to collect ftrace on the host and profiling in the service container. If the container does not use the host PID namespace, after the service process is started, the collection side that can access the host `/proc` must use `--NSpid` to generate the PID mapping and pass `pid_mapping.json` through `--pid_mapping` during conversion. The command-line parameter `--NSpid` scans only once at the start of collection, so make sure that the service processes to be mapped already exist before starting ftrace; if service processes are created dynamically during collection, use the programmatic continuous mapping API. For details, see the README link below.
 
-For the permission and mount requirements, PID mapping commands, and usage restrictions of in-container collection, see the ["Container PID Mapping" section in the `ftrace_tools` README](https://gitcode.com/Ascend/msinsight/blob/master/scripts/ftrace_tools/ReadMe.md#43-container-pid-mapping) and [FAQ 8.5](https://gitcode.com/Ascend/msinsight/blob/master/scripts/ftrace_tools/ReadMe.md#85-can-ftrace-be-collected-directly-in-a-container).
+For the permission and mount requirements, PID mapping commands, and usage restrictions of in-container collection, see the ["Container PID Mapping" section in the `ftrace_tools` README](../../../scripts/ftrace_tools/ReadMe.md#43-container-pid-mapping) and [FAQ 8.5](../../../scripts/ftrace_tools/ReadMe.md#85-can-ftrace-collection-be-used-directly-inside-a-container).
 
 ## ftrace Data Conversion
 
-`trace_convert.py` parses the raw ftrace data and exports an SQLite DB or Chrome Trace JSON. For joint analysis in MindStudio Insight, the default SQLite DB is recommended; JSON is mainly used for compatibility with existing JSON data, Chrome Trace JSON, or external tools that support only JSON. For complete parameters and format constraints, see the ["Converting ftrace Data" chapter in the `ftrace_tools` README](https://gitcode.com/Ascend/msinsight/blob/master/scripts/ftrace_tools/ReadMe.md#4-converting-ftrace-data).
+`trace_convert.py` parses the raw ftrace data and exports an SQLite DB or Chrome Trace JSON. For joint analysis in MindStudio Insight, the default SQLite DB is recommended; JSON is mainly used for compatibility with existing JSON data, Chrome Trace JSON, or external tools that support only JSON. For complete parameters and format constraints, see the ["Converting ftrace Data" chapter in the `ftrace_tools` README](../../../scripts/ftrace_tools/ReadMe.md#4-converting-ftrace-data).
 
-For example, if the profiling data is located in `result_dir/ctl_1418857_20251025030529768_ascend_pt` and the `trace-cmd` output is located in `result_dir/trace.dat`, the recommended DB conversion command is as follows:
+For example, if the profile data is located in `result_dir/ctl_1418857_20251025030529768_ascend_pt` and the `trace-cmd` output is located in `result_dir/trace.dat`, the recommended DB conversion command is as follows:
 
 ```bash
 python trace_convert.py \
@@ -120,11 +120,11 @@ python trace_convert.py \
 
 ## Common Host Bound Troubleshooting Workflow
 
-After obtaining ftrace and the corresponding Profiling data, start from Device gaps to trace Host submission, and then narrow the scope by combining the key thread's scheduling state and actual calls. The analysis path is: **align data -> find submission pauses -> select a direction based on symptoms -> verify by comparison.**
+After obtaining ftrace and the corresponding profile data, start from Device gaps to trace Host submission, and then narrow the scope by combining the key thread's scheduling state and actual calls. The analysis path is: **align data -> find submission pauses -> select a direction based on symptoms -> verify by comparison.**
 
 ### 1. Aligning Data and Selecting an Analysis Time Window
 
-Use the [ftrace data conversion](#ftrace-data-conversion) method described earlier to align the timeline and map container PIDs, and import ftrace and Profiling data from the same service run into the same Insight project. Confirm that the collection range covers the CPUs on which the target thread actually ran, the Steps or requests to analyze, and complete scheduling and interrupt events.
+Use the [ftrace data conversion](#ftrace-data-conversion) method described earlier to align the timeline and map container PIDs, and import ftrace and profile data from the same service run into the same Insight project. Confirm that the collection range covers the CPUs on which the target thread actually ran, the Steps or requests to analyze, and complete scheduling and interrupt events.
 
 Choose a representative stable execution window and avoid model initialization, compilation, and shutdown. If a normal Step or a baseline with the same configuration is available, use it as a reference.
 
@@ -146,7 +146,7 @@ First determine whether the key thread is waiting for CPU, blocked, or still Run
 
 | Symptom in the abnormal time window | Possible issue and next step | Case entry |
 | --- | --- | --- |
-| The submission thread has a long `Runnable` period while other tasks occupy its runnable CPUs at the same time | **CPU scheduling contention**. Check the preemption state, competing tasks on the same cores, and affinity to determine whether waiting for CPU slows submission. If CPUs are not busy, also check core binding ranges and container CPU quotas. | [Host Bound Caused by CPU Contention](#joint-analysis-case-locating-host-bound-caused-by-cpu-contention) |
+| The submission thread has a long `Runnable` period while other tasks occupy its runnable CPUs at the same time | **CPU scheduling contention**. Check the preemption state, competing tasks on the same cores, and affinity to determine whether waiting for CPU slows submission. If CPUs are not busy, also check CPU pinning ranges and container CPU quotas. | [Host Bound Caused by CPU Contention](#joint-analysis-case-locating-host-bound-caused-by-cpu-contention) |
 | The submission thread is `Running`, but its CPU has dense or long IRQ/SoftIRQ processing that corresponds to the submission pause | **Interrupt handling occupies the CPU**. Expand the CPU unit and check the interrupt type, execution range, and overlap with the target thread. | [Host Bound Caused by Network SoftIRQs](#joint-analysis-case-locating-host-bound-caused-by-network-softirqs) |
 | The submission thread has a long `Sleeping` period that can be associated with lock acquisition, condition waiting, or a lock-held interval in another thread | **Shared-lock or inter-thread synchronization waiting**. Identify the wait object and release condition, and check whether time-consuming work is inside the critical section. | [Host Bound Caused by Shared-Lock Waiting](#joint-analysis-case-locating-host-bound-caused-by-shared-lock-waiting) |
 | Submission pauses before a new batch or Step, together with long data reads or preprocessing, or consumers waiting for producers | **Insufficient input data supply**. Check the DataLoader, preprocessing threads, and queues along the data preparation chain. If synchronous logging or file I/O blocks business threads, verify this along the actual call path. A producer busy with computation and a sleeping consumer can both cause this symptom. | Data loading and preprocessing cases; synchronous logging and I/O blocking cases |
@@ -173,15 +173,15 @@ This case runs single-rank vLLM inference with the `Qwen/Qwen3-0.6B` model and e
 
 In the problem data, vLLM and 32 `hb_hog*` tasks share CPUs 120-127. The `hb_hog*` tasks periodically perform integer computation and create CPU contention with vLLM. The following analysis uses the available Profiling and ftrace data to locate this scheduling contention.
 
-The fault injection script is [host_bound_fault_lab.py](https://gitcode.com/Ascend/msinsight/blob/master/scripts/ftrace_tools/examples/host_bound_fault_lab.py). For detailed parameters and collection commands, see [Reproducing the CPU Contention Case](#6-reproducing-the-cpu-contention-case) at the end of this case.
+The fault injection script is [host_bound_fault_lab.py](../../../scripts/ftrace_tools/examples/host_bound_fault_lab.py). For detailed parameters and collection commands, see [Reproducing the CPU Contention Case](#6-reproducing-the-cpu-contention-case) at the end of this case.
 
 ### 2. Importing Data and Locating the Target Task
 
-Before importing, use `trace_convert.py` to convert the current ftrace data and use `--profiling_data` to align ftrace timestamps with the corresponding Profiling timeline. If the PID namespaces inside and outside the container differ, also pass `--pid_mapping` during conversion. Then import the Profiling data and converted ftrace data into the same project in MindStudio Insight.
+Before importing, use `trace_convert.py` to convert the current ftrace data and use `--profiling_data` to align ftrace timestamps with the corresponding Profiling timeline. If the PID namespaces inside and outside the container differ, also pass `--pid_mapping` during conversion. Then import the profile data and converted ftrace data into the same project in MindStudio Insight.
 
 ![Joint timeline after importing Profiling and ftrace data](figures/Host_Bound_Analysis_with_Linux_Kernel_Trace/case-import-profiling-and-ftrace.png)
 
-Identify the task to analyze in the Profiling data. In this case, the target task ID is 3169. After container PID mapping, locate `VLLM::EngineCor:3169` in Process Scheduling in ftrace.
+Identify the task to analyze in the profile data. In this case, the target task ID is 3169. After container PID mapping, locate `VLLM::EngineCor:3169` in Process Scheduling in ftrace.
 
 ![Locating the vLLM scheduling task from the Profiling ID and pinning it](figures/Host_Bound_Analysis_with_Linux_Kernel_Trace/case-locate-vllm-task-lane.png)
 
@@ -247,7 +247,7 @@ The abnormally long `Runnable` periods caused by same-core contention and the co
 
 ### 6. Reproducing the CPU Contention Case
 
-This experiment runs vLLM inference and starts 32 periodic CPU-intensive tasks named `hb_hog00` to `hb_hog31`. Each `hb_hog*` has a period of 500 ms, in which about 400 ms is spent on integer computation and about 100 ms on waiting, forming repeated CPU busy intervals. For the complete Fault/Fixed construction, vLLM profiling start and stop, PID/TID metadata recording, and `trace_marker` marking logic, see [`host_bound_fault_lab.py`](https://gitcode.com/Ascend/msinsight/blob/master/scripts/ftrace_tools/examples/host_bound_fault_lab.py).
+This experiment runs vLLM inference and starts 32 periodic CPU-intensive tasks named `hb_hog00` to `hb_hog31`. Each `hb_hog*` has a period of 500 ms, in which about 400 ms is spent on integer computation and about 100 ms on waiting, forming repeated CPU busy intervals. For the complete Fault/Fixed construction, vLLM profiling start and stop, PID/TID metadata recording, and `trace_marker` marking logic, see [`host_bound_fault_lab.py`](../../../scripts/ftrace_tools/examples/host_bound_fault_lab.py).
 
 Before importing vLLM and initializing the model, the Python main process calls `os.sched_setaffinity(0, set(workload_cpus))` to restrict the current main thread to the CPU set specified by `--workload-cpus`. `--workload-cpus` and `--hog-cpus` accept Linux CPU-list notation, for example `120-127` or `120-123,128-131`, with both interval endpoints included. vLLM processes and threads created afterwards usually inherit this CPU affinity initially.
 
@@ -353,7 +353,7 @@ This case runs vLLM inference while using local UDP traffic to create a network 
 
 The vLLM worker CPUs are CPUs 144-151, and the user-space traffic processes `sir_tx*` and `sir_rx*` use CPUs 160-167. The two types of user-space tasks are already isolated, but RPS directs `NET_RX` receive processing to the vLLM worker CPUs. The following analysis uses scheduling and interrupt units to examine Host Bound in this situation.
 
-The fault injection script is [vllm_softirq_fault_lab.py](https://gitcode.com/Ascend/msinsight/blob/master/scripts/ftrace_tools/examples/vllm_softirq_fault_lab.py). For detailed parameters and collection commands, see [Reproducing the Network SoftIRQ Case](#6-reproducing-the-network-softirq-case) at the end of this case.
+The fault injection script is [vllm_softirq_fault_lab.py](../../../scripts/ftrace_tools/examples/vllm_softirq_fault_lab.py). For detailed parameters and collection commands, see [Reproducing the Network SoftIRQ Case](#6-reproducing-the-network-softirq-case) at the end of this case.
 
 ### 2. Only Observing Task States Can Easily Miss the Problem
 
@@ -377,7 +377,7 @@ When a SoftIRQ executes in the context of the current task, it usually does not 
 
 ### 4. Optimizing and Comparing Results
 
-Fixed changes only `--softirq-cpus` from `144-151` to `152-159`; `--workload-cpus 144-151`, `--traffic-worker-cpus 160-167`, the vLLM configuration, and all UDP traffic parameters remain unchanged. CPUs 152-159 are only the `NET_RX` RPS target set in Fixed and do not become exclusive system CPUs. After re-collection, expand both rounds of Profiling data **at the same time scale**. The following figures show Fault and Fixed in order. Fault completes fewer repeated inference segments in the same time range, PyTorch, ACL, and Ascend Hardware operator slices are generally sparser, and the gaps between adjacent segments are longer, whereas task submission and Device computation in Fixed are more compact. This indicates that Host-side submission pacing in Fault is delayed.
+Fixed changes only `--softirq-cpus` from `144-151` to `152-159`; `--workload-cpus 144-151`, `--traffic-worker-cpus 160-167`, the vLLM configuration, and all UDP traffic parameters remain unchanged. CPUs 152-159 are only the `NET_RX` RPS target set in Fixed and do not become exclusive system CPUs. After re-collection, expand both rounds of profile data **at the same time scale**. The following figures show Fault and Fixed in order. Fault completes fewer repeated inference segments in the same time range, PyTorch, ACL, and Ascend Hardware operator slices are generally sparser, and the gaps between adjacent segments are longer, whereas task submission and Device computation in Fixed are more compact. This indicates that Host-side submission pacing in Fault is delayed.
 
 ![Relatively sparse Profiling timeline in Fault](figures/Host_Bound_Analysis_with_Linux_Kernel_Trace/case-softirq-fault-profiling.png)
 
@@ -387,7 +387,7 @@ Pin the CPU units of the corresponding vLLM task in Fault and Fixed respectively
 
 ![Comparison of interrupt events on the target CPU units in Fault and Fixed](figures/Host_Bound_Analysis_with_Linux_Kernel_Trace/case-softirq-fault-fixed-cpu-lane-comparison.png)
 
-After processes are recreated in different rounds, the PID/TID of the target task may change. During comparison, confirm through the task role, Profiling data, and PID mapping that both units belong to the `VLLM::EngineCor` task in the corresponding round. Do not match them directly by numeric ID.
+After processes are recreated in different rounds, the PID/TID of the target task may change. During comparison, confirm through the task role, profile data, and PID mapping that both units belong to the `VLLM::EngineCor` task in the corresponding round. Do not match them directly by numeric ID.
 
 ### 5. Principle and Conclusion
 
@@ -468,7 +468,7 @@ In the stable inference phase in the Overlap Analysis and Ascend Hardware units,
 
 ![Correspondence between the device activity gap and the host pause](../../../scripts/ftrace_tools/assets/vllm_lock_fault/fault_device_gap.png)
 
-Continue tracing the Host call to the Worker that actually executes the model, and search for `LOCK_LAB::lock_wait` in the PyTorch unit. Before the 32nd model execution, this wait lasts **164672.980 microseconds**, and only after it ends does execution enter `LOCK_LAB::host_submit`. The investigation scope is thus narrowed from the device gap to the wait before model execution.
+Continue tracing the Host call to the Worker that actually executes the model, and search for `LOCK_LAB::lock_wait` in the PyTorch unit. Before the 32nd model execution, this wait lasts **164672.980 µs**, and only after it ends does execution enter `LOCK_LAB::host_submit`. The investigation scope is thus narrowed from the device gap to the wait before model execution.
 
 ![Model execution resumes only after the long lock_wait ends](../../../scripts/ftrace_tools/assets/vllm_lock_fault/fault_lock_wait.png)
 
@@ -508,7 +508,7 @@ with shared_lock:
 hash_payload(immutable_payload)
 ```
 
-After re-collection, inspect the corresponding location. `LOCK_LAB::lock_wait` is reduced to **91.150 microseconds**, after which execution enters `LOCK_LAB::host_submit` without first waiting about 165 ms.
+After re-collection, inspect the corresponding location. `LOCK_LAB::lock_wait` is reduced to **91.150 µs**, after which execution enters `LOCK_LAB::host_submit` without first waiting about 165 ms.
 
 ![Shortened lock waiting followed by model execution after optimization](../../../scripts/ftrace_tools/assets/vllm_lock_fault/fixed_lock_wait.png)
 
@@ -520,7 +520,7 @@ Local waiting and full-round inference duration are compared as follows.
 
 | Metric | Before optimization | After optimization |
 | --- | ---: | ---: |
-| Duration of the 32nd `lock_wait` tag | 164672.980 microseconds | 91.150 microseconds |
+| Duration of the 32nd `lock_wait` tag | 164672.980 µs | 91.150 µs |
 | Key-thread Sleeping during background hashing in the same Step | 164.522 ms | 0.302 ms |
 | Total duration of two `generate` calls | 21.980 s | 21.098 s |
 
@@ -528,7 +528,7 @@ After shortening the critical section, background computation and model executio
 
 ### 5. Reproducing the Shared-Lock Wait Case
 
-[vllm_lock_fault_lab.py](https://gitcode.com/Ascend/msinsight/blob/master/scripts/ftrace_tools/examples/vllm_lock_fault_lab.py) creates shared-lock contention at the model execution entry point of a vLLM Worker and collects Profiling data. In fault mode, a background thread holds the shared lock while performing hash computation, and the key model-execution thread is blocked when acquiring the same lock.
+[vllm_lock_fault_lab.py](../../../scripts/ftrace_tools/examples/vllm_lock_fault_lab.py) creates shared-lock contention at the model execution entry point of a vLLM Worker and collects profile data. In fault mode, a background thread holds the shared lock while performing hash computation, and the key model-execution thread is blocked when acquiring the same lock.
 
 Run the following commands from the repository root. CPUs 54-61 are used for inference and CPU 62 for background computation; adjust them for the actual environment. `--model` can also be replaced with a local model directory.
 

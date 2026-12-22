@@ -1,4 +1,4 @@
-# Installing, Upgrading, and Uninstalling MindStudio Insight by Using an Image
+# Installation Guide - Docker Image
 
 ## Installing MindStudio Insight
 
@@ -6,7 +6,7 @@
 
 ### Installation Operation (Image)
 
-**Environment Preparation**
+**Environment Setup**
 
 1. Prepare a Linux server with Docker installed and the Docker service running properly.
 2. Select an image acquisition method based on the server's network environment:
@@ -18,7 +18,7 @@
 
 > [!NOTE]
 >
-> The operating system and Python runtime environment are pre-installed in the image, so you do not need to install MindStudio Insight runtime dependencies on the server separately. If you need to build an image yourself, see [MindStudio Insight Image Description](https://gitcode.com/Ascend/msinsight/blob/master/docker/OVERVIEW.md#local-build).
+> The operating system and Python runtime environment are pre-installed in the image, so you do not need to install MindStudio Insight runtime dependencies on the server separately. If you need to build an image yourself, see [MindStudio Insight Image Description](../../../docker/OVERVIEW.md#local-build).
 
 **Obtaining the Image**
 
@@ -34,8 +34,8 @@ Depending on the network environment of the server, you can pull the image onlin
 
     |Image Tag|Base Operating System|Python Version|
     |--|--|--|
-    | [`26.2.0-ubuntu22.04-py3.10`](https://www.hiascend.com/developer/ascendhub/detail/e40957c8eb4245e3a189b818b2408eb1?version=26.2.0-ubuntu22.04-py3.10) |Ubuntu 22.04|3.10|
-    | [`26.2.0-openeuler24.03-py3.11`](https://www.hiascend.com/developer/ascendhub/detail/e40957c8eb4245e3a189b818b2408eb1?version=26.2.0-openeuler24.03-py3.11) |openEuler 24.03 LTS|3.11|
+    | [`26.3.0-ubuntu22.04-py3.10`](https://www.hiascend.com/developer/ascendhub/detail/e40957c8eb4245e3a189b818b2408eb1?version=26.3.0-ubuntu22.04-py3.10) |Ubuntu 22.04|3.10|
+    | [`26.3.0-openeuler24.03-py3.11`](https://www.hiascend.com/developer/ascendhub/detail/e40957c8eb4245e3a189b818b2408eb1?version=26.3.0-openeuler24.03-py3.11) |openEuler 24.03 LTS|3.11|
 
 2. In the operation column of the corresponding tag on the image page, click **Download**, and follow the steps displayed on the page to copy and execute the image pull command.
 
@@ -87,7 +87,7 @@ It is recommended to use the MindStudio Insight Streamer script to control conta
 #### Method 1: Using the Streamer Script to Run the Image (Recommended)
 
 > [!WARNING]
-> Normally, run Streamer as a non-root user with Docker access. To start a previously released `msinsight` image from version 26.2.0 or earlier that lacks non-root startup support, run Streamer as root or with `sudo` and confirm the prompt. The container then runs as root and can modify or delete host files on writable mounts. Mount only the directories needed for analysis. Images rebuilt with non-root startup support can run as an ordinary user even if they retain a 26.2.0 tag.
+> You are advised to run Streamer as a non-root user with Docker access. To start a released `msinsight` image from version 26.2.0 or earlier that does not yet support non-root startup, run Streamer with `sudo` or as the root user, and confirm the prompt. In this case, the container runs as root and can modify or delete host files in writable mounts. Therefore, mount only the directories required for analysis. Images rebuilt with a Dockerfile that supports non-root startup can still be started by a non-root user, even if they retain the 26.2.0 tag.
 
 1. Obtain the `streamer` directory from the [MindStudio Insight Code Repository](https://gitcode.com/Ascend/msinsight) and navigate to this directory on the server.
 2. Select an image based on the image name after obtaining the image:
@@ -111,7 +111,7 @@ It is recommended to use the MindStudio Insight Streamer script to control conta
             >
             > Properly set the access permissions for the certificate directory and private key files to prevent certificate or private key leakage. The client must also be configured with a client certificate issued by this CA to complete mTLS mutual authentication.
 
-        2. Start the container.
+        2. Run the following command to start the container.
 
             ```shell
             python3 run_insight_streamer.py \
@@ -130,7 +130,7 @@ It is recommended to use the MindStudio Insight Streamer script to control conta
 
     - HTTP mode (applicable only to development, testing, or temporary access)
 
-        1. Start the container.
+        1. Run the following command to start the container.
 
             ```shell
             python3 run_insight_streamer.py \
@@ -155,18 +155,18 @@ It is recommended to use the MindStudio Insight Streamer script to control conta
     python3 stop_insight_streamer.py
     ```
 
-    For more information about image specification, port configuration, container stopping, and Docker parameter passthrough, see [MindStudio Insight Streamer Script Description](https://gitcode.com/Ascend/msinsight/blob/master/streamer/README.md).
+    For more information about image specification, port configuration, container stopping, and Docker parameter passthrough, see [MindStudio Insight Streamer Script Description](../../../streamer/README.md).
 
 <a id="using-docker-commands-to-run-an-image"></a>
 
 #### Method 2: Using Docker Commands to Run an Image
 
-Run `docker run` as an ordinary host user with Docker access. Avoid running it as root or with `sudo`. The `--user "$(id -u):$(id -g)"` option runs the container with the calling user's UID and GID. Ensure that this user can access the mounted profile data and any mTLS certificates.
+Run `docker run` on the host as a non-root user with Docker access. Avoid running it as root or with `sudo`. The `--user "$(id -u):$(id -g)"` option runs the container with the UID and GID of the current host user. Ensure that this user can access the mounted profile data and mTLS certificates.
 
 - HTTPS + mTLS mode (recommended)
 
     1. Prepare certificates as required in [Method 1](#using-the-streamer-script-to-run-the-image).
-    2. Start the container.
+    2. Run the following command to start the container.
 
         ```shell
         docker run -d \
@@ -186,7 +186,7 @@ Run `docker run` as an ordinary host user with Docker access. Avoid running it a
 
 - HTTP mode (applicable only to development, testing, or temporary access)
 
-    1. Start the container.
+    1. Run the following command to start the container.
 
         ```shell
         docker run -d \
@@ -204,7 +204,7 @@ Run `docker run` as an ordinary host user with Docker access. Avoid running it a
         ```
 
     > [!WARNING] Warning
-    > The HTTP mode does not provide transport layer encryption or client identity authentication. Do not use it in production environments or untrusted networks.
+    > The HTTP mode does not provide transport layer encryption or client authentication. Do not use it in production environments or untrusted networks.
 
 The related parameters are described as follows.
 
@@ -287,4 +287,4 @@ Based on your actual scenario, refer to [Uninstalling MindStudio Insight](#unins
 >
 > - Deleting containers and images does not delete the server data directory mounted via `-v`. If you confirm that the profile data in it is no longer needed, manually clean it up based on the actual mount path.
 > - If `docker rmi` prompts that the image is in use, first identify and delete the associated container based on the echo information, and then re-execute the image deletion command. Do not forcibly delete an image without confirming the purpose of the container.
-> - For more methods such as stopping containers by port and stopping all running `msinsight` containers, see [MindStudio Insight Streamer Script Description](https://gitcode.com/Ascend/msinsight/blob/master/streamer/README.md#stop-insight).
+> - For more methods such as stopping containers by port and stopping all running `msinsight` containers, see [MindStudio Insight Streamer Script Description](../../../streamer/README.md#stop-insight).

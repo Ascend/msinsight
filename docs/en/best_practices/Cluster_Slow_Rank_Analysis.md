@@ -1,21 +1,21 @@
-# Locating Cluster Fast/Slow Rank Issues Based on MindStudio Insight
+# Locating Fast/Slow Rank Issues in a Cluster Using MindStudio Insight
 
 ## Background
 
 In distributed training or multi-rank inference scenarios, the overall cluster performance is typically constrained by the slowest rank. When certain ranks lag significantly in computation, communication, or host-side dispatch rates, faster ranks stall at synchronization points. This manifests as increased communication wait time, longer step latency, and reduced cluster throughput.
 
-The root cause of fast/slow rank issues may stem from load imbalance, communication link anomalies, host dispatch bottlenecks, parallel strategy configuration mismatches, or input data distribution differences. Viewing the Timeline of a single rank in isolation often reveals only partial symptoms; it is necessary to narrow down the scope layer by layer using the **Overview**, **Communication**, and **Timeline** views.
+The root cause of fast/slow rank issues may stem from load imbalance, communication link anomalies, host dispatch bottlenecks, parallel strategy configuration mismatches, or input data distribution differences. Viewing the Timeline of a single rank in isolation often reveals only partial symptoms; you need to narrow the scope layer by layer using **Summary**, **Communication**, and **Timeline**.
 
-This case follows a clear analytical workflow—**Summary** to detect inter-rank performance discrepancies, **Communication** to identify wait/synchronization anomalies, **Timeline** to compare fast and slow ranks, and finally a determination of **high load on the slow rank**. It demonstrates how to use MindStudio Insight to diagnose slow-rank issues in a cluster.
+This case follows an analytical workflow that uses **Summary** to detect inter-rank performance discrepancies, **Communication** to identify wait or synchronization anomalies, and **Timeline** to compare fast and slow ranks, ultimately determining that the slow ranks carry a disproportionately high load. It demonstrates how to use MindStudio Insight to locate fast/slow rank issues in a cluster.
 
 ## Analysis Methodology
 
 For cluster slow rank issues, it is recommended to follow the sequence of "first examine the global view, then break down by communication group, and finally pinpoint on the Timeline":
 
-1. **Locate anomalous ranks on the Overview interface**: Use the heatmap, duration proportion, and collapsed view to quickly identify ranks with significantly abnormal computation, communication, scheduling, or idle time.
-2. **Confirm synchronization on the Overview and Communication interfaces**: Examine communication duration, wait or synchronization time, and transmission time proportions to determine whether performance degradation is related to a specific communication group or communication operator.
+1. **Locate anomalous ranks on the Summary page**: Use the heatmap, duration proportion, and collapsed view to quickly identify ranks with significantly abnormal computation, communication, scheduling, or idle time.
+2. **Confirm synchronization on the Summary and Communication pages**: Examine communication duration, wait or synchronization time, and transmission time proportions to determine whether performance degradation is related to a specific communication group or communication operator.
 3. **Jump to the Timeline interface to compare slow and fast ranks**: Select the fast and slow ranks within the same step, pin key units to the top, and compare the distribution of computation, communication, and idle gaps.
-4. **Perform box selection statistics and issue tracing**: Perform box selection statistics on the anomalous time period, compare the hardware task count, operator duration, and issue link, and determine whether load imbalance or a host bottleneck exists.
+4. **Perform box-selection statistics and dispatch tracing**: Select the anomalous time range for statistics, compare the hardware task count, operator duration, and dispatch path, and determine whether load imbalance or a host-side bottleneck exists.
 5. **Verify the root cause in combination with model logic**: Return to the parallel strategy, data partitioning, operator distribution, and business code to confirm whether the anomalous load is expected and whether it can be avoided.
 
 ## Data Preparation
@@ -33,7 +33,7 @@ Before performing analysis, it is recommended to confirm the following informati
 
 After importing cluster data, first go to the **Summary** interface to observe the overall cluster performance. The **Summary** interface is suitable for quickly comparing the computation, communication, and scheduling durations across different ranks horizontally.
 
-**Figure 1**  Summary interface<a id="Summary Interface"></a>
+**Figure 1** Summary interface<a id="Summary Interface"></a>
 ![](./figures/Cluster_Slow_Rank_Analysis/summary_overview.png "Summary Interface")
 
 Focus on the following symptoms:
@@ -56,13 +56,13 @@ After entering the **Communication** interface, examine the communication matrix
 
 It is recommended to analyze in the following order:
 
-1. View the network-wide link display on the **Summary** page to confirm whether a slow link or slow node exists.
+1. View the network-wide link display on the **Summary** tab page to confirm whether a slow link or slow node exists.
 2. Click a communication group flow to observe the proportion of transmission time and wait or synchronization time in the **Computation/Communication Overview**.
 3. Right-click a communication group flow to enter the communication duration analysis for a specific communication group.
 4. Compare the communication times of different ranks within the same communication group.
 
 **Figure 2** Decomposed Computation/Communication Overview by communication group<a id="decomposed-computation-communication-overview-by-communication-domain"></a>
-![](./figures/Cluster_Slow_Rank_Analysis/summary_by_communication_domain.png "Decomposed Computation/Communication Overview by Communication Domain")
+![](./figures/Cluster_Slow_Rank_Analysis/summary_by_communication_domain.png "Decomposed Computation/Communication Overview by Communication Group")
 
 **Figure 3** Communication Duration Analysis<a id="communication-duration-analysis"></a>
 ![](./figures/Cluster_Slow_Rank_Analysis/communication_duration_analysis.png "Communication Duration Analysis")
@@ -119,15 +119,15 @@ For fast/slow rank issues caused by load imbalance, optimization can be pursued 
 - Check the data partitioning logic to prevent certain ranks from consistently processing larger batches, longer sequences, or more complex samples.
 - Check the model parallel strategy to confirm that configurations such as DP, TP, and PP are consistent with the actual training or inference task.
 - For operators with significantly high load, consult with model developers to determine whether conditional branches, dynamic shapes, redundant computations, or imbalanced expert routing exist.
-- If anomalies are concentrated on the host dispatch, continue the analysis of CPU scheduling and operator dispatch links by referring to the host Bound issue locating method.
-- If anomalies are concentrated on the communication link, continue analyzing specific communication group, communication operators, and link transmission efficiency in the Communication interface.
+- If anomalies are concentrated on host dispatch, continue analyzing CPU scheduling and operator dispatch paths by referring to the Host Bound issue identification method.
+- If anomalies are concentrated on communication links, continue analyzing the specific communication group, communication operators, and link transmission efficiency on the **Communication** tab page.
 
-After optimization, it is recommended to re-collect profile data from the same scenario, compare the **Summary**, **Communication**, and **Timeline** before and after optimization, and confirm that the slow rank computing duration has decreased, the wait or sync time has shortened, and the step each rank tends to be consistent.
+After optimization, re-collect profile data from the same scenario, compare **Summary**, **Communication**, and **Timeline** before and after optimization, and confirm that the slow rank's computing duration has decreased, wait or synchronization time has shortened, and rank step pacing tends to be consistent.
 
-## Reference
+## References
 
 - [System Tuning](../user_guide/system_tuning/system_tuning_overview.md)
 - [Common Units and Interfaces Introduction](./Timeline_Common_Lanes_and_Interface.md)
 - [Fast/Slow Rank Issue Locating Method](https://www.hiascend.com/document/detail/en/mindstudio/830/practicalcases/GeneralPerformanceIssue/toolsample6_019.html?framework=mindspore)
 - [Summary: Cluster Performance Analysis](https://www.hiascend.com/document/detail/en/mindstudio/830/practicalcases/GeneralPerformanceIssue/toolsample6_031.html?framework=mindspore)
-- [Fast/Slow Rank Locating Timeline Operation Case](https://www.hiascend.com/document/detail/en/mindstudio/830/practicalcases/GeneralPerformanceIssue/toolsample6_034.html?framework=mindspore)
+- [Fast and Slow Rank Locating Case on the Timeline](https://www.hiascend.com/document/detail/en/mindstudio/830/practicalcases/GeneralPerformanceIssue/toolsample6_034.html?framework=mindspore)
