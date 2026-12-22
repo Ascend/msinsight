@@ -498,6 +498,23 @@ test('an initial list invalidated by a completed state snapshot is fetched again
     expect(api.fetchAgents).toHaveBeenCalledTimes(previousCalls + 2);
 });
 
+test('a RAG snapshot during startup history fetch still restores the conversation', async () => {
+    testingLibrary.cleanup();
+    const sessions = [{ sessionId: 'history' }];
+    let finish!: (value: typeof sessions) => void;
+    (api.fetchSessions as jest.Mock).mockClear()
+        .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+        .mockResolvedValue(sessions);
+    (api.loadSession as jest.Mock).mockResolvedValue({ sessionId: 'history', messages: [] });
+    render(<ChatStateProvider><Probe /></ChatStateProvider>);
+    await waitFor(() => expect(api.fetchSessions).toHaveBeenCalledTimes(1));
+    emit({ type: 'state', state: { activeAgentName: 'agent-a', discoveryLoading: false, ragStatus: { enabled: true, phase: 'ready' } } });
+    await act(async () => { finish(sessions); });
+    expect(chat.sessions.map(session => session.sessionId)).toEqual(['history']);
+    expect(chat.currentSessionId).toBe('history');
+    expect(api.loadSession).toHaveBeenCalledTimes(1);
+});
+
 test('RAG state updates during discovery synchronization still leave a populated list', async () => {
     let finish!: (value: object) => void;
     const agentServers = [{ name: 'OpenCode', available: true }];

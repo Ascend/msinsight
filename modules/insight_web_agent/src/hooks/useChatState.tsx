@@ -745,16 +745,18 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         const sessionInitializationRevision = ++sessionInitializationRevisionRef.current;
         // Track ownership before awaiting history so a concurrent configuration switch is detected.
         sessionAgentNameRef.current = stateRef.current.activeAgentName;
-        const discoveryRevision = discoveryRevisionRef.current;
-        const nextState = await refreshInitialState(sessionInitializationRevision);
-        if (discoveryRevision !== discoveryRevisionRef.current
-            || sessionInitializationRevision !== sessionInitializationRevisionRef.current) {
-            return;
-        }
-        const next = await fetchSessions();
-        if (discoveryRevision !== discoveryRevisionRef.current
-            || sessionInitializationRevision !== sessionInitializationRevisionRef.current) {
-            return;
+        // A RAG status snapshot can invalidate either request without starting another session initialization.
+        let nextState: Partial<AppState>;
+        let next: SessionItem[];
+        while (true) {
+            const discoveryRevision = discoveryRevisionRef.current;
+            nextState = await refreshInitialState(sessionInitializationRevision);
+            if (sessionInitializationRevision !== sessionInitializationRevisionRef.current) return;
+            if (discoveryRevision !== discoveryRevisionRef.current) continue;
+
+            next = await fetchSessions();
+            if (sessionInitializationRevision !== sessionInitializationRevisionRef.current) return;
+            if (discoveryRevision === discoveryRevisionRef.current) break;
         }
         setState((current) => ({ ...current, sessions: mergeSessionStatuses(next, current.sessionRecords) }));
 
@@ -1345,10 +1347,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         }
         setState((current) => ({ ...current, switchingAgent: true }));
         try {
-            do {
-                discoveryRevision = discoveryRevisionRef.current;
-                await initializeActiveSession();
-            } while (discoveryRevision !== discoveryRevisionRef.current);
+            await initializeActiveSession();
         } finally {
             setState((current) => ({ ...current, switchingAgent: false }));
         }

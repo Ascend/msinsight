@@ -17,7 +17,10 @@
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { ThemeProvider } from '@emotion/react';
 import i18n from '@insight/lib/i18n';
+import { themeInstance } from '@insight/lib/theme';
+import { CapabilityCatalog } from '../../components/CapabilityCatalog';
 import { useChatState } from '../../hooks/useChatState';
 import { SessionSidebar } from '../../components/SessionSidebar';
 import { SessionHistoryPopover } from '../../components/SessionHistoryPopover';
@@ -88,6 +91,19 @@ test('the read-only catalog distinguishes Host tools from CLI tools and bundled 
     expect(dialog).not.toHaveTextContent('msinsight-capabilities');
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /save|reload MCP/i })).not.toBeInTheDocument();
+});
+
+test('catalog headings and tool names follow theme changes while open', async () => {
+    const { light, dark } = themeInstance.getTheme();
+    const catalog = <CapabilityCatalog capabilities={[{ name: 'msinsight', kind: 'tool', description: '' }]} onClose={jest.fn()} />;
+    const view = render(<ThemeProvider theme={light}>{catalog}</ThemeProvider>);
+    const heading = await screen.findByRole('heading', { name: 'MSInsight built-in tools' });
+    const tool = screen.getByText('msinsight');
+    expect(heading).toHaveStyle({ color: light.textColorPrimary });
+    expect(tool).toHaveStyle({ color: light.textColorPrimary });
+    view.rerender(<ThemeProvider theme={dark}>{catalog}</ThemeProvider>);
+    expect(heading).toHaveStyle({ color: dark.textColorPrimary });
+    expect(tool).toHaveStyle({ color: dark.textColorPrimary });
 });
 
 test.each(['enUS', 'zhCN'])('the capability catalog shows localized analysis tools instead of model instructions (%s)', async language => {

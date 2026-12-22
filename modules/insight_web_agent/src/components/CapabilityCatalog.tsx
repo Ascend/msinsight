@@ -13,6 +13,7 @@ const Catalog = styled.div(({ theme }) => ({
     maxHeight: '60vh',
     overflowY: 'auto',
     overflowWrap: 'anywhere',
+    'h3, code': { color: theme.textColorPrimary },
     'h3': { fontSize: 14, margin: '16px 0 4px' },
     'ul': { margin: 0, padding: 0, listStyle: 'none' },
     'li': { padding: '10px 0', borderTop: `1px solid ${theme.borderColor}` },
