@@ -5,8 +5,18 @@
  */
 
 const CONTEXT_REF = "insight-(?:hidden-context|system-prompt|assistant-preset|selection)://project";
-const contextMarker = () => new RegExp(`<context\\s+ref=["'](${CONTEXT_REF})["']\\s*(/?)>|\\[(${CONTEXT_REF})\\]|(${CONTEXT_REF})`, "g");
+const CONTEXT_TAG = `<context\\s+ref\\s*=\\s*["'](${CONTEXT_REF})["']`;
+const CONTEXT_LINK = `(?:\\[[^\\]\\r\\n]*\\]\\((${CONTEXT_REF})\\)|\\[(${CONTEXT_REF})\\]|(${CONTEXT_REF}))`;
+const contextMarker = () => new RegExp(`${CONTEXT_TAG}\\s*(/?)>|\\[(${CONTEXT_REF})\\]|(${CONTEXT_REF})`, "g");
 const legacyContextHead = new RegExp(CONTEXT_REF);
+// Agent previews can flatten or truncate the entire prompt, including resource headers.
+const resourceTitle = new RegExp(`^${CONTEXT_LINK}(?:$|\\r?\\n|\\s*(?:<context|${CONTEXT_LINK}|\\{|\\.\\.\\.|\\u2026))`);
+const contextTag = new RegExp(CONTEXT_TAG);
+
+export const isContextTitle = (title) => typeof title === "string" && (resourceTitle.test(title.trim()) || contextTag.test(title));
+
+export const hasAgentTitle = (title, sessionId) => typeof title === "string" && title.trim().length > 0
+    && title.trim() !== sessionId && !isContextTitle(title);
 
 const payloadOffset = (text, start) => {
     while (start < text.length && /\s/.test(text[start])) {
@@ -44,8 +54,9 @@ const nextContextMarker = (pattern, text, prompts) => {
             || matchingPrompt(text, start, prompts);
         // URI mentions are visible prose. Replay headers have a standalone line
         // or a recognizable payload, regardless of their absolute text offset.
-        if ((marker[3] && (knownPayload || standaloneHeader(text, marker.index, pattern.lastIndex)))
-            || (marker[4] && knownPayload && standaloneHeader(text, marker.index, pattern.lastIndex))) {
+        const standalone = standaloneHeader(text, marker.index, pattern.lastIndex);
+        const legacyHeader = marker[3] ? knownPayload || standalone : knownPayload && standalone;
+        if (legacyHeader && !text.startsWith("<context", start)) {
             return marker;
         }
         marker = pattern.exec(text);
@@ -53,8 +64,8 @@ const nextContextMarker = (pattern, text, prompts) => {
     return marker;
 };
 
-export const isHiddenResource = (block) => block?.type === "resource"
-    && String(block.resource?.uri ?? "").startsWith("insight-");
+export const isHiddenResource = (block) => (block?.type === "resource" && String(block.resource?.uri ?? "").startsWith("insight-"))
+    || (block?.type === "resource_link" && String(block.uri ?? "").startsWith("insight-"));
 
 // Find the end without parsing/copying a potentially large project-context object.
 const jsonObjectEnd = (text, start) => {
@@ -88,6 +99,38 @@ const jsonObjectEnd = (text, start) => {
     return undefined;
 };
 
+// Adapters can group links before the question or interleave each link with its
+// body. Only consume one leading link per matching body, preserving URI mentions.
+const pairResourceLinks = (text, ranges) => {
+    const header = new RegExp(`\\s*${CONTEXT_LINK}`, "y");
+    const pending = new Map();
+    const parts = [];
+    for (const range of ranges) {
+        header.lastIndex = range.start;
+        while (range.ref && header.lastIndex < range.end) {
+            const match = header.exec(text);
+            if (!match || header.lastIndex > range.end) break;
+            const ref = match[1] ?? match[2] ?? match[3];
+            const link = { start: range.start, end: header.lastIndex };
+            if (!pending.has(ref)) pending.set(ref, []);
+            pending.get(ref).push(link);
+            parts.push(link);
+            range.start = header.lastIndex;
+        }
+        const paired = pending.get(range.ref)?.shift();
+        if (paired) {
+            paired.hidden = true;
+            if (!text.slice(range.start, range.end).trim()) {
+                range.end = range.start;
+            } else if (text[range.end - 1] === "\n") {
+                range.end -= text[range.end - 2] === "\r" ? 2 : 1;
+            }
+        }
+        parts.push(range);
+    }
+    return parts;
+};
+
 const visibleTextRanges = (text, hiddenPromptTexts) => {
     if (!legacyContextHead.test(text)) {
         return [[0, text.length]];
@@ -101,9 +144,9 @@ const visibleTextRanges = (text, hiddenPromptTexts) => {
     const ranges = [];
     let cursor = 0;
     while (marker) {
-        ranges.push([cursor, marker.index]);
-        const bodyStart = pattern.lastIndex;
         const ref = marker[1] ?? marker[3] ?? marker[4];
+        ranges.push({ start: cursor, end: marker.index, ref });
+        const bodyStart = pattern.lastIndex;
         let end;
         if (marker[1] && !marker[2]) {
             const closing = text.indexOf("</context>", bodyStart);
@@ -131,10 +174,11 @@ const visibleTextRanges = (text, hiddenPromptTexts) => {
         pattern.lastIndex = end;
         marker = nextContextMarker(pattern, text, prompts);
     }
-    ranges.push([cursor, text.length]);
+    ranges.push({ start: cursor, end: text.length });
     // Trim leading replay separators without losing source offsets or block identities.
     let leading = true;
-    return ranges.flatMap(([start, end]) => {
+    return pairResourceLinks(text, ranges).flatMap(({ start, end, hidden }) => {
+        if (hidden || start === end) return [];
         if (leading) {
             const newline = /^(?:\r?\n)+/.exec(text.slice(start, end));
             start += newline?.[0].length ?? 0;
@@ -153,12 +197,14 @@ export const filterHistoryText = (value, hiddenPromptTexts = []) => {
     return visibleTextRanges(text, hiddenPromptTexts).map(([start, end]) => text.slice(start, end)).join("");
 };
 
-const filterTextBlocks = (blocks, hiddenPromptTexts) => {
-    const text = blocks.map((block) => block.text ?? "").join("");
+const isTextBlock = block => block.type === "text" || block.type === "thinking";
+
+const filterTextBlocks = (blocks, text, hiddenPromptTexts) => {
     const ranges = visibleTextRanges(text, hiddenPromptTexts);
     let offset = 0;
     let rangeIndex = 0;
     return blocks.flatMap((block) => {
+        if (!isTextBlock(block)) return [block];
         const start = offset;
         offset += (block.text ?? "").length;
         const parts = [];
@@ -193,24 +239,26 @@ export const filterHistoryMessages = (messages, hiddenPromptTexts = []) => messa
             continue;
         }
         const previous = content.at(-1);
-        if (["text", "thinking"].includes(block.type) && previous?.type === block.type
+        if (isTextBlock(block) && previous?.type === block.type
             && (!block.id || !previous.id || block.id === previous.id)) {
             previous.text = (previous.text ?? "") + (block.text ?? "");
         } else {
             content.push({ ...block });
         }
     }
-    // Some ACP providers assign their own message IDs. Recover the host ID from the
-    // explicit replay block; promptStore still requires a matching visible text hash.
     if (message.role === "user") {
-        const raw = content.filter(b => b.type === "text").map(b => b.text).join("");
+        // Links and bodies may straddle image blocks. Project the visible ranges
+        // onto the original blocks so image order and text IDs survive replay.
+        const raw = content.filter(isTextBlock).map(block => block.text).join("");
+        // Recover the host ID when ACP assigns its own. The store also checks the visible text hash.
         const id = /<context ref="insight-selection:\/\/project">\{"messageId":"([a-f0-9-]{36})"/.exec(raw)?.[1];
-        if (id) message = { ...message, id };
+        const filtered = filterTextBlocks(content, raw, hiddenPromptTexts);
+        return filtered.length ? [{ ...message, ...(id && { id }), content: filtered }] : [];
     }
     const filtered = [];
     for (let index = 0; index < content.length;) {
         const block = content[index];
-        if (!["text", "thinking"].includes(block.type)) {
+        if (!isTextBlock(block)) {
             filtered.push(block);
             index++;
             continue;
@@ -221,7 +269,8 @@ export const filterHistoryMessages = (messages, hiddenPromptTexts = []) => messa
         }
         // Content IDs identify blocks, not hidden-payload boundaries. Match the full
         // textual run, then project visible ranges back onto the original blocks.
-        filtered.push(...filterTextBlocks(content.slice(index, end), hiddenPromptTexts));
+        const blocks = content.slice(index, end);
+        filtered.push(...filterTextBlocks(blocks, blocks.map(part => part.text).join(""), hiddenPromptTexts));
         index = end;
     }
     return filtered.length ? [{ ...message, content: filtered }] : [];

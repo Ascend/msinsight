@@ -19,6 +19,7 @@ import { getSessionContext } from "../state/runtimeState.mjs";
 import { selectionBlock } from "./selectionTurns.mjs";
 import { setAgentCapabilities } from "./capabilityService.mjs";
 import { appendChunk, appendContentBlock, setAgentActivity, setLocalTitle, upsertToolCall } from "./messageService.mjs";
+import { hasAgentTitle } from "./historyContentFilter.mjs";
 import { errorCause, errorResult } from "./errorResult.mjs";
 import { findHistoryTool } from "./historyMessageService.mjs";
 import { randomUUID } from "node:crypto";
@@ -239,6 +240,9 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
             const displayText = promptText || (images.length ? imagePromptTitle(images) : request.selections.map(s => s.title).join(", "));
             if (!sessionContext.messages.some((message) => message.role === "user")) {
                 setLocalTitle(state, sessionId, displayText);
+                if (!isNativeAgent() && (hiddenContext || hostPrompt || actionStore)) {
+                    sessionService.cacheQuestionTitle?.(sessionId, displayText);
+                }
             }
 
             const assistant = {
@@ -491,7 +495,7 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
 
         if (kind === "session_info_update") {
             const title = update.title;
-            if (typeof title === "string" && title) {
+            if (hasAgentTitle(title, sessionId)) {
                 setLocalTitle(state, params.sessionId, title);
             }
             return;

@@ -5,9 +5,9 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { filterHistoryMessages, filterHistoryText } from "../../services/historyContentFilter.mjs";
+import { filterHistoryMessages, filterHistoryText, hasAgentTitle } from "../../services/historyContentFilter.mjs";
 import { createSessionService } from "../../services/sessionService.mjs";
-import { createChatService } from "../../services/chatService.mjs";
+import { createChatService, createPromptContent } from "../../services/chatService.mjs";
 import { createRuntimeState } from "../../state/runtimeState.mjs";
 
 const preset = "Private one-shot instructions";
@@ -15,11 +15,147 @@ const presetText = `<context ref="insight-assistant-preset://project"/>\n${prese
 const hiddenText = '<context ref="insight-hidden-context://project"/>\n'
     + JSON.stringify({ contextPolicy: "replace_previous_hidden_context", data: { text: 'escaped " and } {', nested: { value: true } } });
 
+const projectUri = 'insight-hidden-context://project';
+const presetUri = 'insight-assistant-preset://project';
+const wrapped = (uri, body) => `\n<context ref="${uri}">\n${body}\n</context>`;
+
+test('resource links match their bodies once regardless of ordering, fragment IDs or images', () => {
+    const presetBlock = wrapped(presetUri, presetText);
+    const projectBlock = wrapped(projectUri, hiddenText);
+    const selection = '<context ref="insight-selection://project">{"data":123}</context>\n';
+    const question = `Explain ${projectUri} and [${presetUri}]`;
+    const image = { id: 'image', type: 'image', mimeType: 'image/png', data: 'AA==' };
+    const layouts = [
+        [presetUri + presetBlock, projectUri + projectBlock, question],
+        [presetUri + presetBlock, projectUri + projectBlock, selection, question],
+        [presetUri, projectUri, question, projectBlock, presetBlock],
+        [projectUri, question, projectBlock, presetUri + presetBlock],
+        [presetUri, presetText, projectUri, hiddenText, question],
+        [`[${presetUri}]` + presetBlock, `[${projectUri}]` + projectBlock, question],
+        [`[@preset](${presetUri})` + presetBlock, `[@project](${projectUri})` + projectBlock, question],
+        [presetUri + presetBlock, projectUri + projectBlock, projectUri + projectBlock, question],
+    ];
+    for (const parts of layouts) {
+        const raw = parts.join('');
+        assert.equal(filterHistoryText(raw, [preset]), question);
+        for (let split = 1; split < raw.length; split++) {
+            const content = [{ id: 'a', type: 'text', text: raw.slice(0, split) }, image,
+                { id: 'b', type: 'text', text: raw.slice(split) }];
+            const [message] = filterHistoryMessages([{ role: 'user', content }], [preset]);
+            assert.equal(message.content.map(block => block.text).join(''), question);
+            assert.deepEqual(message.content.filter(block => block.type === 'image'), [image]);
+        }
+    }
+});
+
+test('leading resource links pair with bracketed and bare legacy headers across text blocks', () => {
+    const question = { id: 'q', type: 'text', text: 'Question' };
+    for (const [link, header] of [[projectUri, `[${projectUri}]`], [`[x](${projectUri})`, projectUri]]) {
+        const content = [
+            { id: 'link', type: 'text', text: `${link}\n` },
+            { id: 'body', type: 'text', text: `${header}\n{"a":1}\n` },
+            question,
+        ];
+        assert.equal(filterHistoryText(content.map(block => block.text).join('')), question.text);
+        assert.deepEqual(filterHistoryMessages([{ role: 'user', content }])[0].content, [question]);
+    }
+    assert.equal(filterHistoryText(`${presetUri}\n[${projectUri}]\n{"a":1}\nQuestion`), `${presetUri}\n\nQuestion`);
+});
+
+test('resource previews, folded titles and truncated agent updates never become user-facing titles', () => {
+    const preview = presetUri + wrapped(presetUri, presetText) + projectUri + wrapped(projectUri, hiddenText) + 'Question';
+    const folded = preview.replace(/\s+/g, ' ');
+    for (const title of [preview, folded, folded.slice(0, 80), presetUri + projectUri, hiddenText, `[${projectUri}]\n{}`, `[@project](${projectUri})`]) {
+        assert.equal(hasAgentTitle(title, 's'), false);
+    }
+    for (const title of [`Discuss ${projectUri}`, `${projectUri} is a URI`, 'User title']) {
+        assert.equal(hasAgentTitle(title, 's'), true);
+    }
+});
+
+test('session list, title updates, replay and export share the same resource filtering', async () => {
+    const state = createRuntimeState();
+    state.activeAgentName = 'any-agent';
+    state.agentCapabilities = { loadSession: true, session: { list: true } };
+    const prompt = createPromptContent('Question', [], { project: 'Private' }, preset);
+    const parts = prompt.map(({ resource, text }) => resource ? resource.uri + wrapped(resource.uri, resource.text) : text);
+    const eventBus = { broadcast() {} };
+    let chat;
+    const sessionService = createSessionService({
+        state, eventBus, config: {}, acpClient: { async request(method, { sessionId }) {
+            if (method === 'session/list') return { sessions: [{ sessionId: 's', title: parts.join('') }] };
+            assert.equal(method, 'session/load');
+            const emit = update => chat.handleAcpNotification({ method: 'session/update', params: { sessionId, update } });
+            emit({ sessionUpdate: 'session_info_update', title: parts.join(' ').replace(/\s+/g, ' ') });
+            for (const text of parts) {
+                emit({ sessionUpdate: 'user_message_chunk', messageId: 'u', content: { type: 'text', text } });
+            }
+            return {};
+        } },
+    });
+    chat = createChatService({ state, eventBus, sessionService });
+    const [listed] = await sessionService.listSessions();
+    assert.doesNotMatch(listed.title ?? '', /insight-|context|Private/);
+    const result = await sessionService.loadSessionById('s');
+    assert.equal(result.messages[0].content[0].text, 'Question');
+    assert.equal((await sessionService.listSessions())[0].title, 'Question');
+    const exported = await sessionService.exportSessionById('s');
+    assert.equal(exported.session.title, 'Question');
+    assert.doesNotMatch(exported.markdown, /insight-|<context|Private/);
+});
+
+test('Claude replay pairs leading URIs with trailing resources across fragments and images', () => {
+    const question = { id: 'q', type: 'text', text: `What does ${projectUri} mean?` };
+    const image = { id: 'i', type: 'image', mimeType: 'image/png', data: 'AA==' };
+    const content = [
+        { id: '1', type: 'text', text: presetUri + projectUri.slice(0, 6) },
+        { id: '2', type: 'text', text: projectUri.slice(6) }, question, image,
+        wrapped(presetUri, presetText), wrapped(projectUri, hiddenText),
+    ];
+    assert.deepEqual(filterHistoryMessages([{ role: 'user', content }])[0].content, [question, image]);
+    const raw = projectUri + projectUri + wrapped(projectUri, hiddenText);
+    assert.equal(filterHistoryText(raw), projectUri);
+    assert.equal(filterHistoryText(`${presetUri}\n${projectUri}\nQuestion${wrapped(presetUri, presetText)}${wrapped(projectUri, hiddenText)}`), 'Question');
+    assert.equal(filterHistoryMessages([{ role: 'user', content: raw }])[0].content[0].text, projectUri);
+    assert.equal(filterHistoryMessages([{ role: 'user', content: projectUri }])[0].content[0].text, projectUri);
+    assert.equal(filterHistoryText(`[${projectUri}]\n${hiddenText}\nQuestion`), 'Question');
+});
+
+test('a resource-only ACP title is replaced from the replayed question without overriding saved titles', async () => {
+    const state = createRuntimeState();
+    state.activeAgentName = 'agent';
+    state.agentCapabilities = { loadSession: true, session: { list: true } };
+    const eventBus = { broadcast() {} };
+    let chat;
+    const sessionService = createSessionService({
+        state, eventBus, config: {}, titleStore: { resolve: (_, id) => id === 'renamed' ? 'Saved' : undefined },
+        acpClient: { async request(method, { sessionId }) {
+            if (method === 'session/list') return { sessions: [
+                { sessionId: 'old', title: projectUri }, { sessionId: 'renamed', title: presetUri },
+                { sessionId: 'normal', title: `Discuss ${projectUri}` },
+            ] };
+            assert.equal(method, 'session/load');
+            const update = { sessionUpdate: 'user_message_chunk', content: [projectUri, 'Question', wrapped(projectUri, hiddenText)] };
+            chat.handleAcpNotification({ method: 'session/update', params: { sessionId, update } });
+            return {};
+        } },
+    });
+    chat = createChatService({ state, eventBus, sessionService });
+    const titles = async () => (await sessionService.listSessions()).map(session => session.title);
+    assert.deepEqual(await titles(), [undefined, 'Saved', `Discuss ${projectUri}`]);
+    const result = await sessionService.loadSessionById('old');
+    assert.equal(result.title, 'Question');
+    assert.equal(result.messages[0].content[0].text, 'Question');
+    await sessionService.loadSessionById('renamed');
+    assert.deepEqual(await titles(), ['Question', 'Saved', `Discuss ${projectUri}`]);
+});
+
 test("filters all Host resource types without mutating their input", () => {
     const input = [{ role: "user", content: [
         ...["assistant-preset", "system-prompt", "hidden-context"].map((kind) => ({
             type: "resource", resource: { uri: `insight-${kind}://project`, text: "private" },
         })),
+        { type: "resource_link", uri: projectUri, name: "Project" },
         { type: "text", text: "visible" },
     ] }];
     const original = structuredClone(input);

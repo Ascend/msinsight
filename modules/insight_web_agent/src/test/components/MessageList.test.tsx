@@ -146,6 +146,20 @@ const MockMarkdown = ({ text }: { text: string }): JSX.Element => {
     return <p>{text}</p>;
 };
 
+test('the waiting animation moves from the new question to the assistant without reactivating a previous reply', () => {
+    const messages: ChatMessage[] = [
+        { id: 'old', role: 'assistant', content: [], startedAt: 1, completedAt: 2 },
+        { id: 'q', role: 'user', content: [{ id: 'text', type: 'text', text: 'New question' }] },
+    ];
+    const view = render(<MessageList messages={messages} pendingPrompt onPermissionDecision={noopPermissionDecision} />);
+    expect(screen.getByText('Preparing reply…')).toBeVisible();
+    expect(view.container.querySelectorAll('.thinking-sparkle')).toHaveLength(1);
+    view.rerender(<MessageList messages={[...messages, { id: 'new', role: 'assistant', content: [], startedAt: Date.now() }]}
+        pendingPrompt onPermissionDecision={noopPermissionDecision} />);
+    expect(screen.queryByText('Preparing reply…')).toBeNull();
+    expect(view.container.querySelectorAll('.thinking-sparkle')).toHaveLength(1);
+});
+
 test('shows the msinsight command as the tool card name', () => {
     expect(toolCallDisplayName({
         toolCallId: 'call-1',

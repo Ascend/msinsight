@@ -85,6 +85,7 @@ export const refreshAgents = (): Promise<OkResponse> => {
 };
 
 interface LoadSessionResponse extends OkResponse {
+    title?: string;
     messages?: ChatMessage[];
     pendingPrompt?: boolean;
 }

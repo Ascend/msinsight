@@ -124,13 +124,18 @@ test('closes when Escape is pressed', async () => {
     expect(onClose).toHaveBeenCalledTimes(1);
 });
 
-test('marks a running session with the loading state', async () => {
+test.each(['loading', 'working'] as const)('keeps the %s animation on the session indicator', async (status) => {
     const { onAttentionChange } = renderPopover({
-        sessions: [{ ...sessions[0], pendingPrompt: true, status: 'working' }],
+        sessions: [{ ...sessions[0], pendingPrompt: status === 'working', status }],
     });
 
     const sessionButton = await screen.findByRole('button', { name: 'Analyze operator jitter' });
-    expect(sessionButton.parentElement).toHaveClass('working');
+    const row = sessionButton.parentElement as HTMLElement;
+    expect(row).not.toHaveClass('loading');
+    expect(getComputedStyle(row).animation).not.toMatch(/spin|circle/);
+    const indicator = sessionButton.querySelector('.session-state') as HTMLElement;
+    expect(getComputedStyle(indicator).animation).toContain('session-state-spin');
+    expect(sessionButton.querySelector('.session-meta')).toHaveTextContent(status === 'loading' ? 'Loading...' : 'Working...');
     await waitFor(() => expect(onAttentionChange).toHaveBeenLastCalledWith(true));
 });
 
@@ -171,6 +176,17 @@ test('title search supports case-insensitive separated characters and literal pu
     expect(screen.queryByRole('button', { name: 'sd' })).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '[A+B]' } });
     expect(screen.getByRole('button', { name: 'Result [A+B]' })).toBeInTheDocument();
+});
+
+test('unloaded sessions show a dated fallback without exposing internal IDs', () => {
+    const untitled = { sessionId: 'private-id', updatedAt: '2026-12-22T07:41:36.000Z' };
+    const { onSelect } = renderPopover({ sessions: [untitled, { sessionId: 'other-id', title: 'other-id' }] });
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).not.toHaveTextContent('private-id');
+    expect(dialog).not.toHaveTextContent('other-id');
+    expect(screen.getByRole('button', { name: 'Untitled session' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /^Untitled session · Dec /u }));
+    expect(onSelect).toHaveBeenCalledWith(untitled);
 });
 
 test('finds a default OpenCode session by its localized or original title', async () => {

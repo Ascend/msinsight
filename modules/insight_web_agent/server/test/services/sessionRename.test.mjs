@@ -53,6 +53,88 @@ test("persists names across restart, serialized saves and identical session IDs 
     if (process.platform !== "win32") assert.equal((await stat(filePath)).mode & 0o777, 0o600);
 });
 
+test("a cached first question only replaces unusable summaries and cannot overwrite a rename", async (t) => {
+    const { store, filePath } = await fixture(t);
+    const uri = "insight-hidden-context://project";
+    await store.set("agent-a", "same", "First question", { generated: true });
+    const restarted = await createSessionTitleStore({ filePath });
+    assert.equal(restarted.resolve("agent-a", "same"), undefined);
+    assert.equal(restarted.resolve("agent-a", "same", uri), "First question");
+    assert.equal(restarted.resolve("agent-a", "same", "Agent summary"), "Agent summary");
+    assert.equal(restarted.resolve("agent-b", "same", uri), undefined);
+    await Promise.all([
+        restarted.set("agent-a", "same", "My title"),
+        restarted.set("agent-a", "same", "Late question", { generated: true }),
+    ]);
+    assert.equal(restarted.resolve("agent-a", "same", uri), "My title");
+    await restarted.remove("agent-a", "same");
+    assert.equal((await createSessionTitleStore({ filePath })).resolve("agent-a", "same", uri), undefined);
+});
+
+test("a fresh session list uses cached questions before replay and still accepts later agent titles", async (t) => {
+    const { store, filePath, state } = await fixture(t);
+    await store.set("agent-a", "same", "First question", { generated: true });
+    const titleStore = await createSessionTitleStore({ filePath });
+    const session = { sessionId: "same" };
+    const acpClient = { async request(method) {
+        assert.equal(method, "session/list");
+        return { sessions: [session, { sessionId: "uncached", title: "uncached" }] };
+    } };
+    const service = createSessionService({ state, titleStore, config: {}, acpClient });
+    const uri = "insight-hidden-context://project";
+    const preview = `${uri}\n<context ref="${uri}">private</context>First question`;
+    for (const title of [undefined, null, "  ", "same", uri, "insight-assistant-preset://project", preview, preview.replace(/\s+/g, " ")]) {
+        session.title = title;
+        assert.deepEqual((await service.listSessions()).map(item => item.title), ["First question", undefined]);
+        assert.equal(state.customTitles.size, 0);
+    }
+    session.title = "Agent summary";
+    assert.equal((await service.listSessions())[0].title, "Agent summary");
+});
+
+test("old generated resource previews can be replaced without affecting manual titles", async (t) => {
+    const { filePath } = await fixture(t);
+    const uri = "insight-hidden-context://project";
+    const title = `${uri} <context ref="${uri}">`.slice(0, 80);
+    await writeFile(filePath, JSON.stringify({ version: 1, titles: [
+        { agentId: "agent-a", sessionId: "s", title, generated: true },
+        { agentId: "agent-a", sessionId: "manual", title: uri },
+    ] }));
+    const store = await createSessionTitleStore({ filePath });
+    assert.equal(store.resolve("agent-a", "s", title), undefined);
+    await store.set("agent-a", "s", "Question", { generated: true });
+    const restarted = await createSessionTitleStore({ filePath });
+    assert.equal(restarted.resolve("agent-a", "s", title), "Question");
+    assert.equal(restarted.resolve("agent-a", "manual", title), uri);
+});
+
+test("deleting a session clears its cached title on disk and in memory only after success", async (t) => {
+    const { state, store, filePath } = await fixture(t);
+    state.agentCapabilities.session.delete = true;
+    const acpClient = { async request(method) {
+        if (method === "session/list") return { sessions: [] };
+        assert.equal(method, "session/delete");
+        return {};
+    } };
+    const service = createSessionService({ state, titleStore: store, config: {}, acpClient });
+    await store.set("agent-b", "same", "Other owner");
+    await store.set("agent-a", "auto", "First question", { generated: true });
+    await service.renameSessionById("same", "Manual", "agent-a");
+    assert.equal((await service.deleteSessionById("same")).error, "session_busy");
+    assert.equal(state.customTitles.get("same"), "Manual");
+    assert.equal(store.resolve("agent-a", "same"), "Manual");
+
+    state.sessionContexts.get("same").pendingPrompt = false;
+    assert.equal((await service.deleteSessionById("same")).ok, true);
+    assert.equal((await service.deleteSessionById("auto")).ok, true);
+    assert.equal(state.customTitles.has("same"), false);
+    assert.equal(state.localTitles.has("same"), false);
+    const restarted = await createSessionTitleStore({ filePath });
+    assert.equal(restarted.resolve("agent-a", "same", ""), undefined);
+    assert.equal(restarted.resolve("agent-a", "auto", ""), undefined);
+    assert.equal(restarted.resolve("agent-b", "same"), "Other owner");
+});
+
 test("metadata-only rename while generating preserves conversation and wins over subsequent ACP titles", async (t) => {
     const { state, service, messages, calls } = await fixture(t);
     assert.deepEqual(await service.renameSessionById("same", " DeepSeek renamed ", "agent-a"), { ok: true, agentId: "agent-a", sessionId: "same", title: "DeepSeek renamed" });

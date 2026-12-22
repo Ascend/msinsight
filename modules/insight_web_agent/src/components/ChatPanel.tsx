@@ -16,9 +16,10 @@
  * -------------------------------------------------------------------------
  */
 import styled from '@emotion/styled';
-import { FolderOutlined } from '@ant-design/icons';
+import { FolderOutlined, LoadingOutlined } from '@ant-design/icons';
 import React, { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { apiErrorMessage } from '../apiErrorMessage';
 import { formatSessionTitle } from '../formatSessionTitle';
 import { projectLabel } from '../projectLabel';
 import { useChatState } from '../hooks/useChatState';
@@ -108,6 +109,34 @@ const Container = styled.section`
         grid-row: 2;
         min-height: 0;
         overflow: hidden;
+    }
+
+    .session-load-status {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        text-align: center;
+        color: ${p => p.theme.textColorPrimary};
+    }
+
+    .session-load-status[aria-busy="true"] {
+        animation: reveal-session-status 120ms ease-out 120ms backwards;
+    }
+
+    @keyframes reveal-session-status { from { opacity: 0; } to { opacity: 1; } }
+
+    .session-load-status .anticon { font-size: 24px; color: ${p => p.theme.primaryColor}; }
+    .session-load-status small { font-size: 12px; color: ${p => p.theme.textColorSecondary}; }
+    .session-load-status button {
+        padding: 6px 16px;
+        border: 1px solid ${p => p.theme.borderColor};
+        border-radius: ${p => p.theme.borderRadiusLarge};
+        background: ${p => p.theme.bgColorLight};
+        color: inherit;
+        cursor: pointer;
     }
 
     .conversation-content.has-messages::after {
@@ -251,7 +280,13 @@ const Container = styled.section`
 
 export const ChatPanel = ({ showingTrace = false, onBack }: { showingTrace?: boolean; onBack?: () => void }): JSX.Element => {
     const { t, i18n } = useTranslation('insightWebAgent');
-    const { activeProject, availableCommands, availableSkills, currentSessionId, activeAgentName, isDraftSession, messages, messagesRef, notices = [], pendingPrompt, respondToPermission, resumeWorkspaceAnalysis, sessions, scrollToLatestRequest = 0 } = useChatState();
+    const {
+        activeProject, availableCommands, availableSkills, currentSessionId, activeAgentName, isDraftSession,
+        messages: history, preparingMessage, messagesRef, notices = [], pendingPrompt, respondToPermission,
+        resumeWorkspaceAnalysis, sessions, scrollToLatestRequest = 0, sessionLoading, sessionLoadFailed,
+        sessionLoadBlockedReason, selectSession, createSession,
+    } = useChatState();
+    const messages = useMemo(() => preparingMessage ? [...history, preparingMessage] : history, [history, preparingMessage]);
     const completions = useMemo(() => getCompletionItems(availableCommands, availableSkills), [availableCommands, availableSkills]);
     const { contentRef, showLatest, onScroll, onWheel, scrollToLatest } = useChatScroll({
         containerRef: messagesRef, messages, notices, sessionId: currentSessionId, isDraftSession, scrollRequest: scrollToLatestRequest,
@@ -276,7 +311,18 @@ export const ChatPanel = ({ showingTrace = false, onBack }: { showingTrace?: boo
             </div>
             {showingTrace && currentSessionId && activeAgentName && <SessionRuns key={JSON.stringify([activeAgentName,currentSessionId])} sessionId={currentSessionId} agent={activeAgentName} />}
             <div hidden={showingTrace} className={`conversation-content${messages.length ? ' has-messages' : ''}`}>
-                {messages.length
+                {sessionLoading && <div className="session-load-status" role="status" aria-busy="true">
+                    <LoadingOutlined spin aria-hidden="true" />
+                    <span>{t('sessionLoading')}</span>
+                    <small>{t('sessionLoadingHint')}</small>
+                </div>}
+                {sessionLoadFailed && <div className="session-load-status" role="alert">
+                    <span>{sessionLoadBlockedReason ? apiErrorMessage({ code: sessionLoadBlockedReason }) : t('sessionLoadFailed')}</span>
+                    {sessionLoadBlockedReason || !currentSession
+                        ? <button type="button" onClick={() => { void createSession(); }}>{t('newChat')}</button>
+                        : <button type="button" onClick={() => { void selectSession(currentSession); }}>{t('retrySessionLoad')}</button>}
+                </div>}
+                {!sessionLoading && !sessionLoadFailed && (messages.length
                     ? <section className="messages" ref={messagesRef} onScroll={onScroll} onWheel={onWheel}>
                         <div className="messages-content" ref={contentRef}>
                             <SessionActions agent={activeAgentName} sessionId={currentSessionId} session={currentSession}>
@@ -296,7 +342,7 @@ export const ChatPanel = ({ showingTrace = false, onBack }: { showingTrace?: boo
                         {notices.length
                             ? <div className="welcome-notices">{notices.map((notice) => <ModelSwitchNotice key={notice.id} notice={notice} />)}</div>
                             : null}
-                    </div>}
+                    </div>)}
                 <button
                     className="scroll-to-latest"
                     data-visible={latestVisible}

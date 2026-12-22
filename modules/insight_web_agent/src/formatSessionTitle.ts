@@ -34,6 +34,11 @@ export const formatSessionTitle = (title: string, language: string, newSessionLa
     const createdAt = new Date(timestamp);
     if (!Number.isFinite(createdAt.getTime()) || createdAt.toISOString() !== timestamp) return title;
 
+    return datedSessionTitle(newSessionLabel, language, createdAt);
+};
+
+export const datedSessionTitle = (label: string, language: string, date: Date): string => {
+    if (!Number.isFinite(date.getTime())) return label;
     const formatter = language === 'zhCN' ? chineseDateTime : englishDateTime;
-    return `${newSessionLabel} · ${formatter.format(createdAt)}`;
+    return `${label} · ${formatter.format(date)}`;
 };

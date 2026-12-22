@@ -600,3 +600,11 @@ test('expands, collapses, and removes queued prompts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear All' }));
     expect(state.clearQueuedPrompts).toHaveBeenCalledTimes(1);
 });
+
+test.each(['sessionLoading', 'sessionLoadFailed'])('preserves drafts and blocks sending while %s', (status) => {
+    const state = renderComposer({ [status]: true });
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter', code: 'Enter' });
+    expect(state.sendMessage).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox')).toHaveValue('hello');
+});

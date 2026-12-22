@@ -20,6 +20,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { buildSessionExport, resolveExportDirectory } from "./sessionExport.mjs";
+import { isContextTitle } from "./historyContentFilter.mjs";
 
 export const SESSION_BATCH_EXPORT_FORMAT = "msinsight.agent-sessions.v1";
 const DEFAULT_LIMITS = {
@@ -193,7 +194,10 @@ export const createSessionBatchExportService = ({ listAgents, openSource, resolv
                         }
                         const fallback = safeString(session.title) || sessionId;
                         let title;
-                        try { title = safeString(resolveTitle(agent.name, sessionId, fallback)) || fallback; }
+                        try {
+                            title = safeString(resolveTitle(agent.name, sessionId, fallback)) || fallback;
+                            if (isContextTitle(title)) title = sessionId;
+                        }
                         catch { issue(job, agent.name, sessionId, "title_resolution_failed", "Session title could not be resolved and was excluded"); continue; }
                         // Filter discovery metadata before loading any conversation history.
                         if (!matchesKeyword(title, job.filters.keyword)) continue;

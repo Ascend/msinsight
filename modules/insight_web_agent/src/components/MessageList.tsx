@@ -796,6 +796,10 @@ const MessageListInner = ({ completions, messages, notices = EMPTY_NOTICES, pend
                             return (
                                 <Fragment key={message.id}>
                                     <UserPromptCard message={message} completions={completions} />
+                                    {pendingPrompt && message === lastMessage && <div className="thinking-summary" role="status">
+                                        <ThinkingSparkle />
+                                        <span>{t('preparingReply')}</span>
+                                    </div>}
                                     {attachedNotices}
                                 </Fragment>
                             );
@@ -1522,5 +1526,5 @@ const permissionStateText = (state: NonNullable<ChatMessage['permission']>['stat
 const isStreamingAssistantMessage = (messages: ChatMessage[], index: number, pendingPrompt: boolean): boolean => {
     const message = messages[index];
     if (!pendingPrompt || message.role !== 'assistant' || message.permission) return false;
-    return !messages.slice(index + 1).some(item => item.role === 'assistant' && !item.permission);
+    return !messages.slice(index + 1).some(item => !item.permission);
 };

@@ -645,6 +645,7 @@ export const Composer = (): JSX.Element => {
     const { t } = useTranslation('insightWebAgent');
     const {
         composerChips = [], undoSelectionEdit, redoSelectionEdit, canUndoSelection, canRedoSelection, recoverSelection, checkingAcceptance,
+        sessionLoading, sessionLoadFailed,
         activeAgentName, agentInfo, addImages, availableCommands, availableSkills, browsingInputHistory, moveInputHistory, cancelMessage, clearQueuedPrompts, composerRef, configOptions, configOptionsLoading, contextUsage, currentSessionId, images, input, pendingPrompt, queuedCount, queuedPrompts, removeImage, removeQueuedPrompt, sendMessage, setInput, setMode, setModel,
     } = useChatState();
     const [typedDuringReply, setTypedDuringReply] = useState(false);
@@ -701,10 +702,11 @@ export const Composer = (): JSX.Element => {
         ...option,
         title: modeOptionTitles[option.value],
     }));
-    const modelPicker = createConfigPicker(modelConfig, modelOptions, pendingPrompt || configOptionsLoading, setModel, modelIcon, {
+    const sessionUnavailable = sessionLoading || sessionLoadFailed;
+    const modelPicker = createConfigPicker(modelConfig, modelOptions, pendingPrompt || configOptionsLoading || sessionUnavailable, setModel, modelIcon, {
         placeholder: t('searchModels'), noResultsText: t('noMatchingModels'),
     });
-    const modePicker = createConfigPicker(modeConfig, modeOptions, configOptionsLoading, setMode, agentIcon);
+    const modePicker = createConfigPicker(modeConfig, modeOptions, configOptionsLoading || sessionUnavailable, setMode, agentIcon);
     const commandQuery = browsingInputHistory || draftChip ? undefined : getCommandQuery(input);
     const commandMatches = getCompletionMatches(availableCommands, availableSkills, commandQuery);
     const showCommandMenu = commandQuery !== undefined && commandMatches.length > 0;
@@ -923,7 +925,7 @@ export const Composer = (): JSX.Element => {
         }
         if (isPlainEnter) {
             event.preventDefault();
-            sendMessage();
+            if (!sessionUnavailable) sendMessage();
         }
     }
 
@@ -1089,7 +1091,7 @@ export const Composer = (): JSX.Element => {
                     <button
                         aria-label={checkingAcceptance ? t('selection.check') : showStop ? t('cancel') : t('send')}
                         className={`send-button${showStop ? ' executing' : ''}`}
-                        disabled={!showStop && !hasDraft}
+                        disabled={sessionUnavailable || (!showStop && !hasDraft)}
                         onClick={submitOrCancel}
                         title={checkingAcceptance ? t('selection.check') : showStop ? t('cancel') : t('send')}
                         type="button"

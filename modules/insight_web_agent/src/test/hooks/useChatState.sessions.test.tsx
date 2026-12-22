@@ -29,6 +29,7 @@ jest.mock('../../env', () => ({
     capabilityAuthHeaders: () => ({}),
 }));
 jest.mock('../../api', () => ({
+    ApiRequestError: jest.requireActual('../../api').ApiRequestError,
     fetchState: jest.fn(),
     fetchPromptStatus: jest.fn(),
     fetchAgents: jest.fn(),
@@ -423,6 +424,83 @@ test('a late session acknowledgement stays with the project that sent it', async
     expect(chat.currentSessionId).toBe('actual');
     expect(chat.pendingPrompt).toBe(true);
     expect(api.loadSession).not.toHaveBeenCalled();
+});
+
+test('loading follows the selected session and returning to an in-flight load reuses it', async () => {
+    const pending = deferred();
+    (api.loadSession as jest.Mock).mockReturnValueOnce(pending.promise).mockResolvedValue({ messages: [] });
+    let loading!: Promise<void>;
+    act(() => { loading = chat.selectSession({ sessionId: 'a' }); });
+    expect(chat.sessionLoading).toBe(true);
+    await act(async () => { await chat.selectSession({ sessionId: 'b' }); });
+    expect(chat.sessionLoading).toBe(false);
+    await act(async () => { await chat.selectSession({ sessionId: 'a' }); });
+    expect(chat.sessionLoading).toBe(true);
+    expect(api.loadSession).toHaveBeenCalledTimes(2);
+    await act(async () => { pending.resolve({ sessionId: 'a' }); await loading; });
+    expect(chat.sessionLoading).toBe(false);
+});
+
+test.each([
+    { status: 409, code: 'session_load_unsupported' },
+    { status: 404, code: 'session_not_found' },
+])('a $code failure lets the user send their draft in a new session', async ({ status, code }) => {
+    const image = { id: 'image', name: 'x.png', mimeType: 'image/png', data: 'abc' };
+    (api.loadSession as jest.Mock).mockRejectedValueOnce(new api.ApiRequestError(status, '/api/sessions/load', { code }));
+    act(() => {
+        chat.setInput('draft');
+        chat.addImages([image]);
+    });
+    await act(async () => { await chat.selectSession({ sessionId: 'broken' }); });
+    expect(chat.sessionLoadBlockedReason).toBe(code);
+    await act(async () => { await chat.sendMessage(); });
+    expect(mockSendPrompt).not.toHaveBeenCalled();
+    await act(async () => { await chat.createSession(); });
+    expect(chat.isDraftSession).toBe(true);
+    expect(chat.sessionLoadFailed).toBe(false);
+    expect(chat.sessionLoadBlockedReason).toBeUndefined();
+    await act(async () => { await chat.sendMessage(); });
+    expect(mockSendPrompt.mock.calls[0].slice(0, 4)).toEqual(['draft', true, undefined, [image]]);
+});
+
+test.each([
+    new Error('failed'),
+    new api.ApiRequestError(409, '/api/sessions/load', { code: 'session_busy' }),
+])('failed active history can be retried and the recovered title replaces missing metadata (%s)', async error => {
+    const session = { sessionId: 'history' };
+    (api.fetchSessions as jest.Mock).mockResolvedValue([session]);
+    (api.loadSession as jest.Mock).mockRejectedValueOnce(error).mockResolvedValue({ messages: [], title: 'Question' });
+    emit({ type: 'agent_discovery_completed', runtimeChanged: true });
+    await waitFor(() => expect(chat.sessionLoadFailed).toBe(true));
+    expect(chat.sessionLoadBlockedReason).toBeUndefined();
+    await send('draft');
+    expect(api.sendPrompt).not.toHaveBeenCalled();
+    await act(async () => { await chat.selectSession(session); });
+    expect(chat.sessionLoadFailed).toBe(false);
+    expect(chat.input).toBe('draft');
+    expect(chat.sessions[0].title).toBe('Question');
+});
+
+test.each(['receipt', 'event'])('the preparing message is replaced once when the %s arrives first', async first => {
+    const request = deferred();
+    mockSendPrompt.mockReturnValueOnce(request.promise);
+    await send('Question');
+    expect(chat.preparingMessage?.content[0]).toMatchObject({ type: 'text', text: 'Question' });
+    const message = { id: 'real', role: 'user' as const, content: [{ id: 'q', type: 'text' as const, text: 'Question' }] };
+    const announce = () => emit({ type: 'message_added', sessionId: 'session-a', message });
+    if (first === 'event') announce();
+    await act(async () => request.resolve({ sessionId: 'session-a' }));
+    if (first === 'receipt') {
+        expect(chat.preparingMessage).toBeDefined();
+        announce();
+    }
+    expect(chat.preparingMessage).toBeUndefined();
+    expect(chat.messages).toEqual([message]);
+    emit({ type: 'prompt_status', sessionId: 'session-a', pendingPrompt: false });
+    await send('Another question');
+    expect(chat.preparingMessage?.content[0]).toMatchObject({ text: 'Another question' });
+    await act(async () => { await chat.cancelMessage(); });
+    expect(chat.preparingMessage).toBeUndefined();
 });
 
 test('browses loaded user inputs by session and restores the unsent draft after the newest entry', async () => {

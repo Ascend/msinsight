@@ -401,9 +401,11 @@ export interface ConversationNotice {
 
 export interface SessionRecord {
     sessionId: string;
+    preparingMessage?: ChatMessage;
     messages: ChatMessage[];
     configOptions?: ConfigOption[];
     loaded: boolean;
+    loadBlockedReason?: 'session_load_unsupported' | 'session_not_found';
     pendingPrompt: boolean;
     queuedPrompts: QueuedPrompt[];
     notices?: ConversationNotice[];

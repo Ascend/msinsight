@@ -23,7 +23,8 @@ import { getModelConfig, normalizeModelValue, setConfigOptionCurrentValue, setCo
 import { errorCause, errorResult } from "./errorResult.mjs";
 import { buildSessionExport, writeSessionExport } from "./sessionExport.mjs";
 import { validSessionTitle } from "./sessionTitleStore.mjs";
-import { filterHistoryMessages } from "./historyContentFilter.mjs";
+import { filterHistoryMessages, hasAgentTitle, isContextTitle } from "./historyContentFilter.mjs";
+import { setLocalTitle } from "./messageService.mjs";
 
 export const createSessionService = ({ acpClient, config, eventBus, state, sessionManager, capabilitySessionIntegration, permissionService, titleStore, citationService, projectStore, actionStore, analysis, traceArchive }) => {
     let mutationQueue = Promise.resolve();
@@ -33,7 +34,17 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
     const sessionTitle = (sessionId, fallback) => {
         const custom = titleStore?.resolve(state.activeAgentName, sessionId);
         if (custom !== undefined) state.customTitles.set(sessionId, custom);
-        return custom ?? state.localTitles.get(sessionId) ?? fallback;
+        return custom ?? state.localTitles.get(sessionId) ?? (hasAgentTitle(fallback, sessionId)
+            ? fallback : titleStore?.resolve(state.activeAgentName, sessionId, fallback ?? ""));
+    };
+    const cacheQuestionTitle = (sessionId, text) => {
+        const title = text?.replace(/\s+/gu, " ").trim().slice(0, 80);
+        if (!title || isContextTitle(title)) return;
+        // Persist the first visible question so the next list can render before replay.
+        if (titleStore?.set && state.activeAgentName && !state.customTitles.has(sessionId)) {
+            void titleStore.set(state.activeAgentName, sessionId, title, { generated: true })
+                .catch(() => console.warn("Could not cache session title"));
+        }
     };
     const manager = sessionManager ?? {
         async startSession({ activeContext, validateOwner }) {
@@ -285,12 +296,24 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
             context.refreshingConfigOnly = false;
         }
         const configOptions = response?.configOptions ?? [];
+        const listed = state.sessions.find(session => session.sessionId === targetSessionId);
+        let recoveredTitle;
+        if (listed && !listed.title && state.activeAgentName === owner && state.sessionContexts.get(targetSessionId) === context) {
+            const question = context.messages.find(message => message.role === "user");
+            const text = question?.content.filter(block => block.type === "text").map(block => block.text).join("");
+            if (text && !isContextTitle(text)) {
+                setLocalTitle(state, targetSessionId, text.replace(/\s+/gu, " "));
+                recoveredTitle = state.localTitles.get(targetSessionId);
+                cacheQuestionTitle(targetSessionId, recoveredTitle);
+            }
+        }
         setConfigOptions({ eventBus, state }, configOptions, targetSessionId);
         console.log(`Session loaded: sessionId=${targetSessionId}, messages=${context.messages.length}, configOptions=${configOptions.length}`);
 
         return {
             ok: true,
             sessionId: targetSessionId,
+            ...(recoveredTitle && { title: recoveredTitle }),
             messages: context.messages,
             pendingPrompt: context.pendingPrompt,
             configOptions,
@@ -414,10 +437,12 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
             }
 
             console.log(`Deleting ACP session: sessionId=${targetSessionId}`);
-            const owner = state.activeAgentName;
+            const { activeAgentName: owner, customTitles } = state;
             const result = await manager.endSession(targetSessionId);
             if (result.error) return result;
             projectStore?.remove(owner, targetSessionId);
+            await titleStore?.remove?.(owner, targetSessionId).catch(() => console.warn("Session title cleanup failed"));
+            customTitles.delete(targetSessionId);
             actionStore?.remove(owner, targetSessionId);
             // Receipt snapshots are per-session; release them with the session so the store
             // does not grow forever. Failure here must not undo a successful deletion.
@@ -651,6 +676,7 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
         listSessions,
         loadSessionById,
         loadConfigOptions,
+        cacheQuestionTitle,
         refreshSessions,
         resumeSession,
         setConfigOption: setSessionConfigOption,

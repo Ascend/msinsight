@@ -254,3 +254,37 @@ test('shows a model switch notice under the welcome panel after changing models'
     expect(screen.getByText('Welcome')).toBeVisible();
     expect(screen.getByRole('status')).toHaveTextContent('Switched model: GLM-4.7');
 });
+
+test('shows session loading instead of welcome until history is restored', () => {
+    mockUseChatState.mockReturnValue({ ...chatState, messages: [], sessionLoading: true });
+    const view = render(<ChatPanel />);
+    expect(screen.getByRole('status')).toHaveTextContent('Loading session');
+    expect(screen.queryByText('Welcome')).not.toBeInTheDocument();
+    mockUseChatState.mockReturnValue({ ...chatState, sessionLoading: false });
+    view.rerender(<ChatPanel />);
+    expect(screen.queryByText('Loading session…')).not.toBeInTheDocument();
+    expect(screen.getByText('Messages')).toBeVisible();
+});
+
+test('failed history loads show a retry action instead of a new conversation', () => {
+    const selectSession = jest.fn();
+    mockUseChatState.mockReturnValue({ ...chatState, messages: [], sessionLoadFailed: true, selectSession });
+    render(<ChatPanel />);
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load this session.');
+    expect(screen.queryByText('Welcome')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading' }));
+    expect(selectSession).toHaveBeenCalledWith(chatState.sessions[0]);
+});
+
+test.each([
+    ['session_load_unsupported', 'The selected Agent does not support loading existing sessions.'],
+    ['session_not_found', 'The selected Agent could not find this session.'],
+])('explains %s and offers a new chat without retrying the failed session', (sessionLoadBlockedReason, reason) => {
+    const createSession = jest.fn();
+    mockUseChatState.mockReturnValue({ ...chatState, messages: [], sessionLoadFailed: true, sessionLoadBlockedReason, createSession });
+    render(<ChatPanel />);
+    expect(screen.getByRole('alert')).toHaveTextContent(reason);
+    expect(screen.queryByRole('button', { name: 'Retry loading' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'New Chat' }));
+    expect(createSession).toHaveBeenCalledTimes(1);
+});

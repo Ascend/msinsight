@@ -31,7 +31,7 @@ import { t } from 'i18next';
 import { toCommandError } from '@insight/lib/FrontendAgentCommand';
 import { attachTextSelectionFloat } from '@insight/lib/selection';
 import { modelDisplayOptions } from '../modelDisplayName';
-import { cancelPrompt, claimFrontendCommand, deleteSession, exportSession, fetchAgents, fetchSessions, fetchState, isBackendUnavailableError, loadSession, renameSession, refreshAgents as requestAgentRefresh, respondFrontendCommand, respondPermission, sendPrompt, setSessionMode, setSessionModel, switchAgent } from '../api';
+import { ApiRequestError, cancelPrompt, claimFrontendCommand, deleteSession, exportSession, fetchAgents, fetchSessions, fetchState, isBackendUnavailableError, loadSession, renameSession, refreshAgents as requestAgentRefresh, respondFrontendCommand, respondPermission, sendPrompt, setSessionMode, setSessionModel, switchAgent } from '../api';
 import { downloadSessionExport } from '../sessionExportDownload';
 import type { ActiveProject } from '../connection';
 import { cancelFrontendCommand, requestFrontendCommand } from '../bridge/frontendAgentCommandTransport';
@@ -72,6 +72,10 @@ interface ChatStateValue {
     switchingAgent: boolean;
     agentDiscoveryLoading: boolean;
     currentSessionId?: string;
+    sessionLoading: boolean;
+    sessionLoadFailed: boolean;
+    sessionLoadBlockedReason?: SessionRecord['loadBlockedReason'];
+    preparingMessage?: ChatMessage;
     input: string;
     composerChips?: ComposerChip[];
     undoSelectionEdit?: () => boolean;
@@ -234,6 +238,9 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
     latestImages.current = images;
     const messagesRef = useRef<HTMLDivElement>(null);
     const messages = activeMessages(state);
+    const activeRecord = state.isDraftSession ? undefined : state.sessionRecords[state.activeSessionId ?? ''];
+    const sessionLoading = activeRecord?.status === 'loading';
+    const sessionLoadFailed = !activeRecord?.loaded && activeRecord?.status === 'error';
     const hasMessages = messages.length > 0;
     useEffect(() => {
         const root = messagesRef.current;
@@ -254,6 +261,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
     // The dropdown can already reflect an SSE update before its sessions have been loaded.
     const sessionAgentNameRef = useRef<string>();
     const sessionInitializationRevisionRef = useRef(0);
+    const loadingSessionsRef = useRef(new Set<string>());
     const discoverySyncPromiseRef = useRef<Promise<void> | null>(null);
     const discoveryRevisionRef = useRef(0);
     const discoverySnapshotLoadingRef = useRef<boolean>();
@@ -499,6 +507,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         if (event.type === 'message_added' && event.sessionId) {
             updateSessionRecord(event.sessionId, (record) => ({
                 ...record,
+                preparingMessage: undefined,
                 messages: [...record.messages, finishThinkingOnAnswer(event.message)],
                 loaded: true,
             }));
@@ -581,6 +590,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
                 ...record,
                 messages: event.pendingPrompt ? markLastAssistantStarted(record.messages) : markLastAssistantComplete(record.messages, event.completionStatus, event.completedAt),
                 pendingPrompt: event.pendingPrompt,
+                preparingMessage: event.pendingPrompt ? record.preparingMessage : undefined,
                 status: event.pendingPrompt ? 'working' : event.completionStatus === 'failed' ? 'error' : 'completed',
             }));
             return;
@@ -772,10 +782,12 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         await createDraftSession();
     };
 
-    const createDraftSession = async (): Promise<void> => {
+    const createDraftSession = async (preserveInput = false): Promise<void> => {
         setWelcomeAnimationRequest((current) => current + 1);
-        editor.replace({ text: '', chips: [] });
-        setImages([]);
+        if (!preserveInput) {
+            editor.replace({ text: '', chips: [] });
+            setImages([]);
+        }
         setState((current) => ({
             ...current,
             activeSessionId: undefined,
@@ -789,38 +801,26 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
     };
 
     const handleSelectSession = async (session: SessionItem): Promise<void> => {
-        if (session.sessionId === state.activeSessionId || session.isPending) return;
+        if (session.isPending) return;
         await selectSessionById(session.sessionId);
     };
 
     const selectSessionById = async (sessionId: string, agentName = stateRef.current.activeAgentName): Promise<void> => {
-        if (sessionId === stateRef.current.activeSessionId) {
+        const existingRecord = stateRef.current.sessionRecords[sessionId];
+        if (sessionId === stateRef.current.activeSessionId && (existingRecord?.loaded || existingRecord?.status === 'loading')) {
             return;
         }
-        const sessionInitializationRevision = sessionInitializationRevisionRef.current;
         setDraft({ ...liveDraft.current, history: undefined, promptPreset: undefined });
+        setState(current => activateSession(current, sessionId));
+        if (!existingRecord?.loaded) await restoreHistory(sessionId, agentName);
+    };
 
-        const existingRecord = stateRef.current.sessionRecords[sessionId];
-        setState((current) => ({
-            ...current,
-            activeSessionId: sessionId,
-            isDraftSession: false,
-            sessionRecords: existingRecord?.loaded
-                ? current.sessionRecords
-                : {
-                    ...current.sessionRecords,
-                    [sessionId]: {
-                        ...getSessionRecord(current, sessionId),
-                        status: 'loading',
-                    },
-                },
-        }));
-
+    const restoreHistory = async (sessionId: string, agentName?: string): Promise<void> => {
+        const sessionInitializationRevision = sessionInitializationRevisionRef.current;
+        const loadKey = JSON.stringify([agentName, sessionInitializationRevision, sessionId]);
+        if (loadingSessionsRef.current.has(loadKey)) return;
+        loadingSessionsRef.current.add(loadKey);
         try {
-            if (existingRecord?.loaded) {
-                return;
-            }
-
             const response = await loadSession(sessionId);
             setState((current) => current.activeAgentName === agentName
                 && sessionInitializationRevision === sessionInitializationRevisionRef.current
@@ -830,8 +830,13 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
                 || sessionInitializationRevision !== sessionInitializationRevisionRef.current) {
                 return;
             }
-            updateSessionRecord(sessionId, (record) => ({ ...record, status: 'error' }));
-            showError(error);
+            const body = error instanceof ApiRequestError ? error.body : undefined;
+            const code = body?.code ?? body?.error;
+            const loadBlockedReason = code === 'session_load_unsupported' || code === 'session_not_found' ? code : undefined;
+            updateSessionRecord(sessionId, (record) => ({ ...record, status: 'error', loadBlockedReason }));
+            if (!loadBlockedReason && stateRef.current.activeSessionId === sessionId) showError(error);
+        } finally {
+            loadingSessionsRef.current.delete(loadKey);
         }
     };
 
@@ -877,8 +882,9 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
 
         try {
             await deleteSession(session.sessionId);
-            if (shouldLoadNextSession) {
-                await loadSessionIntoCache(nextSession.sessionId);
+            if (shouldLoadNextSession && stateRef.current.activeAgentName === state.activeAgentName
+                && !stateRef.current.sessionRecords[nextSession.sessionId]?.loaded) {
+                await restoreHistory(nextSession.sessionId, state.activeAgentName);
             }
         } catch (error) {
             setState(previousState);
@@ -930,6 +936,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
     };
 
     const sendMessage = async (): Promise<void> => {
+        if (sessionLoading || sessionLoadFailed) return;
         if (uncertain) return checkReceipt(uncertain);
         const attached = !history && draft.chips.length > 0;
         const text = attached ? input : input.trim();
@@ -1009,7 +1016,16 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         const ownsRun = (): boolean => activeSends.current.get(ownerId)?.runId === runId;
         // SSE may finish a turn while its HTTP receipt is still being polled.
         activeSends.current.set(ownerId, sending);
-        setState((current) => markPromptStarted(current, sessionId, optimisticSession));
+        // Keep the preview out of history until the server publishes the canonical message.
+        const preparingMessage: ChatMessage = {
+            id: `preparing-${runId}`,
+            role: 'user',
+            content: [
+                { type: 'text', id: `prompt-${runId}`, text: prompt.text },
+                ...prompt.images.map(image => ({ ...image, type: 'image' as const })),
+            ],
+        };
+        setState((current) => markPromptStarted(current, sessionId, optimisticSession, preparingMessage));
         let request: ReturnType<typeof sendPrompt>;
         try {
             // A queued prompt may need to create the session again after its initial request failed.
@@ -1390,6 +1406,10 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         switchingAgent: state.switchingAgent,
         agentDiscoveryLoading: state.agentDiscoveryLoading,
         currentSessionId: state.activeSessionId,
+        sessionLoading,
+        sessionLoadFailed,
+        sessionLoadBlockedReason: activeRecord?.loadBlockedReason,
+        preparingMessage: activeRecord?.preparingMessage,
         input,
         composerChips: history ? [] : draft.chips,
         undoSelectionEdit: history ? undefined : editor.undoEdit,
@@ -1412,7 +1432,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         queuedCount: activeQueuedCount(state),
         queuedPrompts: activeQueuedPrompts(state),
         sessions: state.sessions,
-        createSession: createDraftSession,
+        createSession: () => createDraftSession(sessionLoadFailed),
         deleteSession: handleDeleteSession,
         exportSession: handleExportSession,
         renameSession: handleRenameSession,
@@ -1523,10 +1543,18 @@ const updateConfigCurrentValue = (configOptions: ConfigOption[], configId: strin
     return configOptions.map((option) => option.id === configId ? { ...option, currentValue: value } : option);
 };
 
+const activateSession = (state: ChatState, sessionId: string): ChatState => {
+    const active = { ...state, activeSessionId: sessionId, isDraftSession: false };
+    const record = getSessionRecord(state, sessionId);
+    if (record.loaded) return active;
+    const sessionRecords = { ...state.sessionRecords, [sessionId]: { ...record, status: 'loading' as const, loadBlockedReason: undefined } };
+    return { ...active, sessionRecords, sessions: mergeSessionStatuses(state.sessions, sessionRecords) };
+};
+
 const cacheLoadedSession = (
     state: ChatState,
     sessionId: string,
-    response: { messages?: ChatMessage[]; configOptions?: ConfigOption[]; pendingPrompt?: boolean },
+    response: Awaited<ReturnType<typeof loadSession>>,
 ): ChatState => {
     const record: SessionRecord = {
         ...getSessionRecord(state, sessionId),
@@ -1535,13 +1563,15 @@ const cacheLoadedSession = (
         pendingPrompt: Boolean(response.pendingPrompt),
         queuedPrompts: getSessionRecord(state, sessionId).queuedPrompts,
         loaded: true,
+        loadBlockedReason: undefined,
         status: response.pendingPrompt ? 'working' : 'idle',
     };
     const sessionRecords = { ...state.sessionRecords, [sessionId]: record };
     return {
         ...state,
         sessionRecords,
-        sessions: mergeSessionStatuses(state.sessions, sessionRecords),
+        sessions: mergeSessionStatuses(state.sessions.map(session => session.sessionId === sessionId && !session.title && response.title
+            ? { ...session, title: response.title } : session), sessionRecords),
     };
 };
 
@@ -1714,6 +1744,8 @@ const applyPromptSessionResult = (
             ...existingRecord,
             loaded: true,
             pendingPrompt: !alreadyFinished,
+            preparingMessage: provisionalRecord && !alreadyFinished && !existingRecord.messages.length
+                ? provisionalRecord.preparingMessage : existingRecord.preparingMessage,
             status: alreadyFinished ? existingRecord.status : 'working' as SessionStatus,
             configOptions: state.sessionRecords[sessionId]?.configOptions ?? provisionalRecord?.configOptions ?? existingRecord.configOptions,
             queuedPrompts: [...(provisionalRecord?.queuedPrompts ?? []), ...existingRecord.queuedPrompts],
@@ -1735,6 +1767,7 @@ const markPromptStarted = (
     state: ChatState,
     sessionId: string | undefined,
     optimisticSession: SessionItem | undefined,
+    preparingMessage: ChatMessage,
 ): ChatState => {
     if (optimisticSession && optimisticSession.sessionId !== sessionId) {
         const provisionalId = optimisticSession.sessionId;
@@ -1752,6 +1785,7 @@ const markPromptStarted = (
                 [provisionalId]: {
                     ...getSessionRecord(state, provisionalId),
                     messages: state.draftMessages,
+                    preparingMessage,
                     configOptions: getActiveConfigOptions(state),
                     notices: state.draftNotices,
                     queuedPrompts: state.draftQueuedPrompts,
@@ -1771,6 +1805,7 @@ const markPromptStarted = (
         [sessionId]: {
             ...record,
             pendingPrompt: true,
+            preparingMessage,
             loaded: true,
             status: 'working' as SessionStatus,
         },
@@ -1817,6 +1852,7 @@ const markPromptFailed = (
         [sessionId]: {
             ...record,
             messages: pausedByWorkspace(record.messages) ? record.messages : markLastAssistantComplete(record.messages, 'failed'),
+            preparingMessage: undefined,
             pendingPrompt: false,
             status: 'error' as SessionStatus,
         },
@@ -1843,6 +1879,7 @@ const markPromptCancelled = (state: ChatState, sessionId: string | undefined): C
         [sessionId]: {
             ...record,
             messages: markLastAssistantComplete(record.messages, 'cancelled'),
+            preparingMessage: undefined,
             pendingPrompt: false,
             queuedPrompts: [],
             status: 'idle' as SessionStatus,
@@ -1892,11 +1929,5 @@ const getOptimisticDeleteState = (state: ChatState, deletedSession: SessionItem,
         };
     }
 
-    return {
-        ...state,
-        activeSessionId: nextSession.sessionId,
-        isDraftSession: false,
-        sessions,
-        sessionRecords,
-    };
+    return activateSession({ ...state, sessions, sessionRecords }, nextSession.sessionId);
 };

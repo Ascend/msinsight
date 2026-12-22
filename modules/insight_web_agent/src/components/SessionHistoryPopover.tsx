@@ -16,7 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import styled from '@emotion/styled';
-import { formatSessionTitle } from '../formatSessionTitle';
+import { datedSessionTitle, formatSessionTitle } from '../formatSessionTitle';
 import { matchesSessionTitle } from '../sessionTitleMatch';
 import { projectLabel } from '../projectLabel';
 import type { TFunction } from 'i18next';
@@ -219,7 +219,7 @@ const PopoverContainer = styled.div`
         background: ${(props): string => props.theme.primaryColor};
     }
 
-    .history-row.working .session-state {
+    .history-row:is([data-status='loading'], [data-status='working']) .session-state {
         width: 12px;
         height: 12px;
         border: 0;
@@ -229,20 +229,20 @@ const PopoverContainer = styled.div`
         );
         mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 0);
         -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 0);
-        animation: session-working-spin 1s linear infinite;
+        animation: session-state-spin 1s linear infinite;
     }
 
-    @keyframes session-working-spin {
+    @keyframes session-state-spin {
         to { transform: rotate(360deg); }
     }
 
     @media (prefers-reduced-motion: reduce) {
-        .history-row.working .session-state {
+        .history-row:is([data-status='loading'], [data-status='working']) .session-state {
             animation: none;
         }
     }
 
-    .history-row.error .session-state {
+    .history-row[data-status='error'] .session-state {
         background: ${(props): string => props.theme.dangerColor};
     }
 
@@ -387,11 +387,14 @@ export const SessionHistoryPopover = ({
     const [unreadSessionIds, setUnreadSessionIds] = useState<Set<string>>(new Set());
     const language = i18n.language;
     const newSessionLabel = t('newSession');
+    const untitledLabel = t('untitledSession');
     const sessionTitles = useMemo(() => sessions.map((session) => {
-        const originalTitle = getSessionTitle(session);
-        const displayTitle = formatSessionTitle(originalTitle, language, newSessionLabel);
+        const originalTitle = session.title?.trim() && session.title !== session.sessionId ? session.title : '';
+        const displayTitle = originalTitle
+            ? formatSessionTitle(originalTitle, language, newSessionLabel)
+            : datedSessionTitle(untitledLabel, language, new Date(session.updatedAt ?? ''));
         return { session, originalTitle, displayTitle };
-    }), [language, newSessionLabel, sessions]);
+    }), [language, newSessionLabel, untitledLabel, sessions]);
     const unbound = t('sessionUnbound');
     const groups = useMemo(() => {
         const projects = new Map<string, { key: string; label: string; path: string; items: typeof sessionTitles }>();
@@ -501,7 +504,7 @@ export const SessionHistoryPopover = ({
         const status = getEffectiveStatus(session);
         const unread = unreadSessionIds.has(session.sessionId);
         return (
-            <div className={`history-row ${active ? 'active' : ''} ${unread ? 'unread' : ''} ${status}`} key={session.sessionId}>
+            <div className={`history-row ${active ? 'active' : ''} ${unread ? 'unread' : ''}`} data-status={status} key={session.sessionId}>
                 <button
                     aria-label={sessionTitle}
                     className="history-session"
@@ -637,10 +640,8 @@ const getSessionMeta = (session: SessionItem, t: TFunction, unread: boolean): st
     if (session.status === 'completed' && unread) return t('completed');
     if (session.status === 'loading') return t('loading');
     if (session.status === 'error') return t('loadFailed');
-    return session.updatedAt ? formatRelativeTime(session.updatedAt) : session.sessionId;
+    return session.updatedAt ? formatRelativeTime(session.updatedAt) : '';
 };
-
-const getSessionTitle = (session: SessionItem): string => session.title?.trim() ? session.title : session.sessionId;
 
 const getEffectiveStatus = (session: SessionItem): string => {
     return session.pendingPrompt === true || session.status === 'working' ? 'working' : session.status ?? '';
