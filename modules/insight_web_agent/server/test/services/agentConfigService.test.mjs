@@ -24,7 +24,7 @@ import { createRuntimeState, getSessionContext } from "../../state/runtimeState.
 import { presentCatalogAgents } from "../../services/agentDiscoveryService.mjs";
 import { createAgentController } from "../../controllers/agentController.mjs";
 import { createAgentConfigService, isBusy } from "../../services/agentConfigService.mjs";
-import { createSecretCrypto, isAtRestEnvelope } from "../../security/secretCrypto.mjs";
+import { createSecretCrypto, envAad, isAtRestEnvelope, nativeApiKeyAad } from "../../security/secretCrypto.mjs";
 import { SECRET_PLACEHOLDER } from "../../security/secretProjection.mjs";
 
 const createFixture = async (options = {}) => {
@@ -161,6 +161,64 @@ test("reads a normalized agent and session config snapshot", async () => {
             },
         },
     });
+});
+
+test("native settings trim surrounding whitespace before persistence, including the encrypted API key", async (t) => {
+    const { rootDir, service, crypto } = await createFixture();
+    t.after(() => rm(rootDir, { recursive: true, force: true }));
+    const result = await service.saveBuiltinAgent({
+        ...validSnapshot().builtinAgent,
+        provider: " openai ", baseUrl: "\thttps://example.test/v1\n", apiKey: crypto.sealTransit("\u3000test-key\r\n"),
+        model: " my-model ", models: [{ id: " my-model ", name: " My Model " }],
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.snapshot.builtinAgent.apiKey, SECRET_PLACEHOLDER);
+    const stored = await readJson(join(rootDir, "msinsight-native.json"));
+    assert.equal(stored.provider, "openai");
+    assert.equal(stored.baseUrl, "https://example.test/v1");
+    assert.equal(stored.model, "my-model");
+    assert.deepEqual(stored.models, [{ id: "my-model", name: "My Model" }]);
+    assert.equal(crypto.openAtRest(stored.apiKey, nativeApiKeyAad()), "test-key");
+});
+
+test("rejects internal whitespace without leaking credentials, saving, reloading or contacting the provider", async (t) => {
+    let calls = 0;
+    const { rootDir, service, crypto, reloads } = await createFixture({ modelListFetch: async () => { calls++; } });
+    t.after(() => rm(rootDir, { recursive: true, force: true }));
+    const before = await readText(join(rootDir, "msinsight-native.json"));
+    for (const [baseUrl, key, code] of [
+        ["https://example.test/v 1", "test-key", "base_url_whitespace"],
+        ["https://example.test/v1", "private\tkey", "api_key_whitespace"],
+    ]) {
+        const input = { ...validSnapshot().builtinAgent, baseUrl, apiKey: crypto.sealTransit(key) };
+        const saved = await service.saveBuiltinAgent(input);
+        assert.equal(saved.status, 400);
+        assert.equal(saved.details?.[0].code ?? saved.error, code);
+        const fetched = await service.fetchBuiltinModels(input);
+        assert.equal(fetched.status, 400);
+        assert.doesNotMatch(JSON.stringify([saved, fetched]), /private|test-key|example\.test/);
+    }
+    assert.equal(calls, 0);
+    assert.deepEqual(reloads, []);
+    assert.equal(await readText(join(rootDir, "msinsight-native.json")), before);
+});
+
+test("trims paths and environment names but preserves all whitespace in environment values", async (t) => {
+    const { rootDir, service, crypto } = await createFixture();
+    t.after(() => rm(rootDir, { recursive: true, force: true }));
+    const snapshot = validSnapshot();
+    const agent = snapshot.agentServers[0];
+    agent.env = { "BAD KEY": "value" };
+    assert.equal((await service.saveAgentServers(snapshot)).details[0].code, "env_key_whitespace");
+    agent.env = { " ACP_DEBUG ": " a b ", " TOKEN ": " secret value " };
+    const saved = await service.saveAgentServers(sealForSave(snapshot, crypto));
+    assert.equal(saved.ok, true);
+    const { env } = (await readJson(join(rootDir, "agent-servers.json"))).agentServers[0];
+    assert.equal(env.ACP_DEBUG, " a b ");
+    assert.equal(crypto.openAtRest(env.TOKEN, envAad(agent.name, "TOKEN")), " secret value ");
+    snapshot.sessionConfig.defaultAllowlist.extraPaths = ["  my files/sub path  ", "  "];
+    const session = await service.saveSessionConfig(snapshot.sessionConfig);
+    assert.deepEqual(session.snapshot.sessionConfig.defaultAllowlist.extraPaths, ["my files/sub path"]);
 });
 
 test("native model lists round trip, deduplicate, validate default membership and preserve secret projection", async (t) => {
@@ -754,7 +812,7 @@ test("model listing reuses an endpoint-scoped persisted key without saving or re
     try {
         const path = join(fixture.rootDir, "msinsight-native.json");
         const config = await readJson(path);
-        await writeJson(path, { ...config, apiKey: fixture.crypto.sealAtRest("stored-test-key", "msinsight-native.json|apiKey") });
+        await writeJson(path, { ...config, apiKey: fixture.crypto.sealAtRest(" stored-test-key\n", nativeApiKeyAad()) });
         const before = await readText(path);
         const input = { provider: "openai-compatible", baseUrl: config.baseUrl, apiKey: SECRET_PLACEHOLDER };
         const result = await fixture.service.fetchBuiltinModels(input);
@@ -777,7 +835,7 @@ test("unsaved transit key works without a save, and malformed/plaintext keys nev
     try {
         const path = join(fixture.rootDir, "msinsight-native.json");
         const before = await readText(path);
-        const input = { provider: "openai-compatible", baseUrl: "https://api.deepseek.com/v1", apiKey: fixture.crypto.sealTransit("unsaved-test-key") };
+        const input = { provider: " openai-compatible ", baseUrl: " https://api.deepseek.com/v1 ", apiKey: fixture.crypto.sealTransit(" unsaved-test-key\t") };
         assert.ok((await fixture.service.fetchBuiltinModels(input)).models);
         for (const apiKey of ["plaintext-test-key", SECRET_PLACEHOLDER, { v: 1 }]) {
             assert.equal((await fixture.service.fetchBuiltinModels({ ...input, apiKey })).status, 400);

@@ -35,7 +35,7 @@ import { ApiRequestError, fetchAgentConfig, fetchBuiltinAgentModels, isBackendUn
 import { useChatState } from '../hooks/useChatState';
 import { showMessage } from './feedback/showMessage';
 import { isSecretEnvKey, SECRET_PLACEHOLDER } from '../secretFields';
-import type { AgentConfigSaveResult, AgentConfigSnapshot } from '../types';
+import type { AgentConfigSaveResult, AgentConfigSnapshot, BuiltinAgentConfig } from '../types';
 import addIcon from '../icons/add.svg';
 import arrowDownIcon from '../icons/arrow-down.svg';
 import backIcon from '../icons/back.svg';
@@ -55,6 +55,14 @@ const parseTimeoutSeconds = (text: string): number => {
     const value = text.trim();
     return /^\d+$/.test(value) ? Number(value) : NaN;
 };
+
+const trimBuiltinConfig = (config: BuiltinAgentConfig): BuiltinAgentConfig => ({
+    ...config,
+    provider: config.provider.trim(),
+    model: config.model.trim(),
+    baseUrl: config.baseUrl.trim(),
+    apiKey: config.apiKey.trim(),
+});
 
 const JsonEditor = lazy(async () => {
     const module = await import('./JsonEditor');
@@ -683,11 +691,13 @@ interface AgentSettingsDialogProps {
     onOpenChange?: (open: boolean) => void;
 }
 
+type EnvRow = [key: string, value: string];
+
 interface DraftAgent {
     name: string;
     command: string;
     args: string[];
-    env: Array<{ key: string; value: string }>;
+    env: EnvRow[];
     saveAndSwitch: boolean;
 }
 
@@ -777,6 +787,8 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
     const [selectedAgentName, setSelectedAgentName] = useState<string | null>(null);
     const [saveAndSwitchSelected, setSaveAndSwitchSelected] = useState(false);
     const [draftAgent, setDraftAgent] = useState<DraftAgent | null>(null);
+    // Rows can temporarily share a key while typing, which an env object cannot represent.
+    const [editedEnvRows, setEditedEnvRows] = useState<EnvRow[] | null>(null);
     const [showAdvanced, setShowAdvanced] = useState(false);
     const [configMode, setConfigMode] = useState<'form' | 'script'>('form');
     const [scriptValue, setScriptValue] = useState('');
@@ -820,6 +832,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
         initialSnapshotRef.current = null;
         setSaveAndSwitchSelected(false);
         setDraftAgent(createOnOpen ? EMPTY_DRAFT() : null);
+        setEditedEnvRows(null);
         setShowAdvanced(false);
         setConfigMode('form');
         setPanelScrollState({ hasContentAbove: false, hasContentBelow: false });
@@ -845,7 +858,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
         if (!open) return;
         const frame = requestAnimationFrame(() => updatePanelScrollState(panelRef.current));
         return () => cancelAnimationFrame(frame);
-    }, [configMode, draftAgent, loading, open, showAdvanced, snapshot]);
+    }, [configMode, draftAgent, editedEnvRows, loading, open, showAdvanced, snapshot]);
 
     const activeAgent = useMemo(() => findExternalAgent(snapshot, selectedAgentName ?? snapshot?.activeAgentName), [selectedAgentName, snapshot]);
 
@@ -855,17 +868,13 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
     const isReadOnlyAgent = isCatalogSelected;
     const isCatalogAvailable = catalogAgent?.available === true;
 
-    const envEntries = useMemo<Array<[string, string]>>(() => {
-        if (draftAgent) return draftAgent.env.map((entry) => [entry.key, entry.value]);
-        if (!activeAgent) return [];
-        return Object.entries(activeAgent.env ?? {}) as Array<[string, string]>;
-    }, [activeAgent, draftAgent]);
-
+    const envEntries = draftAgent?.env ?? editedEnvRows ?? Object.entries(activeAgent?.env ?? {});
     const editingAgent = draftAgent ?? activeAgent;
     const isCreatingAgent = Boolean(draftAgent);
     const draftChanged = Boolean(draftAgent && !isEqual(draftAgent, EMPTY_DRAFT()));
     const hasUnsavedChanges = Boolean(snapshot && initialSnapshotRef.current && (
         !isEqual(snapshot, initialSnapshotRef.current) ||
+        editedEnvRows !== null ||
         draftChanged ||
         (saveAndSwitchSelected && selectedAgentName !== snapshot.activeAgentName) ||
         (configMode === 'script' && scriptError)
@@ -941,20 +950,8 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
 
     const getScriptConfig = (): Record<string, unknown> => {
         if (isBuiltinSelected) return getBuiltinScriptConfig();
-        if (draftAgent) {
-            return getExternalScriptConfig({
-                name: draftAgent.name,
-                command: draftAgent.command,
-                args: draftAgent.args,
-                env: Object.fromEntries(draftAgent.env.map(({ key, value }) => [key, value])),
-            }, true);
-        }
-        return getExternalScriptConfig(activeAgent ?? { command: '', args: [], env: {} }, false);
-    };
-
-    const resetScriptValue = (): void => {
-        setScriptValue(JSON.stringify(getScriptConfig(), null, 2));
-        setScriptError(null);
+        if (!editingAgent) return {};
+        return getExternalScriptConfig({ ...editingAgent, env: Object.fromEntries(envEntries) }, isCreatingAgent);
     };
 
     const applyScriptValue = (value: string): void => {
@@ -970,17 +967,18 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                 if (config.models !== undefined && (!Array.isArray(config.models) || !config.models.length || !config.models.every((item) =>
                     item && typeof item === 'object' && typeof item.id === 'string' && item.id.trim()
                     && (item.name === undefined || (typeof item.name === 'string' && item.name.trim()))))) throw new Error(t('builtinJsonInvalid'));
+                const models = config.models as BuiltinAgentConfig['models'];
                 setSnapshot((current) => current ? ({
                     ...current,
-                    builtinAgent: {
+                    builtinAgent: trimBuiltinConfig({
                         ...current.builtinAgent,
                         provider: config.provider as string,
                         model: config.model as string,
-                        models: config.models as AgentConfigSnapshot['builtinAgent']['models'],
+                        models: models?.map(({ id, name }) => ({ id: id.trim(), ...(name && { name: name.trim() }) })),
                         baseUrl: config.baseUrl as string,
                         apiKey: config.apiKey as string,
                         ...compactFields,
-                    },
+                    }),
                 }) : current);
             } else {
                 const validEnv = config.env && typeof config.env === 'object' && !Array.isArray(config.env)
@@ -995,9 +993,10 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                         name: config.name as string,
                         command: config.command as string,
                         args: config.args as string[],
-                        env: Object.entries(env).map(([key, entryValue]) => ({ key, value: entryValue })),
+                        env: Object.entries(env),
                     }) : current);
                 } else {
+                    setEditedEnvRows(null);
                     updateActiveAgent((agent) => ({
                         ...agent,
                         command: config.command as string,
@@ -1014,7 +1013,11 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
 
     const switchConfigMode = (mode: 'form' | 'script'): void => {
         if (mode === configMode) return;
-        if (mode === 'script') resetScriptValue();
+        if (mode === 'script' && invalidEnvFields.length) {
+            setTouchedFields((current) => ({ ...current, ...Object.fromEntries(invalidEnvFields.map((field) => [field, true])) }));
+            return;
+        }
+        if (mode === 'script') setScriptValue(JSON.stringify(getScriptConfig(), null, 2));
         if (mode === 'form' && scriptError) return;
         setConfigMode(mode);
     };
@@ -1033,6 +1036,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
 
     const navigate = (destination: SettingsNavigation, source: AgentConfigSnapshot | null = snapshot): void => {
         modelRequestRef.current += 1;
+        setEditedEnvRows(null);
         setFetchingModels(false);
         setPendingNavigation(null);
         setCustomModelOpen(false);
@@ -1061,11 +1065,8 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                 ...(source?.catalogAgents ?? []).map((agent) => agent.name),
                 ...(source?.agentServers ?? []).map((agent) => agent.name),
             ];
-            const copiedEnv = Object.entries(sourceAgent.env ?? {}).map(([key, value]) => ({
-                key,
-                // A placeholder is bound to the source agent and cannot be reused under a new name.
-                value: isSecretEnvKey(key) ? '' : value,
-            }));
+            // A placeholder is bound to the source agent and cannot be reused under a new name.
+            const copiedEnv = Object.entries(sourceAgent.env ?? {}).map(([key, value]): EnvRow => [key, isSecretEnvKey(key) ? '' : value]);
             const copiedDraft: DraftAgent = {
                 name: uniqueCopiedAgentName(sourceAgent.name, takenNames),
                 command: sourceAgent.command,
@@ -1076,10 +1077,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
             setDraftAgent(copiedDraft);
             if (configMode === 'script') {
                 setScriptValue(JSON.stringify(getExternalScriptConfig({
-                    name: copiedDraft.name,
-                    command: copiedDraft.command,
-                    args: copiedDraft.args,
-                    env: Object.fromEntries(copiedEnv.map(({ key, value }) => [key, value])),
+                    ...copiedDraft, env: Object.fromEntries(copiedEnv),
                 }, true), null, 2));
             }
             return;
@@ -1132,26 +1130,26 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
         updateActiveAgent((agent) => ({ ...agent, ...updater(agent) }));
     };
 
-    const updateEditingEnv = (nextEntries: Array<[string, string]>): void => {
+    const updateEditingEnv = (nextEntries: EnvRow[]): void => {
         if (draftAgent) {
-            setDraftAgent((current) => current ? {
-                ...current,
-                env: nextEntries.map(([key, value]) => ({ key, value })),
-            } : current);
+            setDraftAgent((current) => current ? { ...current, env: nextEntries } : current);
             return;
         }
-        updateActiveAgent((agent) => ({ ...agent, env: Object.fromEntries(nextEntries) }));
+        setEditedEnvRows(isEqual(nextEntries, Object.entries(activeAgent?.env ?? {})) ? null : nextEntries);
     };
 
     const fieldErrors: Record<string, string> = {};
-    if (isBuiltinSelected && snapshot) {
-        if (!snapshot.builtinAgent.provider.trim()) fieldErrors['builtin-provider'] = t('providerRequired');
-        if (!snapshot.builtinAgent.model.trim()) fieldErrors['builtin-model'] = t('modelRequired');
-        else if (snapshot.builtinAgent.models && !snapshot.builtinAgent.models.some((item) => item.id === snapshot.builtinAgent.model.trim())) {
+    const builtin = snapshot && trimBuiltinConfig(snapshot.builtinAgent);
+    if (isBuiltinSelected && builtin) {
+        if (!builtin.provider) fieldErrors['builtin-provider'] = t('providerRequired');
+        if (!builtin.model) fieldErrors['builtin-model'] = t('modelRequired');
+        else if (builtin.models && !builtin.models.some((item) => item.id === builtin.model)) {
             fieldErrors['builtin-model'] = t('defaultModelNotInCatalog');
         }
-        if (!snapshot.builtinAgent.baseUrl.trim()) fieldErrors['builtin-base-url'] = t('baseUrlRequired');
-        const threshold = Number(snapshot.builtinAgent.autoCompactThreshold ?? 80);
+        if (!builtin.baseUrl) fieldErrors['builtin-base-url'] = t('baseUrlRequired');
+        else if (/\s/.test(builtin.baseUrl)) fieldErrors['builtin-base-url'] = apiErrorMessage({ code: 'base_url_whitespace' });
+        if (/\s/.test(builtin.apiKey)) fieldErrors['builtin-api-key'] = apiErrorMessage({ code: 'api_key_whitespace' });
+        const threshold = Number(builtin.autoCompactThreshold ?? 80);
         if (!Number.isSafeInteger(threshold) || threshold < 1 || threshold > 100) fieldErrors['builtin-compact-threshold'] = t('autoCompactThresholdInvalid');
     } else if (editingAgent && !isReadOnlyAgent) {
         if (draftAgent) {
@@ -1168,10 +1166,24 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
         editingAgent.args.forEach((arg, index) => {
             if (!arg.trim()) fieldErrors[`agent-arg-${index}`] = t('argsRequired');
         });
-        envEntries.forEach(([key], index) => {
-            if (!key.trim()) fieldErrors[`agent-env-${index}`] = t('envKeysRequired');
+        const envKeys = new Map<string, string>();
+        envEntries.forEach(([rawKey], index) => {
+            const key = rawKey.trim();
+            const field = `agent-env-${index}`;
+            if (!key) fieldErrors[field] = t('envKeysRequired');
+            else if (/\s/.test(key)) fieldErrors[field] = apiErrorMessage({ code: 'env_key_whitespace' });
+            else {
+                const previousField = envKeys.get(key);
+                if (previousField) {
+                    fieldErrors[field] = apiErrorMessage({ code: 'env_key_duplicate' });
+                    fieldErrors[previousField] = fieldErrors[field];
+                }
+                envKeys.set(key, field);
+            }
         });
     }
+
+    const invalidEnvFields = Object.keys(fieldErrors).filter((field) => field.startsWith('agent-env-'));
 
     TIMEOUT_FIELDS.forEach(({ field, id }) => {
         const value = snapshot?.sessionConfig[field];
@@ -1188,6 +1200,18 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
         status: getFieldError(field) ? 'error' as const : undefined,
         onBlur: () => setTouchedFields((current) => ({ ...current, [field]: true })),
     });
+    const trimmedFieldProps = (field: string, update: (value: string) => void): ReturnType<typeof fieldProps> & Pick<InputProps, 'onChange'> => {
+        const props = fieldProps(field);
+        return {
+            ...props,
+            onChange: (event: React.ChangeEvent<HTMLInputElement>) => update(event.target.value),
+            onBlur: (event: React.FocusEvent<HTMLInputElement>) => {
+                props.onBlur?.(event);
+                const { value, readOnly } = event.target;
+                if (!readOnly && value !== value.trim()) update(value.trim());
+            },
+        };
+    };
     const renderFieldLabel = (label: string, help: string, htmlFor?: string, placement: 'topLeft' | 'top' = 'topLeft'): JSX.Element => (
         <div className="field-label-with-help">
             <label htmlFor={htmlFor}>{label}</label>
@@ -1209,7 +1233,29 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
         const fieldError = getFieldError(field);
         return fieldError ? <div className="error" id={`${field}-error`} role="alert">{fieldError}</div> : null;
     };
-    const scriptValidationErrors = validationAttempted ? Object.values(fieldErrors) : [];
+    const renderConnectionField = (field: 'baseUrl' | 'apiKey'): JSX.Element => {
+        const isKey = field === 'apiKey';
+        const id = isKey ? 'builtin-api-key' : 'builtin-base-url';
+        const FieldInput = isKey ? PasswordInput : Input;
+        const update = (value: string): void => {
+            setSnapshot((current) => current ? { ...current, builtinAgent: { ...current.builtinAgent, [field]: value } } : current);
+        };
+        return (
+            <div className="row">
+                <label htmlFor={id}>{t(field)}</label>
+                <div className="field-control">
+                    <FieldInput
+                        {...trimmedFieldProps(id, update)}
+                        className={isKey ? 'settings-password' : 'settings-input'}
+                        id={id}
+                        value={snapshot?.builtinAgent[field]}
+                    />
+                    {renderFieldError(id)}
+                </div>
+            </div>
+        );
+    };
+    const scriptValidationErrors = [...new Set(Object.keys(fieldErrors).map(getFieldError).filter(Boolean))];
     const scriptHasError = Boolean(scriptError) || scriptValidationErrors.length > 0;
     const scriptConfigHelp = isBuiltinSelected
         ? t('builtinScriptConfigHelp')
@@ -1218,20 +1264,24 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
             : t('agentScriptConfigHelp');
 
     const buildSavePayload = (): AgentConfigSnapshot | null => {
-        if (!snapshot) return null;
-        const normalizedActive = snapshot.agentServers.map((agent) => ({
-            ...agent,
-            args: agent.args.map((arg) => String(arg).trim()),
-            env: Object.fromEntries(Object.entries(agent.env).map(([key, value]) => [String(key).trim(), String(value)])),
-        }));
+        if (!snapshot || !builtin) return null;
+        const env = invalidEnvFields.length ? undefined : Object.fromEntries(envEntries.map(([key, value]) => [key.trim(), value]));
+        const agentServers = snapshot.agentServers.map((agent) => {
+            if (isCreatingAgent || agent.name !== selectedAgentName) return agent;
+            return {
+                ...agent,
+                command: agent.command.trim(),
+                args: agent.args.map((arg) => arg.trim()),
+                env: env ?? agent.env,
+            };
+        });
         let activeAgentName = saveAndSwitchSelected && selectedAgentName ? selectedAgentName : snapshot.activeAgentName;
-        const agentServers = [...normalizedActive];
         if (draftAgent) {
             const newAgent = {
                 name: draftAgent.name.trim(),
                 command: draftAgent.command.trim(),
                 args: draftAgent.args.map((arg) => String(arg).trim()),
-                env: Object.fromEntries(draftAgent.env.filter((entry) => entry.key.trim()).map((entry) => [entry.key.trim(), String(entry.value)])),
+                env: env ?? {},
             };
             agentServers.push(newAgent);
             if (draftAgent.saveAndSwitch) activeAgentName = newAgent.name;
@@ -1239,6 +1289,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
         return {
             ...snapshot,
             activeAgentName,
+            builtinAgent: builtin,
             agentServers,
             sessionConfig: {
                 ...snapshot.sessionConfig,
@@ -1251,8 +1302,14 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
     };
 
     const handleFetchModels = async (): Promise<void> => {
-        if (!snapshot || fetchingModels || saving || scriptError) return;
-        const requested = snapshot.builtinAgent;
+        if (!snapshot || !builtin || fetchingModels || saving || scriptError) return;
+        // OpenAI and Anthropic can list models at their default endpoint before a URL is configured.
+        const useDefaultUrl = !builtin.baseUrl && ['openai', 'anthropic'].includes(builtin.provider);
+        if (fieldErrors['builtin-api-key'] || (!useDefaultUrl && fieldErrors['builtin-base-url']) || fieldErrors['builtin-provider']) {
+            setTouchedFields((current) => ({ ...current, 'builtin-api-key': true, 'builtin-base-url': true, 'builtin-provider': true }));
+            return;
+        }
+        const requested = builtin;
         const requestId = ++modelRequestRef.current;
         setFetchingModels(true);
         setError(null);
@@ -1260,14 +1317,14 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
             const result = await fetchBuiltinAgentModels(requested);
             if (requestId !== modelRequestRef.current) return;
             const models = [...result.models];
-            const defaultId = requested.model.trim();
+            const defaultId = requested.model;
             if (defaultId && !models.some((item) => item.id === defaultId)) {
                 const defaultModel = requested.models?.find((item) => item.id === defaultId);
                 models.unshift({ id: defaultId, name: defaultModel?.name ?? defaultId });
             }
             const builtinAgent = { ...requested, models };
             // Reject stale results if fields changed while the network request was pending.
-            setSnapshot((current) => current && isEqual(current.builtinAgent, requested)
+            setSnapshot((current) => current && isEqual(current.builtinAgent, snapshot.builtinAgent)
                 ? { ...current, builtinAgent } : current);
             if (configMode === 'script') setScriptValue(JSON.stringify(getBuiltinScriptConfig(builtinAgent), null, 2));
             if (result.truncated) showMessage('warning', t('modelListTruncated'));
@@ -1305,7 +1362,17 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                 rollbackFailed = true;
                 saved = await fetchAgentConfig();
             }
-            const next = mergeAfterRemoval(initial, snapshot, saved);
+            // Merge valid local edits with server updates, keeping incomplete rows in the form.
+            let local = snapshot;
+            if (editedEnvRows && !invalidEnvFields.length) {
+                const env = Object.fromEntries(editedEnvRows);
+                local = {
+                    ...snapshot,
+                    agentServers: snapshot.agentServers.map((agent) => agent.name === selectedAgentName ? { ...agent, env } : agent),
+                };
+                setEditedEnvRows(null);
+            }
+            const next = mergeAfterRemoval(initial, local, saved);
             initialSnapshotRef.current = saved;
             setSnapshot(next);
             const selected = findExternalAgent(next, selectedAgentName);
@@ -1347,7 +1414,9 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
         const sessionConfigChanged = !isEqual(payload.sessionConfig, initialSnapshot.sessionConfig);
         const builtinValidationRequired = builtinAgentChanged
             || (payload.activeAgentName === 'msinsight-native' && payload.activeAgentName !== initialSnapshot.activeAgentName);
-        const validationRequired = isBuiltinSelected ? builtinValidationRequired : agentDefinitionsChanged;
+        const validationRequired = isBuiltinSelected
+            ? builtinValidationRequired
+            : agentDefinitionsChanged || editedEnvRows !== null || !isEqual(snapshot?.agentServers, initialSnapshot.agentServers);
         if (hasTimeoutError || (validationRequired && Object.keys(fieldErrors).length)) {
             if (hasTimeoutError) setShowAdvanced(true);
             requestAnimationFrame(() => {
@@ -1367,6 +1436,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
             initialSnapshotRef.current = { ...(initialSnapshotRef.current ?? initialSnapshot), ...changes };
             setSnapshot((current) => current ? { ...current, ...changes } : current);
             if (section === 'agentServers') {
+                setEditedEnvRows(null);
                 if (draftAgent) {
                     setSelectedAgentName(draftAgent.name.trim());
                     setDraftAgent(null);
@@ -1466,11 +1536,11 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                 <div className="row">
                     <label htmlFor="custom-model-id">{t('customModelId')}</label>
                     <Input
+                        {...trimmedFieldProps('custom-model-id', setCustomModelId)}
                         aria-describedby="custom-model-id-hint"
                         autoFocus
                         className="settings-input"
                         id="custom-model-id"
-                        onChange={(event) => setCustomModelId(event.target.value)}
                         value={customModelId}
                     />
                     <div className="hint" id="custom-model-id-hint">{t('customModelIdHint')}</div>
@@ -1567,7 +1637,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                     <div className="row">
                                         <label htmlFor="new-agent-name">{t('newAgentName')}</label>
                                         <div className="field-control">
-                                            <Input {...fieldProps('new-agent-name')} className="settings-input" id="new-agent-name" onChange={(event) => setDraftAgent((current) => current ? { ...current, name: event.target.value } : current)} type="text" value={draftAgent?.name ?? ''} />
+                                            <Input {...trimmedFieldProps('new-agent-name', (name) => setDraftAgent((current) => current ? { ...current, name } : current))} className="settings-input" id="new-agent-name" type="text" value={draftAgent?.name ?? ''} />
                                             {renderFieldError('new-agent-name')}
                                         </div>
                                     </div>
@@ -1576,14 +1646,8 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                     <Input className="settings-input" id="agent-name" readOnly type="text" value={isBuiltinSelected ? t('builtinAgentCardName') : activeAgent?.name ?? ''} />
                                 </div>}
                                 {isBuiltinSelected ? <>
-                                <div className="row">
-                                    <label htmlFor="builtin-api-key">{t('apiKey')}</label>
-                                    <PasswordInput className="settings-password" id="builtin-api-key" onChange={(event) => setSnapshot((current) => current ? ({ ...current, builtinAgent: { ...current.builtinAgent, apiKey: event.target.value } }) : current)} value={snapshot.builtinAgent.apiKey} />
-                                </div>
-                                <div className="row">
-                                    <label htmlFor="builtin-base-url">{t('baseUrl')}</label>
-                                    <div className="field-control"><Input {...fieldProps('builtin-base-url')} className="settings-input" id="builtin-base-url" onChange={(event) => setSnapshot((current) => current ? ({ ...current, builtinAgent: { ...current.builtinAgent, baseUrl: event.target.value } }) : current)} type="text" value={snapshot.builtinAgent.baseUrl} />{renderFieldError('builtin-base-url')}</div>
-                                </div>
+                                {renderConnectionField('apiKey')}
+                                {renderConnectionField('baseUrl')}
                                 <div className="row">
                                     <label htmlFor="builtin-provider">{t('provider')}</label>
                                     <div className="field-control">
@@ -1677,7 +1741,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                 </> : editingAgent ? <>
                                 <div className="row">
                                     {renderFieldLabel(t('command'), t('commandHelp'), 'agent-command')}
-                                    <div className="field-control"><Input {...fieldProps('agent-command')} className="settings-input" id="agent-command" onChange={(event) => updateEditingAgent((agent) => ({ ...agent, command: event.target.value }))} readOnly={isReadOnlyAgent} type="text" value={editingAgent.command} />{renderFieldError('agent-command')}</div>
+                                    <div className="field-control"><Input {...trimmedFieldProps('agent-command', (command) => updateEditingAgent((agent) => ({ ...agent, command })))} className="settings-input" id="agent-command" readOnly={isReadOnlyAgent} type="text" value={editingAgent.command} />{renderFieldError('agent-command')}</div>
                                 </div>
                                 <div className="row">
                                     <div className="extra-path-header">
@@ -1693,12 +1757,11 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                             <div className="field-control">
                                             <Input
                                                 aria-label={t('argLabel', { index: index + 1 })}
-                                                {...fieldProps(`agent-arg-${index}`)}
-                                                className="settings-input"
-                                                onChange={(event) => updateEditingAgent((agent) => ({
+                                                {...trimmedFieldProps(`agent-arg-${index}`, (value) => updateEditingAgent((agent) => ({
                                                     ...agent,
-                                                    args: agent.args.map((item, itemIndex) => itemIndex === index ? event.target.value : item),
-                                                }))}
+                                                    args: agent.args.map((item, itemIndex) => itemIndex === index ? value : item),
+                                                })))}
+                                                className="settings-input"
                                                 readOnly={isReadOnlyAgent}
                                                 type="text"
                                                 value={arg}
@@ -1724,11 +1787,10 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                         <div className={`env-row${isReadOnlyAgent ? ' readonly' : ''}`} key={`env-${index}`}>
                                             <Input
                                                 aria-label={t('envKeyLabel', { index: index + 1 })}
-                                                {...fieldProps(`agent-env-${index}`)}
+                                                {...trimmedFieldProps(`agent-env-${index}`, (nextKey) => updateEditingEnv(envEntries.map((entry, currentIndex) => currentIndex === index
+                                                    ? [nextKey, entry[0].trim() !== nextKey.trim() && entry[1] === SECRET_PLACEHOLDER ? '' : entry[1]]
+                                                    : entry)))}
                                                 className="settings-input"
-                                                onChange={(event) => updateEditingEnv(envEntries.map((entry, currentIndex) => currentIndex === index
-                                                    ? [event.target.value, entry[0] !== event.target.value && entry[1] === SECRET_PLACEHOLDER ? '' : entry[1]]
-                                                    : entry))}
                                                 placeholder={t('envKeyPlaceholder')}
                                                 readOnly={isReadOnlyAgent}
                                                 type="text"
@@ -1740,7 +1802,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                                 onChange={(event) => updateEditingEnv(envEntries.map((entry, currentIndex) => currentIndex === index ? [entry[0], event.target.value] : entry))}
                                                 placeholder={t('envValuePlaceholder')}
                                                 readOnly={isReadOnlyAgent}
-                                                type={isSecretEnvKey(key) ? 'password' : 'text'}
+                                                type={isSecretEnvKey(key.trim()) ? 'password' : 'text'}
                                                 value={value}
                                             />
                                             {isReadOnlyAgent ? null : <button aria-label={t('removeEnv', { index: index + 1 })} className="path-remove" onClick={() => updateEditingEnv(envEntries.filter((_, currentIndex) => currentIndex !== index))} title={t('removeEnv', { index: index + 1 })} type="button">
@@ -1870,16 +1932,16 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                             <Input
                                                 aria-label={`${t('extraAllowlistPaths')} ${index + 1}`}
                                                 className="settings-input"
-                                                onChange={(event) => setSnapshot((current) => current ? ({
+                                                {...trimmedFieldProps(`extra-path-${index}`, (value) => setSnapshot((current) => current ? ({
                                                     ...current,
                                                     sessionConfig: {
                                                         ...current.sessionConfig,
                                                         defaultAllowlist: {
                                                             ...current.sessionConfig.defaultAllowlist,
-                                                            extraPaths: extraPaths.map((item, itemIndex) => itemIndex === index ? event.target.value : item),
+                                                            extraPaths: extraPaths.map((item, itemIndex) => itemIndex === index ? value : item),
                                                         },
                                                     },
-                                                }) : current)}
+                                                }) : current))}
                                                 type="text"
                                                 value={path}
                                             />

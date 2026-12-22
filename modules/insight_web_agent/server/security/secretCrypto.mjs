@@ -111,7 +111,7 @@ export const createSecretCrypto = ({
 
     const sealTransit = (plaintext) => sealRsaTransitForPublicKey(rsaPublicKey, plaintext);
 
-    const resolveIncomingSecret = (input, currentAtRest, aad) => {
+    const resolveIncomingSecret = (input, currentAtRest, aad, normalize = (value) => value) => {
         if (input === undefined || input === null) return currentAtRest ?? "";
         if (input === SECRET_PLACEHOLDER) {
             if (currentAtRest) return currentAtRest;
@@ -119,8 +119,7 @@ export const createSecretCrypto = ({
         }
         if (input === "") return "";
         if (isTransitEnvelope(input)) {
-            const plaintext = unwrapTransit(input);
-            return plaintext ? sealAtRest(plaintext, aad) : "";
+            return sealAtRest(normalize(unwrapTransit(input)), aad);
         }
         throw new SecretCryptoError("plaintext_secret_rejected", "Plaintext secrets are not accepted");
     };

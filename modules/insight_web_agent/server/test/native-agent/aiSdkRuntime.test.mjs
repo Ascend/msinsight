@@ -616,6 +616,25 @@ test("an oversized current turn stops with an actionable budget message and no m
     assert.equal(session.runtimeSession.compaction, undefined);
 });
 
+test("AI SDK requests trim legacy API key and address padding and block embedded whitespace", async () => {
+    const env = {
+        MSINSIGHT_NATIVE_PROVIDER: "openai-compatible",
+        MSINSIGHT_NATIVE_API_KEY: " \ttest-key\n",
+        MSINSIGHT_NATIVE_BASE_URL: " https://example.invalid/v1  ",
+        MSINSIGHT_NATIVE_MODEL: "test-model",
+    };
+    const requests = [];
+    const fetch = async (url, options) => {
+        requests.push({ url: String(url), authorization: new Headers(options.headers).get("authorization") });
+        return Response.json({ choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] });
+    };
+    const model = createAiSdkModel(env, fetch);
+    await model.doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "hello" }] }] });
+    assert.deepEqual(requests, [{ url: "https://example.invalid/v1/chat/completions", authorization: "Bearer test-key" }]);
+    assert.equal(createAiSdkModel({ ...env, MSINSIGHT_NATIVE_API_KEY: "test key" }, fetch), undefined);
+    assert.equal(createAiSdkModel({ ...env, MSINSIGHT_NATIVE_BASE_URL: "https://example.invalid/v 1" }, fetch), undefined);
+});
+
 test("AI SDK runtime reports unsupported providers before making a request", () => {
     assert.throws(() => createAiSdkModel({
         MSINSIGHT_NATIVE_PROVIDER: "custom-provider",

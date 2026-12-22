@@ -11,7 +11,9 @@ const MAX_PAGES = 5;
 
 export const modelListEndpoint = (provider, baseUrl = "") => {
     if (!["openai", "openai-compatible", "anthropic"].includes(provider)) throw new Error("unsupported");
-    const url = new URL(baseUrl.trim() || DEFAULT_BASES[provider]);
+    const address = baseUrl.trim();
+    if (/\s/.test(address)) throw new Error("invalid endpoint");
+    const url = new URL(address || DEFAULT_BASES[provider]);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error("invalid endpoint");
     let path = url.pathname.replace(/\/+$/, "");
     // Anthropic SDK baseURL includes /v1; also accept the official origin without duplicating it.

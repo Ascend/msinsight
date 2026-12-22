@@ -17,6 +17,7 @@
  */
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { message } from 'antd';
 import '@testing-library/jest-dom';
 import i18n from '@insight/lib/i18n';
@@ -539,6 +540,75 @@ test('native provider uses shared dropdown options and required fields validate 
     expect(input).toHaveAttribute('aria-invalid', 'true');
     fireEvent.change(input, { target: { value: 'corrected' } });
     expect(input).toHaveAttribute('aria-invalid', 'false');
+});
+
+test('native fields trim on blur and submit clean values even without a blur event', async () => {
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'MS Insight_Native' }));
+    const key = screen.getByLabelText('API key');
+    const url = screen.getByLabelText('Base URL');
+    fireEvent.change(key, { target: { value: '  test-key\u3000' } });
+    fireEvent.change(url, { target: { value: '\t https://example.test/v1\u00a0' } });
+    expect(key).toHaveValue('  test-key\u3000');
+    fireEvent.blur(key);
+    fireEvent.blur(url);
+    expect(key).toHaveValue('test-key');
+    expect(url).toHaveValue('https://example.test/v1');
+    fireEvent.change(key, { target: { value: '  updated-key  ' } });
+    fireEvent.change(url, { target: { value: ' https://example.test/v2 ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockSaveBuiltinAgentConfig).toHaveBeenCalledWith(expect.objectContaining({
+        apiKey: 'updated-key', baseUrl: 'https://example.test/v2',
+    })));
+});
+
+test('native fields reject internal whitespace before fetching or saving and clear errors after correction', async () => {
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'MS Insight_Native' }));
+    const key = screen.getByLabelText('API key');
+    const url = screen.getByLabelText('Base URL');
+    fireEvent.change(key, { target: { value: 'test key' } });
+    fireEvent.change(url, { target: { value: 'https://example.test/v 1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Fetch models from service' }));
+    expect(fetchBuiltinAgentModels).not.toHaveBeenCalled();
+    expect(key).toHaveAccessibleDescription('The API key cannot contain whitespace.');
+    expect(url).toHaveAccessibleDescription('The base URL cannot contain whitespace.');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(mockSaveBuiltinAgentConfig).not.toHaveBeenCalled();
+    fireEvent.change(key, { target: { value: 'test-key' } });
+    fireEvent.change(url, { target: { value: 'https://example.test/v%201' } });
+    expect(key).toHaveAttribute('aria-invalid', 'false');
+    expect(url).toHaveAttribute('aria-invalid', 'false');
+});
+
+test('script mode normalizes model IDs and connection fields without rewriting text during edits', async () => {
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'MS Insight_Native' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Script configuration' }));
+    const editor = await screen.findByRole('textbox', { name: 'Script configuration' });
+    const config = {
+        provider: ' openai ',
+        model: ' my-model ',
+        models: [{ id: ' my-model ', name: ' My Model ' }],
+        apiKey: '\tsecret\n',
+        baseUrl: ' https://example.test/v1\n',
+    };
+    const fetchModels = screen.getByRole('button', { name: 'Fetch models from service' });
+    fireEvent.change(editor, { target: { value: JSON.stringify({ ...config, apiKey: 'invalid\nkey' }) } });
+    fireEvent.click(fetchModels);
+    expect(fetchBuiltinAgentModels).not.toHaveBeenCalled();
+    expect(screen.getByText('The API key cannot contain whitespace.')).toBeVisible();
+    fireEvent.change(editor, { target: { value: JSON.stringify(config) } });
+    expect(editor).toHaveValue(JSON.stringify(config));
+    (fetchBuiltinAgentModels as jest.Mock).mockResolvedValueOnce({ models: [{ id: 'other' }], truncated: false });
+    fireEvent.click(fetchModels);
+    const expected = { provider: 'openai', model: 'my-model', apiKey: 'secret', baseUrl: 'https://example.test/v1' };
+    await waitFor(() => expect(fetchModels).toBeEnabled());
+    expect(fetchBuiltinAgentModels).toHaveBeenCalledWith(expect.objectContaining(expected));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockSaveBuiltinAgentConfig).toHaveBeenCalledWith(expect.objectContaining({
+        ...expected, models: [{ id: 'my-model', name: 'My Model' }, { id: 'other' }],
+    })));
 });
 
 test('native JSON editor preserves and saves a maintainable model catalog', async () => {
@@ -1147,6 +1217,106 @@ test('shows available auto-detected agents as read-only and copies them into a c
     ]));
 });
 
+test('trims external agent fields and paths without altering internal spaces or environment values', async () => {
+    await openSettings();
+    for (const [label, value] of [['Command', '/my tools/agent'], ['Arg 1', 'some argument'], ['Env key 1', 'CUSTOM_KEY']]) {
+        const input = screen.getByLabelText(label);
+        fireEvent.change(input, { target: { value: `  ${value}  ` } });
+        fireEvent.blur(input);
+        expect(input).toHaveValue(value);
+    }
+    fireEvent.change(screen.getByLabelText('Env value 1'), { target: { value: ' keep spaces ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Session Config' }));
+    const path = screen.getByLabelText('Extra allowlist paths 1');
+    fireEvent.change(path, { target: { value: ' /my folder/sub path ' } });
+    fireEvent.blur(path);
+    expect(path).toHaveValue('/my folder/sub path');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockSaveAgentServersConfig).toHaveBeenCalledTimes(1));
+    expect(mockSaveAgentServersConfig.mock.calls[0][0].agentServers[0]).toMatchObject({
+        command: '/my tools/agent', args: ['some argument'], env: { CUSTOM_KEY: ' keep spaces ' },
+    });
+});
+
+test('typing an environment key with an existing prefix preserves every character and both values', async () => {
+    const user = userEvent.setup();
+    await openSettings();
+    await user.click(screen.getByRole('button', { name: 'Add env entry' }));
+    const key = screen.getByLabelText('Env key 2');
+    await user.type(key, 'ACP_DEBUG_2');
+    expect(key).toHaveValue('ACP_DEBUG_2');
+    await user.type(screen.getByLabelText('Env value 2'), 'second');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockSaveAgentServersConfig).toHaveBeenCalledTimes(1));
+    expect(mockSaveAgentServersConfig.mock.calls[0][0].agentServers[0].env).toEqual({ ACP_DEBUG: '1', ACP_DEBUG_2: 'second' });
+});
+
+test('a temporary duplicate stays editable and cannot be lost on save or switching to JSON', async () => {
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Add env entry' }));
+    const key = screen.getByLabelText('Env key 2');
+    fireEvent.change(key, { target: { value: 'ACP_DEBUG' } });
+    fireEvent.change(screen.getByLabelText('Env value 2'), { target: { value: '1' } });
+    expect(key).toHaveValue('ACP_DEBUG');
+    fireEvent.click(screen.getByRole('tab', { name: 'Script configuration' }));
+    expect(key).toHaveAccessibleDescription('Environment variable keys must be unique.');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(mockSaveAgentServersConfig).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Env value 2')).toHaveValue('1');
+    fireEvent.change(key, { target: { value: 'ACP_DEBUG_2' } });
+    fireEvent.click(screen.getByRole('tab', { name: 'Script configuration' }));
+    const editor = await screen.findByRole('textbox', { name: 'Script configuration' }) as HTMLTextAreaElement;
+    expect(JSON.parse(editor.value).env).toEqual({ ACP_DEBUG: '1', ACP_DEBUG_2: '1' });
+});
+
+test('reverting or discarding environment row edits restores the original agent', async () => {
+    await openSettings();
+    const add = screen.getByRole('button', { name: 'Add env entry' });
+    fireEvent.click(add);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove env 2' }));
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.click(add);
+    fireEvent.change(screen.getByLabelText('Env key 2'), { target: { value: 'ACP_DEBUG' } });
+    fireEvent.click(screen.getByRole('button', { name: 'MS Insight_Native' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Don\'t save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'OpenCode' }));
+    expect(screen.queryByLabelText('Env key 2')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Env value 1')).toHaveValue('1');
+    expect(mockSaveAgentServersConfig).not.toHaveBeenCalled();
+});
+
+test('removing another agent merges local environment rows with new server entries', async () => {
+    mockFetchAgentConfig.mockResolvedValueOnce({
+        ...snapshot, agentServers: [...snapshot.agentServers, { name: 'Other', command: 'other', args: [], env: {} }],
+    });
+    (removeAgentServer as jest.Mock).mockResolvedValueOnce({
+        ...snapshot, agentServers: [{ ...snapshot.agentServers[0], env: { ACP_DEBUG: '1', REMOTE: 'yes' } }],
+    });
+    await openSettings();
+    fireEvent.change(screen.getByLabelText('Env value 1'), { target: { value: 'local' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove agent “Other”' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByLabelText('Env key 2')).toHaveValue('REMOTE');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockSaveAgentServersConfig).toHaveBeenCalledTimes(1));
+    expect(mockSaveAgentServersConfig.mock.calls[0][0].agentServers[0].env).toEqual({ ACP_DEBUG: 'local', REMOTE: 'yes' });
+});
+
+test('environment names with internal whitespace or trim collisions do not overwrite another row', async () => {
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'Add env entry' }));
+    const key = screen.getByLabelText('Env key 2');
+    fireEvent.change(key, { target: { value: 'MY KEY' } });
+    fireEvent.blur(key);
+    expect(key).toHaveAccessibleDescription('Environment variable names cannot contain whitespace.');
+    fireEvent.change(key, { target: { value: ' ACP_DEBUG ' } });
+    fireEvent.blur(key);
+    expect(key).toHaveAccessibleDescription('Environment variable keys must be unique.');
+    expect(screen.getByLabelText('Env value 1')).toHaveValue('1');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(mockSaveAgentServersConfig).not.toHaveBeenCalled();
+});
+
 test('clears a configured secret placeholder when its environment key is renamed', async () => {
     mockFetchAgentConfig.mockResolvedValue({
         ...snapshot,
@@ -1159,6 +1329,8 @@ test('clears a configured secret placeholder when its environment key is renamed
     });
 
     await openSettings();
+    fireEvent.change(screen.getByLabelText('Env key 1'), { target: { value: ' API_TOKEN ' } });
+    fireEvent.blur(screen.getByLabelText('Env key 1'));
     expect(screen.getByLabelText('Env value 1')).toHaveValue('******');
     fireEvent.change(screen.getByLabelText('Env key 1'), { target: { value: 'NEW_TOKEN' } });
     expect(screen.getByLabelText('Env value 1')).toHaveValue('');
@@ -1225,12 +1397,13 @@ test('explicit model fetch uses unsaved settings, preserves default and marks th
     const fetchButton = await screen.findByRole('button', { name: 'Fetch models from service' });
     expect(fetchBuiltinAgentModels).not.toHaveBeenCalled();
     (fetchBuiltinAgentModels as jest.Mock).mockResolvedValue({ models: [{ id: 'new-model', name: 'New Model' }], truncated: false });
-    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'unsaved-test-key' } });
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: ' unsaved-test-key ' } });
+    fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: ' https://example.test/v1 ' } });
     fireEvent.click(fetchButton);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Fetch models from service' })).toBeEnabled());
     fireEvent.click(screen.getByLabelText('Default model'));
     expect(await screen.findByRole('option', { name: 'New Model' })).toBeInTheDocument();
-    expect(fetchBuiltinAgentModels).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'unsaved-test-key' }));
+    expect(fetchBuiltinAgentModels).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'unsaved-test-key', baseUrl: 'https://example.test/v1' }));
     expect(screen.getByLabelText('Default model')).toHaveTextContent(snapshot.builtinAgent.model);
     expect(screen.getByRole('option', { name: snapshot.builtinAgent.model })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('list')).not.toBeInTheDocument();

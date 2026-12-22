@@ -38,6 +38,12 @@ const LONG_CONTEXT_BUDGET_TOKENS = 1000000;
 const CONTEXT_BUDGET_OPTIONS = [DEFAULT_CONTEXT_BUDGET_TOKENS, LONG_CONTEXT_BUDGET_TOKENS];
 const DEFAULT_AUTO_COMPACT_THRESHOLD = 80;
 
+const normalizeApiKey = (value) => {
+    const key = value.trim();
+    if (/\s/.test(key)) throw new SecretCryptoError("api_key_whitespace", "API key cannot contain whitespace");
+    return key;
+};
+
 export const createAgentConfigService = ({
     rootDir,
     state = {},
@@ -167,6 +173,7 @@ export const createAgentConfigService = ({
                 input?.apiKey,
                 persisted.builtinAgent.apiKey,
                 nativeApiKeyAad(),
+                normalizeApiKey,
             );
         } catch (error) {
             return secretError(error);
@@ -200,9 +207,11 @@ export const createAgentConfigService = ({
             || typeof input.baseUrl !== "string") {
             return structuredError("validation_failed", "Invalid model list request", 400, { messageKey: "invalid_model_list_request" });
         }
+        const provider = input.provider.trim();
+        const baseUrl = input.baseUrl.trim();
         let endpoint;
         try {
-            endpoint = modelListEndpoint(input.provider, input.baseUrl);
+            endpoint = modelListEndpoint(provider, baseUrl);
         } catch {
             return structuredError("model_list_unsupported", "Unsupported provider or invalid base URL", 400);
         }
@@ -211,16 +220,17 @@ export const createAgentConfigService = ({
             // Placeholder reuse is endpoint-scoped, not provider-scoped: compatible adapters can share a key.
             // Never send a persisted key to a newly edited destination without explicitly entering a key.
             if (input.apiKey === SECRET_PLACEHOLDER || input.apiKey === undefined || input.apiKey === null) {
-                if (endpoint.href !== modelListEndpoint(persisted.provider ?? "openai", persisted.baseUrl ?? "").href) {
+                if (endpoint.href !== modelListEndpoint((persisted.provider ?? "openai").trim(), persisted.baseUrl ?? "").href) {
                     return structuredError("secret_endpoint_changed", "Enter an API key for the changed endpoint", 400);
                 }
             }
             const encrypted = secretCrypto.resolveIncomingSecret(input.apiKey, persisted.apiKey, nativeApiKeyAad());
-            const apiKey = secretCrypto.openAtRest(encrypted, nativeApiKeyAad());
-            return await fetchProviderModels({ provider: input.provider, baseUrl: input.baseUrl, apiKey,
+            const apiKey = normalizeApiKey(secretCrypto.openAtRest(encrypted, nativeApiKeyAad()));
+            return await fetchProviderModels({ provider, baseUrl, apiKey,
                 fetchImpl: modelListFetch, timeoutMs: modelListTimeoutMs });
         } catch (error) {
             // Provider/transport/crypto messages may contain credentials or endpoints; never log or forward them.
+            if (error instanceof SecretCryptoError && error.code === "api_key_whitespace") return secretError(error);
             if (error instanceof SecretCryptoError) return structuredError("model_list_secret_invalid", "API key could not be read; enter it again", 400);
             return structuredError("model_list_failed", "Could not fetch models; check settings or enter models in JSON", 502);
         }
@@ -260,9 +270,9 @@ const normalizeBuiltinAgent = (config = {}) => ({
     models: normalizeModelCatalog(config).models,
     schemaVersion: 1,
     name: BUILTIN_AGENT_NAME,
-    provider: String(config.provider ?? "openai"),
-    model: String(config.model ?? ""),
-    baseUrl: String(config.baseUrl ?? ""),
+    provider: String(config.provider ?? "openai").trim(),
+    model: String(config.model ?? "").trim(),
+    baseUrl: String(config.baseUrl ?? "").trim(),
     apiKey: isTransitEnvelope(config.apiKey) ? config.apiKey : String(config.apiKey ?? ""),
     contextBudgetTokens: normalizePositiveInteger(config.contextBudgetTokens, DEFAULT_CONTEXT_BUDGET_TOKENS),
     autoCompactThreshold: normalizePositiveInteger(config.autoCompactThreshold, DEFAULT_AUTO_COMPACT_THRESHOLD),
@@ -360,7 +370,7 @@ const validateBuiltinConfig = (input) => {
     return { config: {
         schemaVersion: 1,
         provider: config.provider,
-        model: config.model.trim(),
+        model: config.model,
         models: config.models,
         baseUrl: config.baseUrl,
         apiKey: config.apiKey,
@@ -425,11 +435,13 @@ const validateBuiltinAgent = (input, errors) => {
     if (!["openai", "openai-compatible", "anthropic"].includes(config.provider)) {
         errors.push({ field: "builtinAgent.provider", code: "provider_invalid", message: "provider must be openai, openai-compatible or anthropic" });
     }
-    if (!config.model.trim()) {
+    if (!config.model) {
         errors.push({ field: "builtinAgent.model", code: "model_required", message: "model is required" });
     }
-    if (!config.baseUrl.trim()) {
+    if (!config.baseUrl) {
         errors.push({ field: "builtinAgent.baseUrl", code: "base_url_required", message: "base URL is required" });
+    } else if (/\s/.test(config.baseUrl)) {
+        errors.push({ field: "builtinAgent.baseUrl", code: "base_url_whitespace", message: "base URL cannot contain whitespace" });
     }
     // 显式非法值必须报错，不能静默回退。
     if (!CONTEXT_BUDGET_OPTIONS.includes(config.contextBudgetTokens)) {
@@ -482,6 +494,8 @@ const validateEnv = (env, field, errors) => {
     for (const [key] of entries) {
         if (!key) {
             errors.push({ field, code: "env_key_required", message: "env keys cannot be empty" });
+        } else if (/\s/.test(key)) {
+            errors.push({ field, code: "env_key_whitespace", message: "env keys cannot contain whitespace" });
         }
         if (seen.has(key)) {
             errors.push({ field, code: "env_key_duplicate", message: "env keys must be unique" });
@@ -525,7 +539,7 @@ const validateDefaultAllowlist = (input = {}, errors) => {
         includeDocsRoot: config.includeDocsRoot,
         includeAgentWorkspaceRoot: config.includeAgentWorkspaceRoot,
         includeProjectRoot: config.includeProjectRoot,
-        extraPaths: Array.isArray(config.extraPaths) ? config.extraPaths.map(String).filter((path) => path.trim()) : [],
+        extraPaths: Array.isArray(config.extraPaths) ? config.extraPaths.map((path) => String(path).trim()).filter(Boolean) : [],
     };
 };
 

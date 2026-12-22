@@ -407,8 +407,8 @@ export const createRuntime = ({
 
 export const createAiSdkModel = (env, fetch) => {
     const providerType = String(env.MSINSIGHT_NATIVE_PROVIDER ?? "").trim();
-    const apiKey = env.MSINSIGHT_NATIVE_API_KEY;
-    const baseURL = env.MSINSIGHT_NATIVE_BASE_URL;
+    const apiKey = env.MSINSIGHT_NATIVE_API_KEY?.trim();
+    const baseURL = env.MSINSIGHT_NATIVE_BASE_URL?.trim();
     const modelId = String(env.MSINSIGHT_NATIVE_MODEL ?? "gpt-4o-mini").trim();
     const configurationError = getNativeConfigurationError(env);
     if (configurationError) {
