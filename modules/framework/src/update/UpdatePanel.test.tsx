@@ -212,6 +212,25 @@ test('an update error omits check button for installable package and retries via
     expect(onStart).toHaveBeenCalledTimes(1);
 });
 
+test.each(['en', 'zh'] as const)('preparation write failure offers installation retry only in %s', language => {
+    renderUpdate(panel({ stage: 'error', errorStage: 'update', message: 'prepare_write' }), { language });
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent(language === 'zh' ? '本次更新未完成' : 'Update could not be completed');
+    expect(alert).toHaveTextContent(language === 'zh' ? '无法准备安装文件' : 'Unable to prepare installation files');
+    expect(screen.queryByRole('button', { name: /Re-download|重新下载/ })).not.toBeInTheDocument();
+    expect(onStart).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: language === 'zh' ? '重新安装' : 'Reinstall' }));
+    expect(onStart).toHaveBeenCalledTimes(1);
+});
+
+test('download write failure still offers Re-download', () => {
+    renderUpdate(panel({ stage: 'error', errorStage: 'update', message: 'write' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Update package download failed');
+    expect(screen.getByRole('alert')).toHaveTextContent('Unable to save the installer');
+    expect(screen.getByRole('button', { name: 'Re-download' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /Retry installation|Reinstall/ })).not.toBeInTheDocument();
+});
+
 test('download network error shows Re-download and View update logs invokes onOpenLogs', () => {
     const onOpenLogs = jest.fn();
     renderUpdate(<UpdatePanel state={panel({ stage: 'error', errorStage: 'update', message: 'network' }).props.state}

@@ -15,7 +15,7 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Spin } from 'antd';
 import { CheckCircleFilled, ExclamationCircleFilled } from '@ant-design/icons';
 import { UpdateActions, UpdateButton } from './UpdateControls';
@@ -324,10 +324,14 @@ export const Region = styled.section`
     }
 `;
 
-export default function UpdatePanel({ state, downloadSpeed, showCheckAction = true, onCheck, onStart, onCancel, onClose, onMinimize, onLater, onOpenLogs }: {
+export default function UpdatePanel({
+    state, downloadSpeed, showCheckAction = true, wasDownloadedBeforeCheck,
+    onCheck, onStart, onCancel, onClose, onMinimize, onLater, onOpenLogs,
+}: {
     state: UpdateState;
     downloadSpeed?: number | null;
     showCheckAction?: boolean;
+    wasDownloadedBeforeCheck?: boolean;
     onCheck: (event?: React.MouseEvent) => void;
     onStart: (event?: React.MouseEvent) => void;
     onCancel: (event?: React.MouseEvent) => void;
@@ -338,6 +342,12 @@ export default function UpdatePanel({ state, downloadSpeed, showCheckAction = tr
 }): JSX.Element {
     const { t, i18n } = useTranslation('framework');
     const { candidate, stage } = state;
+    const downloadedVersion = useRef<string>();
+    useEffect(() => {
+        if (stage !== 'checking') {
+            downloadedVersion.current = stage === 'downloaded' ? candidate?.version : undefined;
+        }
+    }, [stage, candidate?.version]);
     const candidateNotes = candidate ? selectLocalizedNotes(candidate, i18n.language) : '';
     const canInstall = state.installationSupported !== false;
     const downloading = stage === 'downloading' || stage === 'cancelling';
@@ -362,19 +372,37 @@ export default function UpdatePanel({ state, downloadSpeed, showCheckAction = tr
 
     let content: JSX.Element;
     if (stage === 'checking') {
+        const showReady = wasDownloadedBeforeCheck ?? (Boolean(candidate?.version) && candidate?.version === downloadedVersion.current);
+        const readyBanner = showReady
+            ? <div className="update-banner success" role="status">
+                <CheckCircleFilled className="update-banner-icon" aria-hidden="true" />
+                <div className="update-banner-body">
+                    <h4 className="update-banner-title">{t('onlineUpdate.readyBadge')}</h4>
+                    <div className="update-banner-desc">{t('onlineUpdate.readyBannerDesc')}</div>
+                </div>
+            </div>
+            : undefined;
+        const checkingCandidateActions = showCheckAction
+            ? <UpdateButton type="primary" disabled>
+                <span role="status" style={{ display: 'inline-flex', alignItems: 'center', marginRight: 6 }}><Spin size="small" /></span>
+                {t('onlineUpdate.checking')}
+            </UpdateButton>
+            : showReady
+                ? <>
+                    <UpdateButton disabled>{t('onlineUpdate.later')}</UpdateButton>
+                    <UpdateButton type="primary" disabled>{t('onlineUpdate.restartToInstall')}</UpdateButton>
+                </>
+                : <UpdateButton type="primary" disabled>{t('onlineUpdate.restart')}</UpdateButton>;
         content = candidate
             ? <>
-                {renderCandidateHeader(
-                    <UpdateButton type="primary" disabled>
-                        <span role="status" style={{ display: 'inline-flex', alignItems: 'center', marginRight: 6 }}><Spin size="small" /></span>
-                        {t('onlineUpdate.checking')}
-                    </UpdateButton>,
-                )}
+                {renderCandidateHeader(checkingCandidateActions, '', showCheckAction ? undefined : readyBanner)}
                 <ReleaseNotesView notes={candidateNotes} releaseUrl={getReleaseDetailUrl(candidate.version, candidate.releaseUrl)} fallbackText={t('onlineUpdate.defaultSummary')} />
             </>
             : <>
                 <div role="status" className="update-status"><Spin size="small" /> {t('onlineUpdate.checking')}</div>
-                <UpdateActions><UpdateButton type="primary" disabled>{t('onlineUpdate.checking')}</UpdateButton></UpdateActions>
+                {showCheckAction && (
+                    <UpdateActions><UpdateButton type="primary" disabled>{t('onlineUpdate.checking')}</UpdateButton></UpdateActions>
+                )}
             </>;
     } else if (downloading) {
         const knownTotal = typeof state.total === 'number' && state.total > 0;

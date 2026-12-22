@@ -79,7 +79,7 @@ pub fn authorize_installer(
     }
     let staged_updater = relay_stage_dir.join(format!("{task}.updater.exe"));
     let _ = std::fs::remove_file(&staged_updater);
-    std::fs::copy(&updater_bin, &staged_updater).map_err(|_| "write")?;
+    std::fs::copy(&updater_bin, &staged_updater).map_err(|_| "prepare_write")?;
     let plan_path = directory.join(format!("{task}.relay-plan.json"));
     let plan = serde_json::json!({
         "schemaVersion": 1,
@@ -98,7 +98,7 @@ pub fn authorize_installer(
         &plan_path,
         serde_json::to_vec(&plan).map_err(|_| "installer")?,
     )
-    .map_err(|_| "write")?;
+    .map_err(|_| "prepare_write")?;
     let mut child = Command::new(&staged_updater)
         .args(["relay", "--plan"])
         .arg(&plan_path)

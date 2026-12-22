@@ -50,7 +50,7 @@ const AboutModal = styled(Modal)`
     && .ant-modal-content {
         display: flex;
         flex-direction: column;
-        max-height: min(920px, calc(100vh - 160px));
+        height: min(920px, calc(100vh - 160px));
         border-radius: 8px;
         background: ${(p): string => p.theme.mode === 'dark' ? p.theme.contentBackgroundColor : '#ffffff'};
         box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
@@ -128,12 +128,44 @@ const AboutModal = styled(Modal)`
     }
 `;
 
-const VersionContainer = styled.ul`
+const AboutHeaderBar = styled.div`
     flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 16px;
     padding: 16px 0;
+    border-bottom: 1px solid ${(p): string => p.theme.mode === 'dark' ? p.theme.borderColor : '#e8e8e8'};
+    &&& .about-check-btn.ant-btn {
+        height: 32px;
+        min-height: 32px;
+        min-width: auto;
+        padding: 0 16px;
+        border-radius: 8px;
+        font-size: 14px;
+        line-height: 1;
+        flex-shrink: 0;
+        > span {
+            font-size: 14px;
+            line-height: 1;
+        }
+    }
+    &&& .about-check-btn.ant-btn-primary {
+        background: #0077FF;
+        border-color: #0077FF;
+        &:hover:not(:disabled) {
+            background: #0064D6;
+            border-color: #0064D6;
+        }
+    }
+`;
+
+const VersionContainer = styled.ul`
+    min-width: 0;
+    padding: 0;
     margin: 0;
     list-style: none;
-    border-bottom: 1px solid ${(p): string => p.theme.mode === 'dark' ? p.theme.borderColor : '#e8e8e8'};
     li {
         margin-bottom: 4px;
         line-height: 1.6;
@@ -202,7 +234,12 @@ function Version(): JSX.Element {
     const unread = candidateVersion !== null && seenVersion !== candidateVersion;
     const isDownloading = state.stage === 'downloading' || state.stage === 'cancelling';
     const isDownloaded = state.stage === 'downloaded';
+    const downloadedVersion = isDownloaded ? candidateVersion : undefined;
+    const downloadedVersionRef = useRef(downloadedVersion);
+    const wasDownloadedBeforeCheck = Boolean(candidateVersion) && candidateVersion === downloadedVersionRef.current;
     const showMinimizedNotice = minimizedDownload && (isDownloading || isDownloadFailure(state));
+    const isChecking = state.stage === 'checking';
+    const checkDisabled = ['checking', 'downloading', 'cancelling', 'preparing', 'cancellingInstall', 'installing', 'unsupported'].includes(state.stage);
     const showUpdateBadge = unread || isDownloading || isDownloaded;
     const badgeColor = isDownloaded ? '#2DB47C' : isDownloading ? '#0077FF' : '#FF4B7B';
     const badgeLabel = isDownloaded
@@ -210,6 +247,12 @@ function Version(): JSX.Element {
         : isDownloading
             ? t('onlineUpdate.downloading')
             : t('onlineUpdate.pending');
+
+    useEffect(() => {
+        if (state.stage !== 'checking') {
+            downloadedVersionRef.current = downloadedVersion;
+        }
+    }, [state.stage, downloadedVersion]);
 
     const placeMenu = (): void => {
         const anchor = helpRef.current?.getBoundingClientRect();
@@ -415,9 +458,6 @@ function Version(): JSX.Element {
         }
         setSelectedHistoryVersion(null);
         check();
-        if (state.history?.stage !== 'ready') {
-            history();
-        }
     };
 
     const cancelUpdate = (event?: React.MouseEvent): void => {
@@ -486,15 +526,28 @@ function Version(): JSX.Element {
             keyboard={state.stage !== 'installing'}
             width={900} centered
             afterClose={() => { helpRef.current?.focus(); }}>
-            <VersionContainer className="help-ul">
-                <li><Trans t={t} i18nKey="onlineUpdate.currentBuild" values={{ version, modifyTime: modifyTime.replace(/\//g, '-') }} /></li>
-                <li>{t('copyRight', { copyrightYear })}</li>
-            </VersionContainer>
+            <AboutHeaderBar className="about-header-bar">
+                <VersionContainer className="help-ul">
+                    <li><Trans t={t} i18nKey="onlineUpdate.currentBuild" values={{ version, modifyTime: modifyTime.replace(/\//g, '-') }} /></li>
+                    <li>{t('copyRight', { copyrightYear })}</li>
+                </VersionContainer>
+                <UpdateButton
+                    className="about-check-btn"
+                    type="primary"
+                    disabled={checkDisabled || checkCompletedNotice}
+                    onClick={checkUpdate}
+                >
+                    {isChecking
+                        ? t('onlineUpdate.checking')
+                        : checkCompletedNotice
+                            ? t('onlineUpdate.noMoreUpdates')
+                            : t('onlineUpdate.check')}
+                </UpdateButton>
+            </AboutHeaderBar>
             <AboutUpdateContent version={version} modifyTime={modifyTime}
                 selectedHistoryVersion={selectedHistoryVersion} onSelectHistoryVersion={setSelectedHistoryVersion}
-                checkCompletedNotice={checkCompletedNotice}
                 onRefreshHistory={() => { history(true); }}
-                state={state} downloadSpeed={downloadSpeed}
+                state={state} downloadSpeed={downloadSpeed} wasDownloadedBeforeCheck={wasDownloadedBeforeCheck}
                 onCheck={checkUpdate} onStart={startUpdate} onCancel={cancelUpdate}
                 onClose={closeVersion} onMinimize={minimizeVersion} onLater={laterVersion} onOpenLogs={openLogs} />
             {(state.stage === 'preparing' || state.stage === 'cancellingInstall' || state.stage === 'installing') && (

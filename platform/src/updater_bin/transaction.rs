@@ -54,11 +54,15 @@ struct BackupEntry {
 /// Optional fault-injection hook for deterministic rollback testing.
 pub type FaultHook<'a> = &'a dyn Fn(&str) -> Result<(), &'static str>;
 
-// Product defaults replaced by the pre-updater Windows uninstall/reinstall flow.
-const DEFAULT_TREES: [&str; 4] = [
-    "config",
+// Match NSIS in-place installation: only these bundled trees are replaced wholesale.
+const DEFAULT_TREES: [&str; 2] = [
     "resources/profiler/server/insight_web_agent/rag-data",
     "resources/profiler/server/insight_web_agent/skills",
+];
+
+// Overwrite shipped files individually, keeping user additions and obsolete seeds.
+const PRESERVED_SEED_TREES: [&str; 2] = [
+    "config",
     ".mindstudio_insight/agent-workspace/.agents/skills",
 ];
 
@@ -210,9 +214,8 @@ pub fn load_package_identity(dir: &Path) -> Option<PackageIdentity> {
     serde_json::from_slice::<PackageIdentity>(&bytes).ok()
 }
 
-/// Computes unmodified retired files: present in `previous_hashes`, absent in `incoming_set`,
-/// not `resources/update-package.json`, not inside user data (`.mindstudio_insight` outside bundled skills),
-/// and whose on-disk SHA-256 still matches the previous manifest verbatim.
+/// Retire only obsolete managed files that still match the previous manifest.
+/// Never retire the manifest itself or files in preserved seed directories.
 pub fn compute_retired_files(
     target_dir: &Path,
     previous_hashes: &BTreeMap<String, String>,
@@ -235,6 +238,9 @@ pub fn compute_retired_files(
         let Ok(rel_path) = validate_managed_rel_path(rel) else {
             continue;
         };
+        if PRESERVED_SEED_TREES.iter().any(|root| rel_path.starts_with(root)) {
+            continue;
+        }
         let full = target_dir.join(&rel_path);
         if !full.is_file() {
             continue;
@@ -618,34 +624,131 @@ mod tests {
         }
     }
 
+    const WORKSPACE_SKILLS: &str = ".mindstudio_insight/agent-workspace/.agents/skills";
+
     #[test]
     fn install_replaces_product_defaults_without_cleaning_user_data() {
-        for abort in [true, false] {
-            let root = temp_workspace(if abort { "defaults-abort" } else { "defaults-install" });
+        let dirs = [
+            ("config", true),
+            (WORKSPACE_SKILLS, true),
+            ("resources/profiler/server/insight_web_agent/rag-data", false),
+            ("resources/profiler/server/insight_web_agent/skills", false),
+        ];
+        for failure in [None, Some("write"), Some("installation_registration")] {
+            let root = temp_workspace("defaults");
             let target = root.join("target");
             let payload = root.join("payload");
             let backup = target.join(".msinsight-update/backup-test");
-            let dirs = ["config", "resources/profiler/server/insight_web_agent/rag-data",
-                "resources/profiler/server/insight_web_agent/skills",
-                ".mindstudio_insight/agent-workspace/.agents/skills"];
-            for dir in dirs {
+            for (dir, _) in dirs {
                 write_file(&target.join(dir).join("old/custom.txt"), b"custom");
-                write_file(&target.join(dir).join("setting.txt"), b"edited");
-                write_file(&payload.join(dir).join("setting.txt"), b"default");
+                write_file(&target.join(dir).join("bundled/setting.txt"), b"edited");
+                write_file(&payload.join(dir).join("bundled/setting.txt"), b"default");
+                write_file(&payload.join(dir).join("bundled/new.txt"), b"new");
             }
             write_file(&target.join(".mindstudio_insight/agent-workspace/notes"), b"keep");
             write_file(&payload.join("MindStudio-Insight.exe"), b"new");
-            let fault = |rel: &str| if abort && rel == "MindStudio-Insight.exe" { Err("write") } else { Ok(()) };
-            let result = execute_transaction_with_fault(&target, &payload, &backup, None, false, &fault);
-            if abort { assert!(result.unwrap_err().rolled_back); } else { result.unwrap(); }
-            for dir in dirs {
-                assert_eq!(target.join(dir).join("old").exists(), abort, "{dir}");
-                assert_eq!(fs::read(target.join(dir).join("setting.txt")).unwrap(),
-                    if abort { &b"edited"[..] } else { &b"default"[..] });
+            let fault = |rel: &str| {
+                if failure == Some("write") && rel == "MindStudio-Insight.exe" {
+                    return Err("write");
+                }
+                Ok(())
+            };
+            let commit = || match failure {
+                Some("installation_registration") => Err(true),
+                _ => Ok(()),
+            };
+            let result = execute_with_commit(&target, &payload, &backup, None, false, &fault, commit);
+            if let Some(reason) = failure {
+                let err = result.unwrap_err();
+                assert_eq!(err.reason, reason);
+                assert!(err.touched && err.rolled_back);
+            } else {
+                result.unwrap();
+            }
+            for (dir, preserve_extras) in dirs {
+                let path = target.join(dir);
+                if preserve_extras || failure.is_some() {
+                    assert_eq!(fs::read(path.join("old/custom.txt")).unwrap(), b"custom");
+                } else {
+                    assert!(!path.join("old").exists(), "{dir}");
+                }
+                let expected: &[u8] = if failure.is_some() { b"edited" } else { b"default" };
+                assert_eq!(fs::read(path.join("bundled/setting.txt")).unwrap(), expected, "{dir}");
+                assert_eq!(path.join("bundled/new.txt").exists(), failure.is_none(), "{dir}");
             }
             assert_eq!(fs::read(target.join(".mindstudio_insight/agent-workspace/notes")).unwrap(), b"keep");
+            assert!(!backup.exists());
             fs::remove_dir_all(root).unwrap();
         }
+    }
+
+    #[test]
+    fn obsolete_config_and_workspace_skills_survive_even_when_unmodified() {
+        let root = temp_workspace("obsolete-seeds");
+        let target = root.join("target");
+        let payload = root.join("payload");
+        let backup = target.join(".msinsight-update/backup-test");
+        let unchanged = ["config/old.json", ".mindstudio_insight/agent-workspace/.agents/skills/old/SKILL.md"];
+        let edited = ["config/edited.json", ".mindstudio_insight/agent-workspace/.agents/skills/edited/SKILL.md"];
+        let obsolete = [unchanged, edited].concat();
+        for rel in &obsolete {
+            write_file(&target.join(rel), b"original");
+        }
+        let old_id = make_identity(&target, &obsolete, "26.1.0");
+        write_file(&target.join("resources/update-package.json"), &serde_json::to_vec(&old_id).unwrap());
+        for rel in edited {
+            write_file(&target.join(rel), b"edited");
+        }
+        write_file(&payload.join("MindStudio-Insight.exe"), b"new");
+        let result = execute_transaction(&target, &payload, &backup, None, false).unwrap();
+        assert_eq!(result.retired_files, 0);
+        for rel in unchanged {
+            assert_eq!(fs::read(target.join(rel)).unwrap(), b"original");
+        }
+        for rel in edited {
+            assert_eq!(fs::read(target.join(rel)).unwrap(), b"edited");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn seed_links_block_only_writes_through_them() {
+        let root = temp_workspace("seed-links");
+        let target = root.join("target");
+        let payload = root.join("payload");
+        let backup = target.join(".msinsight-update/backup-test");
+        let external = root.join("external");
+        write_file(&external.join("file"), b"keep");
+        for dir in ["config", WORKSPACE_SKILLS] {
+            let link = target.join(dir).join("custom/link");
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            #[cfg(windows)]
+            {
+                let output = std::process::Command::new("powershell.exe")
+                    .args(["-NoProfile", "-NonInteractive", "-Command",
+                        "New-Item -ItemType Junction -Path $env:LINK_PATH -Value $env:LINK_TARGET -ErrorAction Stop"])
+                    .env("LINK_PATH", &link)
+                    .env("LINK_TARGET", &external)
+                    .output().unwrap();
+                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            }
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&external, &link).unwrap();
+
+            let blocked = payload.join(dir).join("custom/link/file");
+            write_file(&blocked, b"unsafe");
+            let err = execute_transaction(&target, &payload, &backup, None, false).unwrap_err();
+            assert_eq!(err.reason, "install_location");
+            assert!(!err.touched);
+            fs::remove_file(blocked).unwrap();
+            write_file(&payload.join(dir).join("bundled/file"), b"new");
+        }
+        execute_transaction(&target, &payload, &backup, None, false).unwrap();
+        for dir in ["config", WORKSPACE_SKILLS] {
+            assert_eq!(fs::read(target.join(dir).join("custom/link/file")).unwrap(), b"keep");
+            assert_eq!(fs::read(target.join(dir).join("bundled/file")).unwrap(), b"new");
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -215,14 +215,14 @@ pub fn authorize_installer(
         macos_python
     };
     let nohup = find_unix_nohup().ok_or("installer_tools")?;
-    fs::create_dir_all(directory).map_err(|_| "write")?;
+    fs::create_dir_all(directory).map_err(|_| "prepare_write")?;
     let job = directory.join(format!("{task}.work"));
     if job.exists() {
         let _ = fs::remove_dir_all(&job);
     }
-    DirBuilder::new().mode(0o700).create(&job).map_err(|_| "write")?;
+    DirBuilder::new().mode(0o700).create(&job).map_err(|_| "prepare_write")?;
     fs::write(job.join("meta.json"), metadata)
-        .map_err(|_| "write")?;
+        .map_err(|_| "prepare_write")?;
     let marker = directory.join(format!("{task}.commit"));
     let ready = directory.join(format!("{task}.commit.ready"));
     let abort = directory.join(format!("{task}.commit.abort"));
@@ -240,11 +240,11 @@ pub fn authorize_installer(
         options
             .open(path)
             .and_then(|mut file| file.write_all(value))
-            .map_err(|_| "write")?;
+            .map_err(|_| "prepare_write")?;
     }
     let prepare = job.join("prepare.py");
     fs::write(&prepare, include_str!("installer_prepare.py"))
-        .map_err(|_| "write")?;
+        .map_err(|_| "prepare_write")?;
     let plan_path = job.join("plan.json");
     let plan = serde_json::json!({
         "platform": platform, "arch": std::env::consts::ARCH, "version": version,
@@ -255,7 +255,7 @@ pub fn authorize_installer(
         &plan_path,
         serde_json::to_vec(&plan).map_err(|_| "installer_layout")?,
     )
-    .map_err(|_| "write")?;
+    .map_err(|_| "prepare_write")?;
     let mut preparation = Command::new(&python)
         .args(["-I", "-B"])
         .arg(&prepare)

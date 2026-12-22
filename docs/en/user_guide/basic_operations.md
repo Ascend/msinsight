@@ -148,7 +148,7 @@ You can view the log file storage path in two ways: directly viewing the path, o
 
     |System|Log Storage Path|
     |--|--|
-    |Windows|- The installation path is drive C, and the log path is `C:\Users\{Username}\.mindstudio_insight`.<br>- The installation path is another directory, and the log path is `{Installation_directory}\.mindstudio_insight`.|
+    |Windows|- If the installation directory and the home directory of the account running MindStudio Insight are on the same drive: `%USERPROFILE%\.mindstudio_insight`<br>- If they are on different drives: `{Installation_directory}\.mindstudio_insight`|
     |Linux|`$HOME/.mindstudio_insight`|
     |macOS|`/Users/{Username}/.mindstudio_insight`|
 
@@ -204,6 +204,59 @@ This section describes the common shortcut keys of MindStudio Insight. You can a
 |Shift+mouse wheel/Ctrl+mouse drag|Moves the pipeline parallelism chart and communication operator thumbnail to the left or right.|
 |Ctrl+mouse wheel|Zooms in or out on the pipeline parallelism chart and communication operator thumbnail.|
 |Ctrl + F|Displays the search box in the source file code area on the **Source** tab page. In macOS, press **Command** and **F**.|
+
+## Checking for Updates (Desktop)
+
+If your desktop build supports online updates and has a valid update source, choose **Help > About** in the upper right corner to check for updates. The browser version and builds without online installation support do not offer an installation option. If no update source is configured, **About** explains why updates are unavailable. Other features are unaffected. Support depends on the releases tested and approved for your platform.
+
+1. MindStudio Insight checks for updates in the background at startup. A notification and a red dot indicate that an update is available. If the automatic check fails, no error dialog appears.
+2. Click **Details** or choose **Help > About** to see the target version and release notes without downloading the package. Click **Check for updates** in the upper right corner of **About** to refresh both available updates and release history.
+3. Click **Download**. To continue working, click **Minimize**. The progress indicator in the lower right corner lets you cancel the download or click **Details** to return to **About**.
+4. After the download passes verification, click **Later** to keep the package. To install it now, finish running tasks, save your work, and click **Install & restart**. You can still cancel during preparation. The updater does not check for or save InsightBot drafts, running tasks, or unsaved settings.
+5. Grant installation permissions if prompted. The application stays open if you deny permission or the installer is not ready. Once the installer is ready, the application closes as usual. After installation, the coordinator reopens the application from its original location with the original user's permissions. No confirmation dialog appears on success.
+6. If the download fails, click **Re-download** in the notification in the lower right corner or in **About**. For other errors, check **About** for details. Click **View update logs** at the bottom of the left sidebar in **About** to open the local log directory.
+
+On Linux, start the application from the original extraction directory. Online installation requires Python 3, Zenity, and the necessary system authorization tools. On macOS, start the installed application. The package must pass publisher signature and system security checks. Missing tools, an unsupported installation layout, or failed checks block only the update. The updater does not install tools, move user data, or bypass system security checks.
+
+On Windows, a per-user installation usually does not require User Account Control (UAC) approval if the directory is writable. A machine-wide installation requests authorization. If the registered path differs from the installation directory, repair the installation using the original installation method.
+
+Online updates replace different files on each platform:
+
+- **Windows**: In `config` and the workspace Skill directory `.mindstudio_insight/agent-workspace/.agents/skills` under the installation directory, the updater overwrites only files with the same paths as bundled files. It keeps files you added and files no longer shipped. It replaces the entire built-in knowledge base and the entire source directory for built-in Skills.
+- **Linux**: The updater replaces the entire `resources` directory. Keep the packages for any plugins you installed so you can reinstall them after the update. In `.mindstudio_insight/agent-workspace/.agents/skills` under the installation directory, the updater overwrites only files with the same paths as bundled files. If the existing installation lacks a resource manifest, update preparation stops. Reinstall using a trusted full installer.
+- **macOS**: The updater replaces the entire `.app` bundle.
+
+> [!WARNING]
+>
+> Before clicking **Install & restart**, finish any Bot, parsing, export, and data collection tasks and save your work. Online updates do not save or restore tasks. Automatic rollback is not guaranteed on all platforms. SHA-256 and package size checks verify integrity, not publisher identity.
+>
+> Back up important files before updating. InsightBot syncs built-in Skills at startup. Place each custom Skill in a separate directory under `.agents/skills` in the workspace. Choose a name that differs from all built-in Skill names. InsightBot may replace an entire directory with a matching name, including any files you added.
+>
+> After the update, the application opens on the home page. Open your project or Bot manually. The application does not restore tabs or resume tasks. Cross-version updates, system authorization, and usability after installation must be verified with actual release packages. Code tests alone are not sufficient.
+
+If the update source is missing, its address is invalid, or package integrity or system security checks fail, the application blocks the update and explains why. You can continue working. Do not disable security checks, install unknown certificates, or bypass signature warnings. Contact the release maintainers for a trusted version.
+
+If the installation location is in use, close the relevant installers or application instances normally and retry. The native Windows installer can attempt to recover from some file replacement failures, but recovery is not guaranteed. Linux does not perform a full rollback. macOS only attempts to restore the original application if the switch fails.
+
+If the message says the application files were unchanged or restored, follow the prompt to reopen the application. If some files may have been replaced, the outcome is uncertain, or the message calls for repair, use a trusted full installer to repair the installation first. Do not delete the update state or saved user data.
+
+### Viewing Release History
+
+The timeline on the left of **Help > About** shows up to five releases from the installed version through the latest confirmed version. The installed version is marked **Current**. When an update is available, the target version at the top is marked **Latest**.
+
+Select a version to view its release date and notes. Click the target version to return to the update details, or click **View more on GitCode** for the full release list. Viewing release history does not download a package or let you install an older version or downgrade.
+
+Separate messages indicate whether the source does not provide history, has no releases, or failed to load. You can retry a failed request without interrupting the update. Missing release notes and invalid dates are shown as unavailable. When installation preparation begins, the progress view opens automatically and you cannot switch to release history.
+
+## What's New
+
+MindStudio Insight automatically opens **What's New** if the package contains valid notes and their content version is newer than the highest version previously shown. If there is no record, the notes appear the first time. The same or an older version does not appear automatically again. The content version comes from the release notes configuration, not the package version.
+
+To view the bundled notes at any time, choose **Help > What's New** in the upper right corner. Opening valid notes automatically or manually records the highest content version shown. You do not need to finish reading or close the page. If no notes are bundled, an empty view appears and no record is added. This page does not list previous releases. To check for updates, choose **Help > About**.
+
+The record is stored in `.mindstudio_insight/onboarding/whats-new.json` under the home directory of the account running MindStudio Insight. All installations and versions run by that account share it. Clearing the browser cache does not reset the record. It resets only when you explicitly clear all product user data. In a browser or JupyterLab, the record resides on the machine running the backend, not on the browser user's computer. Users of the same service account share one record.
+
+If the record cannot be read, the application treats this as the first viewing and automatically opens the notes at most once per session. If the record cannot be saved, you can continue working, but the notes may appear again at the next startup.
 
 ## Help Documentation
 

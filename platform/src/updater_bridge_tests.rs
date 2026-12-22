@@ -272,6 +272,78 @@ fn persisted_check_with_malformed_sha_or_url_is_ignored_without_panicking() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+fn known_history() -> Vec<Release> {
+    release_history::parse_history(
+        br#"{"schemaVersion":1,"productId":"msinsight","releases":[{"version":"26.1.0"}]}"#,
+    ).unwrap()
+}
+
+#[test]
+fn failed_check_finishes_pending_history_with_or_without_previous_releases() {
+    for has_history in [false, true] {
+        let mut updater = Updater::new(PathBuf::new());
+        updater.snapshot.stage = Stage::Checking;
+        updater.history_source = configured_source();
+        if has_history {
+            updater.snapshot.history.stage = "error";
+            updater.snapshot.history.releases = known_history();
+        }
+        updater.request(Request::History { refresh: false }, no_worker());
+        assert_eq!(updater.snapshot.history.stage, "loading");
+        updater.worker_event(WorkerEvent::Checked(Err("network")), no_worker());
+        assert!(!updater.history_pending_from_check);
+        let history = &updater.snapshot.history;
+        if has_history {
+            assert_eq!(history.stage, "ready");
+            assert_eq!(history.releases[0].version, "26.1.0");
+            assert_eq!(history.message, None);
+        } else {
+            assert_eq!(history.stage, "error");
+            assert_eq!(history.message, Some("network"));
+        }
+    }
+}
+
+#[test]
+fn failed_history_refresh_keeps_same_source_releases_until_history_url_is_removed() {
+    let mut updater = Updater::new(PathBuf::new());
+    updater.worker_event(WorkerEvent::Checked(Ok(Some(candidate()))), no_worker());
+    let token = updater.action_token().unwrap().to_owned();
+    updater.history_source = configured_source();
+    updater.snapshot.history.releases = known_history();
+    for (result, stage) in [(Err("network"), "error"), (Ok(None), "unavailable")] {
+        updater.history_request = Some("refresh".into());
+        updater.worker_event(WorkerEvent::HistoryLoaded {
+            request: "refresh".into(), source: configured_source(), result,
+        }, no_worker());
+        assert_eq!(updater.snapshot.stage, Stage::Available);
+        assert_eq!(updater.snapshot.candidate.as_ref().unwrap().version, "26.2.0");
+        assert!(updater.validate_start_token(Some(&token)));
+        let history = &updater.snapshot.history;
+        assert_eq!(history.stage, stage);
+        if stage == "error" {
+            assert_eq!(history.message, Some("network"));
+            assert_eq!(history.releases[0].version, "26.1.0");
+        }
+    }
+    assert!(updater.snapshot.history.releases.is_empty());
+}
+
+#[test]
+fn invalid_or_changed_source_clears_history_and_supersedes_pending_work() {
+    for source in ["", "http://example.invalid/meta", "https://other.invalid/meta"] {
+        let mut updater = Updater::new(PathBuf::new());
+        updater.snapshot.stage = Stage::Checking;
+        updater.history_source = configured_source();
+        updater.snapshot.history.releases = known_history();
+        updater.history_request = Some("old".into());
+        updater.request_history(source.into(), false, no_worker());
+        assert!(updater.snapshot.history.releases.is_empty());
+        assert!(updater.history_request.is_none());
+        assert_eq!(updater.history_pending_from_check, source.starts_with("https:"));
+    }
+}
+
 #[test]
 fn stale_history_results_cannot_replace_the_current_request_or_update_state() {
     let mut updater = Updater::new(PathBuf::new());

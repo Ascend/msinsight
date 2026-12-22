@@ -267,7 +267,7 @@ test('startup notice remains visible when initial state available is followed by
     expect(screen.getByRole('complementary')).toBeInTheDocument();
 });
 
-test('timeline sorts newer current version above older remote history versions', async () => {
+test('current build hides higher history versions until a check confirms a candidate', async () => {
     nativeState = state({
         stage: 'current',
         candidate: null,
@@ -278,14 +278,11 @@ test('timeline sorts newer current version above older remote history versions',
         },
     });
     renderUpdate(<Version />);
-    fireEvent.click(screen.getByRole('button', { name: 'Help' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /About/ }));
-    const nav = await screen.findByRole('navigation', { name: 'Version information' });
-    const items = within(nav).getAllByRole('button').map((btn) => btn.textContent ?? '');
-    const currentIdx = items.findIndex((text) => text.includes(VersionInfo.version));
-    const olderIdx = items.findIndex((text) => text.includes('26.0.10'));
-    // Current version is 7.0.RC1 (< 26.0.10), so 26.0.10 is above 7.0.RC1; verify descending order:
-    expect(olderIdx).toBeLessThan(currentIdx);
+    await openAbout();
+    const nav = screen.getByRole('navigation', { name: 'Version information' });
+    expect(within(nav).getByRole('button', { name: /7\.0\.RC1\s*Current/ })).toBeVisible();
+    expect(nav).not.toHaveTextContent('26.0.10');
+    expect(nav).not.toHaveTextContent('Latest');
 });
 
 test('a manual check completing after About closes does not reopen it or show a startup notification', async () => {
@@ -314,11 +311,13 @@ test('browser-only hosts retain About but do not send update commands', async ()
     expect(postMessage).not.toHaveBeenCalled();
 });
 
-test('history can be viewed on the current version without starting an update', async () => {
+test('About requests history only and the header sends just one manual check IPC', async () => {
     nativeState = state({ stage: 'current', candidate: null });
     renderUpdate(<Version />);
+    await waitFor(() => { expect(postMessage).toHaveBeenCalledWith(`updater|check|${VersionInfo.version}|startup`); });
+    postMessage.mockClear();
     await openAbout();
-    expect(postMessage).toHaveBeenCalledWith('updater|history');
+    expect(postMessage.mock.calls).toEqual([['updater|state'], ['updater|history']]);
     act(() => publish(state({
         stage: 'current',
         candidate: null,
@@ -326,46 +325,23 @@ test('history can be viewed on the current version without starting an update', 
             stage: 'ready',
             message: null,
             releases: [
-                { version: '26.2.0', publishedAt: '2026-10-20', notes: 'Newer historical improvement' },
+                { version: VersionInfo.version, publishedAt: '2026-10-20', notes: 'Current release notes' },
                 { version: '1.0.0', publishedAt: '2025-10-20', notes: 'Older hidden version' },
             ],
         },
     })));
-    // Versions older than current (7.0.RC1) must be hidden from the timeline.
     expect(screen.queryByRole('button', { name: '1.0.0' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /26\.2\.0\s*Latest/ }));
-    expect(screen.getByText('Newer historical improvement')).toBeInTheDocument();
-    postMessage.mockImplementation((command: string) => {
-        if (command.endsWith('|manual')) {
-            publish(state({
-                stage: 'checking',
-                source: 'manual',
-                candidate: null,
-                history: {
-                    stage: 'ready',
-                    message: null,
-                    releases: [
-                        { version: '26.2.0', publishedAt: '2026-10-20', notes: 'Newer historical improvement' },
-                    ],
-                },
-            }));
-        }
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
-    expect(postMessage).not.toHaveBeenCalledWith('updater|history|refresh');
+    expect(screen.getByText('Current release notes')).toBeVisible();
+    const check = screen.getByRole('button', { name: 'Check for updates' });
+    expect(check.closest('.about-header-bar')).toBeInTheDocument();
+    expect(check).toHaveClass('ant-btn-primary');
+    postMessage.mockClear();
+    fireEvent.click(check);
+    expect(postMessage.mock.calls).toEqual([[`updater|check|${VersionInfo.version}|manual`]]);
+    act(() => publish({ ...nativeState, stage: 'checking', source: 'manual' }));
     expect(screen.getByRole('button', { name: 'Checking for updates...' })).toBeDisabled();
-    act(() => publish(state({
-        stage: 'current',
-        source: 'manual',
-        candidate: null,
-        history: {
-            stage: 'ready',
-            message: null,
-            releases: [
-                { version: '26.2.0', publishedAt: '2026-10-20', notes: 'Newer historical improvement' },
-            ],
-        },
-    })));
+    expect(check.querySelector('.ant-spin')).toBeNull();
+    act(() => publish({ ...nativeState, stage: 'current' }));
     // Stays on current version detail page and shows transient button feedback instead of wiping the detail view.
     expect(screen.getByRole('heading', { name: VersionInfo.version })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'No newer version found' })).toBeDisabled();
@@ -406,7 +382,7 @@ test('timeline shows at most 5 versions (newest 4 higher versions plus current) 
     expect(within(nav).queryByRole('button', { name: '26.2.2' })).not.toBeInTheDocument();
     expect(within(nav).queryByRole('button', { name: '26.2.1' })).not.toBeInTheDocument();
     expect(within(nav).queryByRole('button', { name: '1.0.0' })).not.toBeInTheDocument();
-    // Check for updates button is moved out of the timeline sidebar into the detail header.
+    // The single check action stays in the About header across timeline selections.
     expect(within(nav).queryByRole('button', { name: 'Check for updates' })).not.toBeInTheDocument();
     fireEvent.click(within(nav).getByRole('button', { name: /7\.0\.RC1/ }));
     expect(screen.getByRole('button', { name: 'Check for updates' })).toBeInTheDocument();
@@ -424,16 +400,16 @@ test('history releaseUrl drives both detail link and GitCode releases page when 
             stage: 'ready',
             message: null,
             releases: [{
-                version: '26.2.1',
+                version: VersionInfo.version,
                 publishedAt: '2026-11-23',
                 notes: 'Custom repo release',
-                releaseUrl: 'https://gitcode.com/CustomOrg/msinsight/releases/tag/26.2.1',
+                releaseUrl: 'https://gitcode.com/CustomOrg/msinsight/releases/tag/7.0.RC1',
             }],
         },
     })));
-    fireEvent.click(screen.getByRole('button', { name: /26\.2\.1\s*Latest/ }));
+    fireEvent.click(screen.getByRole('button', { name: /7\.0\.RC1\s*Current/ }));
     fireEvent.click(screen.getByRole('link', { name: /More version info/ }));
-    expect(postMessage).toHaveBeenCalledWith('openUrl|https://gitcode.com/CustomOrg/msinsight/releases/tag/26.2.1');
+    expect(postMessage).toHaveBeenCalledWith('openUrl|https://gitcode.com/CustomOrg/msinsight/releases/tag/7.0.RC1');
     fireEvent.click(screen.getByRole('button', { name: 'View more on GitCode' }));
     expect(postMessage).toHaveBeenCalledWith('openUrl|https://gitcode.com/CustomOrg/msinsight/releases');
 });
@@ -442,17 +418,18 @@ test('installation preparation returns from history and prevents switching away'
     renderUpdate(<Version />);
     await openAbout();
     act(() => publish(state({
-        stage: 'current',
-        candidate: null,
+        candidate: { ...candidate, version: '26.3.0' },
         history: {
             stage: 'ready',
             message: null,
             releases: [{ version: '26.2.0', publishedAt: '2026-10-20', notes: 'Historical improvement' }],
         },
     })));
-    fireEvent.click(screen.getByRole('button', { name: /26\.2\.0\s*Latest/ }));
-    act(() => publish(state({ stage: 'preparing', taskId: 'history-preparation' })));
-    expect(screen.queryByRole('button', { name: 'Check for updates' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '26.2.0' }));
+    expect(screen.getByText('Historical improvement')).toBeVisible();
+    act(() => publish({ ...nativeState, stage: 'preparing', taskId: 'history-preparation' }));
+    expect(screen.queryByText('Historical improvement')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check for updates' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Cancel this update' })).toBeVisible();
 });
 
@@ -598,7 +575,7 @@ test('startup check while downloaded package is cached does not flash available 
     expect(within(restored).getByText('Update ready')).toBeInTheDocument();
 });
 
-test('sidebar displays at most the newest 4 higher versions plus current (5 total)', async () => {
+test('timeline reserves both endpoints even with excess entries above and below the candidate', async () => {
     nativeState = state({
         stage: 'available',
         candidate: { version: '26.9.0', publishedAt: '2026-11-22', notes: 'latest', sizeBytes: 1024, releaseUrl: null },
@@ -606,6 +583,7 @@ test('sidebar displays at most the newest 4 higher versions plus current (5 tota
             stage: 'ready',
             message: null,
             releases: [
+                ...['26.10.0', '26.11.0', '26.12.0', '26.13.0', '26.14.0'].map(version => ({ version, publishedAt: null, notes: '' })),
                 { version: '26.8.0', publishedAt: '2026-11-21', notes: 'n8' },
                 { version: '26.7.0', publishedAt: '2026-11-20', notes: 'n7' },
                 { version: '26.6.0', publishedAt: '2026-11-19', notes: 'n6' },
@@ -620,6 +598,7 @@ test('sidebar displays at most the newest 4 higher versions plus current (5 tota
     renderUpdate(<Version />);
     await openAbout();
     const nav = await screen.findByRole('navigation', { name: 'Version information' });
+    expect(nav.querySelectorAll('.timeline-version')).toHaveLength(5);
     expect(within(nav).getByRole('button', { name: /26\.9\.0\s*Latest/ })).toBeInTheDocument();
     expect(within(nav).getByRole('button', { name: '26.8.0' })).toBeInTheDocument();
     expect(within(nav).getByRole('button', { name: '26.7.0' })).toBeInTheDocument();
@@ -629,16 +608,16 @@ test('sidebar displays at most the newest 4 higher versions plus current (5 tota
     expect(within(nav).queryByRole('button', { name: '26.1.0' })).not.toBeInTheDocument();
 });
 
-test('sidebar sorts history versions newer than candidate in descending order with Latest on top', async () => {
+test('timeline follows the confirmed ceiling even if a refresh fails or a release is withdrawn', async () => {
     nativeState = state({
-        stage: 'available',
-        candidate: { ...candidate, version: '26.2.0' },
+        candidate: { ...candidate, version: '26.3.0' },
         history: {
             stage: 'ready',
             message: null,
             releases: [
-                { version: '26.3.0', publishedAt: '2026-11-25', notes: 'newer in history' },
-                { version: '26.2.0', publishedAt: '2026-11-20', notes: 'candidate' },
+                { version: '26.4.0', publishedAt: '2026-11-26', notes: 'unconfirmed' },
+                { version: '26.3.0', publishedAt: '2026-11-25', notes: 'candidate' },
+                { version: '26.2.0', publishedAt: '2026-11-20', notes: 'previous release' },
                 { version: '26.1.0', publishedAt: '2026-11-15', notes: 'older higher' },
             ],
         },
@@ -646,8 +625,78 @@ test('sidebar sorts history versions newer than candidate in descending order wi
     renderUpdate(<Version />);
     await openAbout();
     const nav = await screen.findByRole('navigation', { name: 'Version information' });
-    const versionButtons = within(nav).getAllByRole('button')
-        .map((button) => button.textContent?.trim() ?? '')
-        .filter((text) => text.length > 0 && !text.includes('GitCode') && !text.includes('logs'));
-    expect(versionButtons).toEqual(['26.3.0Latest', '26.2.0', '26.1.0', '7.0.RC1Current']);
+    const versions = (): string[] => Array.from(nav.querySelectorAll('.timeline-version'), item => item.textContent ?? '');
+    expect(versions()).toEqual(['26.3.0', '26.2.0', '26.1.0', VersionInfo.version]);
+    fireEvent.click(within(nav).getByRole('button', { name: '26.2.0' }));
+    expect(screen.getByText('previous release')).toBeVisible();
+    act(() => publish(state({ history: { stage: 'error', message: 'network', releases: nativeState.history?.releases ?? [] } })));
+    expect(versions()).toEqual(['26.2.0', '26.1.0', VersionInfo.version]);
+    expect(within(nav).getByRole('button', { name: /26\.2\.0\s*Latest/ })).toBeVisible();
+    expect(screen.queryByText('previous release')).not.toBeInTheDocument();
+    act(() => publish({ ...nativeState, stage: 'error', errorStage: 'check', message: 'release_withdrawn', candidate: null }));
+    expect(versions()).toEqual([VersionInfo.version]);
+});
+
+test('Chinese current/latest badges share a grey style and logs sit below the timeline', async () => {
+    renderUpdate(<Version />, { language: 'zh', theme: 'light' });
+    await openAbout('zh');
+    const nav = screen.getByRole('navigation');
+    for (const label of ['当前', '最新']) {
+        expect(within(nav).getByText(label)).toHaveStyle({ background: '#f0f0f0', color: '#4E5865' });
+    }
+    const logs = within(nav).getByRole('button', { name: '查看更新日志' });
+    expect(logs.querySelector('.anticon-file-text')).toBeInTheDocument();
+    expect(logs.closest('.timeline-logs')).toBe(nav.lastElementChild);
+    expect(logs.parentElement).toHaveStyle({ marginTop: 'auto' });
+    fireEvent.click(logs);
+    expect(postMessage).toHaveBeenCalledWith('updater|logs');
+});
+
+test('checking keeps the downloaded candidate ready after visiting release history', async () => {
+    nativeState = state({
+        stage: 'downloaded',
+        received: 4096,
+        total: 4096,
+        history: {
+            stage: 'ready',
+            message: null,
+            releases: [{ version: '26.1.0', publishedAt: '2026-10-20', notes: '历史版本说明' }],
+        },
+    });
+    renderUpdate(<Version />, { language: 'zh' });
+    await openAbout('zh');
+    expect(screen.getByRole('button', { name: '重启并安装' })).toBeEnabled();
+    nativeState = { ...nativeState, stage: 'checking', source: 'manual' };
+    fireEvent.click(screen.getByRole('button', { name: '检查更新' }));
+    expect(screen.getByRole('button', { name: '重启并安装' })).toBeDisabled();
+
+    const timeline = within(screen.getByRole('navigation'));
+    fireEvent.click(timeline.getByRole('button', { name: '26.1.0' }));
+    expect(screen.getByText('历史版本说明')).toBeVisible();
+    fireEvent.click(timeline.getByRole('button', { name: /26\.2\.0\s*最新/ }));
+    const readyBanner = screen.getByText('更新包已准备就绪').closest('[role="status"]');
+    expect(readyBanner).toBeVisible();
+    expect(readyBanner).toHaveClass('success');
+    expect(screen.getByRole('button', { name: '稍后提醒' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '重启并安装' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '下载更新包' })).not.toBeInTheDocument();
+});
+
+test('checking preserves ready actions only for the explicitly downloaded candidate', async () => {
+    const downloaded = state({ stage: 'downloaded', candidate: { ...candidate, version: '26.3.0' }, received: 4096, total: 4096 });
+    nativeState = downloaded;
+    renderUpdate(<Version />);
+    await openAbout();
+    act(() => publish({ ...downloaded, stage: 'checking' }));
+    expect(screen.getByRole('button', { name: 'Install & restart' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Later' })).toBeDisabled();
+    expect(screen.getByText('Update package ready')).toBeVisible();
+    const changed = { ...downloaded, candidate: { ...candidate, version: '26.4.0' } };
+    act(() => publish({ ...changed, stage: 'checking' }));
+    expect(screen.getByRole('button', { name: 'Download' })).toBeDisabled();
+    act(() => publish({ ...changed, stage: 'available' }));
+    act(() => publish({ ...changed, stage: 'checking' }));
+    expect(screen.getByRole('button', { name: 'Download' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Install & restart' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Update package ready')).not.toBeInTheDocument();
 });

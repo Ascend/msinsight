@@ -118,8 +118,15 @@ pub struct Snapshot {
     last_checked_at: Option<u64>,
 }
 
+pub struct CheckContext {
+    source: String,
+    resolved: update_source::ResolvedManifest,
+    client: ureq::Agent,
+}
+
 pub enum WorkerEvent {
     Checked(Result<Option<AvailableUpdate>, &'static str>),
+    CheckResolved { update: Option<AvailableUpdate>, context: Arc<CheckContext> },
     Progress { received: u64, total: Option<u64> },
     Downloaded(Result<Option<CachedPackage>, &'static str>),
     InstallerStarted(Result<InstallTicket, &'static str>),
@@ -245,6 +252,8 @@ pub struct Updater {
     log: UpdateLog,
     history_request: Option<String>,
     history_source: String,
+    history_pending_from_check: bool,
+    last_check: Option<Arc<CheckContext>>,
     candidate_auth: CandidateAuth,
 }
 
@@ -383,6 +392,8 @@ impl Updater {
             log,
             history_request: None,
             history_source: String::new(),
+            history_pending_from_check: false,
+            last_check: None,
             candidate_auth: if candidate_valid {
                 CandidateAuth::Authorized { token: action_token }
             } else {
@@ -595,13 +606,16 @@ impl Updater {
                     let result =
                         check_logged(&url, &version, Some(&log), &request_id);
                     let reason = match &result {
-                        Ok(Some(_)) => "newer_compatible",
-                        Ok(None) => "no_newer_version",
+                        Ok((Some(_), _)) => "newer_compatible",
+                        Ok((None, _)) => "no_newer_version",
                         Err(reason) => reason,
                     };
                     log.record("check_finished", serde_json::json!({"requestId":request_id,"reason":reason,
                         "outcome":if result.is_ok(){"completed"}else{"failed"},"elapsedMs":started.elapsed().as_millis() as u64}));
-                    sender(WorkerEvent::Checked(result));
+                    sender(match result {
+                        Ok((update, context)) => WorkerEvent::CheckResolved { update, context },
+                        Err(reason) => WorkerEvent::Checked(Err(reason)),
+                    });
                 });
             }
             Request::Start => {
@@ -642,7 +656,7 @@ impl Updater {
             }
         }
     }
-    pub fn worker_event(&mut self, event: WorkerEvent, _sender: Sender) -> bool {
+    pub fn worker_event(&mut self, event: WorkerEvent, sender: Sender) -> bool {
         match event {
             WorkerEvent::HistoryLoaded { request, source, result } => {
                 if self.history_request.as_deref() != Some(&request) {
@@ -660,118 +674,22 @@ impl Updater {
                         releases, message: None,
                     },
                     Ok(None) => HistorySnapshot { stage: "unavailable", ..Default::default() },
-                    Err(message) => HistorySnapshot { stage: "error", message: Some(message), releases: Vec::new() },
+                    Err(message) => HistorySnapshot {
+                        stage: "error",
+                        message: Some(message),
+                        releases: if source == self.history_source {
+                            std::mem::take(&mut self.snapshot.history.releases)
+                        } else {
+                            Vec::new()
+                        },
+                    },
                 };
             }
-            WorkerEvent::Checked(result) => {
-                let _cache_guard = self.cache_check_lock.take();
-                let had_downloaded = self.check_flight.finish();
-                match result {
-                    Ok(Some(update)) => {
-                        let same = self.update.as_ref().is_some_and(|previous| {
-                            previous.package.sha256 == update.package.sha256
-                                && previous.package.size_bytes == update.package.size_bytes
-                                && previous.candidate.version
-                                    == update.candidate.version
-                        });
-                        let has_valid_package = self
-                            .downloaded
-                            .as_ref()
-                            .is_some_and(|cached| cached.path.is_file());
-                        let preserve_downloaded = same
-                            && has_valid_package
-                            && self.snapshot.installation_supported;
-                        if !same {
-                            self.discard_downloaded();
-                        }
-                        self.snapshot.message = None;
-                        self.snapshot.error_stage = None;
-                        self.snapshot.candidate = Some(update.candidate.clone());
-                        self.update = Some(update);
-                        if preserve_downloaded {
-                            self.snapshot.stage = Stage::Downloaded;
-                            let size = self.update.as_ref().and_then(|u| u.package.size_bytes).unwrap_or(0);
-                            self.snapshot.received = size;
-                            self.snapshot.total = Some(size);
-                        } else {
-                            self.snapshot.stage = Stage::Available;
-                        }
-                        self.authorize_candidate_with_fresh_token();
-                        let now = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_secs();
-                        self.snapshot.last_checked_at = Some(now);
-                        self.persist_last_check();
-                        self.prune_confirmed_cache();
-                    }
-                    Ok(None) => {
-                        self.invalidate_candidate();
-                        let now = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_secs();
-                        self.snapshot.last_checked_at = Some(now);
-                        if had_downloaded {
-                            self.discard_downloaded();
-                            self.update = None;
-                            self.snapshot.candidate = None;
-                            self.error("check", UpdateError::ReleaseWithdrawn);
-                        } else {
-                            self.snapshot.stage = Stage::Current;
-                            self.snapshot.candidate = None;
-                            self.update = None;
-                            self.discard_downloaded();
-                        }
-                        self.persist_last_check();
-                        self.prune_confirmed_cache();
-                    }
-                    Err(message) => {
-                        // Only restore a cached downloaded package on transient connectivity errors;
-                        // never bypass release withdrawal or trust/signature failures.
-                        let transient_offline = matches!(message, "network" | "release_rate_limit");
-                        let restore_downloaded = had_downloaded
-                            && transient_offline
-                            && self.update.is_some()
-                            && self
-                                .downloaded
-                                .as_ref()
-                                .is_some_and(|cached| cached.path.is_file())
-                            && self.snapshot.installation_supported;
-                        if restore_downloaded {
-                            self.snapshot.stage = Stage::Downloaded;
-                            let size = self
-                                .update
-                                .as_ref()
-                                .and_then(|u| u.package.size_bytes)
-                                .unwrap_or(0);
-                            self.snapshot.received = size;
-                            self.snapshot.total = Some(size);
-                            self.snapshot.message = None;
-                            self.snapshot.error_stage = None;
-                            self.authorize_candidate_with_fresh_token();
-                            self.persist_last_check();
-                        } else {
-                            if matches!(
-                                message,
-                                "release_missing" | "release_auth"
-                                    | "release_state"
-                                    | "metadata_signature"
-                                    | "trust_unconfigured"
-                                    | "validation_build"
-                            ) {
-                                self.discard_downloaded();
-                                self.snapshot.candidate = None;
-                                self.update = None;
-                                self.persist_last_check();
-                                self.prune_confirmed_cache();
-                            }
-                            self.invalidate_candidate();
-                            self.error("check", UpdateError::from_code(message));
-                        }
-                    }
-                }
+            WorkerEvent::CheckResolved { update, context } => {
+                self.last_check = Some(context);
+                self.handle_checked(Ok(update), sender);
             }
+            WorkerEvent::Checked(result) => self.handle_checked(result, sender),
             WorkerEvent::Progress { received, total } => {
                 if matches!(self.snapshot.stage, Stage::Downloading) {
                     self.snapshot.received = received;
@@ -851,7 +769,10 @@ impl Updater {
                         return true;
                     }
                     Err(reason) => {
-                        let err = UpdateError::from_code(reason);
+                        let err = match reason {
+                            "write" => UpdateError::PrepareWrite,
+                            _ => UpdateError::from_code(reason),
+                        };
                         if err.invalidates_cached_package() {
                             self.discard_downloaded();
                         }
@@ -863,28 +784,158 @@ impl Updater {
         }
         false
     }
+
+    fn handle_checked(&mut self, result: Result<Option<AvailableUpdate>, &'static str>, sender: Sender) {
+        let failure = result.as_ref().err().copied();
+        {
+            let _cache_guard = self.cache_check_lock.take();
+            let had_downloaded = self.check_flight.finish();
+            match result {
+                Ok(Some(update)) => {
+                    let same = self.update.as_ref().is_some_and(|previous| {
+                        previous.package.sha256 == update.package.sha256
+                            && previous.package.size_bytes == update.package.size_bytes
+                            && previous.candidate.version == update.candidate.version
+                    });
+                    let preserve_downloaded = same
+                        && self.downloaded.as_ref().is_some_and(|cached| cached.path.is_file())
+                        && self.snapshot.installation_supported;
+                    if !same {
+                        self.discard_downloaded();
+                        self.snapshot.received = 0;
+                        self.snapshot.total = update.package.size_bytes;
+                    }
+                    self.snapshot.message = None;
+                    self.snapshot.error_stage = None;
+                    self.snapshot.candidate = Some(update.candidate.clone());
+                    if preserve_downloaded {
+                        self.snapshot.stage = Stage::Downloaded;
+                        let size = update.package.size_bytes.unwrap_or(0);
+                        self.snapshot.received = size;
+                        self.snapshot.total = Some(size);
+                    } else {
+                        self.snapshot.stage = Stage::Available;
+                    }
+                    self.update = Some(update);
+                    self.authorize_candidate_with_fresh_token();
+                }
+                Ok(None) => {
+                    self.invalidate_candidate();
+                    self.discard_downloaded();
+                    self.update = None;
+                    self.snapshot.candidate = None;
+                    if had_downloaded {
+                        self.error("check", UpdateError::ReleaseWithdrawn);
+                    } else {
+                        self.snapshot.stage = Stage::Current;
+                    }
+                }
+                Err(message) => {
+                    // Never restore a downloaded package after withdrawal or trust failures.
+                    let restore_downloaded = had_downloaded
+                        && matches!(message, "network" | "release_rate_limit")
+                        && self.update.is_some()
+                        && self.downloaded.as_ref().is_some_and(|cached| cached.path.is_file())
+                        && self.snapshot.installation_supported;
+                    if restore_downloaded {
+                        self.snapshot.stage = Stage::Downloaded;
+                        let size = self.update.as_ref().and_then(|u| u.package.size_bytes).unwrap_or(0);
+                        self.snapshot.received = size;
+                        self.snapshot.total = Some(size);
+                        self.snapshot.message = None;
+                        self.snapshot.error_stage = None;
+                        self.authorize_candidate_with_fresh_token();
+                        self.persist_last_check();
+                    } else {
+                        if matches!(
+                            message,
+                            "release_missing" | "release_auth" | "release_state"
+                                | "metadata_signature" | "trust_unconfigured" | "validation_build"
+                        ) {
+                            self.discard_downloaded();
+                            self.snapshot.candidate = None;
+                            self.update = None;
+                            self.persist_last_check();
+                            self.prune_confirmed_cache();
+                        }
+                        self.invalidate_candidate();
+                        self.error("check", UpdateError::from_code(message));
+                    }
+                }
+            }
+            if failure.is_none() {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
+                self.snapshot.last_checked_at = Some(now);
+                self.persist_last_check();
+                self.prune_confirmed_cache();
+            }
+        } // Release last_check.lock before scheduling independent history work.
+        let pending = std::mem::take(&mut self.history_pending_from_check);
+        if !pending && (failure.is_some() || self.snapshot.source != "manual") {
+            return;
+        }
+        let source = configured_source();
+        if let Some(context) = self.cached_check(&source) {
+            self.start_history(source, Some(context), sender);
+        } else if pending {
+            if source != self.history_source {
+                self.snapshot.history.releases.clear();
+            }
+            if self.snapshot.history.releases.is_empty() {
+                self.snapshot.history.stage = "error";
+                self.snapshot.history.message = Some(failure.unwrap_or("source"));
+            } else {
+                self.snapshot.history.stage = "ready";
+            }
+        }
+    }
+
+    fn cached_check(&self, source: &str) -> Option<Arc<CheckContext>> {
+        self.last_check.as_ref().filter(|context| context.source == source).cloned()
+    }
+
     fn request_history(&mut self, source: String, refresh: bool, sender: Sender) {
-        if source == self.history_source
-            && (self.snapshot.history.stage == "loading"
-                || (!refresh && matches!(self.snapshot.history.stage, "ready" | "empty" | "unavailable")))
-        { return; }
-        self.history_source = source.clone();
+        if source.is_empty() || !allowed_url(&source) {
+            self.history_request = None;
+            self.history_pending_from_check = false;
+            self.history_source.clear();
+            self.snapshot.history = HistorySnapshot {
+                stage: if source.is_empty() { "disabled" } else { "error" },
+                message: (!source.is_empty()).then_some("source"),
+                releases: Vec::new(),
+            };
+            return;
+        }
+        if !refresh && source == self.history_source
+            && matches!(self.snapshot.history.stage, "loading" | "ready" | "empty" | "unavailable")
+        {
+            return;
+        }
+        if !refresh && self.snapshot.stage == Stage::Checking {
+            self.begin_history(&source);
+            self.history_pending_from_check = true;
+            return;
+        }
+        let cached = if refresh { None } else { self.cached_check(&source) };
+        self.start_history(source, cached, sender);
+    }
+
+    fn begin_history(&mut self, source: &str) {
+        if source != self.history_source {
+            self.snapshot.history.releases.clear();
+            self.history_source = source.to_owned();
+        }
         self.history_request = None;
-        let existing_releases = std::mem::take(&mut self.snapshot.history.releases);
-        self.snapshot.history = HistorySnapshot {
-            stage: "loading",
-            releases: existing_releases,
-            message: None,
-        };
-        if source.is_empty() {
-            self.snapshot.history.stage = "disabled";
-            return;
-        }
-        if !allowed_url(&source) {
-            self.snapshot.history.stage = "error";
-            self.snapshot.history.message = Some("source");
-            return;
-        }
+        self.snapshot.history.stage = "loading";
+        self.snapshot.history.message = None;
+    }
+
+    fn start_history(&mut self, source: String, cached: Option<Arc<CheckContext>>, sender: Sender) {
+        self.begin_history(&source);
+        self.history_pending_from_check = false;
         let request = identifier("history");
         self.history_request = Some(request.clone());
         let log = self.log.clone();
@@ -892,18 +943,17 @@ impl Updater {
             let started = Instant::now();
             let deadline = started + Duration::from_secs(30);
             log.record("history_started", serde_json::json!({"requestId":request,"phase":"history"}));
-            let client = agent_with_redirects(Duration::from_secs(30), HTTPS_REDIRECT_LIMIT);
-            let result = match update_source::resolve_and_fetch(&source, &client, Some(&log), &request) {
-                Ok(resolved) => {
-                    let manifest_url = resolved.manifest_url.as_str();
-                    release_history::load_history_with_resolved(
-                        manifest_url,
-                        &resolved.bytes,
-                        &mut |url| fetch_metadata_before(&client, url, deadline, Some(&log), &request),
-                    )
-                }
-                Err(err) => Err(err),
+            let context = match cached {
+                Some(context) => Ok(context),
+                None => CheckContext::fetch(&source, Some(&log), &request),
             };
+            let result = context.and_then(|context| {
+                release_history::load_history_with_resolved(
+                    context.resolved.manifest_url.as_str(),
+                    &context.resolved.bytes,
+                    &mut |url| fetch_metadata_before(&context.client, url, deadline, Some(&log), &request),
+                )
+            });
             log.record("history_finished", serde_json::json!({
                 "requestId":request,"phase":"history","outcome":if result.is_ok() {"completed"} else {"failed"},
                 "reason":result.as_ref().err().copied(),"releaseCount":result.as_ref().ok().and_then(|r| r.as_ref()).map(Vec::len),
@@ -1101,6 +1151,10 @@ pub(super) fn cache_source_key() -> String {
 }
 
 fn configured_source() -> String {
+    #[cfg(test)]
+    if let Some(source) = tests::TEST_SOURCE.with(|source| source.borrow().clone()) {
+        return source;
+    }
     if DEFAULT_MANIFEST_URL.is_empty() || cfg!(test) || cfg!(debug_assertions) {
         if let Ok(env_url) = std::env::var("MSINSIGHT_UPDATE_MANIFEST_URL") {
             let trimmed = env_url.trim();
@@ -1153,7 +1207,15 @@ fn check(
     url: &str,
     current: &str,
 ) -> Result<Option<AvailableUpdate>, &'static str> {
-    check_logged(url, current, None, "")
+    check_logged(url, current, None, "").map(|(update, _)| update)
+}
+
+impl CheckContext {
+    fn fetch(source: &str, log: Option<&UpdateLog>, request: &str) -> Result<Arc<Self>, &'static str> {
+        let client = agent_with_redirects(Duration::from_secs(30), HTTPS_REDIRECT_LIMIT);
+        let resolved = update_source::resolve_and_fetch(source, &client, log, request)?;
+        Ok(Arc::new(Self { source: source.to_owned(), resolved, client }))
+    }
 }
 
 fn check_logged(
@@ -1161,12 +1223,11 @@ fn check_logged(
     current: &str,
     log: Option<&UpdateLog>,
     request: &str,
-) -> Result<Option<AvailableUpdate>, &'static str> {
+) -> Result<(Option<AvailableUpdate>, Arc<CheckContext>), &'static str> {
     let current = current_version(current).ok_or("version")?;
-    let client = agent_with_redirects(Duration::from_secs(30), HTTPS_REDIRECT_LIMIT);
-    let resolved = update_source::resolve_and_fetch(url, &client, log, request)?;
-    let result = update_trust::resolve(resolved.bytes, &current);
-    if let (Some(log), Ok(Some(update))) = (log, &result) {
+    let context = CheckContext::fetch(url, log, request)?;
+    let result = update_trust::resolve(context.resolved.bytes.clone(), &current)?;
+    if let (Some(log), Some(update)) = (log, &result) {
         let mut record = serde_json::json!({
             "requestId": request,
             "targetVersion": update.candidate.version,
@@ -1175,14 +1236,14 @@ fn check_logged(
             "skippedComponents": update.ignored_components,
             "reason": "components_not_executed",
         });
-        if let Some(rel) = &resolved.release {
+        if let Some(rel) = &context.resolved.release {
             if let Some(id_num) = rel.id.as_deref().and_then(|id| id.parse::<u64>().ok()) {
                 record["releaseId"] = serde_json::json!(id_num);
             }
         }
         log.record("candidate_selected", record);
     }
-    result
+    Ok((result, context))
 }
 
 #[cfg(test)]

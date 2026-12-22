@@ -43,6 +43,7 @@ test.describe('Online update GUI (real browser layout, theme/i18n, and smoke jou
                 stage: 'ready',
                 message: null,
                 releases: [
+                    { version: '26.4.0.beta', publishedAt: '2026-12-05', notes: 'Unconfirmed release' },
                     { version: '26.3.0.beta', publishedAt: '2026-12-01', notes: 'Latest release notes' },
                     { version: '26.2.9.beta', publishedAt: '2026-11-29', notes: 'v26.2.9 notes' },
                     { version: '26.2.8.beta', publishedAt: '2026-11-27', notes: 'v26.2.8 notes' },
@@ -60,7 +61,8 @@ test.describe('Online update GUI (real browser layout, theme/i18n, and smoke jou
         await expect(updatePage.about).toBeVisible();
 
         const timeline = updatePage.about.getByRole('navigation');
-        // Newest 4 higher versions + Current = 5 total; older versions and excess higher versions are hidden.
+        await expect(timeline.locator('.timeline-version')).toHaveCount(5);
+        await expect(timeline.getByRole('button', { name: /26\.4\.0\.beta/ })).toHaveCount(0);
         await expect(timeline.getByRole('button', { name: /26\.3\.0\.beta\s*Latest/ })).toBeVisible();
         await expect(timeline.getByRole('button', { name: '26.2.9.beta', exact: true })).toBeVisible();
         await expect(timeline.getByRole('button', { name: '26.2.8.beta', exact: true })).toBeVisible();
@@ -68,14 +70,31 @@ test.describe('Online update GUI (real browser layout, theme/i18n, and smoke jou
         await expect(timeline.getByRole('button', { name: /Current/ })).toBeVisible();
         await expect(timeline.getByRole('button', { name: '26.2.6.beta', exact: true })).toHaveCount(0);
         await expect(timeline.getByRole('button', { name: '1.0.0', exact: true })).toHaveCount(0);
-        // Check for updates is moved out of the timeline sidebar into the detail header when viewing Current.
+        const check = updatePage.about.locator('.about-header-bar').getByRole('button', { name: 'Check for updates' });
+        await expect(check).toHaveCSS('background-color', 'rgb(0, 119, 255)');
         await expect(timeline.getByRole('button', { name: 'Check for updates' })).toHaveCount(0);
         await expect(updatePage.about.getByRole('button', { name: 'Download' })).toBeVisible();
-        await expect(updatePage.about.getByRole('button', { name: 'Check for updates' })).toHaveCount(0);
+        const logs = timeline.getByRole('button', { name: 'View update logs' });
+        await expect(logs.locator('.anticon-file-text')).toBeVisible();
+        const bottomGap = await logs.evaluate(el => {
+            const nav = el.closest('nav');
+            return nav ? nav.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom : Infinity;
+        });
+        expect(bottomGap).toBeGreaterThanOrEqual(0);
+        expect(bottomGap).toBeLessThan(40);
 
         await timeline.getByRole('button', { name: /Current/ }).click();
-        await expect(updatePage.about.getByRole('button', { name: 'Check for updates' })).toBeVisible();
-
+        await expect(updatePage.about.getByRole('button', { name: 'Check for updates' })).toHaveCount(1);
+        const beforeCheck = await commands(page);
+        expect(beforeCheck.filter(command => command.endsWith('|manual'))).toHaveLength(0);
+        await page.evaluate(() => { window.__onlineUpdateGui.holdCheck = true; });
+        await check.click();
+        expect((await commands(page)).slice(beforeCheck.length)).toEqual([expect.stringMatching(/^updater\|check\|[^|]+\|manual$/)]);
+        const checking = updatePage.about.getByRole('button', { name: 'Checking for updates...' });
+        await expect(checking).toBeDisabled();
+        await expect(checking.locator('.ant-spin')).toHaveCount(0);
+        await expect(updatePage.about.getByRole('button', { name: 'Download' })).toBeDisabled();
+        await page.evaluate(() => window.__onlineUpdateGui.emit({ stage: 'available' }));
         await timeline.getByRole('button', { name: /26\.3\.0\.beta\s*Latest/ }).click();
         await updatePage.about.getByRole('button', { name: 'Download' }).click();
         await expect(updatePage.about.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25');
@@ -129,8 +148,13 @@ test.describe('Online update GUI (real browser layout, theme/i18n, and smoke jou
         await page.getByRole('menuitem', { name: /关于/ }).click();
         const dialog = page.getByRole('dialog');
         await expect(dialog).toContainText('2026-10-26');
-        await expect(dialog.getByRole('button', { name: /最新版本/ })).toBeVisible();
-        await expect(dialog.getByRole('button', { name: /当前版本/ })).toBeVisible();
+        for (const label of ['最新', '当前']) {
+            const badge = dialog.getByRole('navigation').getByText(label, { exact: true });
+            await expect(badge).toBeVisible();
+            await expect(badge).toHaveCSS('background-color', 'rgb(240, 240, 240)');
+        }
+        await expect(dialog.getByRole('button', { name: '检查更新', exact: true })).toBeEnabled();
+        await expect(dialog.getByRole('button', { name: '查看更新日志', exact: true })).toBeVisible();
         await expect(dialog.getByRole('button', { name: '下载更新包', exact: true })).toBeVisible();
     });
 

@@ -242,6 +242,7 @@
         "release_asset_ambiguous": "The latest release contains duplicate update manifest assets.",
         "package": "The configured release has no compatible package for this system and architecture.",
         "write": "Unable to save the installer. Check available disk space and directory permissions.",
+        "prepare_write": "Unable to prepare installation files. Check available disk space and directory permissions, then retry installation.",
         "download": "The installer download is incomplete. Retry the update.",
         "installer": "Unable to start the installer. Retry the update.",
         "authorization": "The installer could not be launched or system authorization was cancelled. The downloaded package is retained for retry.",

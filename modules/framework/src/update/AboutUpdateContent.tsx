@@ -16,6 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import React from 'react';
+import { FileTextOutlined } from '@ant-design/icons';
 import styled from '@emotion/styled';
 import { useTranslation } from 'react-i18next';
 import UpdatePanel, { Region as UpdateRegion, ReleaseNotesView } from './UpdatePanel';
@@ -25,7 +26,7 @@ import { compareVersionsDesc, formatReleaseDate, getHistoryReleases, getReleaseD
 const AboutSplitBody = styled.div`
     display: flex;
     flex: 1;
-    min-height: min(460px, calc(100vh - 300px));
+    min-height: 0;
     gap: 20px;
     @media (max-width: 680px) {
         flex-direction: column;
@@ -133,20 +134,41 @@ const TimelineSidebar = styled.nav`
         line-height: 1.4;
         font-weight: 400;
         border-radius: 8px;
-    }
-    && .timeline-nav-item > .timeline-current-badge {
         color: ${(p): string => p.theme.mode === 'dark' ? p.theme.textColorSecondary : '#4E5865'};
         background: ${(p): string => p.theme.mode === 'dark' ? 'rgba(255, 255, 255, 0.1)' : '#f0f0f0'};
     }
-    && .timeline-nav-item > .timeline-latest-badge {
-        color: ${(p): string => p.theme.mode === 'dark' ? '#60a5fa' : '#0077FF'};
-        background: ${(p): string => p.theme.mode === 'dark' ? 'rgba(0, 119, 255, 0.22)' : 'rgba(0, 119, 255, 0.12)'};
+    .timeline-logs {
+        flex: none;
+        margin-top: auto;
+        padding-top: 12px;
+    }
+    &&& .timeline-logs .timeline-logs-btn.ant-btn {
+        height: auto;
+        min-height: 28px;
+        min-width: 0;
+        padding: 4px 6px;
+        border: 0;
+        box-shadow: none;
+        background: transparent;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: #8D98AA;
+        font-size: 13px;
+        font-weight: 400;
+        line-height: 1.4;
+        > span { color: inherit; font-size: 13px; margin-inline-start: 0; }
+        &:hover:not(:disabled) {
+            color: #0077FF;
+            background: transparent;
+        }
     }
     @media (max-width: 680px) {
         display: flex;
         width: 100%;
         flex: none;
         padding: 12px 0 0;
+        .timeline-logs { margin-top: 4px; padding-top: 0; }
         .timeline-list::before, .timeline-dot { display: none; }
         .timeline-list { flex-direction: row; flex-wrap: wrap; padding-left: 0; }
         && .timeline-nav-item { width: auto; min-height: 36px; }
@@ -168,7 +190,6 @@ type AboutUpdateContentProps = React.ComponentProps<typeof UpdatePanel> & {
     modifyTime: string;
     selectedHistoryVersion: string | null;
     onSelectHistoryVersion: (version: string | null) => void;
-    checkCompletedNotice: boolean;
     onRefreshHistory: () => void;
 };
 
@@ -179,55 +200,40 @@ export default function AboutUpdateContent({
     modifyTime,
     selectedHistoryVersion,
     onSelectHistoryVersion,
-    checkCompletedNotice,
     onRefreshHistory,
     state,
+    wasDownloadedBeforeCheck,
     onCheck,
     onOpenLogs,
     ...panelProps
 }: AboutUpdateContentProps): JSX.Element {
     const { t, i18n } = useTranslation('framework');
-    const candidateVersion = state.candidate?.version ?? null;
+    const candidateVersion = state.candidate?.version ?? '';
     const remoteHistory = state.history?.releases ?? [];
     const currentVersion = normalizeVersion(version);
     const historyReleases = getHistoryReleases(remoteHistory, version, modifyTime);
-    const showCandidateInSidebar = candidateVersion !== null && candidateVersion !== '' &&
+    const showCandidateInSidebar = candidateVersion !== '' && compareVersionsDesc(candidateVersion, currentVersion) <= 0 &&
         ['checking', 'available', 'downloading', 'cancelling', 'downloaded', 'preparing', 'cancellingInstall', 'error'].includes(state.stage);
-    // Only display versions >= currentVersion; cap total version nodes (including candidate + current) at 5.
-    const currentOrNewerHistory = historyReleases.filter(
-        (rel) => compareVersionsDesc(rel.version, currentVersion) <= 0,
-    );
-    const currentItem = currentOrNewerHistory.find((rel) => normalizeVersion(rel.version) === currentVersion) ?? null;
-    const newerHistory = currentOrNewerHistory.filter(
-        (rel) => normalizeVersion(rel.version) !== currentVersion &&
-            (!showCandidateInSidebar || !candidateVersion || normalizeVersion(rel.version) !== normalizeVersion(candidateVersion)),
-    );
-    type TimelineNode =
-        | { kind: 'candidate'; version: string }
-        | { kind: 'history'; version: string; release: typeof historyReleases[number] };
-    const higherNodes: TimelineNode[] = [
-        ...(showCandidateInSidebar && candidateVersion && normalizeVersion(candidateVersion) !== currentVersion
-            ? [{ kind: 'candidate' as const, version: candidateVersion }]
-            : []),
-        ...newerHistory.map((release) => ({ kind: 'history' as const, version: release.version, release })),
-    ].sort((a, b) => compareVersionsDesc(a.version, b.version));
-    const maxHigherSlots = Math.max(0, MAX_TIMELINE_VERSIONS - (currentItem ? 1 : 0));
-    const visibleTimelineNodes: TimelineNode[] = [
-        ...higherNodes.slice(0, maxHigherSlots),
-        ...(currentItem ? [{ kind: 'history' as const, version: currentItem.version, release: currentItem }] : []),
+    const maxVisibleVersion = showCandidateInSidebar ? candidateVersion : currentVersion;
+    // The installed build and confirmed candidate own the endpoints. History is already newest-first.
+    const currentHistoryItem = historyReleases.find((rel) => normalizeVersion(rel.version) === currentVersion);
+    const candidateNodes = compareVersionsDesc(maxVisibleVersion, currentVersion) < 0
+        ? [{ kind: 'candidate' as const, version: maxVisibleVersion }]
+        : [];
+    const visibleTimelineHistory = historyReleases.filter((rel) =>
+        compareVersionsDesc(rel.version, currentVersion) < 0 && compareVersionsDesc(rel.version, maxVisibleVersion) > 0,
+    ).slice(0, MAX_TIMELINE_VERSIONS - 1 - candidateNodes.length);
+    if (currentHistoryItem) visibleTimelineHistory.push(currentHistoryItem);
+    const visibleTimelineNodes = [
+        ...candidateNodes,
+        ...visibleTimelineHistory.map((release) => ({ kind: 'history' as const, version: release.version, release })),
     ];
-    const visibleTimelineHistory = visibleTimelineNodes
-        .filter((node): node is { kind: 'history'; version: string; release: typeof historyReleases[number] } => node.kind === 'history')
-        .map((node) => node.release);
-    const currentHistoryItem = currentItem ?? visibleTimelineHistory[0] ?? null;
     const shouldDefaultCurrent = !showCandidateInSidebar &&
         !['disabled', 'unsupported', 'preparing', 'cancellingInstall', 'installing'].includes(state.stage) &&
         !(state.stage === 'error' && state.errorStage === 'check');
     const effectiveHistoryVersion = selectedHistoryVersion ??
         (shouldDefaultCurrent ? currentHistoryItem?.version ?? null : null);
     const selectedRelease = visibleTimelineHistory.find((rel) => rel.version === effectiveHistoryVersion);
-    const isChecking = state.stage === 'checking';
-    const checkDisabled = ['checking', 'downloading', 'cancelling', 'preparing', 'cancellingInstall', 'installing', 'unsupported'].includes(state.stage);
     const fallbackReleaseUrl = state.candidate?.releaseUrl ??
         visibleTimelineHistory.find((rel) => rel.releaseUrl)?.releaseUrl ??
         remoteHistory.find((rel) => rel.releaseUrl)?.releaseUrl ??
@@ -265,14 +271,6 @@ export default function AboutUpdateContent({
                     <span className="timeline-dot" aria-hidden="true" />
                     <span>{t('onlineUpdate.gitcodeMore')}</span>
                 </UpdateButton>
-                {state.logsAvailable !== false && (
-                    <UpdateButton className="timeline-nav-item timeline-muted-action" type="text"
-                        aria-label={t('onlineUpdate.showLogs')}
-                        onClick={onOpenLogs}>
-                        <span className="timeline-dot" aria-hidden="true" />
-                        <span>{t('onlineUpdate.showLogs')}</span>
-                    </UpdateButton>
-                )}
             </div>
             {state.history && ['loading', 'empty', 'unavailable', 'error'].includes(state.history.stage) && (
                 <div
@@ -289,6 +287,16 @@ export default function AboutUpdateContent({
                         : t(`onlineUpdate.history.${state.history.stage}`)}
                 </div>
             )}
+            {state.logsAvailable !== false && (
+                <div className="timeline-logs">
+                    <UpdateButton className="timeline-logs-btn" type="text"
+                        aria-label={t('onlineUpdate.showLogs')}
+                        onClick={onOpenLogs}>
+                        <FileTextOutlined aria-hidden="true" />
+                        <span>{t('onlineUpdate.showLogs')}</span>
+                    </UpdateButton>
+                </div>
+            )}
         </TimelineSidebar>
         <DetailContent>
             {['preparing', 'cancellingInstall', 'installing'].includes(state.stage)
@@ -298,19 +306,6 @@ export default function AboutUpdateContent({
                         <div className="detail-header">
                             <div className="update-header-row">
                                 <h3 className="update-version-title">{selectedRelease.version}</h3>
-                                <div className="update-header-actions">
-                                    <UpdateButton
-                                        type="primary"
-                                        disabled={checkDisabled || checkCompletedNotice}
-                                        onClick={onCheck}
-                                    >
-                                        {isChecking
-                                            ? t('onlineUpdate.checking')
-                                            : checkCompletedNotice
-                                                ? t('onlineUpdate.noMoreUpdates')
-                                                : t('onlineUpdate.check')}
-                                    </UpdateButton>
-                                </div>
                             </div>
                             <div className="update-meta">
                                 <span>{formatReleaseDate(selectedRelease.publishedAt, t('onlineUpdate.unknown'))}</span>
@@ -322,7 +317,8 @@ export default function AboutUpdateContent({
                             fallbackText={t('onlineUpdate.history.noNotes')}
                         />
                     </UpdateRegion>
-                    : <UpdatePanel {...panelProps} state={state} showCheckAction={true} onCheck={onCheck} />}
+                    : <UpdatePanel {...panelProps} state={state} showCheckAction={false} onCheck={onCheck}
+                        wasDownloadedBeforeCheck={wasDownloadedBeforeCheck} />}
         </DetailContent>
     </AboutSplitBody>;
 }

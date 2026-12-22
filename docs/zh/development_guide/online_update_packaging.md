@@ -84,7 +84,10 @@
 4. **按安装作用域授权**：用户级安装仅以当前用户更新；目录不可写则保留下载包，在退出前提示恢复当前账户权限。机器级安装按需请求 UAC，不改变安装作用域。
    机器级安装在解包前创建专用暂存目录，创建时设置不继承父目录的 DACL，仅管理员和 SYSTEM 可写。普通用户安装不要求 UAC。
 5. `check-space` 创建暂存目录、检查空间，不发送 `READY`。NSIS 暂存载荷和卸载器；Worker 核对协议 2 身份、目标版本、文件清单、尺寸及摘要，并检查目标路径冲突和关键登记后才写入 `prepared`。替换文件时复核目标，提交前确认其他窗口没有撤销安装资格。
-6. `relay` 观察到 `prepared` 后写 `.ready`，应用提交 commit 并退出。`worker` 等待相关进程退出后写入 `phase=mutating`，同卷重命名备份旧文件，并在各目标文件所在目录创建继承目录权限的临时文件，再原子切换到正式文件名。入口主程序最后切换；根据旧 `resources/update-package.json` 退休未修改的废弃资源。
+6. `relay` 观察到 `prepared` 后写 `.ready`，应用提交 commit 并退出。`worker` 等待相关进程退出后写入 `phase=mutating`，同卷重命名备份旧文件，并在各目标文件所在目录创建继承目录权限的临时文件，再原子切换到正式文件名。入口主程序最后切换。文件替换和退休规则如下：
+   - 仅内置知识库 `resources/profiler/server/insight_web_agent/rag-data` 和内置 Skill 源目录 `resources/profiler/server/insight_web_agent/skills` 整目录换新。
+   - 安装目录下的 `config` 和 `.mindstudio_insight/agent-workspace/.agents/skills` 逐文件覆盖同名预置文件，保留用户添加的文件。新版不再提供的旧版文件无论是否修改过，都不退休。
+   - 其余受管文件按清单更新。新版不再提供的文件仅在哈希与旧 `resources/update-package.json` 记录一致时退休。
 7. 文件和卸载器保留备份，更新并回读关键版本登记、持久化完成状态后才提交。登记失败时尝试恢复旧版本和文件，无法完整回退则提示用可信整包修复；仅应用列表展示信息未刷新不回滚。
    提交后用文件系统 API 清理本次事务的备份，不调用命令解释器。清理未完成会提示并记录，不把已经成功的安装回滚。
 
@@ -94,7 +97,7 @@
 
 - 手动安装时若当前未提权但检测到存量 `HKLM` 安装（且无 `HKCU` 安装），弹窗引导以管理员身份原地升级；卸载 `HKLM` 安装时 `un.onInit` 自动提权并清理 `HKLM` 项，卸载 `HKCU` 安装则全程免 UAC。
 - NSIS 手动分支在复制前若检测到 `<target>\.msinsight-update\*.*`，调用内置 `msinsight-updater.exe worker --from-env` 记录 `manual-start` / `manual-mutate` / `repair-complete` / `manual-failed` / `manual-cancelled` 状态。
-- Windows 在线更新以引入更新功能前的卸载重装为准：安装目录的 `config`、`resources/profiler/server/insight_web_agent/{rag-data,skills}` 和 `.mindstudio_insight/agent-workspace/.agents/skills` 整目录换新，旧目录中的自定义文件也不会保留。其余受管文件仍按清单更新。这不是卸载器的“清理用户缓存”：不会清空整个工作区或账户家目录。
+- NSIS 手动覆盖安装与在线更新对上述四个目录的处理一致：先移除旧的内置知识库和内置 Skill 源目录，再复制新版内容；`config` 和工作区 `.agents/skills` 只覆盖同名预置文件，保留额外文件和新版不再提供的旧文件。
 
 ### 3.5 Linux
 
@@ -103,7 +106,10 @@
 3. 在同一文件锁下：复制安装包/元数据到安装目录内临时目录 → 旧入口二次校验 `--msinsight-verify-update` → 解压/身份/架构/布局检查 → 切换 `resources/`、写入随包预置 Skill、替换主程序。
 4. 写结果状态，由原 relay 重新打开应用；写入前失败记录 `failed`，可能已有写入时记录 `needsRepair`。不提供目录级回滚。
 
-Linux 的 `resources/` 是程序资源，不是用户数据目录。对于安装目录下 `.mindstudio_insight/agent-workspace/.agents/skills`，按解压新版 ZIP 的行为覆盖包内同名文件，保留用户额外添加的文件；不从包内导入其他工作区或账户数据。macOS 仍整体替换 `.app`，不操作包外的账户数据。
+Linux 在线更新整体替换 `resources/`。安装目录下的 `.mindstudio_insight/agent-workspace/.agents/skills` 与 Windows 一样，只覆盖同名预置文件，保留用户添加的文件和新版不再提供的旧文件，不从包内导入其他工作区或账户数据。macOS 仍整体替换 `.app`，不操作包外的账户数据。
+
+在 Windows 和 Linux 上，更新后重启 InsightBot 时，程序会通过 `workspaceSkillSync.mjs` 按目录名同步内置 Skill。如果工作区中的同名目录与内置 Skill 内容不同，InsightBot 会整体替换该目录，包括其中额外添加的文件。
+
 `run_locked` 接受 `needsRepair` 状态，可用合法候选包再次覆盖安装。
 旧的 `--msinsight-verify-repair` 入口保持禁用，返回 1。
 

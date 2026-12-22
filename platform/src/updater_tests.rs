@@ -17,6 +17,114 @@
  */
 
 use super::test_http::{response, HttpServer};
+use std::sync::mpsc::{channel, Receiver};
+
+// Keep loopback sources local to the event-loop thread, even under parallel tests.
+thread_local! {
+    pub(super) static TEST_SOURCE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+const META: &str = "/update-meta.json";
+const HISTORY: &str = "/history.json";
+
+fn history_server(paths: &'static [&str]) -> HttpServer {
+    let server = HttpServer::start(paths.len(), move |index, request, _| {
+        let path = paths[index];
+        assert_eq!(request.split_whitespace().nth(1), Some(path));
+        let body = if path == META {
+            include_str!("../bundle/update-meta.multiplatform.example.json")
+                .replace("history.example.json", "history.json")
+        } else {
+            json!({"schemaVersion": 1, "productId": "msinsight",
+                "releases": [{"version": "26.1.0", "notes": index.to_string()}]}).to_string()
+        };
+        response("200 OK", &[], body.as_bytes())
+    });
+    TEST_SOURCE.set(Some(server.url(META)));
+    server
+}
+
+fn event_channel() -> (Sender, Receiver<WorkerEvent>) {
+    let (tx, rx) = channel();
+    (Arc::new(move |event| tx.send(event).unwrap()), rx)
+}
+
+fn next_event(rx: &Receiver<WorkerEvent>) -> WorkerEvent {
+    rx.recv_timeout(Duration::from_secs(6)).unwrap()
+}
+
+fn check_request(startup: bool) -> Request {
+    Request::Check { version: "7.0.0".into(), startup }
+}
+
+#[test]
+fn startup_check_defers_history_and_reuses_one_manifest_with_or_without_candidate() {
+    for (current, stage) in [("7.0.0", Stage::Available), ("26.2.0", Stage::Current)] {
+        let server = history_server(&[META, HISTORY]);
+        let mut updater = Updater::new(PathBuf::new());
+        updater.current = current.into();
+        let (send, rx) = event_channel();
+        updater.request(check_request(true), send.clone());
+        updater.worker_event(next_event(&rx), send.clone());
+        assert_eq!(updater.snapshot.stage, stage);
+        assert_eq!(updater.snapshot.history.stage, "idle");
+        assert!(updater.history_request.is_none());
+        updater.request(Request::History { refresh: false }, send.clone());
+        updater.worker_event(next_event(&rx), send);
+        assert_eq!(updater.snapshot.history.stage, "ready");
+        assert_eq!(updater.snapshot.history.releases[0].version, "26.1.0");
+        assert_eq!(server.finish().iter().filter(|r| r.contains(META)).count(), 1);
+    }
+}
+
+#[test]
+fn history_waits_for_check_and_reuses_the_previous_manifest_on_failure() {
+    let server = history_server(&[META, HISTORY, HISTORY]);
+    let dir = TestDirectory::new();
+    let mut updater = Updater::new(dir.0.clone());
+    updater.current = "7.0.0".into();
+    let (send, rx) = event_channel();
+    updater.request(check_request(true), send.clone());
+    updater.request(Request::History { refresh: false }, send.clone());
+    assert_eq!(updater.snapshot.history.stage, "loading");
+    assert!(updater.history_request.is_none());
+    updater.worker_event(next_event(&rx), send.clone());
+    assert!(updater.lock_install_authorization().is_ok());
+    updater.worker_event(next_event(&rx), send.clone());
+    assert_eq!(updater.snapshot.history.stage, "ready");
+
+    updater.snapshot.history.stage = "error";
+    updater.snapshot.stage = Stage::Checking;
+    updater.request(Request::History { refresh: false }, send.clone());
+    updater.worker_event(WorkerEvent::Checked(Err("network")), send.clone());
+    updater.worker_event(next_event(&rx), send);
+    assert_eq!(updater.snapshot.stage, Stage::Error);
+    assert_eq!(updater.snapshot.history.stage, "ready");
+    assert_eq!(updater.snapshot.history.releases[0].notes, "2");
+    server.finish();
+}
+
+#[test]
+fn refresh_and_manual_check_supersede_loading_history_and_ignore_late_responses() {
+    let server = history_server(&[META, HISTORY, META, HISTORY, META, HISTORY]);
+    let mut updater = Updater::new(PathBuf::new());
+    updater.current = "7.0.0".into();
+    let (send, rx) = event_channel();
+    updater.request(Request::History { refresh: false }, send.clone());
+    let original = next_event(&rx);
+    updater.request(Request::History { refresh: true }, send.clone());
+    let refreshed = next_event(&rx);
+    updater.worker_event(original, send.clone());
+    assert_eq!(updater.snapshot.history.stage, "loading");
+    updater.request(check_request(false), send.clone());
+    updater.worker_event(next_event(&rx), send.clone());
+    assert_eq!(updater.snapshot.stage, Stage::Available);
+    updater.worker_event(next_event(&rx), send.clone());
+    updater.worker_event(refreshed, send);
+    assert_eq!(updater.snapshot.history.stage, "ready");
+    assert_eq!(updater.snapshot.history.releases[0].notes, "5");
+    server.finish();
+}
 
 struct DownloadFixture {
     directory: TestDirectory,
@@ -324,6 +432,25 @@ fn preparation_cancellation_does_not_delete_the_verified_package_or_exit() {
     updater.request(Request::Cancel, sender());
     assert!(matches!(updater.snapshot.stage, Stage::Downloaded));
     assert!(file.exists());
+}
+
+#[test]
+fn preparation_write_errors_keep_the_package_and_do_not_request_exit() {
+    for reason in ["write", "prepare_write"] {
+        let directory = TestDirectory::new();
+        let mut updater = Updater::new(directory.0.clone());
+        let package = managed_cache_file(&directory, "");
+        updater.downloaded = Some(CachedPackage::open(package.clone()).unwrap());
+        updater.snapshot.stage = Stage::Preparing;
+
+        assert!(!updater.worker_event(WorkerEvent::InstallerStarted(Err(reason)), sender()));
+        let state = snapshot(&updater);
+        assert_eq!(state["stage"], "error");
+        assert_eq!(state["errorStage"], "update");
+        assert_eq!(state["message"], "prepare_write");
+        assert_eq!(updater.downloaded.as_ref().unwrap().path, package);
+        assert!(package.is_file());
+    }
 }
 
 #[test]
@@ -791,9 +918,14 @@ fn changed_candidate_releases_and_reclaims_its_previous_package() {
     let path = managed_cache_file(&directory, "");
     updater.downloaded = Some(CachedPackage::open(path.clone()).unwrap());
     updater.update = Some(available());
+    updater.snapshot.received = 4096;
+    updater.snapshot.total = Some(4096);
     let mut changed = available();
     changed.package.sha256 = Some("1".repeat(64));
+    changed.package.size_bytes = Some(8192);
     updater.worker_event(WorkerEvent::Checked(Ok(Some(changed))), sender());
+    assert_eq!(updater.snapshot.received, 0);
+    assert_eq!(updater.snapshot.total, Some(8192));
     assert!(updater.downloaded.is_none());
     assert!(!path.exists());
 }
@@ -1461,7 +1593,7 @@ fn gitcode_latest_resolves_and_updates_via_check_logged() {
     let configured = format!(
         "http://127.0.0.1:{port}/api/v5/repos/Ascend/msinsight/releases/latest?type=latest"
     );
-    let result = check_logged(&configured, "7.0.0", None, "test_check_gitcode").unwrap();
+    let (result, _) = check_logged(&configured, "7.0.0", None, "test_check_gitcode").unwrap();
     assert!(result.is_some());
     let update = result.unwrap();
     assert_eq!(update.candidate.version, "26.2.0");
@@ -2038,6 +2170,7 @@ fn update_error_round_trips_wire_codes_and_package_invalidation() {
         "manifest",
         "release",
         "write",
+        "prepare_write",
         "installer_space",
         "authorization",
         "install_location",
@@ -2045,6 +2178,7 @@ fn update_error_round_trips_wire_codes_and_package_invalidation() {
     ] {
         assert_eq!(UpdateError::from_code(code).as_code(), code);
     }
+    assert_eq!(UpdateError::from_code("prepare_write"), UpdateError::PrepareWrite);
     assert!(UpdateError::Checksum.invalidates_cached_package());
     assert!(UpdateError::InstallerMount.invalidates_cached_package());
     assert!(!UpdateError::Network.invalidates_cached_package());
