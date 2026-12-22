@@ -26,6 +26,8 @@ mod installation_gate;
 #[cfg(all(feature = "desktop-updater", windows))]
 mod update_windows_trust;
 mod runtime_paths;
+#[cfg(all(feature = "default", any(not(debug_assertions), test)))]
+mod report_save;
 
 #[cfg(any(all(not(debug_assertions), feature = "default"), test))]
 mod acp_origin;

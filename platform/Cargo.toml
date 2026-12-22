@@ -26,6 +26,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 getrandom = "0.3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+rfd = { version = "=0.17.2", default-features = false, optional = true }
 windows-sys = { version = "=0.61.2", optional = true, features = [
     "Win32_Foundation",
     "Win32_Security",
@@ -42,6 +43,7 @@ windows-sys = { version = "=0.61.2", optional = true, features = [
 libc = { version = "0.2", optional = true }
 
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+tempfile = { version = "3.27", optional = true }
 serde = { version = "=1.0.230", features = ["derive"], optional = true }
 serde_json = { version = "=1.0.157", optional = true }
 semver = { version = "=1.0.28", optional = true }
@@ -52,10 +54,17 @@ wry = { registry = "crates-io", version="0.37", features = ["file-drop"], option
 tao = { registry = "crates-io", version="0.35", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow"], optional = true }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSURL"], optional = true }
 muda = { registry = "crates-io", version="0.17.1", default-features = false, optional = true }
 
 [features]
 default = ["wry", "tao", "muda", "desktop-updater"]
+wry = [
+    "dep:wry", "dep:tempfile", "dep:serde", "dep:serde_json",
+    "dep:rfd", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation",
+]
 desktop-updater = ["dep:serde", "dep:serde_json", "dep:semver", "dep:sha2", "dep:url", "dep:ureq", "dep:windows-sys", "dep:libc"]
 http = []
 

@@ -26,6 +26,7 @@ pub use crate::updater::AppEvent;
 #[cfg(not(feature = "desktop-updater"))]
 pub enum AppEvent {
     FileDrop(PathBuf),
+    SaveReport(crate::report_save::Request),
 }
 use crate::resource::resolve_frontend_resource_path;
 use crate::frontend_asset::{read_frontend_asset, AssetRequest};
@@ -58,9 +59,10 @@ fn create_webview(
     proxy: Arc<EventLoopProxy<AppEvent>>,
     log_level_control: Option<crate::logging::LogLevelControl>,
 ) -> wry024::Result<WebView> {
-    #[cfg(feature = "desktop-updater")]
     let ipc_proxy = proxy.clone();
+    let save_token = capability_token.to_owned();
     WebViewBuilder::new(window)?
+        .with_initialization_script("window.msinsightReportSaveSupported = true;")
         .with_initialization_script({
             #[cfg(feature = "desktop-updater")]
             { crate::updater::initialization_script() }
@@ -161,6 +163,12 @@ fn create_webview(
             true
         })
         .with_ipc_handler(move |_, front_end_msg| {
+            if let Some(request) = crate::report_save::Request::parse(&front_end_msg, &save_token) {
+                if ipc_proxy.send_event(AppEvent::SaveReport(request)).is_err() {
+                    tracing::warn!(target: "msinsight_platform", event = "report_save_request_failed");
+                }
+                return;
+            }
             #[cfg(feature = "desktop-updater")]
             if let Some(request) = crate::updater::Request::parse(&front_end_msg) {
                 if ipc_proxy.send_event(AppEvent::UpdateRequest(request)).is_err() {
@@ -241,6 +249,7 @@ pub fn run_event_loop(
             let _ = proxy.send_event(AppEvent::UpdateWorker(event));
         })
     };
+    let mut report_directory = None;
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
@@ -265,6 +274,12 @@ pub fn run_event_loop(
                 *control_flow = ControlFlow::Exit;
             }
             Event::UserEvent(AppEvent::FileDrop(path)) => handle_user_event(&webview, path),
+            Event::UserEvent(AppEvent::SaveReport(request)) => {
+                let result = request.run(&mut report_directory, webview.window());
+                if webview.evaluate_script(&result).is_err() {
+                    tracing::warn!(target: "msinsight_platform", event = "report_save_reply_failed");
+                }
+            }
             #[cfg(feature = "desktop-updater")]
             Event::UserEvent(AppEvent::UpdateRequest(request)) => {
                 updater.request(request, sender.clone());

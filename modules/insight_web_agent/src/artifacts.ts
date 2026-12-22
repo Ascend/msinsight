@@ -15,6 +15,7 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import { reportFrame } from './reportFile';
 import { reportStyles } from './reportStyles';
 import type { ToolCallItem } from './types';
 import { reportBodyInputScript } from './bridge/reportInput';
@@ -79,12 +80,17 @@ export const reportFromTool = (tool: ToolCallItem): ReportArtifact | undefined =
 export const isReportTool = (tool: ToolCallItem): boolean => /(?:^|[_/])publish_report$/.test(tool.name) || Boolean(reportFromTool(tool));
 export const reportKey = (report: ReportArtifact): string => `${report.artifactId}:${report.version}`;
 
-// This policy precedes all untrusted markup. The opaque-origin iframe supplies the
-// other half of isolation: never add allow-same-origin, forms or navigation flags.
-export const reportSrcDoc = (html: string, workspaceInput = false): string => `<!doctype html><html><head>
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'">
-<meta name="referrer" content="no-referrer">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>${reportStyles}</style>
-${workspaceInput ? reportBodyInputScript : ''}</head><body>${html}</body></html>`;
+// Capture the initial rendered tables once, before the user filters the report.
+// The viewer treats the entire message as untrusted markup, never as a command.
+export const REPORT_SNAPSHOT = 'insightReport/snapshot';
+export const MAX_SNAPSHOT_CHARS = 2 * 1024 * 1024;
+const snapshotScript = `<script>
+addEventListener('load', () => setTimeout(() => {
+    const html = document.body.innerHTML;
+    if (html.length <= ${MAX_SNAPSHOT_CHARS}) parent.postMessage({ type: '${REPORT_SNAPSHOT}', html }, '*');
+}, 0), { once: true });
+</script>`;
+
+export const reportSrcDoc = (html: string, workspaceInput = false): string => reportFrame(
+    html, reportStyles, (workspaceInput ? reportBodyInputScript : '') + (/<script\b/i.test(html) ? snapshotScript : ''),
+);

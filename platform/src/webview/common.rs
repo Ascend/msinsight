@@ -83,6 +83,20 @@ pub(super) fn handle_open_url_msg(front_end_msg: &str) {
 }
 
 pub(super) fn handle_open_project_msg(front_end_msg: &str) {
+    if let Some(path) =
+        front_end_msg.strip_prefix("openProjectInExplorer|select|")
+    {
+        let path = Path::new(path);
+        if !path.is_absolute() || path.file_name().is_none() {
+            return;
+        }
+        let path = path.to_owned();
+        // Waiting for the file manager must not block the WebView event loop.
+        std::thread::spawn(move || {
+            reveal_file(&path, select_file, open_in_explorer)
+        });
+        return;
+    }
     if let Some(index) = front_end_msg.find('|') {
         if index + 1 >= front_end_msg.len() {
             tracing::warn!(
@@ -109,6 +123,64 @@ pub(super) fn handle_open_project_msg(front_end_msg: &str) {
         let path = path.to_str().expect("Path is not valid UTF-8");
         open_in_explorer(path);
     }
+}
+
+fn reveal_file(
+    path: &Path,
+    select: impl FnOnce(&Path) -> bool,
+    open_folder: impl FnOnce(&str),
+) {
+    if path.is_file() && select(path) {
+        return;
+    }
+    // Some desktops have no file selection service. The file may also
+    // have been moved since the save completed.
+    if let Some(parent) =
+        path.parent().filter(|p| p.is_dir()).and_then(Path::to_str)
+    {
+        open_folder(parent);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn select_file(path: &Path) -> bool {
+    Command::new("explorer.exe").arg("/select,").arg(path).spawn().is_ok()
+}
+
+#[cfg(target_os = "macos")]
+fn select_file(path: &Path) -> bool {
+    Command::new("open")
+        .arg("-R")
+        .arg(path)
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
+
+#[cfg(target_os = "linux")]
+fn select_file(path: &Path) -> bool {
+    use gtk::{
+        gio::{self, prelude::FileExt},
+        glib::ToVariant,
+    };
+
+    let Ok(bus) =
+        gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>)
+    else {
+        return false;
+    };
+    let uri = gio::File::for_path(path).uri().to_string();
+    bus.call_sync(
+        Some("org.freedesktop.FileManager1"),
+        "/org/freedesktop/FileManager1",
+        "org.freedesktop.FileManager1",
+        "ShowItems",
+        Some(&(vec![uri], "").to_variant()),
+        None,
+        gio::DBusCallFlags::NONE,
+        3000,
+        None::<&gio::Cancellable>,
+    )
+    .is_ok()
 }
 
 pub(super) fn open_in_explorer(path: &str) {
@@ -158,7 +230,40 @@ pub(super) fn extract_mimetype(path: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::extract_mimetype;
+    use super::{extract_mimetype, reveal_file};
+
+    #[test]
+    fn reveal_selects_the_saved_file_or_opens_its_folder_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("改名后的报告 2.md");
+        std::fs::write(&file, "report").unwrap();
+        for supported in [true, false] {
+            let mut selected = false;
+            let mut opened = None;
+            reveal_file(
+                &file,
+                |target| {
+                    assert_eq!(target, file);
+                    selected = true;
+                    supported
+                },
+                |path| opened = Some(path.to_owned()),
+            );
+            assert!(selected);
+            assert_eq!(
+                opened.as_deref(),
+                if supported { None } else { dir.path().to_str() }
+            );
+        }
+        std::fs::remove_file(&file).unwrap();
+        let mut opened = None;
+        reveal_file(
+            &file,
+            |_| unreachable!(),
+            |path| opened = Some(path.to_owned()),
+        );
+        assert_eq!(opened.as_deref(), dir.path().to_str());
+    }
 
     #[test]
     fn extract_mimetype_recognizes_frontend_asset_types() {

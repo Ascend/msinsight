@@ -106,13 +106,15 @@ export const apiBase = resolveAcpApiBase();
 
 export const JUPYTERLAB_PROXY = jupyterlabProxy;
 
-export const shouldPersistSessionExport = (
+export const isDesktopWebView = (
     location: Pick<Location, 'protocol' | 'hostname'> = window.location,
     isJupyter: boolean = jupyterlabProxy,
 ): boolean => {
     if (isJupyter) return false;
     return location.protocol === 'wry:' || location.hostname === 'wry.localhost';
 };
+
+export const shouldPersistSessionExport = isDesktopWebView;
 
 export const apiUrl = (path: string): string => (apiBase ? `${apiBase}${path}` : path);
 

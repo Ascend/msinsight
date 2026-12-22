@@ -22,18 +22,26 @@ import { fetchReport } from '../api';
 import { reportSrcDoc, resolveReportActions, type ReportArtifact, type ReportDocument } from '../artifacts';
 import { notifyReportRevision } from '../connection';
 import { connectReportInput } from '../bridge/reportInput';
+import exportIcon from '../icons/export.svg';
+import { ReportExport } from './ReportExport';
 
 const Preview = styled.section`
     min-width: 0; flex: 1; display: flex; flex-direction: column;
     background: ${(p): string => p.theme.bgColorLight};
-    .report-toolbar { display: flex; align-items: center; gap: 8px; padding: 14px 16px; flex-wrap: wrap; }
+    .report-toolbar { position: relative; display: flex; align-items: center; gap: 8px; padding: 14px 16px; flex-wrap: wrap; }
     .report-heading { flex: 1; min-width: 80px; }
     .report-heading small { font-size: 10px; letter-spacing: 1px; color: ${(p): string => p.theme.primaryColor}; }
     h2 { font-size: 14px; line-height: 22px; margin: 3px 0 0; overflow-wrap: anywhere;
         color: ${(p): string => p.theme.textColorPrimary}; }
     button, select { padding: 6px 9px; border: 1px solid ${(p): string => p.theme.borderColor};
         border-radius: 5px; background: ${(p): string => p.theme.bgColor}; color: inherit; cursor: pointer; font-size: 12px; }
-    button:hover { border-color: ${(p): string => p.theme.primaryColor}; }
+    button:hover:not(:disabled), button[aria-expanded="true"] { border-color: ${(p): string => p.theme.primaryColor}; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .report-export { display: inline-flex; gap: 6px; align-items: center; vertical-align: middle; }
+    .report-export::before { content: ''; width: 14px; height: 14px; background: currentColor;
+        mask: url(${exportIcon}) center / contain no-repeat; }
+    .report-export::after { content: ''; width: 5px; height: 5px; margin: 0 2px 3px;
+        border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
     button:focus-visible, select:focus-visible { outline: 2px solid ${(p): string => p.theme.primaryColor}; outline-offset: 2px; }
     .report-version-select { position: relative; display: inline-flex; }
     .report-version-select select { appearance: none; min-width: 72px; padding: 6px 32px 6px 12px; }
@@ -100,6 +108,7 @@ export const ReportPreview = ({ report, onClose, workspaceInput = false }: {
                     {(document?.versions ?? [report]).map((item) => <option value={item.version} key={item.version}>V{item.version}</option>)}
                 </select>
             </span>
+            <ReportExport report={ready ? document : undefined} frame={bodyFrame} />
             <button type="button" ref={closeRef} onClick={onClose} aria-label={t('reportClose')}>✕</button>
         </div>
         <div className="report-canvas">

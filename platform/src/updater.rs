@@ -133,6 +133,8 @@ pub enum WorkerEvent {
 #[allow(dead_code)]
 pub enum AppEvent {
     FileDrop(PathBuf),
+    #[cfg(feature = "default")]
+    SaveReport(crate::report_save::Request),
     #[cfg(target_os = "macos")]
     OpenCitation(String),
     UpdateRequest(Request),
