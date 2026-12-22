@@ -24,7 +24,7 @@ MindStudio Insight支持导入性能数据文件，提供时间线视图、内�
 | --- |----------------------------------------------------------------------------------------|
 | 首次导入系统性能数据 | [数据说明](#数据说明) → [导入数据](../basic_operations.md#导入数据) → [时间线（Timeline）](timeline.md#timeline)        |
 | 单卡训练/推理性能慢 | [时间线（Timeline）](timeline.md#timeline) → [算子（Operator）](operator.md#operator) → [内存（Memory）](memory.md#memory)         |
-| 集群通信慢或存在快慢卡 | [概览（Summary）](summary.md#summary) → [通信（Communication）](communication.md#communication) → [时间线（Timeline）](timeline.md#timeline) |
+| 集群通信慢或存在快慢卡 | [新版集群概览（DB格式）](cluster_summary.md)或[旧版概览](summary.md#summary) → [通信（Communication）](communication.md#communication) → [时间线（Timeline）](timeline.md#timeline) |
 | 怀疑Host侧下发瓶颈 | [时间线（Timeline）](timeline.md#timeline) → [Host Bound问题分析案例](host_bound_case.md#host-bound-analysis-case)             |
 | 强化学习任务空泡或阶段耗时异常 | [强化学习（RL）](rl.md#rl)                                                                        |
 
@@ -43,7 +43,7 @@ MindStudio Insight支持导入性能数据文件，提供时间线视图、内�
 
 **注意事项**
 
-- 当导入的text场景的性能数据中同时存在db文件，MindStudio Insight工具会优先解析db文件。如果您只需要可视化呈现text场景数据，则需要在性能数据原文件夹中查找db文件并删除，再重新导入，即可呈现text场景数据。
+- 当导入的text场景的性能数据中同时存在db文件，MindStudio Insight工具会优先解析db文件。如果您只需要可视化呈现text场景数据，则需要在性能数据原文件夹中查找db文件并删除，重新导入，即可呈现text场景数据。
 - 支持同时导入系统调优和服务化调优的性能数据，需将两个场景的数据置于同一文件夹中，导入时选择该文件夹即可。
 - memory\_record.csv和operator\_memory.csv两个文件必须同时存在且保证在同一目录，导入成功后内存（Memory）界面才能正常展示。
 - 导入单卡时，不展示概览（Summary）和通信（Communication）界面。

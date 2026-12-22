@@ -26,7 +26,8 @@
 :hidden:
 
 基础操作 <zh/user_guide/basic_operations>
-系统调优 <zh/user_guide/system_tuning>
+系统调优 <zh/user_guide/system_tuning/system_tuning_overview>
+新版集群概览 <zh/user_guide/system_tuning/cluster_summary>
 算子调优 <zh/user_guide/operator_tuning>
 内存调优 <zh/user_guide/memory_tuning>
 NUMA分析 <zh/user_guide/numa_analysis>
