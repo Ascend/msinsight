@@ -45,6 +45,8 @@ export const createAcpAdapter = ({
     const { command, args } = resolveCommand(agentServer);
     const subscribers = new Set();
     const pending = new Map();
+    // Tool events can outlive both the prompt response and the cancellation deadline.
+    const cancelledTools = new Map();
     const pendingHostRequests = new Map();
     const hostHandlers = new Map();
     let child;
@@ -58,6 +60,15 @@ export const createAcpAdapter = ({
         hostHandlers.set(method, () => ({ error: METHOD_NOT_FOUND }));
     }
 
+    const rememberCancelledTools = (waiter) => {
+        const ids = cancelledTools.get(waiter.sessionId) ?? new Set();
+        for (const id of waiter.tools) ids.add(id);
+        for (const id of waiter.permissions.values()) {
+            if (id) ids.add(id);
+        }
+        if (ids.size) cancelledTools.set(waiter.sessionId, ids);
+    };
+
     const notifySubscribers = (message) => {
         for (const subscriber of subscribers) {
             if (subscriber(message) === false) return false;
@@ -66,6 +77,7 @@ export const createAcpAdapter = ({
 
     const handleTransportError = (error) => {
         transportError = error;
+        cancelledTools.clear();
         rejectPending(pending, error);
         rejectPending(pendingHostRequests, error);
         notifySubscribers({ kind: "transport_error", error });
@@ -106,7 +118,7 @@ export const createAcpAdapter = ({
                 if (newline === -1) break;
                 const line = buffer.slice(0, newline).trim();
                 buffer = buffer.slice(newline + 1);
-                if (line) handleAcpLine({ child, debug, line, hostHandlers, notifySubscribers, pending });
+                if (line) handleAcpLine({ child, debug, line, hostHandlers, notifySubscribers, pending, cancelledTools });
             }
         });
     };
@@ -127,10 +139,15 @@ export const createAcpAdapter = ({
             return new Promise((resolve, reject) => {
                 // Native 自主管理模型超时/重试；Host 仅以较宽时限检测进程失联。
                 const timeoutMs = method === "session/prompt" ? (agentServer.name === "msinsight-native" ? Math.max(30000, promptRequestTimeoutMs * 2) : promptRequestTimeoutMs) : requestTimeoutMs;
-                const sessionId = method === "session/prompt" ? String(params?.sessionId ?? params?.session_id ?? "").trim() : undefined;
-                const waiter = { resolve, reject, method, sessionId, timeout: undefined };
+                const sessionId = method === "session/prompt" ? readSessionId(params) : undefined;
+                const waiter = { id, resolve, reject, method, sessionId, timeout: undefined };
+                if (sessionId) {
+                    waiter.tools = new Set();
+                    waiter.permissions = new Map();
+                }
                 const onTimeout = () => {
                     pending.delete(id);
+                    if (waiter.cancelling) return reject(new Error("ACP prompt cancellation timed out"));
                     if (sessionId && child && !disconnecting) writeJson(child, { jsonrpc: "2.0", method: "session/cancel", params: { sessionId, _meta: { msinsightCancelSource: "idle_timeout" } } });
                     reject(Object.assign(
                         new Error(`ACP request ${sessionId ? "idle " : ""}timed out: ${method}`),
@@ -139,7 +156,8 @@ export const createAcpAdapter = ({
                 };
                 waiter.refreshTimeout = () => {
                     clearTimeout(waiter.timeout);
-                    waiter.timeout = setTimeout(onTimeout, timeoutMs);
+                    if (!waiter.cancelling && (waiter.tools?.size || waiter.permissions?.size)) return;
+                    waiter.timeout = setTimeout(onTimeout, waiter.cancelling ? requestTimeoutMs : timeoutMs);
                 };
                 waiter.refreshTimeout();
                 pending.set(id, waiter);
@@ -154,6 +172,15 @@ export const createAcpAdapter = ({
         },
         notify(method, params) {
             send({ jsonrpc: "2.0", method, params });
+            if (method === "session/cancel") {
+                // A later prompt may reuse this session before cancellation is acknowledged.
+                const sessionId = readSessionId(params);
+                for (const waiter of activePrompts(pending, sessionId)) {
+                    rememberCancelledTools(waiter);
+                    waiter.cancelling = true;
+                    waiter.refreshTimeout();
+                }
+            }
         },
         abandonSessionPrompts(sessionId) {
             const target = String(sessionId ?? "").trim();
@@ -161,6 +188,7 @@ export const createAcpAdapter = ({
             let count = 0;
             for (const [id, waiter] of pending) {
                 if (waiter.method === "session/prompt" && waiter.sessionId === target) {
+                    if (!waiter.cancelling) rememberCancelledTools(waiter);
                     pending.delete(id);
                     clearTimeout(waiter.timeout);
                     waiter.reject(Object.assign(
@@ -197,6 +225,7 @@ export const createAcpAdapter = ({
                 });
             }
             rejectPending(pending, new Error("ACP adapter disconnected"));
+            cancelledTools.clear();
             rejectPending(pendingHostRequests, new Error("ACP adapter disconnected"));
             buffer = "";
             disconnecting = false;
@@ -238,7 +267,7 @@ const terminateProcessTree = (child, signal) => {
     }
 };
 
-const handleAcpLine = async ({ child, debug, line, hostHandlers, notifySubscribers, pending }) => {
+const handleAcpLine = async ({ child, debug, line, hostHandlers, notifySubscribers, pending, cancelledTools }) => {
     let message;
     try {
         message = JSON.parse(line);
@@ -246,22 +275,42 @@ const handleAcpLine = async ({ child, debug, line, hostHandlers, notifySubscribe
         if (debug) console.error(`Ignoring non-ACP stdout: bytes=${Buffer.byteLength(line, "utf8")}`);
         return;
     }
-    if (message.method && message.id === undefined) {
-        if (debug) console.error(`ACP notification: method=${String(message.method)}`);
-        if (notifySubscribers(message) !== false) refreshPromptIdleTimeout(pending, message);
+    const tool = message.method === "session/update" ? readToolUpdate(message.params) : undefined;
+    const permission = message.method === "session/request_permission" && message.id !== undefined;
+    const sessionId = readSessionId(message.params);
+    const toolId = permission ? readToolId(message.params) : tool?.id;
+    const cancelled = cancelledTools.get(sessionId);
+    if (toolId && cancelled?.has(toolId)) {
+        if (permission) {
+            writeJson(child, { jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "cancelled" } } });
+        } else {
+            updateActiveTools(cancelled, tool);
+            if (!cancelled.size) cancelledTools.delete(sessionId);
+        }
         return;
     }
+    const notification = message.method && message.id === undefined;
+    if (notification) {
+        if (debug) console.error(`ACP notification: method=${String(message.method)}`);
+        if (notifySubscribers(message) === false) return;
+    }
+    const prompts = activePrompts(pending, sessionId);
+    for (const waiter of prompts) {
+        if (tool) updateActiveTools(waiter.tools, tool);
+        if (permission) waiter.permissions.set(message.id, toolId);
+        waiter.refreshTimeout();
+    }
 
-    refreshPromptIdleTimeout(pending, message);
+    if (notification) return;
+
     if (message.method && message.id !== undefined) {
         const handler = hostHandlers.get(message.method);
-        if (!handler) {
-            writeJson(child, { jsonrpc: "2.0", id: message.id, error: METHOD_NOT_FOUND });
-            return;
-        }
         try {
+            if (!handler) {
+                writeJson(child, { jsonrpc: "2.0", id: message.id, error: METHOD_NOT_FOUND });
+                return;
+            }
             const response = await handler(message.params);
-            refreshPromptIdleTimeout(pending, message);
             if (response?.error) {
                 writeJson(child, { jsonrpc: "2.0", id: message.id, error: response.error });
             } else if (response && Object.hasOwn(response, "result")) {
@@ -270,8 +319,13 @@ const handleAcpLine = async ({ child, debug, line, hostHandlers, notifySubscribe
                 writeJson(child, { jsonrpc: "2.0", id: message.id, result: response ?? null });
             }
         } catch (error) {
-            refreshPromptIdleTimeout(pending, message);
             writeJson(child, { jsonrpc: "2.0", id: message.id, error: { code: -32603, message: error.message } });
+        } finally {
+            for (const waiter of prompts) {
+                if (!pending.has(waiter.id) || waiter.cancelling) continue;
+                if (permission) waiter.permissions.delete(message.id);
+                waiter.refreshTimeout();
+            }
         }
         return;
     }
@@ -297,12 +351,36 @@ const writeJson = (child, value) => {
     child.stdin.write(`${JSON.stringify(value)}\n`);
 };
 
-// 只有同一会话的 token、工具、状态或 Host 请求才能证明该 Prompt 仍有活动。
-const refreshPromptIdleTimeout = (pending, message) => {
-    const sessionId = String(message.params?.sessionId ?? message.params?.session_id ?? "").trim();
-    if (!sessionId) return;
-    for (const waiter of pending.values()) {
-        if (waiter.method === "session/prompt" && waiter.sessionId === sessionId) waiter.refreshTimeout();
+const readSessionId = (params) => String(params?.sessionId ?? params?.session_id ?? "").trim();
+
+const activePrompts = (pending, sessionId) => {
+    if (!sessionId) return [];
+    return [...pending.values()].filter((waiter) => waiter.sessionId === sessionId && !waiter.cancelling);
+};
+
+const readToolId = (value) => {
+    const tool = value?.toolCall ?? value?.tool_call ?? value;
+    return String(tool?.toolCallId ?? tool?.tool_call_id ?? tool?.id ?? "").trim();
+};
+
+const readToolUpdate = (params) => {
+    if (!params) return;
+    const update = params.update ?? params.sessionUpdate ?? params.session_update ?? params;
+    const kind = update.sessionUpdate ?? update.session_update ?? update.type ?? update.kind;
+    if (!["tool_call", "tool_call_update", "toolCall", "toolCallUpdate"].includes(kind)) return;
+    const tool = update.toolCall ?? update.tool_call ?? update;
+    const id = readToolId(update);
+    if (!id) return;
+    return { id, kind, status: String(tool.status ?? "").toLowerCase() };
+};
+
+const updateActiveTools = (tools, { id, kind, status }) => {
+    // A partial tool update can carry only output, without a status change.
+    if (["pending", "in_progress", "running", "waiting"].includes(status) ||
+        (!status && (kind === "tool_call" || kind === "toolCall"))) {
+        tools.add(id);
+    } else if (["completed", "success", "succeeded", "done", "failed", "error", "cancelled", "canceled"].includes(status)) {
+        tools.delete(id);
     }
 };
 

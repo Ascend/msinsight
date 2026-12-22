@@ -224,6 +224,187 @@ test("session/prompt activity refreshes its idle timeout", async () => {
     await assert.doesNotReject(pending);
 });
 
+test("silent tools protect only their prompt until the last tool finishes", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { adapter, children } = createAdapter({ promptRequestTimeoutMs: 100 });
+    const prompt = adapter.request("session/prompt", { sessionId: "s1" });
+    const other = adapter.request("session/prompt", { sessionId: "s2" });
+    const child = children[0];
+    const update = (value) => emitLine(child, { method: "session/update", params: { sessionId: "s1", update: value } });
+    update({ sessionUpdate: "tool_call", toolCallId: "a", status: "in_progress" });
+    update({ sessionUpdate: "tool_call", toolCallId: "b", status: "pending" });
+    t.mock.timers.tick(500);
+    await assert.rejects(other, /idle timed out/);
+    assert.equal(child.stdin.writes.at(-1).params.sessionId, "s2");
+    update({ sessionUpdate: "tool_call_update", toolCallId: "a", status: "completed" });
+    update({ sessionUpdate: "tool_call_update", toolCallId: "b", title: "installing" });
+    t.mock.timers.tick(500);
+    update({ session_update: "tool_call_update", tool_call_id: "b", status: "failed" });
+    t.mock.timers.tick(99);
+    assert.equal(child.stdin.writes.length, 3);
+    t.mock.timers.tick(1);
+    await assert.rejects(prompt, /idle timed out/);
+    assert.equal(child.stdin.writes.at(-1).params.sessionId, "s1");
+});
+
+test("finishing permission checks keeps a silent tool protected until the prompt responds", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { adapter, children } = createAdapter({ promptRequestTimeoutMs: 100 });
+    const prompt = adapter.request("session/prompt", { sessionId: "s1" });
+    const child = children[0];
+    adapter.registerHandler("session/request_permission", () => ({ result: { allowed: true } }));
+    emitLine(child, { method: "session/update", params: {
+        sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "a", status: "in_progress" },
+    } });
+    emitLine(child, { id: 42, method: "session/request_permission", params: { sessionId: "s1" } });
+    await Promise.resolve();
+    assert.equal(child.stdin.writes.at(-1).id, 42);
+    t.mock.timers.tick(500);
+    emitLine(child, { id: 1, result: { stopReason: "end_turn" } });
+    await prompt;
+    const next = adapter.request("session/prompt", { sessionId: "s1" });
+    t.mock.timers.tick(100);
+    await assert.rejects(next, /idle timed out/);
+});
+
+test("permission wait pauses prompt timeout and a handler error restarts it", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { adapter, children } = createAdapter({ promptRequestTimeoutMs: 100 });
+    const prompt = adapter.request("session/prompt", { sessionId: "s1" });
+    const decision = Promise.withResolvers();
+    adapter.registerHandler("session/request_permission", () => decision.promise);
+    emitLine(children[0], { id: 42, method: "session/request_permission", params: { sessionId: "s1" } });
+    t.mock.timers.tick(500);
+    assert.equal(children[0].stdin.writes.length, 1);
+    decision.reject(new Error("permission expired"));
+    await Promise.resolve();
+    t.mock.timers.tick(99);
+    assert.equal(children[0].stdin.writes.at(-1).error.message, "permission expired");
+    t.mock.timers.tick(1);
+    await assert.rejects(prompt, /idle timed out/);
+});
+
+test("cancellation of a silent tool expires without cancelling a resumed prompt", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { adapter, children } = createAdapter({ requestTimeoutMs: 50, promptRequestTimeoutMs: 100 });
+    const first = adapter.request("session/prompt", { sessionId: "s1" });
+    emitLine(children[0], { method: "session/update", params: {
+        sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "a", status: "in_progress" },
+    } });
+    adapter.notify("session/cancel", { sessionId: "s1" });
+    const next = adapter.request("session/prompt", { sessionId: "s1" });
+    t.mock.timers.tick(25);
+    emitLine(children[0], { method: "session/update", params: {
+        sessionId: "s1", update: { sessionUpdate: "tool_call_update", toolCallId: "a", status: "in_progress" },
+    } });
+    t.mock.timers.tick(25);
+    await assert.rejects(first, /cancellation timed out/);
+    assert.equal(children[0].stdin.writes.length, 3);
+    t.mock.timers.tick(49);
+    assert.equal(children[0].stdin.writes.length, 3);
+    t.mock.timers.tick(1);
+    assert.equal(children[0].stdin.writes.at(-1).method, "session/cancel");
+    await assert.rejects(next, /idle timed out/);
+});
+
+test("late progress after the cancellation deadline cannot pause the next prompt", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { adapter, children } = createAdapter({ requestTimeoutMs: 50, promptRequestTimeoutMs: 100 });
+    const first = adapter.request("session/prompt", { sessionId: "s1" });
+    const child = children[0];
+    const report = (sessionUpdate) => emitLine(child, { method: "session/update", params: {
+        sessionId: "s1", update: { sessionUpdate, toolCallId: "a", status: "in_progress" },
+    } });
+    report("tool_call");
+    adapter.notify("session/cancel", { sessionId: "s1" });
+    const next = adapter.request("session/prompt", { sessionId: "s1" });
+    t.mock.timers.tick(50);
+    await assert.rejects(first, /cancellation timed out/);
+    t.mock.timers.tick(10);
+    report("tool_call_update");
+    t.mock.timers.tick(39);
+    assert.equal(child.stdin.writes.length, 3);
+    t.mock.timers.tick(1);
+    assert.equal(child.stdin.writes.at(-1).method, "session/cancel");
+    await assert.rejects(next, /idle timed out/);
+});
+
+test("a cancelled tool's late permission is declined without entering the next prompt", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { adapter, children } = createAdapter({ promptRequestTimeoutMs: 100 });
+    const handler = t.mock.fn(() => new Promise(() => {}));
+    adapter.registerHandler("session/request_permission", handler);
+    const first = adapter.request("session/prompt", { sessionId: "s1" });
+    const child = children[0];
+    emitLine(child, { method: "session/update", params: {
+        sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "a", status: "pending" },
+    } });
+    adapter.notify("session/cancel", { sessionId: "s1" });
+    const next = adapter.request("session/prompt", { sessionId: "s1" });
+    t.mock.timers.tick(25);
+    emitLine(child, { id: 42, method: "session/request_permission", params: {
+        sessionId: "s1", toolCall: { toolCallId: "a" },
+    } });
+    assert.equal(handler.mock.callCount(), 0);
+    assert.deepEqual(child.stdin.writes.at(-1), { jsonrpc: "2.0", id: 42, result: { outcome: { outcome: "cancelled" } } });
+    emitLine(child, { id: 1, result: { stopReason: "cancelled" } });
+    await first;
+    t.mock.timers.tick(35);
+    emitLine(child, { id: 43, method: "session/request_permission", params: {
+        session_id: "s1", tool_call: { tool_call_id: "a" },
+    } });
+    assert.equal(handler.mock.callCount(), 0);
+    t.mock.timers.tick(40);
+    assert.equal(child.stdin.writes.at(-1).method, "session/cancel");
+    await assert.rejects(next, /idle timed out/);
+});
+
+test("a permission-only tool is isolated by session until its terminal update", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { adapter, children } = createAdapter();
+    const decision = Promise.withResolvers();
+    const handler = t.mock.fn(() => decision.promise);
+    adapter.registerHandler("session/request_permission", handler);
+    const first = adapter.request("session/prompt", { sessionId: "s1" });
+    const child = children[0];
+    const ask = (id, sessionId) => emitLine(child, {
+        id, method: "session/request_permission", params: { sessionId, toolCallId: "a" },
+    });
+    ask(41, "s1");
+    adapter.notify("session/cancel", { sessionId: "s1" });
+    emitLine(child, { id: 1, result: { stopReason: "cancelled" } });
+    await first;
+    ask(42, "s1");
+    assert.equal(handler.mock.callCount(), 1);
+    ask(43, "s2");
+    assert.equal(handler.mock.callCount(), 2);
+    emitLine(child, { method: "session/update", params: {
+        sessionId: "s1", update: { sessionUpdate: "tool_call_update", toolCallId: "a", status: "cancelled" },
+    } });
+    ask(44, "s1");
+    assert.equal(handler.mock.callCount(), 3);
+    decision.resolve({ result: { outcome: { outcome: "cancelled" } } });
+});
+
+test("late tool progress before cancellation acknowledgement cannot pause the next prompt", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { adapter, children } = createAdapter({ promptRequestTimeoutMs: 100 });
+    const first = adapter.request("session/prompt", { sessionId: "s1" });
+    const report = (sessionUpdate) => emitLine(children[0], { method: "session/update", params: {
+        sessionId: "s1", update: { sessionUpdate, toolCallId: "a", status: "in_progress" },
+    } });
+    report("tool_call");
+    adapter.notify("session/cancel", { sessionId: "s1" });
+    const next = adapter.request("session/prompt", { sessionId: "s1" });
+    t.mock.timers.tick(60);
+    report("tool_call_update");
+    emitLine(children[0], { id: 1, result: { stopReason: "cancelled" } });
+    await first;
+    t.mock.timers.tick(40);
+    assert.equal(children[0].stdin.writes.at(-1).method, "session/cancel");
+    await assert.rejects(next, /idle timed out/);
+});
+
 test("activity from another session does not refresh a prompt idle timeout", async () => {
     const { adapter, children } = createAdapter({ promptRequestTimeoutMs: 20 });
     adapter.connect();
@@ -282,6 +463,31 @@ test("debug transport logs redact non-ACP bodies and ACP notification payloads",
     assert.equal(logs.some((line) => line.includes("bytes=")), true);
     assert.equal(logs.some((line) => line.includes("method=session/update")), true);
     assert.equal(logs.some((line) => line.includes("ACP stderr: bytes=")), true);
+});
+
+test("abandoning before cancel isolates stale permissions and subscriber-rejected tools", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { adapter, children } = createAdapter({ promptRequestTimeoutMs: 100 });
+    const first = adapter.request("session/prompt", { sessionId: "s1" });
+    const child = children[0];
+    const report = (toolCallId) => emitLine(child, { method: "session/update", params: {
+        sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId, status: "in_progress" },
+    } });
+    report("old");
+    adapter.abandonSessionPrompts("s1");
+    adapter.notify("session/cancel", { sessionId: "s1" });
+    await assert.rejects(first, { code: "ACP_PROMPT_ABANDONED" });
+    const next = adapter.request("session/prompt", { sessionId: "s1" });
+    t.mock.timers.tick(60);
+    emitLine(child, { id: 42, method: "session/request_permission", params: {
+        sessionId: "s1", toolCall: { toolCallId: "old" },
+    } });
+    assert.equal(child.stdin.writes.at(-1).result.outcome.outcome, "cancelled");
+    adapter.onMessage(() => false);
+    report("filtered");
+    t.mock.timers.tick(40);
+    assert.equal(child.stdin.writes.at(-1).method, "session/cancel");
+    await assert.rejects(next, { code: "ACP_IDLE_TIMEOUT" });
 });
 
 test("abandonSessionPrompts removes only matching session/prompt waiters and clears their idle timers", async () => {

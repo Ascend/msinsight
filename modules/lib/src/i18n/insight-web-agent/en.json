@@ -265,7 +265,7 @@
     "promptTimeout": "Prompt idle timeout",
     "permissionTimeout": "Permission timeout",
     "requestTimeoutHelp": "How long to wait for the Agent to respond to session actions such as creating, opening, or deleting a chat, or switching the mode or model. If no response arrives in time, the action times out. This does not limit how long the Agent can spend replying to a message.",
-    "promptTimeoutHelp": "After you send a message, how long to wait without new content or progress from the Agent. Reply content, tool progress, and status updates restart this wait. If there is no progress in time, the app stops waiting for this reply. This is not a limit on the total conversation length.",
+    "promptTimeoutHelp": "How long to wait for the Agent to make progress. New content or status updates restart the timer. The timer pauses while tools run or permission requests are pending and restarts after all finish. When the timer expires, the app stops waiting for this reply.",
     "permissionTimeoutHelp": "When an approval prompt appears for an action such as reading a file or running a command, how long to wait for you to allow or deny it. If you do not choose in time, the request expires; it is not automatically allowed.",
     "fieldHelpLabel": "About {{field}}",
     "timeoutUnit": "s",
