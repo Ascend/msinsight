@@ -1359,8 +1359,8 @@ const useToolClock = (enabled: boolean): number => {
 };
 
 const formatToolDuration = (toolCall: ToolCallItem, now: number): string | undefined => {
-    const duration = toolCall.status === 'in_progress'
-        ? now - (toolCall.startedAt ?? now)
+    const duration = toolCall.status === 'in_progress' && toolCall.startedAt !== undefined
+        ? now - toolCall.startedAt
         : toolCall.durationMs;
     return duration === undefined ? undefined : formatDuration(duration);
 };

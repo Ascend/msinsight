@@ -30,7 +30,7 @@ export const appendChunk = (serviceContext, sessionId, role, type, delta) => {
             id: historyBlockId ?? crypto.randomUUID(),
             type,
             text: delta,
-            startedAt: Date.now(),
+            ...(serviceContext.state.sessionContexts.get(sessionId).replayingHistory ? {} : { startedAt: Date.now() }),
         };
         message.content.push(nextBlock);
         eventBus.broadcast({ type: "message_content_added", sessionId, id: message.id, block: nextBlock });
@@ -77,11 +77,17 @@ export const upsertToolCall = (serviceContext, sessionId, toolCall) => {
     }
     const block = message.content.find((item) => item.type === "tool" && item.toolCall.toolCallId === toolCall.toolCallId);
     const nextToolCall = {
-        ...(block?.toolCall ?? { name: "Tool", status: "in_progress", startedAt: Date.now() }),
+        ...(block?.toolCall ?? { name: "Tool", status: "in_progress" }),
         ...definedToolCallFields(toolCall),
     };
-    if (nextToolCall.status !== "in_progress" && nextToolCall.durationMs === undefined && nextToolCall.startedAt) {
-        nextToolCall.durationMs = Date.now() - nextToolCall.startedAt;
+    if (context.replayingHistory) {
+        delete nextToolCall.startedAt;
+        delete nextToolCall.durationMs;
+    } else {
+        nextToolCall.startedAt ??= Date.now();
+        if (nextToolCall.status !== "in_progress" && nextToolCall.durationMs === undefined) {
+            nextToolCall.durationMs = Date.now() - nextToolCall.startedAt;
+        }
     }
     if (block) block.toolCall = nextToolCall;
     else {

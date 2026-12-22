@@ -308,6 +308,22 @@ test('keeps thinking and tool calls in their original execution order', () => {
     ]);
 });
 
+test('omits durations for replayed steps including unfinished tools without timestamps', () => {
+    render(<MessageList
+        messages={[{
+            id: 'history', role: 'assistant', content: [
+                { id: 'thought', type: 'thinking', text: 'Plan' },
+                { id: 'call', type: 'tool', toolCall: { toolCallId: 'call', name: 'Read', status: 'in_progress' } },
+            ],
+        }]}
+        onPermissionDecision={noopPermissionDecision}
+        pendingPrompt={false}
+    />);
+
+    expect(document.querySelectorAll('.timeline-item')).toHaveLength(2);
+    expect(document.querySelector('.timeline-duration')).toBeNull();
+});
+
 test('shows per-step durations when thinking timestamps and tool durations are available', () => {
     render(<MessageList
         messages={[{

@@ -90,6 +90,24 @@ test("standalone unknown bracketed resource headers remain private beyond charac
     assert.equal(filterHistoryText(`${prefix}[insight-assistant-preset://project] is a URI`), `${prefix}[insight-assistant-preset://project] is a URI`);
 });
 
+test("session load omits timing for replayed thoughts, answers and tools even with agent timestamps", async () => {
+    const f = fixture({ request: async () => {
+        f.notify({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Plan" } });
+        f.notify({ sessionUpdate: "tool_call", toolCallId: "first", status: "in_progress" });
+        f.notify({ sessionUpdate: "tool_call_update", toolCallId: "first", status: "completed" });
+        f.notify({ sessionUpdate: "tool_call", toolCallId: "second", status: "completed", startedAt: 100, durationMs: 50 });
+        f.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Answer" } });
+        return {};
+    } });
+    const { messages } = await f.sessionService.loadSessionById("s");
+    const blocks = messages.flatMap((message) => message.content);
+    assert.deepEqual(blocks.map((block) => block.type), ["thinking", "tool", "tool", "text"]);
+    for (const item of [...messages, ...blocks.map((block) => block.toolCall ?? block)]) {
+        assert.equal(item.startedAt, undefined);
+        assert.equal(item.durationMs, undefined);
+    }
+});
+
 test("delayed tool updates retain their original message after a second identified answer", async () => {
     let f;
     f = fixture({ request: async () => {
