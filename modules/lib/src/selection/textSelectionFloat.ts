@@ -14,10 +14,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { message } from 'antd';
 import { t } from 'i18next';
 import { emitSelectionItems, getSelectionSession, subscribeSelectionContext } from './channel';
-import { buildSelection, SelectionError, selectionErrorI18nKey } from './selection';
+import { buildSelection, SelectionError, selectionErrorI18nKey, selectionTitle } from './selection';
 import { SelectionFloatBar, type SelectionAnchor } from './SelectionFloatBar';
 import { allowedTextRange, isTerm } from './termFilter';
 import type { UiSelection } from './types';
+
+const MAX_TERM_TITLE_LENGTH = 60;
 
 type TextOptions = { root: HTMLElement } & ({ sourceModule: string } | { onSelectText: (text: string) => void });
 
@@ -36,11 +38,15 @@ function selectionAnchor(range: Range, root: HTMLElement): SelectionAnchor {
 }
 
 export function termSelection(sourceModule: string, text: string): UiSelection {
+    const label = selectionTitle(text);
+    const title = label.length > MAX_TERM_TITLE_LENGTH
+        ? label.slice(0, MAX_TERM_TITLE_LENGTH).replace(/[\ud800-\udbff]$/, '').trimEnd() + '...'
+        : label;
     return buildSelection({
         module: 'ui',
         viewKey: 'ui.term',
         evidenceState: 'snapshot',
-        title: text.trim().slice(0, 60),
+        title,
         source: { dataFormat: 'unknown', parseState: 'unknown', targets: [] },
         scope: { mode: 'view_only', params: { sourceModule } },
         evidence: { selectedText: { text } },

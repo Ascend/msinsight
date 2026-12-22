@@ -132,6 +132,96 @@ function insertChip(): void {
     }], context));
 }
 
+function getComposition(): NonNullable<typeof chat.composition> {
+    if (!chat.composition) throw new Error('Missing composition controls');
+    return chat.composition;
+}
+
+test('sending blocks active pinyin and consumes the settled selection and preset once in the same turn', async () => {
+    await send('working');
+    act(() => chat.selectWelcomePrompt('prompt', 'memory-tuning-assistant'));
+    insertChip();
+    const prefix = chat.input;
+    const composition = getComposition();
+    act(() => {
+        composition.begin([prefix.length, prefix.length]);
+        composition.update(prefix + 'ni');
+    });
+    expect(chat.input).toBe(prefix + 'ni');
+    await act(async () => { await chat.sendMessage(); });
+    expect(chat.queuedCount).toBe(0);
+    const sendNow = chat.sendMessage;
+    await act(async () => {
+        composition.end(prefix + '你');
+        await sendNow();
+        await sendNow();
+    });
+    expect(chat.queuedPrompts).toHaveLength(1);
+    expect(chat.queuedPrompts[0]).toMatchObject({ text: prefix + '你', promptPreset: 'memory-tuning-assistant' });
+    expect(chat.queuedPrompts[0].selection?.attachments[0].selectionId).toBe('a');
+    expect(chat.input).toBe('');
+});
+
+test('switching projects or sessions never persists pinyin or a pending composition timer', async () => {
+    changeProject('A', '/a');
+    insertChip();
+    const prefix = chat.input;
+    act(() => {
+        getComposition().begin();
+        getComposition().update(prefix + 'ni');
+    });
+    changeProject('B', '/b');
+    expect(chat.input).toBe('');
+    changeProject('A', '/a');
+    expect(chat.input).toBe(prefix);
+    (api.loadSession as jest.Mock).mockResolvedValue({ messages: [] });
+    act(() => {
+        getComposition().begin();
+        getComposition().update(prefix + 'hao');
+        getComposition().end(prefix + '好');
+    });
+    await act(async () => { await chat.selectSession({ sessionId: 'other' }); });
+    expect(chat.input).toBe(prefix);
+    expect(chat.composerChips?.[0].selectionId).toBe('a');
+});
+
+test('an external selection and a replacement draft invalidate old composition events', () => {
+    const composition = getComposition();
+    act(() => {
+        chat.setInput('base');
+        composition.begin();
+        composition.update('basepin');
+    });
+    insertChip();
+    expect(chat.input).toBe('base # Add ');
+    act(() => {
+        composition.end('base拼');
+        composition.begin();
+        composition.update('base # Add ni');
+        composition.end('base # Add 你');
+        chat.selectWelcomePrompt('new');
+        composition.flush();
+    });
+    expect(chat.input).toBe('new');
+    expect(chat.composerChips).toEqual([]);
+});
+
+test('context changes refresh the preview and the committed evidence restored on cancellation', () => {
+    insertChip();
+    const prefix = chat.input;
+    const composition = getComposition();
+    act(() => {
+        composition.begin();
+        composition.update(prefix + 'pin');
+        selectionHandlers.update({ scopeVersion: 4, compareRevision: 1, projects: [], ambient: {} });
+    });
+    expect(chat.input).toBe(prefix + 'pin');
+    expect(chat.composerChips?.[0].selection.evidenceState).toBe('snapshot');
+    act(() => composition.blur());
+    expect(chat.input).toBe(prefix);
+    expect(chat.composerChips?.[0].selection.evidenceState).toBe('snapshot');
+});
+
 test('a queue captures the original text, chip, preset and image before a later edit', async () => {
     await send('working');
     const image = { id: 'queued', name: 'x.png', mimeType: 'image/png', data: 'abc' };
@@ -503,6 +593,52 @@ test.each(['receipt', 'event'])('the preparing message is replaced once when the
     expect(chat.preparingMessage?.content[0]).toMatchObject({ text: 'Another question' });
     await act(async () => { await chat.cancelMessage(); });
     expect(chat.preparingMessage).toBeUndefined();
+});
+
+async function browseInput(entry: string, draft: string, withChip = false): Promise<void> {
+    (api.loadSession as jest.Mock).mockResolvedValueOnce({
+        messages: [{ id: '1', role: 'user', content: [{ type: 'text', text: entry }] }],
+    });
+    await act(async () => { await chat.selectSession({ sessionId: 'history' }); });
+    act(() => chat.setInput(draft));
+    if (withChip) insertChip();
+    act(() => { chat.moveInputHistory(-1); });
+    expect(chat.input).toBe(entry);
+}
+
+test('cancelling IME in history keeps the hidden draft and its attachments', async () => {
+    await browseInput('历史问题', '草稿', true);
+    const composition = getComposition();
+    act(() => {
+        composition.begin();
+        composition.update('草稿 # Add ');
+    });
+    expect(chat.composerChips).toEqual([]);
+    act(() => {
+        composition.update('历史问题');
+        composition.end('历史问题');
+        composition.flush();
+    });
+    expect(chat.browsingInputHistory).toBe(true);
+    expect(chat.input).toBe('历史问题');
+    act(() => { chat.moveInputHistory(1); });
+    expect(chat.input).toBe('草稿 # Add ');
+    expect(chat.composerChips?.[0].selectionId).toBe('a');
+});
+
+test('sending an edited history entry equal to the hidden draft sends the confirmed text', async () => {
+    await browseInput('你', '你好');
+    const composition = getComposition();
+    act(() => {
+        composition.begin([1, 1]);
+        composition.update('你hao');
+        composition.update('你好');
+    });
+    await act(async () => {
+        composition.end('你好');
+        await chat.sendMessage();
+    });
+    expect(mockSendPrompt.mock.calls[0].slice(0, 3)).toEqual(['你好', false, 'history']);
 });
 
 test('browses loaded user inputs by session and restores the unsent draft after the newest entry', async () => {
@@ -1306,6 +1442,79 @@ test.each([true, false])('initial acknowledgements preserve selection and compos
     expect(chat.input).toBe('unsent');
     expect(chat.images).toEqual([image]);
     expect(chat.sessions.map((session) => session.sessionId).sort()).toEqual(['session-a', 'session-b']);
+});
+
+test.each(['active', 'ending'])('first receipt preserves %s composition, chips and undo history', async phase => {
+    const request = deferred();
+    mockSendPrompt.mockReturnValueOnce(request.promise);
+    await send('first');
+    insertChip();
+    const prefix = chat.input;
+    jest.useFakeTimers();
+    try {
+        const composition = getComposition();
+        act(() => {
+            composition.begin([prefix.length, prefix.length]);
+            composition.update(prefix + 'ni');
+            if (phase === 'ending') {
+                composition.update(prefix + '你');
+                composition.end(prefix + '你');
+            }
+        });
+        await act(async () => request.resolve({ sessionId: 'actual' }));
+        expect(chat.currentSessionId).toBe('actual');
+        expect(chat.input).toBe(prefix + (phase === 'active' ? 'ni' : '你'));
+        act(() => {
+            if (phase === 'active') getComposition().end(prefix + '你');
+            jest.runOnlyPendingTimers();
+        });
+        expect(chat.input).toBe(prefix + '你');
+        expect(chat.composerChips?.[0].selectionId).toBe('a');
+        act(() => { expect(chat.undoSelectionEdit?.()).toBe(true); });
+        expect(chat.input).toBe(prefix);
+        act(() => { expect(chat.undoSelectionEdit?.()).toBe(true); });
+        expect(chat.input).toBe('');
+    } finally {
+        jest.useRealTimers();
+    }
+});
+
+test.each([
+    { selection: true, phase: 'active' }, { selection: true, phase: 'ending' },
+    { selection: false, phase: 'active' }, { selection: false, phase: 'ending' },
+])('send failure preserves the next $phase composition (selection: $selection)', async ({ selection, phase }) => {
+    const request = deferred();
+    mockSendPrompt.mockReturnValueOnce(request.promise);
+    if (selection) {
+        (api.fetchState as jest.Mock).mockResolvedValueOnce({ activeAgentName: 'agent-a', selectionProtocolVersion: 2 });
+        insertChip();
+        await act(async () => { void chat.sendMessage(); });
+    } else await send('first');
+    jest.useFakeTimers();
+    try {
+        const composition = getComposition();
+        act(() => {
+            composition.begin();
+            composition.update('ni');
+            if (phase === 'ending') composition.end('你');
+        });
+        const error = Object.assign(new Error('conflict'), { status: 409, body: { code: 'SEND_CONFLICT' } });
+        await act(async () => request.reject(error));
+        expect(chat.input).toBe(phase === 'active' ? 'ni' : '你');
+        act(() => {
+            if (phase === 'active') getComposition().end('你');
+            jest.runOnlyPendingTimers();
+        });
+        expect(chat.input).toBe('你');
+        expect(chat.composerChips).toEqual([]);
+        if (selection) {
+            act(() => chat.setInput(''));
+            act(() => chat.recoverSelection?.());
+            expect(chat.composerChips?.[0].selectionId).toBe('a');
+        }
+    } finally {
+        jest.useRealTimers();
+    }
 });
 
 test('a failed initial request leaves a newer pending conversation intact', async () => {

@@ -14,7 +14,7 @@ import { webcrypto } from 'crypto';
 import { message } from 'antd';
 import { act, fireEvent, render, renderHook } from '@testing-library/react';
 import { SelectionFloatBar } from './SelectionFloatBar';
-import { attachTextSelectionFloat, useTermSelectionFloat } from './textSelectionFloat';
+import { attachTextSelectionFloat, termSelection, useTermSelectionFloat } from './textSelectionFloat';
 import { emitSelectionItems } from './channel';
 import * as common from '../utils/Common';
 
@@ -75,11 +75,17 @@ function expectPosition(bar: HTMLElement | null, left: string, top: string): voi
     expect([bar?.style.left, bar?.style.top]).toEqual([left, top]);
 }
 
-function dimensions(width = 320, height = 200): void {
+function dimensions(width = 320, height = 200, normal = 120, compact = normal, barHeight = 32): void {
     jest.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(width);
     jest.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(height);
-    jest.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(120);
-    jest.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(32);
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        if (!this.classList.contains('insight-selection-popup')) return original.call(this);
+        const natural = this.dataset.layout === 'normal' ? normal : compact;
+        const size = this.style.width ? parseFloat(this.style.width) : natural;
+        const measured = this.style.maxWidth === 'none' ? size : Math.min(size, parseFloat(this.style.maxWidth));
+        return rect(parseFloat(this.style.left) || 0, parseFloat(this.style.top) || 0, measured, barHeight);
+    });
 }
 
 test.each([
@@ -87,8 +93,8 @@ test.each([
     { height: 100, x: 2, y: 12, bottom: 20, left: 8, top: 28 },
     { height: 100, x: 218, y: 80, bottom: 95, left: 92, top: 40 },
     { height: 35, x: 110, y: 12, bottom: 30, left: 92, top: 1 },
-    { width: 123, height: 32, x: 0, y: 12, bottom: 30, left: 1, top: 0 },
-    { width: 120, height: 32, x: 120, y: 12, bottom: 30, left: 0, top: 0 },
+    { width: 123, height: 32, x: 0, y: 12, bottom: 30, left: 8, top: 0 },
+    { width: 120, height: 32, x: 120, y: 12, bottom: 30, left: 8, top: 0 },
 ])('term popup fits the viewport at x=$x, height=$height', ({ width = 220, height, x, y, bottom, left, top }) => {
     dimensions(width, height);
     render(<SelectionFloatBar mode="term" rawText="SDMA" onInsert={jest.fn()} onClose={jest.fn()}
@@ -133,7 +139,6 @@ test.each([{ rects: [] }, { rects: [rect(0, 10, 0), rect(40, Infinity)] }])('inv
 function dragElements(): { bar: HTMLElement; handle: HTMLElement } {
     const bar = document.querySelector('.insight-selection-popup') as HTMLElement;
     const handle = bar.querySelector('.insight-selection-drag-handle') as HTMLElement;
-    bar.getBoundingClientRect = () => rect(parseFloat(bar.style.left), parseFloat(bar.style.top), 120, 32);
     return { bar, handle };
 }
 
@@ -155,6 +160,52 @@ function capture(handle: HTMLElement): jest.Mock {
 }
 
 const press = { clientX: 65, clientY: 70, button: 0, buttons: 1 };
+
+test.each([
+    { width: 231, normal: 215, compact: 179, layout: 'normal', left: 8 },
+    { width: 231, normal: 215.25, compact: 179.25, layout: 'compact', left: 43 },
+    { width: 285, normal: 268.5, compact: 232.5, layout: 'normal', left: 8 },
+    { width: 249, normal: 269, compact: 233, layout: 'compact', left: 8 },
+    { width: 249, normal: 269.25, compact: 233.25, layout: 'overflow', left: 8 },
+    { width: 80, normal: 215, compact: 179, layout: 'overflow', left: 8 },
+])('natural widths $normal/$compact select $layout in a $width px viewport', ({ width, normal, compact, layout, left }) => {
+    dimensions(width, 200, normal, compact, 32.25);
+    const close = jest.fn();
+    render(<SelectionFloatBar mode="term" rawText="SDMA" onInsert={jest.fn()} onClose={close} anchor={rect(width - 2, 100)} />);
+    const { bar, handle } = dragElements();
+    expect(bar.dataset.layout).toBe(layout);
+    expect(bar.style.maxWidth).toBe(`${width - 16}px`);
+    expect(bar.style.width).toBe(layout === 'overflow' ? `${width - 16}px` : '');
+    expectPosition(bar, `${left}px`, '59px');
+    capture(handle);
+    fireEvent.pointerDown(handle, press);
+    fireEvent.pointerMove(handle, { ...press, clientX: 500, clientY: 500 });
+    expectPosition(bar, `${left}px`, '159px');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(handle.classList.contains('is-dragging')).toBe(false);
+});
+
+test('overflow excludes the scrollbar and reanchoring measures natural widths again', () => {
+    dimensions(180, 200, 215, 179);
+    expect(window.innerWidth).toBeGreaterThan(document.documentElement.clientWidth);
+    const view = (): JSX.Element => <SelectionFloatBar mode="term" rawText="SDMA" onInsert={jest.fn()} onClose={jest.fn()} anchor={rect(300, 100)} />;
+    const { rerender } = render(view());
+    const { bar } = dragElements();
+    expect(bar.dataset.layout).toBe('overflow');
+    expect([bar.style.width, bar.style.maxWidth]).toEqual(['164px', '164px']);
+
+    const clientWidth = jest.spyOn(document.documentElement, 'clientWidth', 'get');
+    clientWidth.mockReturnValue(210);
+    rerender(view());
+    expect(bar.dataset.layout).toBe('compact');
+    expect(bar.style.width).toBe('');
+    clientWidth.mockReturnValue(320);
+    rerender(view());
+    expect(bar.dataset.layout).toBe('normal');
+    expect([bar.style.width, bar.style.maxWidth]).toEqual(['', '304px']);
+    expectPosition(bar, '97px', '60px');
+});
 
 test('only the primary left pointer can drag the handle; captured moves clamp all four corners without window listeners', () => {
     const { bar, handle } = popup();
@@ -302,6 +353,20 @@ test('a new text selection repositions the open popup, and Escape ends a capture
     } finally {
         await act(async () => detach());
     }
+});
+
+test.each([
+    { text: 'A'.repeat(59), title: 'A'.repeat(59) },
+    { text: 'A'.repeat(60), title: 'A'.repeat(60) },
+    { text: 'A'.repeat(61), title: 'A'.repeat(60) + '...' },
+    { text: 'A'.repeat(500), title: 'A'.repeat(60) + '...' },
+    { text: 'A'.repeat(59) + '🔎', title: 'A'.repeat(59) + '...' },
+    { text: 'A'.repeat(59) + ' B', title: 'A'.repeat(59) + '...' },
+    { text: 'A'.repeat(58) + '  \n  B', title: 'A'.repeat(58) + ' B' },
+])('term titles normalize before clipping and keep the original evidence (case $#)', ({ text, title }) => {
+    const item = termSelection('timeline', text);
+    expect(item.title).toBe(title);
+    expect(item.evidence?.selectedText?.text).toBe(text);
 });
 
 test('mouseup captures a static term without a project and the copy action keeps line breaks', async () => {

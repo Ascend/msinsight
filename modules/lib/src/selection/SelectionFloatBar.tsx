@@ -51,13 +51,21 @@ function fitPosition(position: number, freeSpace: number): number {
     return margin < MARGIN ? margin : Math.max(margin, Math.min(position, freeSpace - margin));
 }
 
+function viewportWidth(): number {
+    return document.documentElement.clientWidth || window.innerWidth;
+}
+
 function viewportHeight(): number {
     return document.documentElement.clientHeight || window.innerHeight;
 }
 
+function barRect(node: HTMLElement): Pick<DOMRect, 'left' | 'top' | 'width' | 'height'> {
+    const { left, top, width, height } = node.getBoundingClientRect();
+    return { left, top, width: Math.ceil(width), height: Math.ceil(height) };
+}
+
 function positionBar(node: HTMLElement, left: number, top: number, width: number, height: number): void {
-    const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
-    node.style.left = `${fitPosition(left, viewportWidth - width)}px`;
+    node.style.left = `${fitPosition(left, viewportWidth() - width)}px`;
     node.style.top = `${fitPosition(top, viewportHeight() - height)}px`;
 }
 
@@ -109,7 +117,7 @@ export function SelectionFloatBar(props: FloatProps): JSX.Element {
         if (!node || event.button !== 0 || !event.isPrimary || dragRef.current) return;
         event.preventDefault();
         const { currentTarget: target, pointerId, clientX: startX, clientY: startY } = event;
-        const { left, top, width, height } = node.getBoundingClientRect();
+        const { left, top, width, height } = barRect(node);
         const captured = tryCapture(target, pointerId);
         dragRef.current = { pointerId, target, startX, startY, left, top, width, height, captured };
         target.classList.add('is-dragging');
@@ -127,7 +135,17 @@ export function SelectionFloatBar(props: FloatProps): JSX.Element {
         finishDrag();
         const node = bar.current;
         if (!node) return;
-        const { offsetWidth: width, offsetHeight: height } = node;
+        const available = Math.max(0, viewportWidth() - MARGIN * 2);
+        node.dataset.layout = 'normal';
+        node.style.width = '';
+        node.style.maxWidth = 'none';
+        if (node.getBoundingClientRect().width > available) {
+            node.dataset.layout = 'compact';
+            if (node.getBoundingClientRect().width > available) node.dataset.layout = 'overflow';
+        }
+        node.style.maxWidth = `${available}px`;
+        node.style.width = node.dataset.layout === 'overflow' ? `${available}px` : '';
+        const { width, height } = barRect(node);
         const above = anchor.top;
         const below = viewportHeight() - anchor.bottom;
         const required = height + GAP + MARGIN;

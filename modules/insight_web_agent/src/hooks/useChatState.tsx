@@ -79,6 +79,8 @@ interface ChatStateValue {
     preparingMessage?: ChatMessage;
     input: string;
     composerChips?: ComposerChip[];
+    hasDraftChips?: boolean;
+    composition?: ReturnType<typeof useSelectionDraft>['composition'];
     undoSelectionEdit?: () => boolean;
     redoSelectionEdit?: () => boolean;
     canUndoSelection?: boolean;
@@ -201,12 +203,15 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
     const [state, setState] = useState<ChatState>(initialState);
     const [updatingConfig, setUpdatingConfig] = useState(false);
     const composerRef = useRef<HTMLTextAreaElement>(null);
-    const editor = useSelectionDraft(composerRef, state.activeAgentName, state.activeSessionId);
-    const { draft, setDraft, setInput, bridge, current: liveDraft, restore, setRecovery } = editor;
-    const history = draft.history?.sessionId === state.activeSessionId && draft.history?.agent === state.activeAgentName
+    // A creation receipt changes the server ID, not the owner of the next draft.
+    const draftSessionKeys = useRef(new Map<string | undefined, string>());
+    const draftSessionKey = draftSessionKeys.current.get(state.activeSessionId) ?? state.activeSessionId;
+    const editor = useSelectionDraft(composerRef, state.activeAgentName, draftSessionKey);
+    const { draft, preview, composition, setDraft, setInput, bridge, current: liveDraft, restore, setRecovery } = editor;
+    const history = draft.history?.sessionId === draftSessionKey && draft.history?.agent === state.activeAgentName
         ? draft.history
         : undefined;
-    const input = history ? history.entries[history.index] : draft.text;
+    const input = preview?.text ?? (history ? history.entries[history.index] : draft.text);
     const moveInputHistory = (direction: -1 | 1): boolean => {
         if (!history && direction === 1) return false;
         const entries = history?.entries ?? activeMessages(state).flatMap(({ role, content, hasGeneratedImageTitle }) => {
@@ -216,10 +221,11 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         });
         if (!entries.length) return false;
         const index = Math.max(0, (history?.index ?? entries.length) + direction);
+        composition.flush();
         setDraft({
-            ...draft,
+            ...liveDraft.current,
             history: index < entries.length
-                ? { entries, index, sessionId: state.activeSessionId, agent: state.activeAgentName }
+                ? { entries, index, sessionId: draftSessionKey, agent: state.activeAgentName }
                 : undefined,
         });
         return true;
@@ -792,6 +798,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
     const createDraftSession = async (preserveInput = false): Promise<void> => {
         setWelcomeAnimationRequest((current) => current + 1);
         if (!preserveInput) {
+            draftSessionKeys.current.delete(undefined);
             editor.replace({ text: '', chips: [] });
             setImages([]);
         }
@@ -945,21 +952,26 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
 
     const sendMessage = async (): Promise<void> => {
         if (updatingConfig || sessionLoading || sessionLoadFailed) return;
-        if (uncertain) return checkReceipt(uncertain);
-        const attached = !history && draft.chips.length > 0;
-        const text = attached ? input : input.trim();
+        if (composition.isActive() || draft !== liveDraft.current) return;
+        composition.flush();
+        // A synchronous IME commit can replace the draft before React renders it.
+        const ready = liveDraft.current;
+        const entry = ready === draft ? history : undefined;
+        if (!entry && ready.uncertain) return checkReceipt(ready.uncertain);
+        const attached = !entry && ready.chips.length > 0;
+        const text = attached ? ready.text : (entry ? entry.entries[entry.index] : ready.text).trim();
         if (!text && !images.length) return;
         const prompt: QueuedPrompt = {
             text,
             images: images.map(image => ({ ...image })),
-            promptPreset: history ? undefined : draft.promptPreset,
+            promptPreset: entry ? undefined : ready.promptPreset,
             selectionAgent: state.activeAgentName,
             mode: state.isDraftSession ? state.draftMode : undefined,
             effort: state.isDraftSession ? activeDraftEffort(state) : undefined,
         };
         if (attached) {
             try {
-                prompt.selection = freezeSelectionPrompt(draft, bridge.context);
+                prompt.selection = freezeSelectionPrompt(ready, bridge.context);
                 prompt.selectionRevision = bridge.context?.compareRevision;
                 prompt.selectionProject = projectRef.current;
             } catch (error) {
@@ -967,7 +979,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
                 return;
             }
         }
-        if (!editor.consume()) return;
+        if (!editor.consume(ready)) return;
         setScrollToLatestRequest((current) => current + 1);
         setImages([]);
         if (activePendingPrompt(state)) {
@@ -1050,6 +1062,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
             if (!ownsRun()) return;
             if (optimisticSession && body.sessionId) {
                 if ((activeSends.current.get(body.sessionId)?.runId ?? 0) > runId) return;
+                draftSessionKeys.current.set(body.sessionId, optimisticSession.sessionId);
                 activeSends.current.set(body.sessionId, run);
                 const saved = origin && projectViews.current.get(projectKey(agent, origin));
                 if (saved?.sessionId === optimisticSession.sessionId) saved.sessionId = body.sessionId;
@@ -1057,18 +1070,24 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
             setState((current) => applyPromptSessionResult(current, prompt, optimisticSession, body));
         } catch (error) {
             if (!ownsRun()) return;
+            const owner = stateRef.current;
+            if (optimisticSession && owner.activeSessionId === ownerId && !owner.sessionRecords[ownerId]?.queuedPrompts.length) {
+                // Failed creation returns the active conversation to the unsaved draft.
+                draftSessionKeys.current.set(undefined, ownerId);
+            }
             if (controller.signal.aborted && !(error instanceof UnknownAcceptance)) {
                 if (optimisticSession) setState(current => markPromptFailed(current, optimisticSession, sessionId));
                 return;
             }
             setState((current) => markPromptFailed(current, optimisticSession, sessionId));
+            const sameSession = owner.activeSessionId === sessionId || owner.activeSessionId === ownerId;
+            const sameProject = origin?.name === projectRef.current?.name && origin?.path === projectRef.current?.path;
+            if (sameSession && sameProject) composition.flush();
+            const emptyDraft = !liveDraft.current.text && !composition.hasPending();
             if (prompt.selection) {
                 const unconfirmed = error instanceof UnknownAcceptance;
                 const original = unconfirmed ? error.prompt ?? prompt : prompt;
-                const owner = stateRef.current;
-                const sameSession = owner.activeSessionId === sessionId || owner.activeSessionId === ownerId;
-                const sameProject = origin?.name === projectRef.current?.name && origin?.path === projectRef.current?.path;
-                if (sameProject && sameSession && owner.activeAgentName === prompt.selectionAgent && !liveDraft.current.text &&
+                if (sameProject && sameSession && owner.activeAgentName === prompt.selectionAgent && emptyDraft &&
                     !liveDraft.current.history && !latestImages.current.length) {
                     restore(original, unconfirmed);
                     setImages(original.images);
@@ -1077,8 +1096,8 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
                 }
                 showError(error);
             } else {
-                if (stateRef.current.activeSessionId === ownerId) {
-                    if (!liveDraft.current.text) setDraft({ text: prompt.text, promptPreset: prompt.promptPreset, chips: [] });
+                if (owner.activeSessionId === ownerId) {
+                    if (emptyDraft) setDraft({ text: prompt.text, promptPreset: prompt.promptPreset, chips: [] });
                     setImages(current => current.length ? current : prompt.images);
                 }
                 showError(error);
@@ -1090,7 +1109,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
                 else activeSends.current.set(ownerId, run);
             }
         }
-    }, [refreshInitialState, bridge, liveDraft, restore, setDraft, setRecovery]);
+    }, [refreshInitialState, bridge, composition, liveDraft, restore, setDraft, setRecovery]);
 
     const resumeWorkspaceAnalysis = useCallback(async (): Promise<void> => {
         const current = stateRef.current;
@@ -1420,12 +1439,13 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
     useLayoutEffect(() => {
         const previous = projectRef.current;
         projectRef.current = project;
+        composition.cancel();
         if (!project || (previous?.name === project.name && previous.path === project.path)) return;
         if (!state.initialized || state.switchingAgent || !initialSessionInitializedRef.current) return;
         const agent = state.activeAgentName;
         const selected = state.sessions.find(item => item.sessionId === state.activeSessionId);
         if (previous && (state.isDraftSession || (selected && matchesProject(selected, previous)))) {
-            projectViews.current.set(projectKey(agent, previous), { sessionId: state.activeSessionId, draft, images });
+            projectViews.current.set(projectKey(agent, previous), { sessionId: state.activeSessionId, draft: liveDraft.current, images });
         }
         const saved = projectViews.current.get(projectKey(agent, project));
         const candidates = state.sessions.filter(item => matchesProject(item, project));
@@ -1459,7 +1479,9 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         sessionLoadBlockedReason: activeRecord?.loadBlockedReason,
         preparingMessage: activeRecord?.preparingMessage,
         input,
-        composerChips: history ? [] : draft.chips,
+        composerChips: preview?.chips ?? (history ? [] : draft.chips),
+        hasDraftChips: !history && draft.chips.length > 0,
+        composition,
         undoSelectionEdit: history ? undefined : editor.undoEdit,
         redoSelectionEdit: history ? undefined : editor.redoEdit,
         canUndoSelection: !history && editor.canUndoSelection,
@@ -1503,7 +1525,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         refreshAgents,
         applyAgentConfigSnapshot,
         respondToPermission,
-    }), [images, draft, state, project, scrollToLatestRequest, welcomeAnimationRequest, editor.recovery, updatingConfig]);
+    }), [images, draft, preview, composition, state, project, scrollToLatestRequest, welcomeAnimationRequest, editor.recovery, updatingConfig]);
 
     return <ChatStateContext.Provider value={value}>{children}</ChatStateContext.Provider>;
 };

@@ -62,15 +62,40 @@ export function refreshEvidence(value: EditorValue, context: SelectionContext): 
     return changed ? { ...value, chips } : value;
 }
 
-// The caret disambiguates identical tokens on either side of a deletion when no pre-edit range is available.
-function inferRange(old: string, text: string, cursor?: number): [number, number] {
+function inferRange(old: string, text: string, cursor: number | undefined, chips: ComposerChip[]): [number, number] {
+    // An IME may keep selectionStart at the start of the composition, not after the inserted text.
+    const limit = Math.min(old.length, text.length);
+    let prefix = 0;
+    let suffix = 0;
+    while (prefix < limit && old[prefix] === text[prefix]) prefix++;
+    while (suffix < limit && old[old.length - 1 - suffix] === text[text.length - 1 - suffix]) suffix++;
+    if (prefix + suffix <= limit) return [prefix, old.length - suffix];
+
+    // Overlapping matches allow the same edit at multiple positions. Only then use the caret.
     const delta = text.length - old.length;
-    const limit = Math.min(text.length, old.length, cursor ?? Infinity, cursor === undefined ? Infinity : cursor - delta);
-    let start = 0;
-    while (start < limit && old[start] === text[start]) start++;
-    let end = old.length;
-    while (end > start && end + delta > start && old[end - 1] === text[end + delta - 1]) end--;
-    return [start, end];
+    const deleted = Math.max(-delta, 0);
+    const low = limit - suffix;
+    const high = prefix;
+    const hint = cursor === undefined ? high : Math.max(low, Math.min(high, cursor - Math.max(delta, 0)));
+    const candidates = [hint, high, low];
+    for (const { start, end } of chips) candidates.push(start, end, start - deleted, end - deleted);
+
+    let best = hint;
+    let bestDistance = Infinity;
+    let fewestRemoved = Infinity;
+    for (const start of candidates) {
+        const distance = Math.abs(start - hint);
+        if (start < low || start > high || distance > bestDistance) continue;
+        const end = start + deleted;
+        const touched = chips.filter(chip => start < chip.end && end > chip.start);
+        if (touched.some(chip => start > chip.start || end < chip.end)) continue;
+        if (distance === bestDistance && touched.length >= fewestRemoved) continue;
+        best = start;
+        bestDistance = distance;
+        fewestRemoved = touched.length;
+        if (distance === 0) break;
+    }
+    return [best, best + deleted];
 }
 
 export function editSelectionText(previous: EditorValue, text: string, cursor?: number, replacedRange?: [number, number]): EditorValue {
@@ -81,7 +106,7 @@ export function editSelectionText(previous: EditorValue, text: string, cursor?: 
     const exact = Number.isInteger(from) && Number.isInteger(to) && from >= 0 && from <= to && to <= old.length &&
         to + delta >= from && text.startsWith(old.slice(0, from)) && text.endsWith(old.slice(to));
     if (old === text && (!exact || from === to)) return previous;
-    const [start, end] = exact ? [from, to] : inferRange(old, text, cursor);
+    const [start, end] = exact ? [from, to] : inferRange(old, text, cursor, chips);
     const [left, right] = atomicRange(chips, start, end);
     // Without the original selection, shared replacement text may belong to the user.
     if ((left !== start || right !== end) && (exact || start === end || end + delta === start)) {

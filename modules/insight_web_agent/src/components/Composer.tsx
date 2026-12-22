@@ -22,7 +22,7 @@ import { ArrowUpOutlined } from '@ant-design/icons';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { Tooltip } from '@insight/lib/components';
-import { createImeCompositionTracker } from '../imeComposition';
+import { createImeCompositionTracker, isImeKeyEvent } from '../imeComposition';
 import type { AvailableCommand, AvailableSkill, ConfigOption, ContextUsage } from '../types';
 import { useChatState } from '../hooks/useChatState';
 import arrowDownIcon from '../icons/arrow-down.svg';
@@ -392,6 +392,7 @@ const Container = styled.div`
     .selection-overlay {
         position: absolute;
         inset: 0 auto auto 0;
+        width: 100%;
         white-space: pre-wrap;
         overflow-wrap: break-word;
         pointer-events: none;
@@ -655,7 +656,7 @@ export const Composer = (): JSX.Element => {
     const [queueExpanded, setQueueExpanded] = useState(true);
     const { t } = useTranslation('insightWebAgent');
     const {
-        composerChips = [], undoSelectionEdit, redoSelectionEdit, canUndoSelection, canRedoSelection, recoverSelection, checkingAcceptance,
+        composerChips = [], hasDraftChips, composition, undoSelectionEdit, redoSelectionEdit, canUndoSelection, canRedoSelection, recoverSelection, checkingAcceptance,
         sessionLoading, sessionLoadFailed, setEffort, updatingConfig,
         activeAgentName, agentInfo, addImages, availableCommands, availableSkills, browsingInputHistory, moveInputHistory, cancelMessage, clearQueuedPrompts, composerRef, configOptions, configOptionsLoading, contextUsage, currentSessionId, images, input, pendingPrompt, queuedCount, queuedPrompts, removeImage, removeQueuedPrompt, sendMessage, setInput, setMode, setModel,
     } = useChatState();
@@ -690,14 +691,23 @@ export const Composer = (): JSX.Element => {
         };
         resize();
         if (typeof ResizeObserver === 'undefined') return undefined;
-        let previousWidth = textarea.clientWidth;
-        const observer = new ResizeObserver(() => {
-            if (textarea.clientWidth === previousWidth) return;
-            previousWidth = textarea.clientWidth;
-            resize();
+        let previousWidth = textarea.getBoundingClientRect().width;
+        let frame: number | undefined;
+        const observer = new ResizeObserver(entries => {
+            const width = entries[entries.length - 1]?.contentRect.width ?? textarea.getBoundingClientRect().width;
+            if (Math.abs(width - previousWidth) < 0.01) return;
+            previousWidth = width;
+            if (frame !== undefined) return;
+            frame = requestAnimationFrame(() => {
+                frame = undefined;
+                resize();
+            });
         });
         observer.observe(textarea);
-        return () => observer.disconnect();
+        return () => {
+            if (frame !== undefined) cancelAnimationFrame(frame);
+            observer.disconnect();
+        };
     }, [composerRef, input, chip]);
     const modelConfig = getModelConfig(configOptions);
     const modelOptions = useMemo(() => modelDisplayOptions(flattenConfigValues(modelConfig?.options ?? []),
@@ -759,6 +769,7 @@ export const Composer = (): JSX.Element => {
             cancelMessage();
             return;
         }
+        if (ime.isComposing()) return;
         sendMessage();
         const textarea = composerRef?.current;
         if (textarea && document.activeElement !== textarea) {
@@ -767,7 +778,8 @@ export const Composer = (): JSX.Element => {
     };
 
     const replacedRange = useRef<[number, number]>();
-    const structuredHistory = composerChips.length > 0 || canUndoSelection === true || canRedoSelection === true;
+    const handledComposition = useRef<Event>();
+    const structuredHistory = hasDraftChips === true || composerChips.length > 0 || canUndoSelection === true || canRedoSelection === true;
     const commitInput = (text: string): void => {
         const range = replacedRange.current;
         replacedRange.current = undefined;
@@ -775,6 +787,7 @@ export const Composer = (): JSX.Element => {
         else setInput(text);
     };
     const replaySelection = (redo: boolean): void => {
+        ime.reset();
         replacedRange.current = undefined;
         const replay = redo ? redoSelectionEdit : undoSelectionEdit;
         if (replay?.()) markDraftEdited();
@@ -804,26 +817,42 @@ export const Composer = (): JSX.Element => {
         return false;
     };
 
+    // A language or window switch can drop compositionend. Commit the last preview before the new edit.
+    const recoverComposition = (event: Partial<InputEvent>): void => {
+        if (event.isComposing === false && !event.inputType?.includes('Composition') && (ime.isComposing() || composition?.isActive())) {
+            ime.reset();
+            composition?.flush(true);
+        }
+    };
+
+    // Settling an IME edit can re-render between history beforeinput and its fallback.
+    const historyFallback = useRef<number>();
+    useLayoutEffect(() => () => window.clearTimeout(historyFallback.current), [activeAgentName, currentSessionId, structuredHistory]);
+
     // execCommand can emit input alone. Let the browser advance its own Undo/Redo stack,
     // but only restore drafts from structured history, never from the textarea text.
     useLayoutEffect(() => {
+        if (composition && ime.isComposing() && !composition.isActive()) ime.reset();
         const editor = composerRef.current;
-        if (!editor || !structuredHistory) return;
-        let fallback: number | undefined;
+        if (!editor || (!structuredHistory && !composition)) return;
         const onInput = (event: Event): void => {
-            window.clearTimeout(fallback);
-            if (isHistoryInput(event)) replaySelection(event.inputType === 'historyRedo');
+            window.clearTimeout(historyFallback.current);
+            // React may omit onChange when WebKit commits the same value as the last preview.
+            if ((event as InputEvent).inputType === 'insertFromComposition' && composition?.update(editor.value, true)) handledComposition.current = event;
+            if (structuredHistory && isHistoryInput(event) && !event.isComposing) replaySelection(event.inputType === 'historyRedo');
         };
         const beforeInput = (event: InputEvent): void => {
-            window.clearTimeout(fallback);
-            if (event.isComposing || event.defaultPrevented) return;
-            if (isHistoryInput(event)) {
+            window.clearTimeout(historyFallback.current);
+            if (event.isComposing || event.defaultPrevented || event.inputType?.includes('Composition')) return;
+            if (structuredHistory && isHistoryInput(event)) {
                 // A microtask can run between trusted beforeinput and input events.
-                fallback = window.setTimeout(() => {
+                historyFallback.current = window.setTimeout(() => {
                     if (!event.defaultPrevented) replaySelection(event.inputType === 'historyRedo');
                 }, 0);
                 return;
             }
+            recoverComposition(event);
+            composition?.flush();
             const key = event.inputType === 'deleteContentBackward'
                 ? 'Backspace'
                 : event.inputType === 'deleteContentForward' ? 'Delete' : undefined;
@@ -832,7 +861,6 @@ export const Composer = (): JSX.Element => {
         editor.addEventListener('beforeinput', beforeInput);
         editor.addEventListener('input', onInput);
         return () => {
-            window.clearTimeout(fallback);
             editor.removeEventListener('beforeinput', beforeInput);
             editor.removeEventListener('input', onInput);
         };
@@ -856,23 +884,25 @@ export const Composer = (): JSX.Element => {
 
     const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
         const isPlainEnter = event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey;
+        const imeKey = ime.shouldIgnoreShortcut(event);
+        if (!imeKey && !isPlainEnter) composition?.flush();
         // Key code 229 alone does not mean a composition is in progress.
         if ((event.key === 'Backspace' || event.key === 'Delete') && prepareEdit(event.currentTarget, event.key)) {
             event.preventDefault();
             return;
         }
-        if (ime.shouldIgnoreShortcut(event)) return;
-        if (ime.consumeSuppressedEnter(event)) {
-            event.preventDefault();
-            return;
-        }
-        if (structuredHistory && (event.ctrlKey || event.metaKey) && !event.altKey) {
+        if (structuredHistory && (event.ctrlKey || event.metaKey) && !event.altKey && !isImeKeyEvent(event)) {
             const key = event.key.toLowerCase();
             if (key === 'z' || key === 'y') {
                 event.preventDefault();
                 replaySelection(key === 'y' || event.shiftKey);
                 return;
             }
+        }
+        if (imeKey) return;
+        if (ime.consumeSuppressedEnter(event)) {
+            event.preventDefault();
+            return;
         }
         if (composerChips.length) {
             const editor = event.currentTarget;
@@ -951,6 +981,7 @@ export const Composer = (): JSX.Element => {
     const handlePaste = async (event: any): Promise<void> => {
         const files = getPastedImageFiles(event.clipboardData);
         if (!files.length) {
+            composition?.flush();
             prepareEdit(event.currentTarget);
         } else {
             event.preventDefault();
@@ -1029,10 +1060,15 @@ export const Composer = (): JSX.Element => {
                         {composerChips.length > 0 && <SelectionOverlay text={input} chips={composerChips} composer={composerRef} />}
                         <textarea
                             ref={composerRef}
+                            autoCorrect="off"
+                            autoCapitalize="off"
+                            spellCheck={false}
                             aria-autocomplete={showCommandMenu ? 'list' : undefined}
                             aria-controls={showCommandMenu ? commandMenuId : undefined}
                             aria-activedescendant={showCommandMenu ? `${commandMenuId}-${activeCommandIndex}` : undefined}
                             onBlur={() => {
+                                composition?.blur();
+                                ime.reset();
                                 replacedRange.current = undefined;
                                 setInputFocused(false);
                                 setChipSelection(undefined);
@@ -1042,17 +1078,28 @@ export const Composer = (): JSX.Element => {
                                 if (chipRef.current) chipRef.current.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
                             }}
                             onChange={(event) => {
-                                if (structuredHistory && isHistoryInput(event.nativeEvent)) return;
+                                const native = event.nativeEvent as InputEvent;
+                                if (structuredHistory && isHistoryInput(native)) return;
                                 markDraftEdited();
                                 if (browsingInputHistory) setInsertedItem(chip);
+                                if (native === handledComposition.current) return;
+                                recoverComposition(native);
+                                if (composition && (composition.update(event.target.value) || native.isComposing)) return;
                                 commitInput(event.target.value);
                             }}
-                            onCompositionEnd={ime.onCompositionEnd}
-                            onBeforeInput={event => prepareEdit(event.currentTarget)}
+                            onCompositionEnd={event => {
+                                ime.onCompositionEnd();
+                                replacedRange.current = undefined;
+                                composition?.end(event.currentTarget.value);
+                            }}
+                            onBeforeInput={event => {
+                                if (event.nativeEvent.type !== 'compositionend') prepareEdit(event.currentTarget);
+                            }}
                             onDrop={event => {
                                 if (!composerChips.length) return;
                                 const text = event.dataTransfer.getData('text/plain');
                                 if (!text) return;
+                                composition?.flush();
                                 prepareEdit(event.currentTarget);
                                 event.preventDefault();
                                 markDraftEdited();
@@ -1061,7 +1108,12 @@ export const Composer = (): JSX.Element => {
                                 commitInput(editor.value);
                             }}
                             onCompositionStart={event => {
-                                prepareEdit(event.currentTarget);
+                                const editor = event.currentTarget;
+                                if (composition) {
+                                    replacedRange.current = undefined;
+                                    guardSelection(editor);
+                                    composition.begin([editor.selectionStart, editor.selectionEnd]);
+                                } else prepareEdit(editor);
                                 ime.onCompositionStart();
                             }}
                             onCompositionUpdate={ime.onCompositionUpdate}
@@ -1127,6 +1179,7 @@ export const Composer = (): JSX.Element => {
                         aria-label={checkingAcceptance ? t('selection.check') : showStop ? t('cancel') : t('send')}
                         className={`send-button${showStop ? ' executing' : ''}`}
                         disabled={sessionUnavailable || (!showStop && (!hasDraft || updatingConfig))}
+                        onMouseDown={event => { if (!showStop && ime.isComposing()) event.preventDefault(); }}
                         onClick={submitOrCancel}
                         title={checkingAcceptance ? t('selection.check') : showStop ? t('cancel') : t('send')}
                         type="button"

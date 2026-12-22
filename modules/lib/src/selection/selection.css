@@ -63,8 +63,12 @@
     opacity: 1;
 }
 
-.insight-selection-popup button {
+.insight-selection-popup button[type="button"] {
+    -webkit-appearance: none;
+    appearance: none;
+    box-sizing: border-box;
     display: flex;
+    flex: none;
     align-items: center;
     gap: 6px;
     padding: 0 9px;
@@ -76,24 +80,47 @@
     cursor: pointer;
     white-space: nowrap;
     font-size: 13px;
+    letter-spacing: normal;
+    text-rendering: auto;
 }
 
-.insight-selection-popup button,
 .insight-selection-popup .insight-selection-label {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    flex: none;
+    white-space: nowrap;
 }
 
 .insight-selection-popup button > :first-child {
-    flex-shrink: 0;
+    flex: none;
 }
 
-@media (max-width: 240px) {
-    .insight-selection-popup button {
-        gap: 4px;
-        padding: 0 5px;
-    }
+.insight-selection-popup[data-layout="compact"] button,
+.insight-selection-popup[data-layout="overflow"] button {
+    gap: 2px;
+    padding: 0 2px;
+}
+
+.insight-selection-popup[data-layout="overflow"] {
+    width: calc(100vw - 16px);
+    overflow: hidden;
+    overflow: clip;
+}
+
+.insight-selection-popup[data-layout="overflow"] button {
+    flex: 0 1 auto;
+    min-width: 0;
+    justify-content: center;
+}
+
+/* Reserve the insert icon and padding; give Copy its natural width first. */
+.insight-selection-popup[data-layout="overflow"] button.insight-insert-selection {
+    flex: 1 0 20px;
+}
+
+.insight-selection-popup[data-layout="overflow"] .insight-selection-label {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .insight-selection-popup button:hover, .insight-selection-popup button:focus-visible {
@@ -101,6 +128,7 @@
 }
 
 .insight-selection-divider {
+    flex: none;
     width: 1px;
     height: 14px;
     margin: 0 2px;

@@ -104,6 +104,41 @@ test('equal tokens use UTF-16 offsets and retain their own identities during edi
     expect(editSelectionText(first, text, b.start).chips.map(c => c.selectionId)).toEqual(['A']);
 });
 
+test.each([
+    { cursor: 0, remaining: 'B' },
+    { cursor: 2, remaining: 'B' },
+    { cursor: 6, remaining: 'A' },
+])('deleting a repeated token with cursor $cursor keeps only $remaining', ({ cursor, remaining }) => {
+    const before = appendSelections({ text: '', chips: [] }, [selection('A'), selection('B')], context);
+    const after = editSelectionText(before, '# Add ', cursor);
+    expect(after.text).toBe('# Add ');
+    expect(freezeSelectionPrompt(after).attachments).toEqual([{ selectionId: remaining, token: '# Add', start: 0, end: 5 }]);
+});
+
+test('equally close deletions prefer removing literal text over an identical chip', () => {
+    const before = appendSelections({ text: '', chips: [] }, [{ ...selection('A'), title: 'FP16' }], context);
+    const after = editSelectionText({ ...before, text: before.text.repeat(2) }, before.text, 3);
+    expect(after).toEqual(before);
+});
+
+test.each(['中文', 'text', 'dd'])('typing %s against the chip after removing its space keeps the attachment', suffix => {
+    const before = appendSelections({ text: '', chips: [] }, [selection('A')], context);
+    const [chip] = before.chips;
+    const trimmed = editSelectionText(before, chip.token, chip.end);
+    const after = editSelectionText(trimmed, chip.token + suffix, chip.end);
+    expect(after.text).toBe(chip.token + suffix);
+    expect(freezeSelectionPrompt(after).attachments).toEqual(freezeSelectionPrompt(before).attachments);
+});
+
+test('inserting between chips with the caret at the insertion start shifts only the later attachment', () => {
+    const before = editor();
+    const [a, b] = freezeSelectionPrompt(before).attachments;
+    const text = before.text.slice(0, a.end) + '比较' + before.text.slice(a.end);
+    const after = editSelectionText(before, text, a.end);
+    expect(after.text).toBe(text);
+    expect(freezeSelectionPrompt(after).attachments).toEqual([a, { ...b, start: b.start + 2, end: b.end + 2 }]);
+});
+
 test('adjacent Chinese chips use one plain space and keep exact UTF-16 offsets', () => {
     const first = { ...selection('A'), title: '计算/通信概览' };
     const second = { ...selection('B'), title: '计算详情 ( Rank 8 )' };
@@ -156,16 +191,19 @@ test('a replacement spanning chips preserves both shared ends and aligns later e
     expect(freezeSelectionPrompt(result).attachments.map(c => c.selectionId)).toEqual(['C']);
 });
 
-function renderDraft(ids: string[], mode: 'light' | 'dark' = 'light'): { input: HTMLTextAreaElement; chips: () => string[]; draft: () => ReturnType<typeof editor> } {
-    const initial = appendSelections({ text: '', chips: [] }, ids.map(id => ({ ...selection(id), title: 'FP16' })), context);
+function renderDraft(items: Array<string | UiSelection>, mode: 'light' | 'dark' = 'light'): { input: HTMLTextAreaElement; chips: () => string[]; draft: () => ReturnType<typeof editor> } {
+    const selections = items.map(item => typeof item === 'string' ? { ...selection(item), title: 'FP16' } : item);
+    const initial = selections.length ? appendSelections({ text: '', chips: [] }, selections, context) : { text: '', chips: [] };
     let current = initial;
     (useChatState as jest.Mock).mockImplementation(function useDraftState() {
         const composerRef = React.useRef<HTMLTextAreaElement>(null);
         const state = useSelectionDraft(composerRef);
         React.useLayoutEffect(() => state.setDraft(initial), []);
-        current = state.draft;
+        current = state.preview ?? state.draft;
         return {
             composerRef,
+            composition: state.composition,
+            hasDraftChips: state.draft.chips.length > 0,
             input: current.text,
             composerChips: current.chips,
             setInput: state.setInput,
@@ -248,6 +286,352 @@ test('arrows skip the chip but leave its space to native caret movement', () => 
     input.setSelectionRange(a.end, a.end);
     expect(fireEvent.keyDown(input, { key: 'ArrowLeft' })).toBe(false);
     expect(input.selectionStart).toBe(a.start);
+});
+
+test('pinyin updates with selectionStart at 7 keep the highlight and attachment through commit', () => {
+    const { input, draft, chips } = renderDraft(['A']);
+    const prefix = input.value;
+    const { attachments } = freezeSelectionPrompt(draft());
+    input.setSelectionRange(7, 7);
+    fireEvent.compositionStart(input);
+    for (const data of ['n', 'ni', 'nihao', '你好']) {
+        fireEvent.compositionUpdate(input, { data });
+        const event = { inputType: 'insertCompositionText', data, isComposing: true, bubbles: true };
+        fireEvent(input, new InputEvent('beforeinput', event));
+        fireEvent.input(input, { ...event, target: { value: prefix + data, selectionStart: 7, selectionEnd: 7 + data.length } });
+        expect(input.value).toBe(prefix + data);
+        expect(chips()).toEqual(['A']);
+        expect(freezeSelectionPrompt(draft()).attachments).toEqual(attachments);
+    }
+    fireEvent.compositionEnd(input, { data: '你好' });
+    expect(input.value).toBe('# FP16 你好');
+    expect(chips()).toEqual(['A']);
+    expect(freezeSelectionPrompt(draft()).attachments).toEqual(attachments);
+});
+
+test('plain beforeinput after a missing compositionend moves the caret out of the ellipsis before insertion', () => {
+    const item = termSelection('timeline', 'A'.repeat(61));
+    const { input, draft, chips } = renderDraft([item]);
+    const { attachments } = freezeSelectionPrompt(draft());
+    const [{ token, end }] = attachments;
+    const prefix = input.value;
+    input.setSelectionRange(prefix.length, prefix.length);
+    fireEvent.compositionStart(input);
+    fireEvent.input(input, { isComposing: true, inputType: 'insertCompositionText', target: { value: prefix + 'ni' } });
+    input.setSelectionRange(end - 1, end - 1);
+    const event = { inputType: 'insertText', isComposing: false, data: '/', bubbles: true };
+    fireEvent(input, new InputEvent('beforeinput', event));
+    expect([input.selectionStart, input.selectionEnd]).toEqual([end, end]);
+    fireEvent.input(input, { ...event, target: { value: token + '/ ni', selectionStart: end + 1 } });
+    expect(input.value).toBe('# ' + 'A'.repeat(60) + '.../ ni');
+    expect(chips()).toEqual([item.id]);
+    expect(freezeSelectionPrompt(draft()).attachments).toEqual(attachments);
+    fireEvent.keyDown(input, { ctrlKey: true, key: 'z' });
+    expect(input.value).toBe(prefix + 'ni');
+    fireEvent.keyDown(input, { ctrlKey: true, key: 'z' });
+    expect(input.value).toBe(prefix);
+});
+
+test('plain input alone settles a missing compositionend and restores chip navigation', () => {
+    const { input, draft } = renderDraft(['A']);
+    const prefix = input.value;
+    const [chip] = draft().chips;
+    input.setSelectionRange(prefix.length, prefix.length);
+    fireEvent.compositionStart(input);
+    fireEvent.input(input, { isComposing: true, target: { value: prefix + 'ni' } });
+    fireEvent.input(input, { isComposing: false, inputType: 'insertText', target: { value: prefix + 'nix' } });
+    input.setSelectionRange(chip.end, chip.end);
+    expect(fireEvent.keyDown(input, { key: 'ArrowLeft' })).toBe(false);
+    expect(input.selectionStart).toBe(chip.start);
+    fireEvent.blur(input);
+    expect(input.value).toBe(prefix + 'nix');
+    fireEvent.keyDown(input, { ctrlKey: true, key: 'z' });
+    expect(input.value).toBe(prefix + 'ni');
+});
+
+test('composition input types and events without isComposing do not force a commit', () => {
+    const { input } = renderDraft(['A']);
+    const prefix = input.value;
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: prefix + 'n' } });
+    fireEvent(input, new Event('beforeinput', { bubbles: true }));
+    fireEvent.input(input, { inputType: 'insertCompositionText', isComposing: false, target: { value: prefix + 'ni' } });
+    fireEvent.blur(input);
+    expect(input.value).toBe(prefix);
+});
+
+function compose(input: HTMLTextAreaElement, updates: string[], webkit = false): void {
+    const prefix = input.value;
+    input.setSelectionRange(prefix.length, prefix.length);
+    fireEvent.compositionStart(input);
+    const final = updates[updates.length - 1];
+    for (const data of updates) {
+        const commit = webkit && data === final;
+        if (commit) fireEvent.compositionEnd(input, { data });
+        else fireEvent.compositionUpdate(input, { data });
+        const inputType = commit ? 'insertFromComposition' : 'insertCompositionText';
+        fireEvent(input, new InputEvent('beforeinput', { inputType, isComposing: !commit, bubbles: true }));
+        fireEvent.input(input, { inputType, isComposing: !commit, target: { value: prefix + data } });
+    }
+    if (!webkit) fireEvent.compositionEnd(input, { data: final });
+}
+
+test.each([{ webkit: false, ctrlKey: true }, { webkit: true, metaKey: true }])('one undo per confirmed phrase (WebKit: $webkit)', ({ webkit, ...modifier }) => {
+    const { input, chips } = renderDraft(['A']);
+    const prefix = input.value;
+    compose(input, ['n', 'ni', 'nihao', '你好'], webkit);
+    compose(input, ['s', 'shijie', '世界'], webkit);
+    expect(input.value).toBe(prefix + '你好世界');
+    for (const text of ['你好', '']) {
+        fireEvent.keyDown(input, { ...modifier, key: 'z' });
+        expect(input.value).toBe(prefix + text);
+    }
+    for (const text of ['你好', '你好世界']) {
+        fireEvent.keyDown(input, { ...modifier, key: 'z', shiftKey: true });
+        expect(input.value).toBe(prefix + text);
+        expect(chips()).toEqual(['A']);
+    }
+});
+
+test('cancelling over a selected chip preserves its identity and the prior redo entry', () => {
+    const { input, chips, draft } = renderDraft(['A']);
+    const original = draft();
+    fireEvent.change(input, { target: { value: original.text + 'next' } });
+    fireEvent.keyDown(input, { ctrlKey: true, key: 'z' });
+    input.setSelectionRange(1, 4);
+    fireEvent.compositionStart(input);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 6]);
+    fireEvent.input(input, { isComposing: true, target: { value: 'pin ' } });
+    expect(chips()).toEqual([]);
+    fireEvent.input(input, { isComposing: true, target: { value: original.text } });
+    fireEvent.compositionEnd(input, { data: '' });
+    expect(chips()).toEqual(['A']);
+    fireEvent.keyDown(input, { ctrlKey: true, key: 'y' });
+    expect(input.value).toBe(original.text + 'next');
+    expect(draft().chips).toEqual(original.chips);
+});
+
+test('blur discards unfinished pinyin, but confirms an ending phrase before the next edit', () => {
+    const { input } = renderDraft(['A']);
+    const prefix = input.value;
+    fireEvent.compositionStart(input);
+    fireEvent.input(input, { isComposing: true, target: { value: prefix + 'pin' } });
+    fireEvent.blur(input);
+    expect(input.value).toBe(prefix);
+    compose(input, ['ni', '你']);
+    fireEvent.blur(input);
+    fireEvent.change(input, { target: { value: prefix + '你!' } });
+    fireEvent.keyDown(input, { ctrlKey: true, key: 'z' });
+    expect(input.value).toBe(prefix + '你');
+    fireEvent.keyDown(input, { ctrlKey: true, key: 'z' });
+    expect(input.value).toBe(prefix);
+});
+
+function renderInsertedDraft(): ReturnType<typeof renderDraft> & { handlers: Parameters<SelectionBridge['connect']>[0] } {
+    const connect = jest.spyOn(SelectionBridge.prototype, 'connect');
+    const view = renderDraft([]);
+    const [handlers] = connect.mock.calls[0];
+    connect.mockRestore();
+    act(() => handlers.insert([selection('A')], context));
+    return { ...view, handlers };
+}
+
+function previewPinyin(input: HTMLTextAreaElement): void {
+    const prefix = input.value;
+    input.setSelectionRange(prefix.length, prefix.length);
+    fireEvent.compositionStart(input);
+    fireEvent.input(input, { isComposing: true, target: { value: prefix + 'ni' } });
+}
+
+describe('IME history across missing or late events', () => {
+    beforeEach(() => { jest.useFakeTimers(); });
+    afterEach(() => { jest.useRealTimers(); });
+
+    test.each(['Ctrl+Z', 'Cmd+Z', 'beforeinput+input', 'beforeinput', 'input'])('%s cancels only the preview without compositionend', path => {
+        const { input, chips, draft } = renderInsertedDraft();
+        const original = draft();
+        expect(original.text).toBe('# Add ');
+        previewPinyin(input);
+        expect(input.value).toBe(original.text + 'ni');
+        if (path === 'Ctrl+Z' || path === 'Cmd+Z') {
+            fireEvent.keyDown(input, { key: 'z', ctrlKey: path === 'Ctrl+Z', metaKey: path === 'Cmd+Z' });
+        } else {
+            if (path !== 'input') beforeInput(input, 'historyUndo');
+            if (path !== 'beforeinput') fireEvent.input(input, { inputType: 'historyUndo', target: { value: '' } });
+            act(() => { jest.runOnlyPendingTimers(); });
+        }
+        expect(input.value).toBe(original.text);
+        expect(draft().chips).toEqual(original.chips);
+        fireEvent.keyDown(input, { ctrlKey: true, key: 'z' });
+        expect(input.value).toBe('');
+        expect(chips()).toEqual([]);
+        for (let i = 0; i < 2; i++) {
+            fireEvent.keyDown(input, { ctrlKey: true, key: 'y' });
+            expect(input.value).toBe(original.text);
+            expect(chips()).toEqual(['A']);
+        }
+    });
+
+    test.each(['historyUndo', 'late cancellation'])('%s preserves the original attachment and prior Redo', path => {
+        const { input, draft } = renderInsertedDraft();
+        const original = draft();
+        fireEvent.change(input, { target: { value: original.text + 'next' } });
+        fireEvent.keyDown(input, { ctrlKey: true, key: 'z' });
+        previewPinyin(input);
+        if (path === 'historyUndo') {
+            beforeInput(input, 'historyUndo');
+            act(() => { jest.runOnlyPendingTimers(); });
+        } else {
+            fireEvent.compositionEnd(input, { data: '' });
+            act(() => { jest.runOnlyPendingTimers(); });
+            fireEvent.input(input, { inputType: 'insertFromComposition', target: { value: original.text } });
+        }
+        expect(draft()).toMatchObject(original);
+        fireEvent.keyDown(input, { ctrlKey: true, key: 'y' });
+        expect(input.value).toBe(original.text + 'next');
+        expect(draft().chips).toEqual(original.chips);
+    });
+
+    test.each(['pinyin', 'deleteCompositionText'])('a late WebKit insertFromComposition still replaces pinyin after the fallback (%s)', stage => {
+        const { input, chips } = renderDraft(['A']);
+        const prefix = input.value;
+        previewPinyin(input);
+        if (stage === 'deleteCompositionText') {
+            fireEvent.input(input, { inputType: stage, isComposing: true, target: { value: prefix } });
+        }
+        fireEvent.compositionEnd(input, { data: '你' });
+        act(() => { jest.runOnlyPendingTimers(); });
+        fireEvent.input(input, { inputType: 'insertFromComposition', target: { value: prefix + '你' } });
+        expect(input.value).toBe(prefix + '你');
+        expect(chips()).toEqual(['A']);
+        fireEvent.keyDown(input, { ctrlKey: true, key: 'z' });
+        expect(input.value).toBe(prefix);
+        expect(chips()).toEqual(['A']);
+        fireEvent.keyDown(input, { ctrlKey: true, key: 'y' });
+        expect(input.value).toBe(prefix + '你');
+        expect(chips()).toEqual(['A']);
+    });
+
+    test.each(['你', ''])('evidence refresh survives a late WebKit result %j and history replay', result => {
+        const { input, draft, handlers } = renderInsertedDraft();
+        const prefix = input.value;
+        fireEvent.change(input, { target: { value: prefix + 'next' } });
+        fireEvent.keyDown(input, { ctrlKey: true, key: 'z' });
+        previewPinyin(input);
+        fireEvent.compositionEnd(input, { data: result });
+        act(() => { jest.runOnlyPendingTimers(); });
+        act(() => handlers.update({ ...context, projects: [] }));
+        fireEvent.input(input, { inputType: 'insertFromComposition', target: { value: prefix + result } });
+        expect(input.value).toBe(prefix + result);
+        expect(draft().chips[0].selection.evidenceState).toBe('snapshot');
+        fireEvent.keyDown(input, { ctrlKey: true, key: result ? 'z' : 'y' });
+        expect(input.value).toBe(result ? prefix : prefix + 'next');
+        expect(draft().chips[0].selection.evidenceState).toBe('snapshot');
+    });
+
+    test('a stale insertFromComposition cannot overwrite a newer ordinary input', () => {
+        const { input, chips } = renderInsertedDraft();
+        const prefix = input.value;
+        previewPinyin(input);
+        fireEvent.compositionEnd(input, { data: '你' });
+        act(() => { jest.runOnlyPendingTimers(); });
+        fireEvent.input(input, { inputType: 'insertText', target: { value: prefix + 'nix' } });
+        fireEvent.input(input, { inputType: 'insertFromComposition', target: { value: prefix + '你' } });
+        expect(input.value).toBe(prefix + 'nix');
+        expect(chips()).toEqual(['A']);
+    });
+
+    test.each(['edit', 'session switch', 'history navigation'])('a late commit cannot replace the draft after an intervening %s', action => {
+        const composer = { current: document.createElement('textarea') };
+        const { result, rerender } = renderHook(session => useSelectionDraft(composer, 'agent', session), { initialProps: 'one' });
+        const { composition } = result.current;
+        act(() => {
+            composition.begin();
+            composition.update('ni');
+            composition.end('ni');
+            jest.runOnlyPendingTimers();
+        });
+        expect(result.current.draft.text).toBe('ni');
+        if (action === 'edit') act(() => result.current.setInput('nix'));
+        else if (action === 'session switch') rerender('two');
+        else {
+            const history = { agent: 'agent', sessionId: 'one', index: 0, entries: ['earlier'] };
+            act(() => result.current.setDraft({ ...result.current.draft, history }));
+        }
+        const current = result.current.draft;
+        composer.current.value = '你';
+        act(() => { expect(result.current.composition.update('你', true)).toBe(true); });
+        expect(composer.current.value).toBe(action === 'history navigation' ? 'earlier' : current.text);
+        expect(result.current.draft).toBe(current);
+        expect(result.current.canUndoSelection).toBe(false);
+        expect(result.current.composition.update('你', true)).toBe(false);
+    });
+});
+
+test('native history replays the confirmed phrase, not the IME buffer', () => {
+    const { input } = renderDraft(['A']);
+    const prefix = input.value;
+    compose(input, ['n', 'ni', '你']);
+    fireEvent.input(input, { inputType: 'historyUndo', target: { value: prefix + 'ni' } });
+    expect(input.value).toBe(prefix);
+    fireEvent.input(input, { inputType: 'historyRedo', target: { value: prefix + 'ni' } });
+    expect(input.value).toBe(prefix + '你');
+});
+
+test('a pending Chromium commit does not swallow native Undo when beforeinput has no input', () => {
+    jest.useFakeTimers();
+    try {
+        const { input } = renderDraft(['A']);
+        const prefix = input.value;
+        compose(input, ['ni', '你']);
+        beforeInput(input, 'historyUndo');
+        act(() => { jest.runOnlyPendingTimers(); });
+        expect(input.value).toBe(prefix);
+        fireEvent.keyDown(input, { ctrlKey: true, key: 'y' });
+        expect(input.value).toBe(prefix + '你');
+    } finally {
+        jest.useRealTimers();
+    }
+});
+
+test('the fallback commits once, preserves metadata during preview and leaves plain undo native', () => {
+    jest.useFakeTimers();
+    try {
+        const { result } = renderHook(() => useSelectionDraft({ current: null }));
+        const base = { ...editor(), uncertain: prompt(), promptPreset: 'memory-tuning-assistant' as const };
+        act(() => result.current.setDraft(base));
+        const renew = jest.spyOn(result.current.bridge, 'renew');
+        const { composition } = result.current;
+        act(() => {
+            composition.begin([0, base.text.length]);
+            composition.update('');
+            composition.update('ni');
+        });
+        expect(result.current.current.current).toBe(base);
+        expect(result.current.preview?.text).toBe('ni');
+        expect(result.current.canUndoSelection).toBe(false);
+        expect(result.current.consume()).toBe(false);
+        expect(renew).not.toHaveBeenCalled();
+        act(() => composition.end('你'));
+        act(() => { jest.runOnlyPendingTimers(); });
+        expect(result.current.preview).toBeUndefined();
+        expect(result.current.draft).toMatchObject({ text: '你', chips: [], promptPreset: base.promptPreset });
+        expect(result.current.draft.uncertain).toBeUndefined();
+        act(() => { result.current.undoEdit(); });
+        expect(result.current.draft).toMatchObject(base);
+        expect(result.current.canUndoSelection).toBe(false);
+        act(() => {
+            result.current.replace({ text: '', chips: [] });
+            composition.begin();
+            composition.update('ni');
+            composition.end('你');
+            result.current.setInput('你!');
+        });
+        expect(result.current.draft.text).toBe('你!');
+        expect(result.current.canUndoSelection).toBe(false);
+    } finally {
+        jest.useRealTimers();
+    }
 });
 
 test('Chinese composition after a space survives undo and redo', () => {
@@ -387,7 +771,12 @@ test('switching agents while browsing releases history but retains chips on the 
     const { result, rerender } = renderHook(agent => useSelectionDraft({ current: null }, agent, 's'), { initialProps: 'a' });
     const before = editor();
     act(() => result.current.setDraft({ ...before, history: { sessionId: 's', agent: 'a', index: 0, entries: ['old'] } }));
+    act(() => {
+        result.current.composition.begin();
+        result.current.composition.update('oldpin');
+    });
     rerender('b');
+    expect(result.current.preview).toBeUndefined();
     expect(result.current.draft.history).toBeUndefined();
     act(() => result.current.setInput(before.text + 'new'));
     expect(result.current.draft.chips).toEqual(before.chips);
@@ -426,12 +815,27 @@ test.each(['timeline', ''])('term cards show a separate source line only for a k
     }
 });
 
-test('a long term keeps the original preview even when its page is unknown', () => {
+test.each(['timeline', ''])('long terms keep full evidence without a draft or history preview (%s)', sourceModule => {
     const text = 'A'.repeat(60) + ' extra context';
-    const item = termSelection('', text);
+    const item = termSelection(sourceModule, text);
+    expect(item.title).toBe('A'.repeat(60) + '...');
+    expect(item.evidence?.selectedText?.text).toBe(text);
     const card = hoverDraft(item);
-    expect(Array.from(card.children, node => node.textContent)).toEqual([item.title, 'UI term', text]);
-    expectMatchingHistory(card, { title: item.title, viewKey: 'ui.term', previewText: text });
+    const lines = sourceModule ? [item.title, 'UI term', 'Source: Timeline'] : [item.title, 'UI term'];
+    expect(Array.from(card.children, node => node.textContent)).toEqual(lines);
+    expect(card.querySelector('p')).toBeNull();
+    expectMatchingHistory(card, { title: item.title, viewKey: 'ui.term', sourceModule, previewText: text });
+});
+
+test('Backspace removes the entire long term including its ellipsis', () => {
+    const item = termSelection('timeline', 'A'.repeat(500));
+    const { input, chips, draft } = renderDraft([item]);
+    const [attachment] = freezeSelectionPrompt(draft()).attachments;
+    expect(input.value).toBe('# ' + 'A'.repeat(60) + '... ');
+    input.setSelectionRange(attachment.end, attachment.end);
+    expect(fireEvent.keyDown(input, { key: 'Backspace' })).toBe(false);
+    expect(input.value).toBe(' ');
+    expect(chips()).toEqual([]);
 });
 
 test('undo recovers full references; a double click consumes the render only once', () => {
@@ -846,6 +1250,43 @@ test('a single named Timeline row adds only the missing view label', () => {
     expect(Array.from(card.children, child => child.textContent)).toEqual([
         'Graph_50', 'Lane', 'Op: A · size: 0 · stream: —',
     ]);
+});
+
+test('the overlay keeps fractional content width through edits, scrolling and scrollbar changes', () => {
+    const original = globalThis.ResizeObserver;
+    const observer = { observe: jest.fn(), unobserve: jest.fn(), disconnect: jest.fn() };
+    const resize = jest.fn((_callback: ResizeObserverCallback) => observer);
+    globalThis.ResizeObserver = resize;
+    try {
+        const { text, chips } = editor();
+        const composer = React.createRef<HTMLTextAreaElement>();
+        const view = (value: string): JSX.Element => <>
+            <textarea ref={composer} />
+            <SelectionOverlay composer={composer} text={value} chips={chips} />
+        </>;
+        const { container, getByRole, rerender, unmount } = render(view(text));
+        const input = getByRole('textbox');
+        const mirror = container.querySelector('.selection-overlay') as HTMLElement;
+        Object.defineProperty(input, 'clientWidth', { value: 418 });
+        const [[notify]] = resize.mock.calls;
+        const report = (width: number): void => notify([{ contentRect: { width } } as ResizeObserverEntry], observer);
+        expect(mirror.style.width).toBe('');
+        report(418.4);
+        expect(mirror.style.width).toBe('418.4px');
+        input.scrollTop = 20;
+        rerender(view(text + '中'));
+        expect(mirror.style.transform).toBe('translate(0px,-20px)');
+        expect(mirror.style.width).toBe('418.4px');
+        expect(resize).toHaveBeenCalledTimes(1);
+        report(412);
+        fireEvent.scroll(input, { target: { scrollLeft: 2, scrollTop: 40 } });
+        expect(mirror.style.transform).toBe('translate(-2px,-40px)');
+        expect(mirror.style.width).toBe('412px');
+        unmount();
+        expect(observer.disconnect).toHaveBeenCalledTimes(1);
+    } finally {
+        globalThis.ResizeObserver = original;
+    }
 });
 
 test('draft hover tracks chip changes without native titles or repeated renders', () => {

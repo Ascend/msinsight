@@ -61,6 +61,7 @@ const Tag = styled.span`
     border-radius: 4px;
     color: ${props => props.theme.primaryColor};
     background: color-mix(in srgb, currentColor 12%, transparent);
+    -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
     &[data-state="snapshot"] {
         color: ${props => props.theme.textColorSecondary};
@@ -136,7 +137,6 @@ function useHoverCard(): { show: (item: Item, rect: DOMRect) => void; hide: () =
     const source = term ? moduleLabel(preview.sourceModule ?? '') : '';
     const time = timeline ? formatRange(preview.timeRange) : undefined;
     const { depthRange, previewText: selectedText, scopeMode } = preview;
-    const repeat = term && selectedText?.trim().replace(/\s+/g, ' ') === ref.title;
     const previewRows = !selectedText && preview.previewRows ? preview.previewRows.slice(0, MAX_PREVIEW_ROWS) : [];
     const total = count ?? previewRows.length;
     const rest = previewRows.length ? total - previewRows.length : 0;
@@ -149,7 +149,7 @@ function useHoverCard(): { show: (item: Item, rect: DOMRect) => void; hide: () =
             {source && <div>{t('selection.source', { source })}</div>}
             {timeline && depthRange && <div>{t('selection.depthRange', depthRange)}</div>}
             {time && <div>{t('selection.timeRange', time)}</div>}
-            {selectedText && !repeat && <p>{previewText(selectedText)}</p>}
+            {selectedText && !term && <p>{previewText(selectedText)}</p>}
             {previewRows.map((row, index) => <span key={index} className="preview-row">{previewText(row)}</span>)}
             {rest > 0 && <div>{t('selection.moreItems', { count: rest })}</div>}
             {displayState(ref) === 'snapshot' && <div>{t(scopeMode === 'all_filtered' ? 'selection.filteredSnapshot' : 'selection.snapshot')}</div>}
@@ -186,15 +186,37 @@ export function SelectionOverlay({ text, chips, composer }: {
 }): JSX.Element {
     const layer = useRef<HTMLDivElement>(null);
     const { show, hide, card } = useHoverCard();
+    const syncScroll = useCallback(() => {
+        const editor = composer.current;
+        const mirror = layer.current;
+        if (editor && mirror) mirror.style.transform = `translate(${-editor.scrollLeft}px,${-editor.scrollTop}px)`;
+    }, [composer]);
+
     useLayoutEffect(() => {
-        hide();
         const editor = composer.current;
         const mirror = layer.current;
         if (!editor || !mirror) return;
-        const sync = (): void => {
-            mirror.style.width = `${editor.clientWidth}px`;
-            mirror.style.transform = `translate(${-editor.scrollLeft}px,${-editor.scrollTop}px)`;
+        const syncWidth = (entries: ResizeObserverEntry[]): void => {
+            // Keep subpixel wrapping in sync and exclude the textarea's scrollbar.
+            const width = entries[entries.length - 1]?.contentRect.width;
+            if (width > 0) mirror.style.width = `${width}px`;
+            syncScroll();
         };
+        const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(syncWidth);
+        resize?.observe(editor);
+        editor.addEventListener('scroll', syncScroll);
+        return () => {
+            resize?.disconnect();
+            editor.removeEventListener('scroll', syncScroll);
+        };
+    }, [composer, syncScroll]);
+
+    useLayoutEffect(() => {
+        hide();
+        syncScroll();
+        const editor = composer.current;
+        const mirror = layer.current;
+        if (!editor || !mirror) return;
         const tags = mirror.querySelectorAll('[data-chip]');
         const hover = (event: MouseEvent): void => {
             for (let i = 0; i < tags.length; i++) {
@@ -208,21 +230,15 @@ export function SelectionOverlay({ text, chips, composer }: {
             }
             hide();
         };
-        const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(sync);
-        resize?.observe(editor);
-        editor.addEventListener('scroll', sync);
         editor.addEventListener('mousemove', hover);
         editor.addEventListener('mouseleave', hide);
         editor.addEventListener('blur', hide);
-        sync();
         return () => {
-            resize?.disconnect();
-            editor.removeEventListener('scroll', sync);
             editor.removeEventListener('mousemove', hover);
             editor.removeEventListener('mouseleave', hide);
             editor.removeEventListener('blur', hide);
         };
-    }, [composer, text, chips, show, hide]);
+    }, [composer, text, chips, show, hide, syncScroll]);
 
     let cursor = 0;
     return <div ref={layer} className="selection-overlay" aria-hidden="true">

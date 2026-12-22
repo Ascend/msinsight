@@ -65,7 +65,7 @@ const renderComposer = (overrides: Record<string, unknown> = {}) => {
     };
     mockUseChatState.mockReturnValue(state);
     const view = render(<Composer />);
-    return { ...state, rerender: view.rerender, container: view.container };
+    return { ...state, rerender: view.rerender, container: view.container, unmount: view.unmount };
 };
 
 afterEach(() => {
@@ -291,6 +291,45 @@ test('grows with the draft up to eight lines and shrinks after clearing it', () 
     expect(textarea).toHaveStyle({ height: '60px', overflowY: 'hidden' });
 });
 
+test('fractional width changes coalesce height measurements into one cancellable frame', () => {
+    const original = globalThis.ResizeObserver;
+    const observer = { observe: jest.fn(), unobserve: jest.fn(), disconnect: jest.fn() };
+    const resize = jest.fn((_callback: ResizeObserverCallback) => observer);
+    globalThis.ResizeObserver = resize;
+    const bounds = jest.spyOn(HTMLTextAreaElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 418.4 } as DOMRect);
+    const request = jest.spyOn(window, 'requestAnimationFrame').mockReturnValue(7);
+    const cancel = jest.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    try {
+        const { unmount } = renderComposer();
+        const textarea = screen.getByRole('textbox');
+        Object.defineProperty(textarea, 'clientWidth', { value: 418 });
+        const [[notify]] = resize.mock.calls;
+        const report = (width: number): void => notify([{ contentRect: { width } } as ResizeObserverEntry], observer);
+        report(418.4);
+        expect(request).not.toHaveBeenCalled();
+        Object.defineProperty(textarea, 'scrollHeight', { value: 80 });
+        report(417.6);
+        expect(request).toHaveBeenCalledTimes(1);
+        report(417.5);
+        expect(textarea.style.height).toBe('60px');
+        expect(request).toHaveBeenCalledTimes(1);
+        act(() => request.mock.calls[0][0](0));
+        expect(textarea.style.height).toBe('80px');
+        report(417.5);
+        expect(request).toHaveBeenCalledTimes(1);
+        report(412);
+        expect(request).toHaveBeenCalledTimes(2);
+        unmount();
+        expect(cancel).toHaveBeenCalledWith(7);
+        expect(observer.disconnect).toHaveBeenCalledTimes(1);
+    } finally {
+        bounds.mockRestore();
+        request.mockRestore();
+        cancel.mockRestore();
+        globalThis.ResizeObserver = original;
+    }
+});
+
 test('shows a disabled loading picker while welcome configuration is being loaded', () => {
     renderComposer({ configOptionsLoading: true });
 
@@ -313,6 +352,29 @@ test('does not send or prevent Enter while IME composition is active', () => {
 
     expect(defaultAllowed).toBe(true);
     expect(state.sendMessage).not.toHaveBeenCalled();
+});
+
+test('clicking Send cannot blur and submit active pinyin, and blur resets IME shortcuts', () => {
+    const state = renderComposer();
+    const input = screen.getByRole('textbox');
+    const button = state.container.querySelector('.send-button') as HTMLButtonElement;
+    fireEvent.compositionStart(input);
+    expect(fireEvent.mouseDown(button)).toBe(false);
+    fireEvent.mouseUp(button);
+    fireEvent.click(button);
+    expect(state.sendMessage).not.toHaveBeenCalled();
+    fireEvent.blur(input);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(state.sendMessage).toHaveBeenCalledTimes(1);
+});
+
+test('the send button accepts a confirmed phrase before the composition fallback runs', () => {
+    const state = renderComposer();
+    const input = screen.getByRole('textbox');
+    fireEvent.compositionStart(input);
+    fireEvent.compositionEnd(input, { data: '你好' });
+    fireEvent.click(state.container.querySelector('.send-button') as HTMLButtonElement);
+    expect(state.sendMessage).toHaveBeenCalledTimes(1);
 });
 
 test('does not send or prevent Enter when the key is still owned by IME', () => {
