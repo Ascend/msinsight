@@ -127,7 +127,7 @@ const BaseInfo = observer(({ session }: { session: Session}): JSX.Element => {
         <MIDescriptions>
             {
                 displaylist.map((item, index) => <MIDescriptionsItem key={index} label={item.label}>
-                    { item.value}
+                    {item.key === 'filePath' ? <div data-path>{item.value}</div> : item.value}
                 </MIDescriptionsItem>)
             }
         </MIDescriptions>

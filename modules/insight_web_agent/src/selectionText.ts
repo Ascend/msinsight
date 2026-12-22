@@ -1,0 +1,174 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co.,Ltd.
+ * msinsight is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
+ * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ * MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+import { captureBatch, MAX_SELECTIONS, SELECTION_PROTOCOL_VERSION, selectionId, selectionToken, SelectionError, snapshotIfChanged } from '@insight/lib/selection/selection';
+import type { SelectionPreview } from '@insight/lib/selection';
+import type { SelectionAttachment, SelectionContext, SelectionPrompt, UiSelection } from '@insight/lib/selection/types';
+
+export interface ComposerChip extends SelectionAttachment {
+    selection: UiSelection;
+    compareRevision: number;
+}
+
+export interface EditorValue {
+    text: string;
+    chips: ComposerChip[];
+}
+
+export interface InlineRef extends SelectionPreview {
+    module?: string;
+    selectionId?: string;
+    token?: string;
+    title?: string;
+    start?: number;
+    end?: number;
+    viewKey?: string;
+    evidenceState?: UiSelection['evidenceState'];
+    count?: number;
+}
+
+export function appendSelections(value: EditorValue, items: UiSelection[], context: SelectionContext): EditorValue {
+    if (value.chips.length + items.length > MAX_SELECTIONS) throw new SelectionError('tooMany');
+    let text = value.text;
+    const chips = [...value.chips];
+    if (text && !/\s$/.test(text)) text += ' ';
+    for (const selection of captureBatch(items)) {
+        if (chips.some(c => c.selectionId === selection.id)) throw new SelectionError('invalid', 'duplicateSelection');
+        const token = selectionToken(selection);
+        const start = text.length;
+        text += token;
+        chips.push({ selection, selectionId: selection.id, token, start, end: text.length, compareRevision: context.compareRevision });
+        text += ' ';
+    }
+    return { text, chips };
+}
+
+export function refreshEvidence(value: EditorValue, context: SelectionContext): EditorValue {
+    let changed = false;
+    const chips = value.chips.map(chip => {
+        const selection = snapshotIfChanged(chip.selection, context, chip.compareRevision);
+        if (chip.selection === selection) return chip;
+        changed = true;
+        return { ...chip, selection };
+    });
+    return changed ? { ...value, chips } : value;
+}
+
+// The caret disambiguates identical tokens on either side of a deletion when no pre-edit range is available.
+function inferRange(old: string, text: string, cursor?: number): [number, number] {
+    const delta = text.length - old.length;
+    const limit = Math.min(text.length, old.length, cursor ?? Infinity, cursor === undefined ? Infinity : cursor - delta);
+    let start = 0;
+    while (start < limit && old[start] === text[start]) start++;
+    let end = old.length;
+    while (end > start && end + delta > start && old[end - 1] === text[end + delta - 1]) end--;
+    return [start, end];
+}
+
+export function editSelectionText(previous: EditorValue, text: string, cursor?: number, replacedRange?: [number, number]): EditorValue {
+    const { text: old, chips } = previous;
+    if (!chips.length) return { text, chips };
+    const delta = text.length - old.length;
+    const [from, to] = replacedRange ?? [-1, -1];
+    const exact = Number.isInteger(from) && Number.isInteger(to) && from >= 0 && from <= to && to <= old.length &&
+        to + delta >= from && text.startsWith(old.slice(0, from)) && text.endsWith(old.slice(to));
+    if (old === text && (!exact || from === to)) return previous;
+    const [start, end] = exact ? [from, to] : inferRange(old, text, cursor);
+    const [left, right] = atomicRange(chips, start, end);
+    // Without the original selection, shared replacement text may belong to the user.
+    if ((left !== start || right !== end) && (exact || start === end || end + delta === start)) {
+        text = old.slice(0, left) + text.slice(start, end + delta) + old.slice(right);
+    }
+    const shift = text.length - old.length;
+    const result: ComposerChip[] = [];
+    for (const chip of chips) {
+        if (chip.end <= left) result.push(chip);
+        else if (chip.start >= right) result.push({ ...chip, start: chip.start + shift, end: chip.end + shift });
+    }
+    return { text, chips: result };
+}
+
+export function atomicRange(chips: ComposerChip[], start: number, end: number, key?: string): [number, number] {
+    for (const chip of chips) {
+        if (start !== end) {
+            if (start < chip.end && end > chip.start) {
+                start = Math.min(start, chip.start);
+                end = Math.max(end, chip.end);
+            }
+            continue;
+        }
+        const inside = chip.start < start && start < chip.end;
+        if ((key === 'Backspace' && (inside || start === chip.end)) || (key === 'Delete' && (inside || start === chip.start))) {
+            return [chip.start, chip.end];
+        }
+        if (inside) {
+            const target = start - chip.start < chip.end - start ? chip.start : chip.end;
+            return [target, target];
+        }
+    }
+    return [start, end];
+}
+
+export function freezeSelectionPrompt(value: EditorValue, context?: SelectionContext): SelectionPrompt {
+    const current = context ? refreshEvidence(value, context) : value;
+    const selections = captureBatch(current.chips.map(c => c.selection));
+    let position = 0;
+    const attachments = current.chips.map(({ selectionId, token, start, end, selection }) => {
+        if (selectionId !== selection.id || !Number.isInteger(start) || !Number.isInteger(end) || start < position ||
+            end > value.text.length || token !== selectionToken(selection) || value.text.slice(start, end) !== token) {
+            throw new SelectionError('changed');
+        }
+        position = end;
+        return { selectionId, token, start, end };
+    });
+    return {
+        protocolVersion: SELECTION_PROTOCOL_VERSION,
+        sendId: selectionId(),
+        selections,
+        attachments,
+        ambientContext: context && { ...context.ambient },
+    };
+}
+
+// Reserve exact offsets before recovering legacy or whitespace-shifted display metadata.
+export function historyRanges(text: string, refs: readonly InlineRef[]): {
+    ranges: Array<{ ref: InlineRef; start: number; end: number }>; extra: InlineRef[];
+} {
+    const ranges: Array<{ ref: InlineRef; start: number; end: number }> = [];
+    const extra: InlineRef[] = [];
+    const legacy: InlineRef[] = [];
+    const available = (a: number, b: number): boolean => !ranges.some(r => r.start < b && r.end > a);
+    for (const ref of refs) {
+        if (!ref || (ref.token != null && typeof ref.token !== 'string') ||
+            (ref.title != null && typeof ref.title !== 'string') || (!ref.token && !ref.title)) continue;
+        const { start, end } = ref;
+        if (start === undefined || end === undefined) legacy.push(ref);
+        else if (Number.isInteger(start) && Number.isInteger(end) && start >= 0 && end > start && end <= text.length &&
+            (!ref.token || text.slice(start, end) === ref.token) && available(start, end)) ranges.push({ ref, start, end });
+        else if (ref.token) legacy.push(ref);
+        else extra.push(ref);
+    }
+    for (const ref of legacy) {
+        const token = ref.token?.length ? ref.token : `# ${ref.title}`;
+        let start = -1;
+        for (let i = text.indexOf(token); i !== -1; i = text.indexOf(token, i + 1)) {
+            if (!available(i, i + token.length)) continue;
+            if (start !== -1) {
+                start = -1;
+                break;
+            }
+            start = i;
+        }
+        if (start < 0) extra.push(ref);
+        else ranges.push({ ref, start, end: start + token.length });
+    }
+    return { ranges: ranges.sort((a, b) => a.start - b.start), extra };
+}

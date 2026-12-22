@@ -1,5 +1,27 @@
 {
     "lib": {
+        "selection": {
+            "insert": "Add to Insight Chat",
+            "copy": "Copy",
+            "append": "Append to input",
+            "tooLarge": "The full selection does not fit. Narrow the range or send smaller batches.",
+            "tooMany": "Attach up to 12 selections per message.",
+            "reasons": {
+                "parsingNotReady": "Timeline base timestamp is not ready yet (data may still be parsing). Try again once parsing finishes.",
+                "timeRangeInvalid": "Selected time range is invalid. Drag to select again.",
+                "timeOutOfRange": "Selection timestamp is out of valid range. Narrow the range or select a single card.",
+                "sliceMissingField": "This slice is missing required locator fields (card, process, or thread) and cannot be attached.",
+                "sliceSourceMismatch": "Slice metadata does not match its lane. Select the slice again.",
+                "boxSelectionInvalid": "Box selection did not match valid thread lane levels. Select again.",
+                "tooManyLanes": "Attach up to 64 lanes per selection. Select fewer lanes.",
+                "tooManyThreads": "A merged lane exceeds 64 threads. Expand the lane and select individual threads.",
+                "payloadTooLarge": "Selection payload exceeds the 24KB limit. Narrow the range or send smaller batches.",
+                "duplicateSelection": "This selection is already attached."
+            },
+            "invalid": "Invalid selection. Select the data again.",
+            "changed": "The source or draft changed. Select the data again on this page.",
+            "unavailable": "Insight Chat is not ready. Try again shortly."
+        },
         "Please enter": "Please enter",
         "Please select": "Please select",
         "No data": "No data"

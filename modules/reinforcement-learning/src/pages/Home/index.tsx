@@ -17,6 +17,7 @@
  */
 
 import React from 'react';
+import { useTermSelectionFloat } from '@insight/lib/selection';
 import { observer } from 'mobx-react-lite';
 import { useTranslation } from 'react-i18next';
 import { CollapsiblePanel } from '@insight/lib/components';
@@ -25,6 +26,7 @@ import { TraceTimeline } from '@/pages/Home/components/TraceTimeline';
 import { HeaderStyled } from '@/styles/styles';
 
 export const Home: React.FC = observer(() => {
+    useTermSelectionFloat('rl');
     const { t } = useTranslation('RL');
 
     return <>

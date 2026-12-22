@@ -48,6 +48,7 @@ import { WindowMessageDebugger } from './WindowMessageDebugger';
 import { ACP_SESSION_GAP, ACP_SESSION_MIN_WIDTH, WebAgentSessionPanel } from './WebAgentSessionPanel';
 import { OnboardingRuntime } from '@/onboarding/OnboardingRuntime';
 import { createWhatsNewStorage } from '@/onboarding/whatsNew/storage';
+import { SelectionHub } from '@/agent/SelectionHub';
 import { frontendAgentCommandController } from '@/agent/frontendAgentCommandController';
 import { useSwitchModuleCommand } from './useSwitchModuleCommand';
 import { useWorkspaceInput } from './useWorkspaceInput';
@@ -245,6 +246,7 @@ interface TabPaneProps {
 const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, showSessionPanel }: TabPaneProps) => {
     const { t } = useTranslation('framework', { keyPrefix: 'tabs' });
     const { t: reportT } = useTranslation('insightWebAgent');
+    const [selectionHub] = useState(() => new SelectionHub());
     const [scene, setScene] = useState<Scene>('Default');
     const [dataCompose, setDataCompose] = useState<Record<string, boolean>>({});
     const [selectedModule, setActiveModule] = useState('Timeline');
@@ -274,6 +276,7 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
         session.module, session.activeDataSource.selectedFilePath)
     , [scene, dataCompose, mergedModulesConfig, session.module, session.activeDataSource.selectedFilePath]);
     useWorkspaceInput(frontendAgentCommandController.workspaceControl, tabBodyRef, activeModule, availableModules);
+    useEffect(() => selectionHub.connect(session, activeModule, onOpenSessionPanel), [selectionHub, session, activeModule, onOpenSessionPanel]);
     const isTriton = useMemo(() => availableModules.some(module => module.isTriton && module.name === ON_CHIP_MEMORY_MODULE_NAME)
         , [availableModules]);
     const getIcon = (tabTitle: string): React.ReactElement => {
@@ -448,7 +451,12 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
                 // Map.get(moduleId) 返回旧 bridge 的 cleanup 函数；注册新实例前调用它，避免同 moduleId 的两个 bridge 同时存活。
                 moduleBridgeCleanupRef.current.get(moduleId)?.();
                 moduleFramesRef.current.set(moduleId, frame);
-                moduleBridgeCleanupRef.current.set(moduleId, frontendAgentCommandController.attachModuleFrame(moduleId, frame));
+                const detachCommands = frontendAgentCommandController.attachModuleFrame(moduleId, frame);
+                const detachSelections = selectionHub.attachModule(frame);
+                moduleBridgeCleanupRef.current.set(moduleId, () => {
+                    detachSelections();
+                    detachCommands?.();
+                });
                 iframeLoadHandlersRef.current.set(frame, onLoadHandler);
                 frame.addEventListener('load', onLoadHandler);
             });
@@ -464,7 +472,7 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
             });
             iframeLoadHandlersRef.current.clear();
         };
-    }, [availableModules, session]);
+    }, [availableModules, session, selectionHub]);
 
     useEffect(() => {
         setActiveModule((current) => current.startsWith('report:') ? current : getActive(session, scene, current, availableModules));
@@ -535,6 +543,7 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
                 active={activeModule === reportTabKey(report)} onClose={() => closeReport(report.artifactId)} />)}
             </div>
             <WebAgentSessionPanel
+                selectionHub={selectionHub}
                 activeModule={activeModule}
                 availableModules={allSelectableModules}
                 moduleFrameMinWidth={MODULE_FRAME_MIN_WIDTH}

@@ -15,6 +15,8 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import { assertSessionOwner } from "../capability-center/sessionIntegration.mjs";
+import { requestNewSession } from "./sessionManager.mjs";
 import { publicState } from "../state/runtimeState.mjs";
 import { supportsSessionDelete, supportsSessionList, supportsSessionLoad, supportsSessionResume, supportsSetConfigOption } from "./capabilityService.mjs";
 import { getModelConfig, normalizeModelValue, setConfigOptionCurrentValue, setConfigOptions } from "./configOptionService.mjs";
@@ -23,7 +25,7 @@ import { buildSessionExport, writeSessionExport } from "./sessionExport.mjs";
 import { validSessionTitle } from "./sessionTitleStore.mjs";
 import { filterHistoryMessages } from "./historyContentFilter.mjs";
 
-export const createSessionService = ({ acpClient, config, eventBus, state, sessionManager, capabilitySessionIntegration, permissionService, titleStore, citationService, projectStore, actionStore, traceArchive }) => {
+export const createSessionService = ({ acpClient, config, eventBus, state, sessionManager, capabilitySessionIntegration, permissionService, titleStore, citationService, projectStore, actionStore, analysis, traceArchive }) => {
     let mutationQueue = Promise.resolve();
     const configSessionIds = new Set();
 
@@ -34,16 +36,12 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
         return custom ?? state.localTitles.get(sessionId) ?? fallback;
     };
     const manager = sessionManager ?? {
-        async startSession() {
-            const create = (mcpServers) => acpClient.request("session/new", {
-                cwd: getAgentCwd(),
-                additionalDirectories: [],
-                mcpServers,
-            });
-            const session = capabilitySessionIntegration?.withMcpServers
-                ? await capabilitySessionIntegration.withMcpServers(create)
-                : await create([]);
+        async startSession({ activeContext, validateOwner }) {
+            const session = await requestNewSession(acpClient, getAgentCwd(), capabilitySessionIntegration, validateOwner);
+            assertSessionOwner(validateOwner);
             const context = getOrCreateSessionContext(session.sessionId);
+            context.profileId = activeContext?.profileId;
+            context.view = activeContext?.activeModule;
             context.agentId = acpClient.agentId ?? state.activeAgentName;
             context.runtime = acpClient.runtime ?? context.runtime;
             context.configOptions = session?.configOptions ?? [];
@@ -177,9 +175,10 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
         return state.configOptions;
     };
 
-    const createSessionContext = async ({ messages, agentId, mode, view, profileId, grants }) => {
+    const createSessionContext = async ({ messages, agentId, mode, view, profileId, grants, activeContext, validateOwner }) => {
         console.log(`Creating ACP session: cwd=${getAgentCwd()}, initialMessages=${messages.length}`);
-        const context = await manager.startSession({ agentId, mode, view, profileId, grants });
+        const context = await manager.startSession({ agentId, mode, view, profileId, grants, activeContext, validateOwner });
+        assertSessionOwner(validateOwner);
         const sessionContext = getOrCreateSessionContext(context.sessionId);
         sessionContext.messages = messages;
         setConfigOptions({ eventBus, state }, sessionContext.configOptions, context.sessionId);
@@ -248,6 +247,7 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
         try {
             response = await openExistingSession(targetSessionId);
             context.messages = filterHistoryMessages(context.messages, [config.memoryTuningPrompt, config.slowCardAnalysisPrompt]);
+            if (analysis) context.messages = analysis.store.hydrateMessages(state.activeAgentName, targetSessionId, context.messages);
             if (citationService) {
                 // Citations are display metadata. A read failure must not bubble into this try,
                 // whose catch rolls back the history replay.
@@ -421,6 +421,8 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
             actionStore?.remove(owner, targetSessionId);
             // Receipt snapshots are per-session; release them with the session so the store
             // does not grow forever. Failure here must not undo a successful deletion.
+            analysis?.turns.closeSession(targetSessionId);
+            await analysis?.store.clearSession(state.activeAgentName, targetSessionId).catch(() => console.warn("Inline reference cleanup failed"));
             await citationService?.discardSession?.(targetSessionId);
             try {
                 traceArchive?.remove(owner ?? "", targetSessionId);

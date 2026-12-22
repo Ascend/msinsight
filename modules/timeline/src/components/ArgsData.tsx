@@ -152,6 +152,7 @@ export const ArgsData = observer(({ data, linkUpdater }: { data: AscendSliceDeta
             <div style={{ fontWeight: 'bold', margin: '8px 0 0 8px' }}>{t('Args')}</div>
             {!isHiddenArgs
                 ? displayKeys.map(key => {
+                    const isStack = breakKeys.includes(key);
                     return <StyledSliceArgsRow key={key}>
                         <div className="key">
                             {key}
@@ -167,8 +168,8 @@ export const ArgsData = observer(({ data, linkUpdater }: { data: AscendSliceDeta
                                 </Tooltip>
                             }
                         </div>
-                        <div className="value">
-                            { breakKeys.includes(key) ? createContentWithBreaks(args[key]) : createContentNormal(args[key], linkUpdater) }
+                        <div className="value" data-stack={isStack ? true : undefined}>
+                            { isStack ? createContentWithBreaks(args[key]) : createContentNormal(args[key], linkUpdater) }
                         </div>
                     </StyledSliceArgsRow>;
                 })

@@ -33,6 +33,9 @@ import { createHttpMcpAdapter } from "../../capability-adapters/http-mcp/adapter
 import { createCapabilityTools } from "../../native-agent/tools/capabilityTools.mjs";
 import { createToolRegistry } from "../../native-agent/tools/ToolRegistry.mjs";
 import { createRuntime } from "../../native-agent/runtime/aiSdkRuntime.mjs";
+import { createImportedDataCatalog } from "../../services/analysis/importedDataCatalog.mjs";
+import { createProjectScopeStore } from "../../services/analysis/projectScopeStore.mjs";
+import { createSelectionTurns } from "../../services/selectionTurns.mjs";
 import { createRuntimeState, getSessionContext } from "../../state/runtimeState.mjs";
 import { buildSessionExport } from "../../services/sessionExport.mjs";
 import { createChatService } from "../../services/chatService.mjs";
@@ -58,10 +61,11 @@ const summary = [
     { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage },
 ];
 
-const fixture = async (t, { spawnError, maxOutputBytes, frontendError, frontendCommandService, loggerFailure = false } = {}) => {
+const fixture = async (t, { analysis, spawnError, maxOutputBytes, frontendError, frontendCommandService, loggerFailure = false } = {}) => {
     let executions = 0;
     const logs = [];
     const center = createCapabilityCenter({
+        analysis,
         frontendCommandService: frontendCommandService ?? { request: async () => {
             if (frontendError) throw frontendError;
             return { activeModule: "Timeline" };
@@ -278,6 +282,29 @@ test("validation, process-start errors and output limits keep their real phase",
         assert.ok(error.details.stderr);
         return true;
     });
+});
+
+test("MCP preserves analysis error codes without exposing paths or stale turn refs", async (t) => {
+    const catalog = createImportedDataCatalog({ projectScopeStore: createProjectScopeStore() });
+    const f = await fixture(t, { analysis: { catalog, turns: createSelectionTurns() } });
+    const client = new Client({ name: "fixture", version: "1.0.0" });
+    t.after(() => client.close());
+    await client.connect(new StreamableHTTPClientTransport(new URL("/mcp/capabilities", f.baseUrl), {
+        requestInit: { headers: { Authorization: `Bearer ${TOKEN}` } },
+    }));
+    for (const [name, args, code] of [
+        ["read_imported_file", { filePath: "C:\\Windows\\win.ini" }, "PATH_FORBIDDEN"],
+        ["read_imported_file", { filePath: resolve("secrets.key") }, "PATH_FORBIDDEN"],
+        ["read_imported_file", { filePath: resolve("outside.txt") }, "OUT_OF_SCOPE"],
+        ["query_imported_sqlite", { dbPath: resolve("outside.db"), sql: "SELECT 1" }, "OUT_OF_SCOPE"],
+        ["list_imported_data", { view: "selections", selectionTurnRef: "retired-turn" }, "CONTEXT_EXPIRED"],
+    ]) {
+        const result = await client.callTool({ name, arguments: args });
+        assert.equal(result.isError, true);
+        assert.equal(result.structuredContent.error.code, code);
+        assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent);
+        assert.doesNotMatch(result.content[0].text, /win\.ini|secrets\.key|outside\.(txt|db)|retired-turn/);
+    }
 });
 
 test("pre-cancelled CLI invocation does not spawn a process", async (t) => {

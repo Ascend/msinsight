@@ -14,6 +14,7 @@ import {
     parseMemSnapshotProgressHandler,
     parseMemSnapshotSliceReadyHandler,
     parseFailHandler,
+    parseStatisticSuccessHandler,
 } from './interceptorHandler';
 
 jest.mock('@insight/lib/utils', () => ({
@@ -60,6 +61,20 @@ const completeSlices = {
         readySlices: [0],
     },
 };
+
+test('Statistic keeps only unambiguous rank to database bindings', () => {
+    const session = store.sessionStore.activeSession;
+    session.iERankIds = [];
+    session.statisticDbPaths = {};
+    mockedUpdateSession.mockImplementation(data => {
+        Object.assign(session, data);
+        return data;
+    });
+    parseStatisticSuccessHandler({ rankIds: ['rank-0', 'rank-1'], dbPath: '/first.db' });
+    parseStatisticSuccessHandler({ rankIds: ['rank-0'], dbPath: '/second.db' });
+    expect(session.iERankIds).toEqual(['rank-0', 'rank-1']);
+    expect(session.statisticDbPaths).toEqual({ 'rank-0': '', 'rank-1': '/first.db' });
+});
 
 describe('framework memsnapshot interceptors', () => {
     beforeEach(() => {

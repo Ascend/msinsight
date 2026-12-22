@@ -148,7 +148,8 @@ export const deleteCardHandler = (e: NotificationMessage): void => {
         const memoryCardInfos = session.memoryCardInfos.filter((item) => !removeCardIds.has(item.rankInfo.rankId));
         const operatorCardInfos = session.operatorCardInfos.filter((item) => !removeCardIds.has(item.rankInfo.rankId));
         const iERankIds = session.iERankIds.filter((item) => !removeCardIds.has(item));
-        updateSession({ memoryCardInfos, operatorCardInfos, iERankIds });
+        const statisticDbPaths = Object.fromEntries(Object.entries(session.statisticDbPaths ?? {}).filter(([rank]) => !removeCardIds.has(rank)));
+        updateSession({ memoryCardInfos, operatorCardInfos, iERankIds, statisticDbPaths });
     }
 };
 

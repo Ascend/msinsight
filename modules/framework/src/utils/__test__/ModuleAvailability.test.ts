@@ -11,7 +11,8 @@ import type { Session } from '../../entity/session';
 import { modulesConfig, type ModuleConfig } from '../../moduleConfig';
 import { updateSession } from '@/connection/notificationHandler';
 import { getAvailableModules, updateDataScene } from '../../components/TabPane/Index';
-import * as agentPanel from '../../components/TabPane/WebAgentSessionPanel';
+import { ACP_MESSAGE_CHANNEL } from '@insight/lib/FrontendAgentCommand';
+import { REPORT_OPEN } from '@insight/lib/AgentReport';
 import * as reportFrame from '../../components/TabPane/AgentReportFrame';
 
 const TabPane = ({ session }: { session: Session }): JSX.Element => React.createElement(TabPaneComponent, {
@@ -165,8 +166,6 @@ it('keeps MemScope visible after returning from Snapshot and receiving a late Ti
 });
 
 it.each(['/scope.db', '/snapshot.pickle'])('keeps Agent reports selectable with memory data %s', async (file) => {
-    const panel = jest.spyOn(agentPanel, 'WebAgentSessionPanel').mockImplementation(({ onOpenReport }) =>
-        React.createElement('button', { onClick: () => onOpenReport({ artifactId: 'memory-report', version: 1, title: 'Memory report' }) }, 'Open report fixture'));
     const report = jest.spyOn(reportFrame, 'AgentReportFrame').mockImplementation(({ active }) =>
         React.createElement('div', { 'data-testid': 'report-fixture', 'data-active': String(active) }));
     try {
@@ -175,7 +174,18 @@ it.each(['/scope.db', '/snapshot.pickle'])('keeps Agent reports selectable with 
             dataSources: [], activeDataSource: { projectPath: [], selectedFilePath: file, selectedFileType: 'file', projectName: 'fixture' },
         } as unknown as Session;
         const view = render(React.createElement(TabPane, { session }));
-        fireEvent.click(view.getByText('Open report fixture'));
+        const panel = view.container.querySelector<HTMLIFrameElement>('iframe[name="AcpSession"]');
+        if (!panel?.contentWindow) throw new Error('Missing Agent panel');
+        fireEvent(window, new MessageEvent('message', {
+            source: panel.contentWindow,
+            origin: new URL(panel.src).origin,
+            data: {
+                channel: ACP_MESSAGE_CHANNEL,
+                event: REPORT_OPEN,
+                requestId: 'open-report',
+                body: { report: { artifactId: 'fdfa24c1-ed47-4259-bec4-850c126c83f3', version: 1, title: 'Memory report' } },
+            },
+        }));
         expect(view.getByTestId('report-fixture').getAttribute('data-active')).toBe('true');
         const application = file.endsWith('.pickle') ? 'MemSnapshot' : 'MemScope';
         expect((view.container.querySelector(`iframe[name="${application}"]`) as HTMLIFrameElement).style.display).toBe('none');
@@ -184,7 +194,6 @@ it.each(['/scope.db', '/snapshot.pickle'])('keeps Agent reports selectable with 
         expect((view.container.querySelector(`iframe[name="${application}"]`) as HTMLIFrameElement).style.display).toBe('block');
         await act(async () => { await Promise.resolve(); });
     } finally {
-        panel.mockRestore();
         report.mockRestore();
     }
 });

@@ -1,5 +1,21 @@
 {
   "insightWebAgent": {
+    "selection": {
+      "snapshot": "Source changed. This snapshot will be sent as captured, without verification against the current project.",
+      "moreItems": "+{{count}} more…",
+      "source": "Source: {{source}}",
+      "depthRange": "Depth: {{startDepth}}–{{endDepth}}",
+      "timeRange": "Time range: {{start}} ~ {{end}} ({{duration}})",
+      "filteredSnapshot": "This snapshot contains the captured filters and available facts, not every original row.",
+      "invalid": "Invalid selection. Select the data again.",
+      "protocol": "This server does not support selection protocol v2. Your selections are saved. Update the server before sending.",
+      "agent": "The agent changed. The original message was not sent.",
+      "unknown": "Acceptance is unconfirmed. Click again to check status without resending.",
+      "check": "Check send status",
+      "retry": "Delivery is still unconfirmed. Click Send to retry with the original send ID. Editing creates a new message.",
+      "restore": "Restore unsent selection message",
+      "scope": "Project information is out of sync. Check the source and try again."
+    },
     "capabilityCenter": "Capability center",
     "capabilityBuiltinTools": "MSInsight built-in tools",
     "capabilityPage": "Inspect and control the current page using its loaded data and view state.",
@@ -8,6 +24,10 @@
     "actionLoadRetry": "Failed to load action. Retry",
     "capabilityRetrieve": "Search the local knowledge base using a query.",
     "capabilityReport": "Create a report or update an existing report by ID and version.",
+    "capabilityImportedData": "List imported projects, data files, and selection details for the current turn.",
+    "capabilityViewDataMapping": "See how view fields map to database tables, columns, or file fields.",
+    "capabilityQueryImportedSqlite": "Run read-only queries on imported SQLite databases and verify selections.",
+    "capabilityReadImportedFile": "Read imported CSV, JSON, source code, and binary TLV files in read-only mode.",
     "capabilitySnapshot": "Analyze memory snapshots with pt-snap.",
     "capabilityCli": "CLI tools",
     "capabilityBuiltinMcp": "Built-in MCP servers",

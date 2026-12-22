@@ -51,6 +51,17 @@ test("long bracketed preset cannot expose subsequent hidden JSON at any block sp
     }
 });
 
+test("flattened preset, project and split selection context restore only the visible question and host ID", () => {
+    const messageId = "00000000-0000-4000-8000-000000000001";
+    const prefix = '<context ref="insight-assistant-preset://project"/>\nPreset\n'
+        + '<context ref="insight-hidden-context://project"/>\n{"data":{"profileId":"trace"}}\n';
+    const messages = filterHistoryMessages([{ role: "user", id: "acp-id", content: [
+        { id: "one", type: "text", text: prefix + '<context ref="insight-selection://' },
+        { id: "two", type: "text", text: `project">{"messageId":"${messageId}","guidance":"internal"}</context>\n  Question` },
+    ] }], ["Preset"]);
+    assert.deepEqual(messages, [{ role: "user", id: messageId, content: [{ id: "two", type: "text", text: "  Question" }] }]);
+});
+
 test("short ordinary URI references survive history and real-time display", () => {
     const f = fixture();
     f.state.sessionContexts.set("s", { messages: [], pendingPrompt: true });

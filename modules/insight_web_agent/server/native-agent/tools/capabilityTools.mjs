@@ -18,6 +18,8 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { ANALYSIS_TOOLS } from "../../capability-center/analysisDefinitions.mjs";
+import { selectionContext } from "../session/selectionContext.mjs";
 import { createCliCapabilityDefinition } from "../../capability-center/cliCapability.mjs";
 import { MSINSIGHT_CAPABILITY, RAG_RETRIEVE_CAPABILITY } from "../../capability-center/definitions.mjs";
 import { CREATE_ACTION_CAPABILITY } from "../../capability-center/actionCapability.mjs";
@@ -47,6 +49,7 @@ export const loadNativeCapabilityDefinitions = ({ resourceDir, env = process.env
         },
         { ...RAG_RETRIEVE_CAPABILITY, requiresApproval: false },
         { ...PUBLISH_REPORT_CAPABILITY, requiresApproval: false },
+        ...ANALYSIS_TOOLS.map(tool => ({ ...tool, requiresApproval: false })),
     ];
     const configPath = join(resourceDir, "capability-center.json");
     if (!existsSync(configPath) && !env.MSINSIGHT_NATIVE_CLI_CAPABILITIES) return definitions;
@@ -79,6 +82,13 @@ export const createCapabilityTools = ({
         const session = sessions?.get(String(context.sessionId ?? ""));
         const invocationId = isToolDiagnosticId(context.invocationId) ? context.invocationId
             : isToolDiagnosticId(context.diagnosticId) ? context.diagnosticId : randomUUID();
+        if (["query_imported_sqlite", "list_imported_data"].includes(definition.name)) {
+            const ref = selectionContext.getStore()?.selectionTurnRef;
+            if (input?.selectionTurnRef !== undefined && input.selectionTurnRef !== ref) {
+                throw Object.assign(new Error("Selection is not from this turn"), { code: "CONTEXT_EXPIRED" });
+            }
+            if (ref) input = { ...input, selectionTurnRef: ref };
+        }
         if (!definition.requiresApproval) {
             return requestCapability(baseUrl, capabilityToken, {
                 invocationId,

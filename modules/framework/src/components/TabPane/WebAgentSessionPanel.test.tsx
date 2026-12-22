@@ -15,9 +15,9 @@ jest.mock('@/agent/frontendAgentCommandController', () => ({
     frontendAgentCommandController: { attachAgentFrame: jest.fn(), setFrameworkObservationProvider: jest.fn() },
 }));
 
-const mountPanel = (): HTMLIFrameElement => {
+const mountPanel = (attachBot = jest.fn()): HTMLIFrameElement => {
     const session = { activeDataSource: { projectName: '', projectPath: [] }, dataSources: [] } as unknown as Session;
-    const view = render(<WebAgentSessionPanel activeModule="Timeline" availableModules={[]} moduleFrameMinWidth={0}
+    const view = render(<WebAgentSessionPanel selectionHub={{ attachBot }} activeModule="Timeline" availableModules={[]} moduleFrameMinWidth={0}
         onRequestClose={jest.fn()} onOpenReport={jest.fn()} reportSourceId={null} session={session} show tabBodyRef={React.createRef()} />);
     return view.getByTitle('ACP Session') as HTMLIFrameElement;
 };
@@ -31,7 +31,9 @@ test('only the Agent frame can open pinned source documents through desktop IPC'
     const original = window.ipc;
     window.ipc = { postMessage };
     try {
-        const frame = mountPanel();
+        const attachBot = jest.fn();
+        const frame = mountPanel(attachBot);
+        expect(attachBot).toHaveBeenCalledWith(frame);
         expect(new URL(frame.src).searchParams.get('hostOpensLinks')).toBe('true');
         const reply = jest.fn();
         const port = { postMessage: reply, close: jest.fn() } as unknown as MessagePort;

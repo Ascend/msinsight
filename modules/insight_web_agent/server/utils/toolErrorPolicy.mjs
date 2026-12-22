@@ -76,6 +76,17 @@ register([
     "CAPABILITY_DENIED_BY_USER", "CAPABILITY_SESSION_UNAVAILABLE",
     "TOOL_EXECUTION_FAILED", "TOOL_NOT_FOUND", "TOOL_CANCELLED",
 ], ["reason", "causeCode"]);
+// Local analysis errors carry a public code, never raw paths, SQL or turn references.
+register(["OUT_OF_SCOPE"], [], { message: "File is outside the imported project scope." });
+register(["PATH_FORBIDDEN"], [], { message: "Not a readable local analysis file." });
+register(["DUPLICATE_COLUMN"], [], { message: "查询结果有重复列名，请用 AS 为重复列指定不同的别名。" });
+register(["CONTEXT_EXPIRED"], [], { message: "当前选区句柄已失效（非本轮句柄、会话已结束或服务已重启），禁止复用历史 selectionTurnRef；如需核验请重新置入选区，或直接基于已导入文件与上下文查询。" });
+register([
+    "INVALID_CURSOR", "INVALID_ARGUMENT", "STALE_SOURCE", "OUT_OF_RANGE", "MALFORMED_FILE",
+    "ITEM_TOO_LARGE", "SCAN_LIMIT", "FILE_NOT_FOUND", "FILE_READ_FAILED", "RESPONSE_TOO_LARGE",
+    "UNSAFE_SIDECAR", "NOT_SQLITE", "INVALID_SQL", "SQLITE_BUSY", "SQLITE_TIMEOUT",
+    "SQLITE_WORKER_EXIT", "SQLITE_WORKER_FAILED", "SQLITE_FAILED",
+], []);
 register(["CAPABILITY_CONCURRENT"], ["reason"], { retry: true });
 register(["COMMAND_WORKSPACE_INTERRUPTED"], [], { retry: true });
 register(["COMMAND_WORKSPACE_INTERFERENCE_PAUSED"], []);

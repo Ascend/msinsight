@@ -17,6 +17,7 @@
  */
 
 import React from 'react';
+import { useTermSelectionFloat } from '@insight/lib/selection';
 import { observer } from 'mobx-react';
 import type { MemScopeContext as Session } from '../state/MemScopeContext';
 import { LeaksPage, ContentArea } from '../common/shared/components/PageLayout';
@@ -24,6 +25,7 @@ import useBlockWorkerMessage from '../common/shared/workers/useBlockWorkerMessag
 import MemoryStack from '../components/MemoryStack';
 import { BottomTab } from '../components/BottomTab';
 const MemScopePage = observer(({ session }: { session: Session }): JSX.Element => {
+    useTermSelectionFloat('memscope');
     useBlockWorkerMessage(session);
     return <LeaksPage><ContentArea><MemoryStack session={session} /></ContentArea><BottomTab session={session} /></LeaksPage>;
 });

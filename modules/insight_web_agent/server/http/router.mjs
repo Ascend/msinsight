@@ -87,6 +87,15 @@ export const createRouter = ({ agentController, chatController, sessionControlle
         if (req.method === "POST" && url.pathname === "/api/sessions/actions") {
             return chatController.actions(res, await readJson(req));
         }
+
+        if (req.method === "POST" && url.pathname === "/api/analysis/project-scope") {
+            return chatController.projectScope(req, res, await readJson(req));
+        }
+
+        if (req.method === "GET" && url.pathname === "/api/prompt/status") {
+            return chatController.promptStatus(req, res, url.searchParams.get("sendId"));
+        }
+
         if (req.method === "POST" && url.pathname === "/api/prompt") {
             return chatController.prompt(req, res, await readJson(req));
         }

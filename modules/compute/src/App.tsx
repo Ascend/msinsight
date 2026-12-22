@@ -17,6 +17,7 @@
  */
 import { observer } from 'mobx-react';
 import React, { useEffect, useState } from 'react';
+import { useTermSelectionFloat } from '@insight/lib/selection';
 import { ThemeProvider } from '@emotion/react';
 import { SharedConfigProvider } from '@insight/lib';
 import { useRootStore } from './context/context';
@@ -27,6 +28,7 @@ import { GlobalStyles, themeInstance } from '@insight/lib/theme';
 import CacheKit from './components/cacheKit/Index';
 
 const app = observer(({ page }: {page?: string}) => {
+    useTermSelectionFloat(page === 'detail' ? 'details' : page === 'cacheKit' ? 'cacheframe' : 'source');
     const { sessionStore } = useRootStore();
     const session = sessionStore.activeSession;
     const [locale, setLocale] = useState<'zhCN' | 'enUS'>('zhCN');

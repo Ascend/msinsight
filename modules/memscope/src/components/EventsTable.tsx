@@ -104,7 +104,7 @@ const isCallStackColumn = (col: any): boolean => {
 const getTooltipTitle = (col: any, text: string): React.ReactNode => {
     const title = col.key === 'attr' && text ? generateJsonShow(text) : text ?? '';
     if (!isCallStackColumn(col)) return title;
-    return <div style={{ maxHeight: 280, overflow: 'auto', maxWidth: 560 }}>{title}</div>;
+    return <div data-stack style={{ maxHeight: 280, overflow: 'auto', maxWidth: 560 }}>{title}</div>;
 };
 
 const getTableColumns = (t: TFunction, session: Session, query: TableQueryState): any => session.eventsTableHeader.map((col: any) => {
@@ -137,12 +137,13 @@ const getTableColumns = (t: TFunction, session: Session, query: TableQueryState)
                     {text ?? ''}
                 </LocateLink>;
             }
+            const isStack = isCallStackColumn(col);
             return <Tooltip
                 title={getTooltipTitle(col, text)}
                 placement="top"
-                overlayInnerStyle={isCallStackColumn(col) ? { maxHeight: 300, overflow: 'hidden', maxWidth: 600 } : undefined}
+                overlayInnerStyle={isStack ? { maxHeight: 300, overflow: 'hidden', maxWidth: 600 } : undefined}
             >
-                {text ?? ''}
+                {isStack ? <span data-stack>{text ?? ''}</span> : text ?? ''}
             </Tooltip>;
         },
     };

@@ -16,9 +16,12 @@
  * -------------------------------------------------------------------------
  */
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createAcpAdapter } from "../../infrastructure/acpAdapter.mjs";
 import { createSessionProjectStore } from "../../services/sessionProjectStore.mjs";
 import { test } from "node:test";
 import { createChatService, createPromptContent } from "../../services/chatService.mjs";
@@ -609,7 +612,7 @@ for (const promptPreset of ["memory-tuning-assistant", "slow-card-analysis-assis
         assert.equal(prompt[0].resource.text, `<context ref="insight-assistant-preset://project"/>\n${assistantPrompt}`);
         assert.equal(JSON.stringify(prompt).includes("Host instructions"), false);
         assert.equal(prompt[1].resource.uri, "insight-hidden-context://project");
-        assert.deepEqual(prompt.filter((block) => block.type === "text"), [{ type: "text", text }]);
+        assert.deepEqual(prompt.slice(2), [{ type: "text", text }]);
         const user = events.find((event) => event.type === "message_added" && event.message.role === "user").message;
         assert.equal(user.content.length, 1);
         assert.equal(user.content[0].text, text);
@@ -676,6 +679,284 @@ test("missing native credentials reject new and existing prompts before creating
     assert.equal((await service.prompt("retry", { sessionId: "session-1" })).ok, true);
     await waitForPromptCompletion(state);
     assert.equal(calls.filter(({ method }) => method === "session/prompt").length, 1);
+});
+
+test("a resumed native turn waits politely for drain and never owns late tools or text from the cancelled turn", async () => {
+    const finish = [];
+    const { service, state, events } = createPromptTestService("", () => new Promise(resolve => finish.push(resolve)));
+    state.activeAgentName = "msinsight-native";
+    const sessionId = "session-1";
+    const notify = update => service.handleAcpNotification({ method: "session/update", params: { sessionId, update } });
+    await service.prompt("A", { sessionId });
+    notify({ kind: "tool_call", toolCallId: "firstTool", name: "first" });
+    const messages = state.sessionContexts.get(sessionId).messages;
+    assert.equal(messages.at(-1).content[0].toolCall.toolCallId, "firstTool");
+    await service.cancel(sessionId);
+    await service.prompt("B", { sessionId });
+    const second = messages.at(-1);
+    const before = events.length;
+    const late = { kind: "tool_call_update", toolCallId: "firstTool", status: "completed", output: "late" };
+    notify(late);
+    notify({ kind: "agent_message_chunk", text: "late text" });
+    assert.equal(finish.length, 1);
+    assert.equal(events.length, before);
+    finish[0]({ stopReason: "cancelled" });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(finish.length, 2);
+    notify(late);
+    assert.deepEqual(second.content, []);
+    notify({ kind: "tool_call", toolCallId: "secondTool", name: "second" });
+    notify({ ...late, toolCallId: "secondTool", output: "fresh" });
+    notify({ kind: "agent_message_chunk", text: "answer B" });
+    assert.equal(second.content[0].toolCall.output, "fresh");
+    assert.equal(second.content[1].text, "answer B");
+    assert.doesNotMatch(JSON.stringify(second), /firstTool|late/);
+    finish[1]({});
+    await waitForPromptCompletion(state);
+});
+
+test("native drain grace timeout abandons stale prompt and proceeds without failing or quarantining", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const first = Promise.withResolvers();
+    const { service, calls, state } = createPromptTestService("", ({ prompt }) =>
+        prompt.at(-1).text === "A" ? first.promise : { stopReason: "end_turn" });
+    state.activeAgentName = "msinsight-native";
+    const sessionId = "session-1";
+    await service.prompt("A", { sessionId });
+    await service.cancel(sessionId);
+    await service.prompt("B", { sessionId });
+    assert.equal(calls.filter(c => c.method === "session/prompt").length, 1);
+    t.mock.timers.tick(5000);
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    const context = state.sessionContexts.get(sessionId);
+    assert.equal(calls.filter(c => c.method === "session/prompt").length, 2);
+    assert.equal(context.pendingPrompt, false);
+});
+
+test("idle timeout after cancellation never permanently quarantines native or external sessions", async () => {
+    for (const agent of ["msinsight-native", "OpenCode"]) {
+        const first = Promise.withResolvers();
+        const { service, calls, state } = createPromptTestService("", ({ prompt }) =>
+            prompt.at(-1).text === "A" ? first.promise : { stopReason: "end_turn" });
+        state.activeAgentName = agent;
+        const sessionId = "session-1";
+        await service.prompt("A", { sessionId });
+        await service.cancel(sessionId);
+        first.reject(Object.assign(new Error("ACP request idle timed out: session/prompt"), { code: "ACP_IDLE_TIMEOUT" }));
+        await new Promise(resolve => setImmediate(resolve));
+
+        const next = await service.prompt("B", { sessionId });
+        assert.equal(next.ok, true);
+        await waitForPromptCompletion(state);
+        assert.equal(calls.filter(c => c.method === "session/prompt").length, 2);
+    }
+});
+
+test("external ACP (e.g. OpenCode) resumes immediately on consecutive continue turns even when cancelled RPC never settles", async () => {
+    const first = Promise.withResolvers();
+    const abandoned = [];
+    const calls = [];
+    const state = createRuntimeState();
+    state.initialized = true;
+    state.activeAgentName = "OpenCode";
+    state.sessionContexts.set("session-1", {
+        sessionId: "session-1",
+        agentId: "OpenCode",
+        runtime: "stdio",
+        mode: "free_chat",
+        messages: [],
+        pendingPrompt: false,
+        configOptions: [],
+    });
+    let service;
+    const acpClient = {
+        agentId: "OpenCode",
+        async request(method, params) {
+            calls.push({ method, params });
+            if (method === "session/prompt") {
+                const text = params.prompt.at(-1).text;
+                if (text === "A") return first.promise;
+                service.handleAcpNotification({
+                    method: "session/update",
+                    params: { sessionId: params.sessionId, update: { kind: "agent_message_chunk", text: `reply:${text}` } },
+                });
+                return { stopReason: "end_turn" };
+            }
+            if (method === "session/cancel") return {};
+            throw new Error(`unexpected ACP method: ${method}`);
+        },
+        abandonSessionPrompts(sessionId) {
+            abandoned.push(sessionId);
+            first.reject(Object.assign(new Error("ACP session prompt abandoned after cancel"), { code: "ACP_PROMPT_ABANDONED" }));
+            return 1;
+        },
+    };
+    service = createChatService({
+        acpClient,
+        eventBus: { broadcast: () => {} },
+        sessionService: { applyPreferredModel: async () => {}, refreshSessions: async () => {} },
+        state,
+        contextAssembler: createContextAssembler({ state }),
+    });
+
+    const sessionId = "session-1";
+    await service.prompt("A", { sessionId });
+    await service.cancel(sessionId);
+
+    // Consecutive "continue" turns dispatch immediately without waiting 10s or failing.
+    const second = await service.prompt("continue-1", { sessionId });
+    assert.equal(second.ok, true);
+    await waitForPromptCompletion(state);
+    const context = state.sessionContexts.get(sessionId);
+    assert.ok(abandoned.includes(sessionId));
+    assert.equal(calls.filter(c => c.method === "session/prompt").length, 2);
+    assert.equal(context.messages.at(-1).completionStatus, "completed");
+    assert.equal(context.messages.at(-1).content[0].text, "reply:continue-1");
+
+    const third = await service.prompt("continue-2", { sessionId });
+    assert.equal(third.ok, true);
+    await waitForPromptCompletion(state);
+    assert.equal(calls.filter(c => c.method === "session/prompt").length, 3);
+    assert.equal(context.messages.at(-1).content[0].text, "reply:continue-2");
+});
+
+test("production acpAdapter proxy forwards abandonSessionPrompts so old idle timers cannot cancel a resumed external ACP turn", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const indexSource = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../index.mjs"), "utf8");
+    assert.match(indexSource, /abandonSessionPrompts\s*\(\s*sessionId\s*\)\s*\{\s*return\s+activeAcpClient\.abandonSessionPrompts\?\.\(\s*sessionId\s*\)/);
+
+    const writes = [];
+    const child = Object.assign(new EventEmitter(), {
+        stdin: Object.assign(new EventEmitter(), {
+            write(line) { writes.push(JSON.parse(line)); },
+            end() { child.emit("exit", 0, null); },
+        }),
+        stdout: Object.assign(new EventEmitter(), { setEncoding() {} }),
+        stderr: Object.assign(new EventEmitter(), { setEncoding() {} }),
+        kill() { child.emit("exit", 0, null); },
+    });
+    const rawAdapter = createAcpAdapter({
+        agentServer: { name: "Claude Code", command: "claude-acp", args: [] },
+        promptRequestTimeoutMs: 5000,
+        spawnProcess: () => child,
+    });
+    const proxyAdapter = {
+        get agentId() { return rawAdapter.agentId; },
+        get runtime() { return rawAdapter.runtime; },
+        request(method, params) { return rawAdapter.request(method, params); },
+        notify(method, params) { return rawAdapter.notify(method, params); },
+        abandonSessionPrompts(sessionId) { return rawAdapter.abandonSessionPrompts?.(sessionId) ?? 0; },
+    };
+    const state = createRuntimeState();
+    state.initialized = true;
+    state.activeAgentName = "Claude Code";
+    const sessionId = "session-1";
+    state.sessionContexts.set(sessionId, {
+        sessionId,
+        agentId: "Claude Code",
+        runtime: "stdio",
+        mode: "free_chat",
+        messages: [],
+        pendingPrompt: false,
+        configOptions: [],
+    });
+    const updates = [];
+    const service = createChatService({
+        acpAdapter: proxyAdapter,
+        traceObserver: { start() {}, active: () => ({ update: kind => updates.push(kind), output() {}, finish() {} }) },
+        eventBus: { broadcast: () => {} },
+        sessionService: { applyPreferredModel: async () => {}, refreshSessions: async () => {} },
+        state,
+        contextAssembler: createContextAssembler({ state }),
+    });
+
+    rawAdapter.onMessage(service.handleAcpNotification);
+    const emit = update => child.stdout.emit("data", JSON.stringify({
+        jsonrpc: "2.0", method: "session/update", params: { sessionId, update },
+    }) + "\n");
+    await service.prompt("A", { sessionId });
+    emit({ kind: "agent_message_chunk", messageId: "msg-a", text: "partial A" });
+    await service.cancel(sessionId);
+    assert.equal(rawAdapter.abandonSessionPrompts(sessionId), 0, "cancel must reclaim A even without a next turn");
+
+    await service.prompt("B", { sessionId });
+    await new Promise(resolve => setImmediate(resolve));
+
+    emit({ kind: "agent_message_chunk", text: "real B" });
+    t.mock.timers.tick(4000);
+    for (const kind of ["agent_message_chunk", "tool_call", "context_usage_update"]) {
+        emit({ kind, message_id: "msg-a", text: "late A", toolCallId: "late", contextUsage: { tokens: 13, budget: 30 } });
+    }
+    assert.equal(state.sessionContexts.get(sessionId).contextUsage, undefined);
+    assert.deepEqual(updates, ["agent_message_chunk", "agent_message_chunk"]);
+    await new Promise(resolve => setImmediate(resolve));
+    const idleCancels = writes.filter(w => w.method === "session/cancel" && w.params?._meta?.msinsightCancelSource === "idle_timeout");
+    assert.equal(idleCancels.length, 0);
+
+    const bReq = writes.find(w => w.method === "session/prompt" && w.params?.prompt?.at(-1)?.text === "B");
+    assert.ok(bReq);
+    child.stdout.emit("data", `${JSON.stringify({ jsonrpc: "2.0", id: bReq.id, result: { stopReason: "end_turn" } })}\n`);
+    await new Promise(resolve => setImmediate(resolve));
+    const context = state.sessionContexts.get(sessionId);
+    assert.equal(context.pendingPrompt, false);
+    assert.equal(context.messages.at(-1).content.map(b => b.text).join(""), "real B");
+
+    await service.prompt("C", { sessionId });
+    t.mock.timers.tick(4000);
+    emit({ kind: "agent_message_chunk", messageId: "msg-a", text: "late A" });
+    emit({ kind: "tool_call_update", toolCallId: "orphan", status: "completed" });
+    assert.deepEqual(updates, ["agent_message_chunk", "agent_message_chunk"]);
+    t.mock.timers.tick(1000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(writes.at(-1).params._meta?.msinsightCancelSource, "idle_timeout");
+    assert.equal(context.pendingPrompt, false);
+    await rawAdapter.disconnect();
+});
+
+test("the last cancelled turn retains all message and tool IDs, not just its last 64", async () => {
+    const { service, state } = createPromptTestService("", () => new Promise(() => {}));
+    const sessionId = "session-1";
+    const emit = update => service.handleAcpNotification({ method: "session/update", params: { sessionId, update } });
+    await service.prompt("A", { sessionId });
+    for (let i = 0; i < 80; i++) {
+        emit({ kind: "tool_call", name: "tool", toolCallId: "t" + i, messageId: "m" + i });
+    }
+    await service.cancel(sessionId);
+    await service.prompt("B", { sessionId });
+    for (const i of [0, 15, 79]) {
+        assert.equal(emit({ kind: "agent_message_chunk", messageId: "m" + i, text: "late" }), false);
+        assert.equal(emit({ kind: "tool_call", toolCallId: "t" + i, name: "late" }), false);
+    }
+    emit({ kind: "agent_message_chunk", text: "fresh" });
+    assert.equal(state.sessionContexts.get(sessionId).messages.at(-1).content[0].text, "fresh");
+    await service.cancel(sessionId);
+});
+
+test("cancel during setup cannot change the previous completed assistant", async () => {
+    const gate = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    let calls = 0;
+    const { service, state } = createPromptTestService("", () => finish.promise, undefined, "", "", {
+        contextAssembler: { assemble: () => ++calls === 2 ? gate.promise : undefined },
+    });
+    const sessionId = "session-1";
+    await service.prompt("first", { sessionId });
+    service.handleAcpNotification({ method: "session/update", params: { sessionId,
+        update: { kind: "agent_message_chunk", text: "complete" } } });
+    finish.resolve({});
+    await waitForPromptCompletion(state);
+    const context = state.sessionContexts.get(sessionId);
+    const first = context.messages.at(-1);
+    assert.equal(first.completionStatus, "completed");
+    const saved = structuredClone(first);
+    const second = service.prompt("second", { sessionId });
+    assert.equal(context.pendingPrompt, true);
+    await service.cancel(sessionId);
+    gate.resolve();
+    assert.equal((await second).error, "prompt_cancelled");
+    assert.equal(context.pendingPrompt, false);
+    assert.deepEqual(context.messages.at(-1), saved);
 });
 
 test("cancelling a turn preserves its stopped state when the old request finishes during a new turn", async () => {

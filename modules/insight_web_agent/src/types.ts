@@ -89,6 +89,7 @@ export interface CitationSource {
 
 export interface ChatMessage {
     actionSourceId?: string;
+    inlineRefs?: Array<import('./selectionText').InlineRef>;
     id: string;
     role: MessageRole;
     content: MessageContentBlock[];
@@ -360,6 +361,7 @@ export interface RagStatus {
 }
 
 export interface AppState {
+    selectionProtocolVersion?: number;
     initialized?: boolean;
     discoveryLoading?: boolean;
     ragStatus?: RagStatus;
@@ -419,6 +421,11 @@ export interface SessionConfigUpdateResult {
 export type PromptPreset = 'memory-tuning-assistant' | 'slow-card-analysis-assistant';
 
 export interface QueuedPrompt {
+    selectionProject?: import('./connection').ActiveProject;
+    selection?: import('@insight/lib/selection/types').SelectionPrompt;
+    pageObservation?: Record<string, unknown>;
+    selectionAgent?: string;
+    selectionRevision?: number;
     text: string;
     images: ImageAttachment[];
     mode?: string;

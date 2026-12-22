@@ -24,7 +24,11 @@ import styled from '@emotion/styled';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react';
 import type { Session } from '../entity/session';
-import { EyeCloseOtuLine } from '@insight/lib/icon';
+import { EyeCloseOtuLine, InsightBotLogo } from '@insight/lib/icon';
+import { message } from '@insight/lib/components';
+import { emitSelectionItems, SelectionError, selectionErrorI18nKey } from '@insight/lib/selection';
+import { timelineCapture, timelineContextGuard } from '../selection/timeline';
+import { logger } from '../utils/Logger';
 import type { ChartInteractorHandles, InteractorMouseState } from './charts/ChartInteractor/ChartInteractor';
 import { unit } from '../entity/insight';
 
@@ -194,9 +198,6 @@ function closeMenu(session: Session): void {
 }
 
 function openMenu(session: Session): void {
-    if (session.selectedUnits.length === 0) {
-        return;
-    }
     runInAction(() => {
         session.contextMenu.isVisible = true;
     });
@@ -398,22 +399,51 @@ const getMenuItems = (props: MenuItemsProps, t: TFunction, menuItems: ContextMen
     </>;
 };
 
+interface RightPress {
+    target: EventTarget;
+    clientX: number;
+    clientY: number;
+    moved: boolean;
+    open?: () => void;
+}
+
+// Match the chart's useClick tolerance without mounting a menu over the release point.
+function moved(press: RightPress, event: MouseEvent): boolean {
+    return Math.abs(event.clientX - press.clientX) > 1 || Math.abs(event.clientY - press.clientY) > 1;
+}
+
 const Menu = (props: Props): JSX.Element => {
     const { session } = props;
     const menuRef = useRef<HTMLDivElement>(null);
+    const rightDown = useRef<RightPress>();
+    const rightUp = useRef<Pick<RightPress, 'target' | 'moved'>>();
+    const [capture, setCapture] = useState<ReturnType<typeof timelineCapture>>();
     const [position, setPosition] = useState<Position>({ left: '0px', top: '0px' });
     const xPos = useRef(0); const yPos = useRef(0);
     const { t } = useTranslation();
 
     useEffect(() => {
+        document.addEventListener('mousedown', handleMouseDown, true);
         document.addEventListener('contextmenu', handleContextMenu);
-        window.addEventListener('wheel', handleCloseMenu);
+        document.addEventListener('mouseup', handleMouseUp);
+        document.addEventListener('mousemove', handleMouseMove, true);
+        document.addEventListener('pointercancel', cancelPress, true);
+        window.addEventListener('keydown', handleKeyDown, true);
+        window.addEventListener('blur', cancelPendingMenu);
+        window.addEventListener('wheel', handleCloseMenu, true);
 
         return () => {
+            document.removeEventListener('mousedown', handleMouseDown, true);
             document.removeEventListener('contextmenu', handleContextMenu);
-            window.removeEventListener('wheel', handleCloseMenu);
+            document.removeEventListener('mouseup', handleMouseUp);
+            document.removeEventListener('mousemove', handleMouseMove, true);
+            document.removeEventListener('pointercancel', cancelPress, true);
+            window.removeEventListener('keydown', handleKeyDown, true);
+            window.removeEventListener('blur', cancelPendingMenu);
+            window.removeEventListener('wheel', handleCloseMenu, true);
+            cancelPress();
         };
-    });
+    }, [session]);
 
     useEffect(() => {
         const menu = menuRef.current;
@@ -422,16 +452,107 @@ const Menu = (props: Props): JSX.Element => {
         }
     }, [session.contextMenu.isVisible]);
 
+    const cancelPress = (): void => {
+        rightDown.current = undefined;
+        rightUp.current = undefined;
+    };
+
+    const cancelPendingMenu = (): void => {
+        // Windows may still deliver mouseup and contextmenu. Keep tracking movement until release.
+        if (rightDown.current) rightDown.current.open = undefined;
+        rightUp.current = undefined;
+    };
+
+    const handleKeyDown = (event: KeyboardEvent): void => {
+        if (event.key === 'Escape') {
+            cancelPendingMenu();
+        } else if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+            // A release outside the window after blur may never reach us.
+            cancelPress();
+        } else {
+            rightUp.current = undefined;
+        }
+    };
+
+    const handleMouseDown = (event: MouseEvent): void => {
+        const { target, clientX, clientY } = event;
+        const inside = target instanceof Node && menuRef.current?.contains(target);
+        cancelPress();
+        if (!inside && target && event.button === 2) rightDown.current = { target, clientX, clientY, moved: false };
+        // The chart checks isVisible during this same mousedown, before blur.
+        if (!inside && session.contextMenu.isVisible) closeMenu(session);
+    };
+
+    const handleMouseMove = (event: MouseEvent): void => {
+        const press = rightDown.current;
+        if (!press || !moved(press, event)) return;
+        press.moved = true;
+        if (press.open) cancelPress();
+    };
+
+    const handleMouseUp = (event: MouseEvent): void => {
+        if (event.button !== 2) return;
+        const press = rightDown.current;
+        cancelPress();
+        if (!press || press.target !== event.target) return;
+        const outside = moved(press, event);
+        press.moved ||= outside;
+        if (!press.open) {
+            // Windows sends contextmenu after mouseup. A return to the origin does not reset useClick's mouseMoved.
+            rightUp.current = { target: press.target, moved: press.moved };
+        } else if (!outside) {
+            press.open();
+        }
+    };
+
     const handleContextMenu = (event: MouseEvent): void => {
-        const targetElement = event.target as HTMLElement;
-        if (targetElement?.closest('.laneWrapper') !== null) {
-            xPos.current = event.clientX; yPos.current = event.clientY;
-            setPosition({ left: `${xPos.current + 1}px`, top: `${yPos.current}px` });
+        const { target, clientX, clientY } = event;
+        const release = rightUp.current;
+        rightUp.current = undefined;
+        if (!(target instanceof Element) || target.closest('input,textarea,[contenteditable]:not([contenteditable=false])')) return;
+        const lane = target.closest('.laneWrapper');
+        if (!lane && !(session.selectedRange && target.closest('.timeStamp canvas'))) return;
+        const show = (read: ReturnType<typeof timelineCapture>): void => {
+            if (!read && (!lane || !session.selectedUnits.length)) return;
+            setCapture(() => read);
+            xPos.current = clientX; yPos.current = clientY;
+            setPosition({ left: `${clientX + 1}px`, top: `${clientY}px` });
             openMenu(session);
+        };
+        const range = session.selectedRange !== undefined || session.sliceSelection.active;
+        const press = rightDown.current;
+        if (!press) {
+            const missed = release?.target === target && release.moved && !range;
+            show(missed ? undefined : timelineCapture(session));
+            return;
+        }
+        if (press.target !== target || press.open) return;
+        // Linux/macOS: freeze the owner and any existing range now, but let the canvas hit-test the slice first.
+        const sameContext = timelineContextGuard(session);
+        const readRange = range && sameContext ? timelineCapture(session, sameContext) : undefined;
+        const previous = session.selectedData;
+        press.open = () => {
+            if (sameContext && !sameContext()) return;
+            // Even a repeat hit creates a new selectedData. An unchanged object belongs to the previous click.
+            const missed = press.moved || (target instanceof HTMLCanvasElement && session.selectedData === previous);
+            show(range || missed || !sameContext ? readRange : timelineCapture(session, sameContext));
+        };
+    };
+
+    const insert = (): void => {
+        closeMenu(session);
+        if (!capture) return;
+        try {
+            emitSelectionItems(capture());
+        } catch (error) {
+            const selectionError = error instanceof SelectionError ? error : undefined;
+            logger('TimelineSelection', `reason=${selectionError?.reason ?? 'invalid'} detail=${selectionError?.detail ?? '-'} error=${String(error)}`, 'warn');
+            message.warning(t(selectionErrorI18nKey(error)));
         }
     };
 
     const handleCloseMenu = (event: WheelEvent): void => {
+        cancelPendingMenu();
         if (event.target instanceof Node && menuRef.current?.contains(event.target)) {
             return;
         }
@@ -449,6 +570,15 @@ const Menu = (props: Props): JSX.Element => {
             ? <MenuContainer ref={menuRef} style={{ ...position }} tabIndex={-1} onScroll={handleMenuScroll} onBlur={(): void => {
                 closeMenu(session);
             }} >
+                {capture && <>
+                    <MenuItem className="menu-item" onMouseDown={e => e.preventDefault()} onClick={insert}>
+                        <div className="menu-item__label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <img src={InsightBotLogo} width={16} height={16} alt="" />
+                            {t('lib:selection.insert')}
+                        </div>
+                    </MenuItem>
+                    {session.selectedUnits.length > 0 && <Separator />}
+                </>}
                 {getMenuItems(props, t, contextMenuItems)}
             </MenuContainer>
             : <></>

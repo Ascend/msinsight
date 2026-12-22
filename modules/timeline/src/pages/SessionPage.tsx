@@ -19,6 +19,7 @@
 import styled from '@emotion/styled';
 import { observer } from 'mobx-react-lite';
 import React, { useEffect, useState } from 'react';
+import { useTermSelectionFloat } from '@insight/lib/selection';
 import { BottomPanel } from '../components/BottomPanel';
 import { ChartContainer } from '../components/ChartContainer';
 import type { Session } from '../entity/session';
@@ -81,6 +82,7 @@ const StatePopover = observer(({ session }: { session: Session }) => {
 
 export const BOTTOM_HEIGHT = 332;
 export const SessionPage = observer(({ session }: { session: Session }): any => {
+    useTermSelectionFloat('timeline');
     const workspaceGutter = hasWorkspaceGutter();
     const actionManager = useActionManager();
     // 用户是否主动收起底部面板（收起后不在自动弹起）

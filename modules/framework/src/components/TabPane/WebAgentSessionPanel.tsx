@@ -33,6 +33,7 @@ import {
 import type { ModuleConfig } from '@/moduleConfig';
 import type { Session } from '@/entity/session';
 import { agentPageUrl } from './agentPageUrl';
+import type { SelectionHub } from '@/agent/SelectionHub';
 import { frontendAgentCommandController } from '@/agent/frontendAgentCommandController';
 import { currentAgentProject, projectForPrompt } from '@/agent/projectGuard';
 
@@ -54,6 +55,7 @@ const openAgentLink = (url: unknown, kind: unknown): boolean => {
 };
 
 interface WebAgentSessionPanelProps {
+    selectionHub?: Pick<SelectionHub, 'attachBot'>;
     activeModule: string;
     availableModules: ModuleConfig[];
     moduleFrameMinWidth: number;
@@ -66,7 +68,7 @@ interface WebAgentSessionPanelProps {
 }
 
 export const WebAgentSessionPanel = observer(({
-    activeModule, availableModules, moduleFrameMinWidth, onRequestClose, onOpenReport, reportSourceId, session, show, tabBodyRef,
+    selectionHub, activeModule, availableModules, moduleFrameMinWidth, onRequestClose, onOpenReport, reportSourceId, session, show, tabBodyRef,
 }: WebAgentSessionPanelProps): JSX.Element => {
     const theme = useTheme();
     const [sessionPanelWidth, setSessionPanelWidth] = useState(ACP_SESSION_DEFAULT_WIDTH);
@@ -109,8 +111,10 @@ export const WebAgentSessionPanel = observer(({
     useEffect(() => {
         const frame = acpSessionFrameRef.current;
         if (!frame) return;
-        return frontendAgentCommandController.attachAgentFrame(frame);
-    }, [acpSessionOrigin]);
+        const detachCommands = frontendAgentCommandController.attachAgentFrame(frame);
+        const detachSelections = selectionHub?.attachBot(frame);
+        return () => { detachSelections?.(); detachCommands?.(); };
+    }, [acpSessionOrigin, selectionHub]);
 
     useEffect(() => frontendAgentCommandController.setFrameworkObservationProvider(() => ({
         activeModule,

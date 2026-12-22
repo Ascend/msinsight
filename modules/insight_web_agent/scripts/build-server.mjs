@@ -97,6 +97,7 @@ async function assembleBundle(target, buildOptions, preflightResult) {
 async function buildEntries(target) {
     const entries = [
         [join(rootDir, "server", "index.mjs"), join(target, "index.mjs")],
+        [join(rootDir, "server", "sqlite-worker.mjs"), join(target, "sqlite-worker.mjs")],
         [join(rootDir, "server", "rag-worker.mjs"), join(target, "rag-worker.mjs")],
         [join(rootDir, "server", "rag-cli.mjs"), join(target, "rag-cli.mjs")],
         [join(rootDir, "server", "rag-required-smoke.mjs"), join(target, "rag-required-smoke.mjs")],
@@ -123,6 +124,9 @@ async function copyStaticRuntime(target) {
     for (const name of ["agent-servers.json", "acp-session-conf.json", "msinsight-native.json", "capability-center.json"]) {
         await copyFile(join(rootDir, name), join(target, name));
     }
+    const analysisDir = join("services", "analysis");
+    await cp(join(rootDir, "server", analysisDir, "mappings"), join(target, analysisDir, "mappings"), { recursive: true });
+    await copyFile(join(rootDir, "server", analysisDir, "mappingReference.mjs"), join(target, analysisDir, "mappingReference.mjs"));
     await cp(join(rootDir, "prompts"), join(target, "prompts"), { recursive: true });
     await cp(join(rootDir, "server", "native-agent", "agents"), join(target, "native-agent", "agents"), {
         recursive: true,

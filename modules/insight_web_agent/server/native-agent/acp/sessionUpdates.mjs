@@ -21,7 +21,7 @@ export const createAcpSessionNotifier = (output = process.stdout, trace) => ({
     writeJson: (value) => writeJson(output, value),
     sendSessionChunk: (sessionId, text) => sendSessionContentChunk(output, sessionId, "agent_message_chunk", text),
     sendSessionThinkingChunk: (sessionId, text) => sendSessionContentChunk(output, sessionId, "agent_thought_chunk", text),
-    sendSessionContentChunk: (sessionId, kind, text) => sendSessionContentChunk(output, sessionId, kind, text),
+    sendSessionContentChunk: (sessionId, kind, text, messageId) => sendSessionContentChunk(output, sessionId, kind, text, messageId),
     sendAgentActivityUpdate: (sessionId, activity) => sendAgentActivityUpdate(output, sessionId, activity),
     sendContextUsageUpdate: (sessionId, usage) => sendContextUsageUpdate(output, sessionId, usage),
     sendContextTrace: !trace ? undefined : (sessionId, kind, detail) => writeJson(output, {
@@ -37,14 +37,14 @@ const writeJson = (output, value) => {
 };
 
 /** 功能：构造并输出指定类型的 ACP session/update 文本通知。 */
-const sendSessionContentChunk = (output, sessionId, kind, text) => {
+const sendSessionContentChunk = (output, sessionId, kind, text, messageId) => {
     writeJson(output, {
         jsonrpc: "2.0",
         method: "session/update",
         params: {
             sessionId,
             update: {
-                kind,
+                kind, messageId,
                 content: { type: "text", text },
             },
         },

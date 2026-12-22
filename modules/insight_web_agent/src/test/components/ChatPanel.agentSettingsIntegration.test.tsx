@@ -15,12 +15,14 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { webcrypto } from 'crypto';
 import '@testing-library/jest-dom';
 import * as api from '../../api';
 import { ChatStateProvider, useChatState } from '../../hooks/useChatState';
 import { ChatPanel } from '../../components/ChatPanel';
+import { SelectionBridge } from '../../bridge/selectionBridge';
 import { SessionSidebar } from '../../components/SessionSidebar';
 
 jest.mock('antd', () => ({
@@ -63,6 +65,7 @@ jest.mock('@insight/lib/components', () => ({
 
 jest.mock('@insight/lib/icon/Icon', () => ({
     DeleteIcon: () => <span>delete-icon</span>,
+    CopyOutlinedIcon: () => <span />,
 }), { virtual: true });
 
 jest.mock('react-markdown', () => {
@@ -206,6 +209,62 @@ afterEach(() => {
     jest.restoreAllMocks();
 });
 
+test('releasing selected reply text appends plain text and preserves the draft chip and undo', async () => {
+    const connect = jest.spyOn(SelectionBridge.prototype, 'connect');
+    const { container, unmount } = render(<ChatStateProvider><ChatPanel /></ChatStateProvider>);
+    const reply = await screen.findByText(previousAssistantReply);
+    const input = screen.getByRole('textbox') as HTMLTextAreaElement;
+    act(() => connect.mock.calls[0][0].insert([{
+        id: 'op',
+        title: 'Add',
+        module: 'timeline',
+        viewKey: 'timeline.slice',
+        evidenceState: 'live',
+        scope: { mode: 'point' },
+        source: { dataFormat: 'db', parseState: 'ready', targets: [{ projectKey: 'p', generation: 1, role: 'primary' }] },
+    }], { ambient: { activeProjectKey: 'p' }, projects: [], scopeVersion: 1, compareRevision: 1 }));
+    expect(input).toHaveValue('# Add ');
+    const before = input.value + 'explain';
+    fireEvent.change(input, { target: { value: before } });
+    const range = document.createRange();
+    fireEvent.mouseDown(reply, { button: 0 });
+    range.setStart(reply.childNodes[0], 9);
+    range.setEnd(reply.childNodes[0], 24);
+    const selection = window.getSelection();
+    if (!selection) throw new Error('Selection unavailable');
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent(document, new Event('selectionchange'));
+    expect(document.querySelector('.insight-insert-selection')).toBeNull();
+    expect(fireEvent.contextMenu(reply)).toBe(true);
+    expect(document.querySelector('.insight-insert-selection')).toBeNull();
+    fireEvent.mouseUp(document.body, { button: 0 });
+    expect(screen.getByRole('button', { name: 'Add to Insight Chat' })).toHaveAttribute('title', 'Append to input');
+    fireEvent.click(screen.getByRole('button', { name: 'Add to Insight Chat' }));
+    expect(input).toHaveValue(before + '\nassistant reply');
+    expect(input).toHaveFocus();
+    expect([input.selectionStart, input.selectionEnd]).toEqual([input.value.length, input.value.length]);
+    expect(container.querySelectorAll('[data-chip]')).toHaveLength(1);
+    expect(container.querySelector('[data-chip="op"]')).toHaveTextContent('# Add');
+    fireEvent.keyDown(input, { ctrlKey: true, key: 'z' });
+    expect(input).toHaveValue(before);
+    input.setSelectionRange(6, 6);
+    expect(fireEvent.keyDown(input, { key: 'Backspace', keyCode: 229 })).toBe(true);
+    fireEvent.change(input, { target: { value: '# Addexplain', selectionStart: 5, selectionEnd: 5 } });
+    expect(container.querySelector('[data-chip="op"]')).toHaveTextContent('# Add');
+    fireEvent.keyDown(input, { key: 'Backspace', keyCode: 229 });
+    expect(input).toHaveValue('explain');
+    expect(container.querySelector('[data-chip]')).toBeNull();
+    fireEvent.keyDown(input, { ctrlKey: true, key: 'z' });
+    expect(input).toHaveValue('# Addexplain');
+    expect(container.querySelector('[data-chip="op"]')).toHaveTextContent('# Add');
+    fireEvent.keyDown(input, { ctrlKey: true, key: 'z' });
+    expect(input).toHaveValue(before);
+    expect(container.querySelector('[data-chip="op"]')).toHaveTextContent('# Add');
+    expect(mockSendPrompt).not.toHaveBeenCalled();
+    await act(async () => unmount());
+});
+
 test('loads welcome pickers before the first prompt and preserves draft mode when changing models', async () => {
     const configOptions = [
         { id: 'mode', category: 'mode', type: 'select', currentValue: 'default', options: [
@@ -247,7 +306,8 @@ test('loads welcome pickers before the first prompt and preserves draft mode whe
 
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'hello' } });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() => expect(mockSendPrompt).toHaveBeenCalledWith('hello', true, undefined, [], 'plan', undefined, undefined));
+    await waitFor(() => expect(mockSendPrompt).toHaveBeenCalledWith('hello', true, undefined, [], 'plan', undefined, undefined,
+        { expectedAgent: 'OpenCode' }, expect.any(AbortSignal)));
 
     act(() => fakeEventSourceInstances[0].emit({ type: 'state', state: { ...readyState, activeAgentName: 'Claude' } }));
     expect(screen.getByRole('button', { name: 'Agent' })).toBeEnabled();
@@ -387,7 +447,8 @@ test('settings save for the same agent preserves the visible conversation', asyn
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
     await waitFor(() => expect(mockSendPrompt).toHaveBeenCalledTimes(1));
-    expect(mockSendPrompt).toHaveBeenCalledWith('prompt after event reload', false, 'session-open', [], undefined, undefined, undefined);
+    expect(mockSendPrompt).toHaveBeenCalledWith('prompt after event reload', false, 'session-open', [], undefined, undefined, undefined,
+        { expectedAgent: 'OpenCode' }, expect.any(AbortSignal));
 });
 
 test('removing the active agent synchronizes the native fallback even when its state event arrives first', async () => {
@@ -483,5 +544,6 @@ test.each([false, true])('settings save-and-switch replaces the old conversation
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
     await waitFor(() => expect(mockSendPrompt).toHaveBeenCalledTimes(1));
-    expect(mockSendPrompt).toHaveBeenCalledWith('prompt after reload', false, 'session-claude', [], undefined, undefined, undefined);
+    expect(mockSendPrompt).toHaveBeenCalledWith('prompt after reload', false, 'session-claude', [], undefined, undefined, undefined,
+        { expectedAgent: 'Claude' }, expect.any(AbortSignal));
 });

@@ -17,6 +17,7 @@
  */
 import { observer } from 'mobx-react-lite';
 import React, { useEffect, useRef, useState } from 'react';
+import { useTermSelectionFloat } from '@insight/lib/selection';
 import { useTranslation } from 'react-i18next';
 import { Tooltip, CollapsiblePanel, Layout, Spin } from '@insight/lib/components';
 import type { Session } from '../../entity/session';
@@ -68,6 +69,7 @@ export interface CardInfo {
 const DEFAULT_CARD_INFO = { cardId: '', dbPath: '' };
 
 const CommunicationAnalysis = observer(({ session, active = true }: { session: Session;active?: boolean }) => {
+    useTermSelectionFloat('communication');
     const [card, setCard] = useState(DEFAULT_CARD_INFO);
     const [operatorLoading, setOperatorLoading] = useState(false);
     const [durationLoading, setDurationLoading] = useState(false);

@@ -16,6 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import React, { useEffect, useState } from 'react';
+import { useTermSelectionFloat } from '@insight/lib/selection';
 import { observer } from 'mobx-react';
 import './Operator.css';
 import type { Session } from '../../entity/session';
@@ -27,6 +28,7 @@ import { Layout } from '@insight/lib/components';
 
 // eslint-disable-next-line max-lines-per-function
 const Index = observer(({ session }: { session: Session }) => {
+    useTermSelectionFloat('operator');
     const [condition, setCondition] = useState<ConditionType>(defaultCondition);
     const [filterType] = useState<FilterType>(defaultFilterType);
     const handleFilterChange = (obj: any): void => {

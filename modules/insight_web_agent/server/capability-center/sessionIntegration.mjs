@@ -19,6 +19,11 @@ import { randomUUID } from "node:crypto";
 import { getSessionContext } from "../state/runtimeState.mjs";
 import { CAPABILITY_MCP_NAME, CAPABILITY_MCP_PATH } from "./definitions.mjs";
 
+export function assertSessionOwner(validateOwner) {
+    const rejected = validateOwner?.();
+    if (rejected) throw Object.assign(new Error(rejected.code), { ...rejected, ownerFailure: rejected });
+}
+
 /**
  * 把能力中心作为 HTTP MCP Server 注入 ACP 的 session/new、session/load、session/resume。
  * 本模块只决定“本次 ACP 请求携带哪些 mcpServers”，不参与 tools/list、tools/call 或业务执行。
@@ -60,14 +65,19 @@ export const createCapabilitySessionIntegration = ({
         }
         return undefined;
     };
-    const withMcpServers = async (operation, restoredId) => {
+    const withMcpServers = async (operation, restoredId, validateOwner) => {
         const currentGeneration = generation;
+        const agent = state.activeAgentName;
         const supported = state.agentCapabilities?.mcp ?? {};
         const users = getMcpServers().filter(server => !server.type || server.type === "stdio" || supported[server.type] === true);
         const own = isEnabled() ? mcpServers() : [];
         const servers = [...own, ...users];
-        const dispatch = async () => {
+        const dispatch = async (openCodeVersion) => {
             const result = await operation(servers);
+            // A connected OpenCode client belongs to the process even if its first turn was cancelled.
+            if (openCodeVersion !== undefined && generation === currentGeneration && agent === state.activeAgentName &&
+                (!own.length || connectionVersion() > openCodeVersion)) openCodeInjected = true;
+            assertSessionOwner(validateOwner);
             if (generation === currentGeneration) {
                 for (const server of servers) {
                     deliveries.set(server.name, { name: server.name, type: server.type ?? "stdio", sessionId: result?.sessionId ?? restoredId });
@@ -81,6 +91,7 @@ export const createCapabilitySessionIntegration = ({
             const key = previous?.generation === currentGeneration ? previous.key : randomUUID();
             own[0].headers.push({ name: "x-insight-citation-connection", value: key });
             const result = await dispatch();
+            assertSessionOwner(validateOwner);
             const id = restoredId ?? result?.sessionId;
             if (typeof id === "string" && id && currentGeneration === generation
                 && (!restoredId || !result?.sessionId || result.sessionId === restoredId)) {
@@ -98,13 +109,12 @@ export const createCapabilitySessionIntegration = ({
         injectionQueue = new Promise((resolve) => { release = resolve; });
         await previous;
         try {
+            // The active adapter can change while this request waits for OpenCode injection.
+            assertSessionOwner(validateOwner);
             if (generation !== currentGeneration) throw new Error("Agent changed while MCP configuration was being prepared");
             if (canReuse()) return operation([]);
             openCodeInjected = false;
-            const before = connectionVersion();
-            const result = await dispatch();
-            if (generation === currentGeneration && (!own.length || connectionVersion() > before)) openCodeInjected = true;
-            return result;
+            return await dispatch(connectionVersion());
         } finally {
             release();
         }

@@ -9,6 +9,9 @@
 import React from 'react';
 import * as testingLibrary from '@testing-library/react';
 import * as api from '../../api';
+import type { SelectionContext } from '@insight/lib/selection/types';
+import { selectionSource } from '@insight/lib/selection/selection';
+import { SelectionBridge } from '../../bridge/selectionBridge';
 import { ChatStateProvider, useChatState } from '../../hooks/useChatState';
 import type { AgentConfigSnapshot, ConfigOption, MessageContentBlock, ServerEvent } from '../../types';
 import { requestFrontendCommand } from '../../bridge/frontendAgentCommandTransport';
@@ -27,6 +30,7 @@ jest.mock('../../env', () => ({
 }));
 jest.mock('../../api', () => ({
     fetchState: jest.fn(),
+    fetchPromptStatus: jest.fn(),
     fetchAgents: jest.fn(),
     fetchSessions: jest.fn(),
     refreshAgents: jest.fn(),
@@ -44,6 +48,7 @@ jest.mock('../../api', () => ({
 
 let chat: ReturnType<typeof useChatState>;
 let changeProject: (name: string, path: string) => void;
+let selectionHandlers: Parameters<SelectionBridge['connect']>[0];
 let eventSource: { onmessage?: (event: { data: string }) => void };
 const originalEventSource = globalThis.EventSource;
 const mockSendPrompt = api.sendPrompt as jest.Mock;
@@ -94,13 +99,275 @@ beforeEach(async () => {
         eventSource = source;
         return source;
     }) as unknown as typeof EventSource;
+    const connect = jest.spyOn(SelectionBridge.prototype, 'connect');
     const view = render(<ChatStateProvider><Probe /></ChatStateProvider>);
     changeProject = (name, path) => view.rerender(<ChatStateProvider project={{ name, path }}><Probe /></ChatStateProvider>);
+    [selectionHandlers] = connect.mock.calls[0];
+    connect.mockRestore();
     await waitFor(() => expect(chat.isDraftSession).toBe(true));
 });
 
 afterEach(() => {
     globalThis.EventSource = originalEventSource;
+});
+
+function insertChip(): void {
+    const context: SelectionContext = {
+        ambient: { activeProjectKey: 'A', activeTab: 'Timeline' },
+        scopeVersion: 3,
+        compareRevision: 1,
+        projects: [{ projectKey: 'A', projectName: 'A', generation: 7, parseState: 'ready', dataFormat: 'db' }],
+    };
+    act(() => selectionHandlers.insert([{
+        id: 'a',
+        title: 'Add',
+        viewKey: 'timeline.slice',
+        module: 'timeline',
+        source: selectionSource(context),
+        scope: { mode: 'point' },
+        evidenceState: 'live',
+    }], context));
+}
+
+test('a queue captures the original text, chip, preset and image before a later edit', async () => {
+    await send('working');
+    const image = { id: 'queued', name: 'x.png', mimeType: 'image/png', data: 'abc' };
+    act(() => {
+        chat.selectWelcomePrompt(' 🔎', 'memory-tuning-assistant');
+        chat.addImages([image]);
+    });
+    insertChip();
+    await act(async () => { await chat.sendMessage(); });
+    expect(chat.queuedCount).toBe(1);
+    const queued = chat.queuedPrompts[0];
+    expect(queued.selection?.attachments).toEqual([{ selectionId: 'a', token: '# Add', start: 4, end: 9 }]);
+    expect(queued.text).toBe(' 🔎 # Add ');
+    act(() => chat.setInput('next draft'));
+    (api.fetchState as jest.Mock).mockResolvedValue({ activeAgentName: 'agent-a', selectionProtocolVersion: 2 });
+    mockSendPrompt.mockResolvedValueOnce({ sessionId: 'session-a', messageId: 'm1', ok: true });
+    emit({ type: 'prompt_status', sessionId: 'session-a', pendingPrompt: false });
+    await waitFor(() => expect(mockSendPrompt).toHaveBeenCalledTimes(2));
+    expect(mockSendPrompt).toHaveBeenLastCalledWith(queued.text, false, 'session-a', [image], undefined, undefined,
+        'memory-tuning-assistant', { ...queued.selection, expectedAgent: 'agent-a' }, expect.any(AbortSignal));
+    expect(chat.input).toBe('next draft');
+});
+
+test('cancelling a new selection sends its sendId before the creation request settles', async () => {
+    const pending = deferred();
+    mockSendPrompt.mockReturnValueOnce(pending.promise);
+    (api.fetchState as jest.Mock).mockResolvedValue({ activeAgentName: 'agent-a', selectionProtocolVersion: 2 });
+    insertChip();
+    await act(async () => { void chat.sendMessage(); });
+    const { sendId } = mockSendPrompt.mock.calls[0][7];
+    expect(sendId).toBeTruthy();
+    await act(async () => { void chat.cancelMessage(); });
+    expect(api.cancelPrompt).toHaveBeenCalledWith({ sendId });
+    expect(mockSendPrompt.mock.calls[0][8].aborted).toBe(true);
+    await act(async () => pending.reject(Object.assign(new Error('cancelled'), {
+        status: 409, body: { code: 'prompt_cancelled' },
+    })));
+    expect(api.cancelPrompt).toHaveBeenCalledTimes(1);
+    expect(chat.isDraftSession).toBe(true);
+    expect(chat.pendingPrompt).toBe(false);
+});
+
+test('a new selection keeps its sendId on the real session until the next send', async () => {
+    (api.fetchState as jest.Mock).mockResolvedValue({ activeAgentName: 'agent-a', selectionProtocolVersion: 2 });
+    mockSendPrompt.mockResolvedValueOnce({ sessionId: 'session-a', messageId: 'A', ok: true });
+    insertChip();
+    await act(async () => { await chat.sendMessage(); });
+    const { sendId } = mockSendPrompt.mock.calls[0][7];
+    await act(async () => chat.cancelMessage());
+    expect(api.cancelPrompt).toHaveBeenCalledWith({ sessionId: 'session-a', sendId });
+    await send('plain B');
+    await act(async () => chat.cancelMessage());
+    expect(api.cancelPrompt).toHaveBeenLastCalledWith('session-a');
+});
+
+test('an Agent switch aborts plain prompt preparation without a selection cancellation request', async () => {
+    const pending = deferred();
+    mockSendPrompt.mockReturnValueOnce(pending.promise);
+    await send('plain');
+    const [, , , , , , , binding, signal] = mockSendPrompt.mock.calls[0];
+    expect(binding).toEqual({ expectedAgent: 'agent-a' });
+    expect(signal.aborted).toBe(false);
+    emit({ type: 'state', state: { initialized: true, activeAgentName: 'agent-b' } });
+    expect(signal.aborted).toBe(true);
+    expect(api.cancelPrompt).not.toHaveBeenCalled();
+    await act(async () => pending.reject(new DOMException('aborted', 'AbortError')));
+});
+
+test('an existing selection cancels both its HTTP transport and its specific sendId', async () => {
+    await send('first');
+    emit({ type: 'prompt_status', sessionId: 'session-a', pendingPrompt: false });
+    const pending = deferred();
+    mockSendPrompt.mockReturnValueOnce(pending.promise);
+    (api.fetchState as jest.Mock).mockResolvedValue({ activeAgentName: 'agent-a', selectionProtocolVersion: 2 });
+    insertChip();
+    await act(async () => { void chat.sendMessage(); });
+    const call = mockSendPrompt.mock.calls[1];
+    expect(call[7].expectedAgent).toBe('agent-a');
+    await act(async () => chat.cancelMessage());
+    expect(call[8].aborted).toBe(true);
+    expect(api.cancelPrompt).toHaveBeenCalledWith({ sessionId: 'session-a', sendId: call[7].sendId });
+    await act(async () => pending.reject(new DOMException('aborted', 'AbortError')));
+    expect(chat.pendingPrompt).toBe(false);
+});
+
+test('cancel immediately releases a hung automatic receipt GET for a provisional session', async () => {
+    (api.fetchState as jest.Mock).mockResolvedValue({ activeAgentName: 'agent-a', selectionProtocolVersion: 2 });
+    mockSendPrompt.mockRejectedValueOnce(new Error('response lost'));
+    const status = api.fetchPromptStatus as jest.Mock;
+    status.mockReturnValueOnce(new Promise(() => {}));
+    insertChip();
+    jest.useFakeTimers();
+    try {
+        await act(async () => { void chat.sendMessage(); });
+        const [sendId, signal] = status.mock.calls[0];
+        expect(signal.aborted).toBe(false);
+        await act(async () => chat.cancelMessage());
+        expect(signal.aborted).toBe(true);
+        expect(api.cancelPrompt).toHaveBeenCalledWith({ sendId });
+        expect(chat.pendingPrompt).toBe(false);
+        expect(status).toHaveBeenCalledTimes(1);
+        expect(mockSendPrompt).toHaveBeenCalledTimes(1);
+    } finally {
+        jest.useRealTimers();
+    }
+});
+
+test('a lost acceptance and unavailable status endpoint allow only an explicit retry of the original frozen POST', async () => {
+    const { createPromptStore } = jest.requireActual('../../../server/services/promptStore.mjs');
+    const store = await createPromptStore();
+    const dispatch = jest.fn(() => ({ ok: true, sessionId: 'session-a', messageId: 'accepted' }));
+    (api.fetchState as jest.Mock).mockResolvedValue({ activeAgentName: 'agent-a', selectionProtocolVersion: 2 });
+    (api.fetchPromptStatus as jest.Mock).mockRejectedValue(new Error('offline'));
+    mockSendPrompt.mockImplementation(async (text, newSession, sessionId, images, mode, pageObservation, promptPreset, selection) => {
+        const options = { newSession, sessionId, images, mode, pageObservation, promptPreset, ...selection };
+        const result = await store.send({ agent: 'agent-a', text, options }, dispatch);
+        if (mockSendPrompt.mock.calls.length === 1) throw new Error('response lost');
+        return result;
+    });
+    insertChip();
+    jest.useFakeTimers();
+    try {
+        const click = async (): Promise<void> => {
+            await act(async () => { void chat.sendMessage(); });
+            for (const ms of [350, 1000, 2000]) await act(async () => { jest.advanceTimersByTime(ms); });
+        };
+        await click();
+        expect(chat.checkingAcceptance).toBe(true);
+        expect(chat.composerChips).toHaveLength(1);
+        // Even a transport that never settles on abort must release the manual check.
+        const status = api.fetchPromptStatus as jest.Mock;
+        status.mockImplementation(() => new Promise(() => {}));
+        await act(async () => { void chat.sendMessage(); });
+        await act(async () => { jest.advanceTimersByTime(5000); });
+        expect(status).toHaveBeenCalledTimes(5);
+        expect(status.mock.calls[4][1].aborted).toBe(true);
+        expect(mockSendPrompt).toHaveBeenCalledTimes(1);
+        expect(chat.checkingAcceptance).toBe(false);
+        await click();
+        expect(mockSendPrompt).toHaveBeenCalledTimes(2);
+        expect(mockSendPrompt.mock.calls[1].slice(0, 8)).toEqual(mockSendPrompt.mock.calls[0].slice(0, 8));
+        expect(dispatch).toHaveBeenCalledTimes(1);
+        expect(chat.input).toBe('');
+    } finally {
+        jest.useRealTimers();
+    }
+});
+
+async function startTextDuringSelectionPoll(queued: boolean): Promise<void> {
+    await send('first');
+    const sessionId = 'session-a';
+    emit({ type: 'prompt_status', sessionId, pendingPrompt: false });
+    (api.fetchState as jest.Mock).mockResolvedValue({ activeAgentName: 'agent-a', selectionProtocolVersion: 2 });
+    mockSendPrompt.mockRejectedValueOnce(new Error('lost acknowledgement'));
+    insertChip();
+    await act(async () => { void chat.sendMessage(); });
+    expect(api.fetchPromptStatus).toHaveBeenCalledWith(mockSendPrompt.mock.calls[1][7].sendId, expect.any(AbortSignal));
+    if (queued) await send('plain B');
+    emit({ type: 'prompt_status', sessionId, pendingPrompt: false });
+    if (!queued) await send('plain B');
+    await waitFor(() => expect(mockSendPrompt).toHaveBeenCalledTimes(3));
+    expect(mockSendPrompt.mock.calls[2].slice(0, 3)).toEqual(['plain B', false, sessionId]);
+    emit({ type: 'message_added', sessionId, message: { id: 'B', role: 'assistant', content: [], startedAt: 2 } });
+    expect(chat.pendingPrompt).toBe(true);
+}
+
+test.each([false, true])('late selection acceptance cannot steal cancellation or restart plain B (queued: %s)', async queued => {
+    const receipt = deferred();
+    (api.fetchPromptStatus as jest.Mock).mockReturnValueOnce(receipt.promise.then(() => ({
+        status: 'accepted', sessionId: 'session-a', messageId: 'A',
+    })));
+    await startTextDuringSelectionPoll(queued);
+    await act(async () => chat.cancelMessage());
+    expect(api.cancelPrompt).toHaveBeenCalledWith('session-a');
+    await act(async () => receipt.resolve({ sessionId: 'session-a' }));
+    expect(chat.pendingPrompt).toBe(false);
+    expect(chat.messages.find(item => item.id === 'B')?.completionStatus).toBe('cancelled');
+});
+
+test('a late unknown selection receipt cannot fail B, restore A or display a stale error', async () => {
+    const receipt = deferred();
+    (api.fetchPromptStatus as jest.Mock).mockReturnValueOnce(receipt.promise).mockResolvedValue({ status: 'not_found' });
+    jest.useFakeTimers();
+    try {
+        await startTextDuringSelectionPoll(false);
+        await act(async () => receipt.resolve({ sessionId: 'session-a' }));
+        for (const ms of [350, 1000, 2000]) await act(async () => { jest.advanceTimersByTime(ms); });
+        expect(api.fetchPromptStatus).toHaveBeenCalledTimes(4);
+        expect(chat.pendingPrompt).toBe(true);
+        expect(chat.messages.find(item => item.id === 'B')?.completionStatus).toBeUndefined();
+        expect(chat.input).toBe('');
+        expect(chat.composerChips).toHaveLength(0);
+        expect(message.error).not.toHaveBeenCalled();
+    } finally {
+        jest.useRealTimers();
+    }
+});
+
+test('an Agent change revokes a pending selection before its capability check completes', async () => {
+    const gate = deferred();
+    (api.fetchState as jest.Mock).mockReturnValueOnce(gate.promise.then(() => ({
+        activeAgentName: 'agent-a', selectionProtocolVersion: 2,
+    })));
+    insertChip();
+    await act(async () => { void chat.sendMessage(); });
+    emit({ type: 'state', state: { activeAgentName: 'agent-b' } });
+    expect(api.cancelPrompt).toHaveBeenCalledWith({ sendId: expect.any(String) });
+    await act(async () => gate.resolve({ sessionId: 'unused' }));
+    expect(mockSendPrompt).not.toHaveBeenCalled();
+    expect(chat.activeAgentName).toBe('agent-b');
+});
+
+test('cancel during the capability check sends no second POST and preserves the completed answer', async () => {
+    await send('first');
+    emit({ type: 'message_added', sessionId: 'session-a', message: { id: 'done', role: 'assistant', content: [], startedAt: 1 } });
+    emit({ type: 'prompt_status', sessionId: 'session-a', pendingPrompt: false, completionStatus: 'completed' });
+    const first = chat.messages.find(m => m.id === 'done');
+    expect(first?.completionStatus).toBe('completed');
+    const gate = deferred();
+    (api.fetchState as jest.Mock).mockReturnValueOnce(gate.promise.then(() => ({
+        selectionProtocolVersion: 2, activeAgentName: 'agent-a',
+    })));
+    insertChip();
+    await act(async () => { void chat.sendMessage(); });
+    expect(chat.pendingPrompt).toBe(true);
+    await act(async () => { await chat.cancelMessage(); });
+    await act(async () => gate.resolve({ sessionId: 'session-a' }));
+    expect(mockSendPrompt).toHaveBeenCalledTimes(1);
+    expect(chat.pendingPrompt).toBe(false);
+    expect(chat.messages.find(m => m.id === 'done')).toEqual(first);
+});
+
+test('a failed protocol negotiation recovers the original chip and sends no text fallback', async () => {
+    insertChip();
+    await act(async () => { await chat.sendMessage(); });
+    expect(mockSendPrompt).not.toHaveBeenCalled();
+    expect(chat.input).toBe('# Add ');
+    expect(chat.composerChips?.[0].selectionId).toBe('a');
+    expect(chat.isDraftSession).toBe(true);
 });
 
 const modelOptions = (currentValue: string, ids: string[]): ConfigOption[] => [{
@@ -130,6 +397,17 @@ test('switching projects restores the selected conversation and independent draf
     expect(chat.isDraftSession).toBe(true);
     expect(chat.input).toBe('draft B');
     expect(api.cancelPrompt).not.toHaveBeenCalled();
+});
+
+test('project drafts keep selection chips separate even when the project names match', () => {
+    changeProject('demo', '/a');
+    insertChip();
+    changeProject('demo', '/b');
+    expect(chat.input).toBe('');
+    expect(chat.composerChips).toHaveLength(0);
+    changeProject('demo', '/a');
+    expect(chat.input).toBe('# Add ');
+    expect(chat.composerChips?.[0].selectionId).toBe('a');
 });
 
 test('a late session acknowledgement stays with the project that sent it', async () => {
@@ -749,7 +1027,8 @@ test('permission mode can change during a reply and becomes the next draft defau
     await act(async () => { await chat.createSession(); });
     expect(chat.configOptions[0].currentValue).toBe('full-access');
     await send('second');
-    expect(mockSendPrompt).toHaveBeenLastCalledWith('second', true, undefined, [], 'full-access', undefined, undefined);
+    expect(mockSendPrompt).toHaveBeenLastCalledWith('second', true, undefined, [], 'full-access', undefined, undefined,
+        { expectedAgent: 'agent-a' }, expect.any(AbortSignal));
 });
 
 test('a failed live permission change does not change the new draft default', async () => {
@@ -758,7 +1037,8 @@ test('a failed live permission change does not change the new draft default', as
     await act(async () => { await chat.setMode('full-access'); });
     await act(async () => { await chat.createSession(); });
     await send('second');
-    expect(mockSendPrompt).toHaveBeenLastCalledWith('second', true, undefined, [], undefined, undefined, undefined);
+    expect(mockSendPrompt).toHaveBeenLastCalledWith('second', true, undefined, [], undefined, undefined, undefined,
+        { expectedAgent: 'agent-a' }, expect.any(AbortSignal));
 });
 
 test('preserves sent and replayed image blocks when switching sessions', async () => {
@@ -766,7 +1046,8 @@ test('preserves sent and replayed image blocks when switching sessions', async (
     act(() => chat.addImages([image]));
     await send('Explain this image');
     expect(chat.images).toEqual([]);
-    expect(mockSendPrompt).toHaveBeenLastCalledWith('Explain this image', true, undefined, [image], undefined, undefined, undefined);
+    expect(mockSendPrompt).toHaveBeenLastCalledWith('Explain this image', true, undefined, [image], undefined, undefined, undefined,
+        { expectedAgent: 'agent-a' }, expect.any(AbortSignal));
 
     const message = { id: 'user-image', role: 'user' as const, content: [{ ...image, type: 'image' as const }] };
     emit({ type: 'message_added', sessionId: 'session-a', message });
@@ -857,7 +1138,8 @@ test('a failed active creation returns to a draft that can start a fresh session
     expect(chat.pendingPrompt).toBe(false);
     expect(chat.sessions).toEqual([]);
     await send('retry');
-    expect(mockSendPrompt).toHaveBeenLastCalledWith('retry', true, undefined, [], undefined, undefined, undefined);
+    expect(mockSendPrompt).toHaveBeenLastCalledWith('retry', true, undefined, [], undefined, undefined, undefined,
+        { expectedAgent: 'agent-a' }, expect.any(AbortSignal));
     expect(chat.currentSessionId).toBe('session-a');
 });
 
@@ -886,7 +1168,8 @@ test.each(['active', 'draft', 'pending'])('creation failure preserves queued mes
     act(() => { chat.setInput('unsent'); chat.addImages([image]); });
     mockSendPrompt.mockReturnValueOnce(retry.promise);
     await act(async () => first.reject(new Error('creation failed')));
-    expect(mockSendPrompt).toHaveBeenLastCalledWith('queued-one', true, undefined, [image], undefined, undefined, 'memory-tuning-assistant');
+    expect(mockSendPrompt).toHaveBeenLastCalledWith('queued-one', true, undefined, [image], undefined, undefined, 'memory-tuning-assistant',
+        { expectedAgent: 'agent-a' }, expect.any(AbortSignal));
     expect(chat.currentSessionId).toBe(selectedId);
     expect(chat.isDraftSession).toBe(selection === 'draft');
     expect(chat.sessions.some((session) => session.sessionId === provisionalId)).toBe(true);
@@ -898,7 +1181,8 @@ test.each(['active', 'draft', 'pending'])('creation failure preserves queued mes
     await select('session-a');
     expect(chat.queuedPrompts.map((prompt) => prompt.text)).toEqual(['queued-two']);
     emit({ type: 'prompt_status', sessionId: 'session-a', pendingPrompt: false });
-    await waitFor(() => expect(mockSendPrompt).toHaveBeenLastCalledWith('queued-two', false, 'session-a', [], undefined, undefined, undefined));
+    await waitFor(() => expect(mockSendPrompt).toHaveBeenLastCalledWith('queued-two', false, 'session-a', [], undefined, undefined, undefined,
+        { expectedAgent: 'agent-a' }, expect.any(AbortSignal)));
     expect(chat.queuedCount).toBe(0);
     expect(mockSendPrompt).toHaveBeenCalledTimes(selection === 'pending' ? 4 : 3);
     if (selection === 'pending') await act(async () => newer.resolve({ sessionId: 'session-b' }));
@@ -955,7 +1239,8 @@ test.each(['memory-tuning-assistant', 'slow-card-analysis-assistant'] as const)(
     expect(mockSendPrompt).toHaveBeenCalledTimes(1);
     await act(async () => first.resolve({ sessionId: 'session-a' }));
     await waitFor(() => expect(mockSendPrompt).toHaveBeenCalledTimes(2));
-    expect(mockSendPrompt).toHaveBeenLastCalledWith('queued', false, 'session-a', [], undefined, undefined, preset);
+    expect(mockSendPrompt).toHaveBeenLastCalledWith('queued', false, 'session-a', [], undefined, undefined, preset,
+        { expectedAgent: 'agent-a' }, expect.any(AbortSignal));
     expect(chat.isDraftSession).toBe(true);
     expect(chat.queuedCount).toBe(0);
     await select('session-a');

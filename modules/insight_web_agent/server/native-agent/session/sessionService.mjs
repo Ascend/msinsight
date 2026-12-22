@@ -15,6 +15,7 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import { selectionContext } from "./selectionContext.mjs";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -36,7 +37,9 @@ const handleRequest = async (context, method, params) => {
     if (method === "session/load" || method === "session/resume") return loadSession(context, params);
     if (method === "_msinsight/session/export") return exportSession(context, params.sessionId);
     if (method === "session/delete") return deleteSession(context, params.sessionId);
-    if (method === "session/prompt") return runPrompt(context, params);
+    if (method === "session/prompt") {
+        return selectionContext.run(params._meta?.msinsightSelection, () => runPrompt(context, params));
+    }
     if (method === "session/cancel") return cancelPrompt(context, params.sessionId, params._meta?.msinsightCancelSource);
     if (method === "session/set_config_option") return setConfigOption(context, params);
     const error = new Error(`method not found: ${method}`);
@@ -208,13 +211,18 @@ const prepareUserPrompt = async ({ filesystem }, session, prompt) => {
     session.hostSystemPrompt = hostSystemPrompt;
     await filesystem.updateSessionFilesystemRoots(session, extractPromptProjectRoot(prompt));
     const userText = extractPromptText(prompt);
-    const visibleText = (Array.isArray(prompt) ? prompt : [prompt])
-        .filter((block) => block?.type === "text")
+    const selection = selectionContext.getStore();
+    const blocks = Array.isArray(prompt) ? prompt : [prompt];
+    const selectionIndex = selection ? blocks.findIndex((block) => block?.type === "text") : -1;
+    const visibleText = blocks
+        .filter((block, index) => block?.type === "text" && index !== selectionIndex)
         .map((block) => String(block.text ?? ""))
-        .join("\n").trim();
-    if (visibleText && session.title === "New session") session.title = visibleText.slice(0, 80);
+        .join("\n");
+    const trimmed = visibleText.trim();
+    if (trimmed && session.title === "New session") session.title = trimmed.slice(0, 80);
     session.updatedAt = Date.now();
-    return { userText, visibleUserText: visibleText, pageObservation: extractPromptPageObservation(prompt) };
+    // Inline ref offsets are relative to the original visible text, including leading whitespace.
+    return { userText, visibleUserText: selection ? visibleText : trimmed, pageObservation: extractPromptPageObservation(prompt) };
 };
 
 /** 功能：在首次 Prompt 前绑定 Primary Agent，并持久化不可变会话配置。 */
@@ -341,7 +349,12 @@ const replaySessionHistory = ({ notifier }, session) => {
     for (const message of session.messages) {
         for (const block of message.content ?? []) {
             if (block.type === "text") {
-                notifier.sendSessionContentChunk(session.sessionId, message.role === "user" ? "user_message_chunk" : "agent_message_chunk", block.text);
+                const kind = message.role === "user" ? "user_message_chunk" : "agent_message_chunk";
+                if (message.role === "user" && message.hasSelection && message.id) {
+                    notifier.sendSessionContentChunk(session.sessionId, kind, block.text, message.id);
+                } else {
+                    notifier.sendSessionContentChunk(session.sessionId, kind, block.text);
+                }
             } else if (message.role === "assistant" && block.type === "thinking") {
                 notifier.sendSessionThinkingChunk(session.sessionId, block.text);
             } else if (message.role === "assistant" && block.type === "tool") {

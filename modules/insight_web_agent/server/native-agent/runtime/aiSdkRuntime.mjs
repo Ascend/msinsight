@@ -19,6 +19,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { jsonSchema, stepCountIs, streamText, tool } from "ai";
+import { selectionContext } from "../session/selectionContext.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
@@ -676,11 +677,15 @@ const saveInterruptedReply = async ({ session, state, userText, content, saveSes
     await saveSessionState(session, state);
 };
 
-const createUserMessage = (text) => ({
-    id: randomUUID(),
-    role: "user",
-    content: [{ id: randomUUID(), type: "text", text }],
-});
+const createUserMessage = (text) => {
+    const messageId = selectionContext.getStore()?.messageId;
+    return {
+        id: messageId ?? randomUUID(),
+        ...(messageId ? { hasSelection: true } : {}),
+        role: "user",
+        content: [{ id: randomUUID(), type: "text", text }],
+    };
+};
 
 const readPositiveInteger = (value, fallback) => {
     const parsed = Number(value ?? fallback);

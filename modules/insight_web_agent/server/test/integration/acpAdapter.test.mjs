@@ -283,3 +283,27 @@ test("debug transport logs redact non-ACP bodies and ACP notification payloads",
     assert.equal(logs.some((line) => line.includes("method=session/update")), true);
     assert.equal(logs.some((line) => line.includes("ACP stderr: bytes=")), true);
 });
+
+test("abandonSessionPrompts removes only matching session/prompt waiters and clears their idle timers", async () => {
+    const { adapter, children } = createAdapter({ promptRequestTimeoutMs: 30 });
+    adapter.connect();
+
+    const p1 = adapter.request("session/prompt", { sessionId: "s1" });
+    const p2 = adapter.request("session/prompt", { sessionId: "s2" });
+    const p2Timeout = assert.rejects(p2, (err) => err.code === "ACP_IDLE_TIMEOUT");
+    const cfg = adapter.request("session/set_config_option", { sessionId: "s1", configId: "model", value: "m2" });
+
+    assert.equal(adapter.abandonSessionPrompts("s1"), 1);
+    await assert.rejects(p1, (err) => err.code === "ACP_PROMPT_ABANDONED");
+
+    // Wait beyond promptRequestTimeoutMs: s1 must NOT emit idle_timeout session/cancel.
+    await sleep(50);
+    await p2Timeout;
+    const cancels = children[0].stdin.writes.filter((w) => w.method === "session/cancel");
+    assert.equal(cancels.some((w) => w.params?.sessionId === "s1"), false);
+    assert.equal(cancels.some((w) => w.params?.sessionId === "s2"), true);
+
+    // Non-prompt RPC on s1 remains intact and resolves normally.
+    emitLine(children[0], { jsonrpc: "2.0", id: 3, result: { configOptions: [] } });
+    assert.deepEqual(await cfg, { configOptions: [] });
+});

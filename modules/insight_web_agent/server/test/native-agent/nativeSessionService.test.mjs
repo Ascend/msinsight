@@ -8,8 +8,17 @@
  * -------------------------------------------------------------------------
  */
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { createRuntime } from "../../native-agent/runtime/aiSdkRuntime.mjs";
+import { createPromptStore } from "../../services/promptStore.mjs";
+import { normalizePrompt } from "../../services/selectionProjection.mjs";
 import { createNativeSessionService } from "../../native-agent/session/sessionService.mjs";
+import { createAnalysisRuntime } from "../../services/analysisRuntime.mjs";
+import { createChatService } from "../../services/chatService.mjs";
+import { createRuntimeState } from "../../state/runtimeState.mjs";
 
 const agents = [
     agent("general", "all"),
@@ -60,6 +69,52 @@ const createContext = (sessions = new Map()) => {
         restoreCalls,
     };
 };
+
+test("resuming Native waits through slow cancellation cleanup and can itself be cancelled", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { context } = createContext();
+    const native = createNativeSessionService(context);
+    const { sessionId } = await native.handleRequest("session/new", {});
+    const state = Object.assign(createRuntimeState(), { initialized: true, activeAgentName: "msinsight-native" });
+    const completed = Promise.withResolvers();
+    const chat = createChatService({
+        state, acpAdapter: { agentId: "msinsight-native", request: native.handleRequest },
+        eventBus: { broadcast(event) {
+            if (event.type === "prompt_status" && !event.pendingPrompt && event.completionStatus !== "cancelled") {
+                completed.resolve(event.completionStatus);
+            }
+        } },
+        sessionService: { applyPreferredModel() {}, refreshSessions() {} },
+    });
+    const started = Promise.withResolvers();
+    const cleanup = Promise.withResolvers();
+    const executed = [];
+    context.aiRuntime.runPrompt = async ({ controller, visibleUserText }) => {
+        executed.push(visibleUserText);
+        if (visibleUserText === "A") {
+            started.resolve();
+            await new Promise(resolve => controller.signal.addEventListener("abort", resolve, { once: true }));
+            await cleanup.promise;
+        }
+        return { ok: true };
+    };
+    await chat.prompt("A", { sessionId });
+    await started.promise;
+    await chat.cancel(sessionId);
+    await chat.prompt("cancel while waiting", { sessionId });
+    await chat.cancel(sessionId);
+    await chat.prompt("B", { sessionId });
+    t.mock.timers.tick(2500);
+    await new Promise(resolve => setImmediate(resolve));
+    const host = state.sessionContexts.get(sessionId);
+    assert.equal(context.running.has(sessionId), true);
+    assert.equal(host.pendingPrompt, true);
+    cleanup.resolve();
+    assert.equal(await completed.promise, "completed");
+    assert.deepEqual(executed, ["A", "B"]);
+    assert.equal(host.pendingPrompt, false);
+    assert.doesNotMatch(JSON.stringify(host.messages), /already has a running prompt/);
+});
 
 test("new native sessions default to general without exposing Primary Agent options", async () => {
     const fixture = createContext();
@@ -199,6 +254,134 @@ test("session load replays assistant content blocks in stored order", async () =
         [session.sessionId, "agent_message_chunk", "before"],
         [session.sessionId, "tool_call", toolCall],
         [session.sessionId, "agent_message_chunk", "after"],
+    ]);
+});
+
+async function nativeHistory(t) {
+    const root = await mkdtemp(join(tmpdir(), "native-inline-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const { context, replayed } = createContext();
+    context.aiRuntime = createRuntime({
+        aiSdkStoragePath: root, modelCatalog: context.modelCatalog, toolRegistry: context.toolRegistry,
+        notifier: { sendAgentActivityUpdate() {}, sendSessionChunk() {} },
+        createModel: () => ({}),
+        streamTextImpl: () => ({
+            fullStream: [{ type: "text-delta", text: "answer" }],
+            response: Promise.resolve({ messages: [] }),
+        }),
+    });
+    const service = createNativeSessionService(context);
+    const { sessionId } = await service.handleRequest("session/new", {});
+    return { root, context, replayed, service, sessionId };
+}
+
+const fp16 = id => ({
+    id, module: "ui", viewKey: "ui.term", evidenceState: "snapshot", title: "FP16",
+    source: { dataFormat: "unknown", parseState: "unknown", targets: [] },
+    scope: { mode: "view_only", params: { sourceModule: "timeline" } },
+    evidence: { selectedText: { text: "FP16" } },
+});
+
+for (const [text, offsets] of [["普通正文"], ["解释 FP16", []], ["\n# FP16 比较 # FP16", [1, 11]]]) {
+    test(`Native keeps only user text after preset and project resources: ${text.trim()}`, async t => {
+        const { context, replayed, service, sessionId } = await nativeHistory(t);
+        const agent = "msinsight-native";
+        const state = Object.assign(createRuntimeState(), { initialized: true, activeAgentName: agent });
+        const analysis = await createAnalysisRuntime({ state });
+        t.after(() => analysis.close());
+        const runtime = t.mock.method(context.aiRuntime, "runPrompt");
+        const request = t.mock.fn(service.handleRequest);
+        const chat = createChatService({
+            state, analysis, acpAdapter: { agentId: agent, request },
+            memoryTuningPrompt: "Preset instructions",
+            contextAssembler: { assemble: () => ({ projectRoot: "/trace" }) },
+            eventBus: { broadcast() {} }, sessionService: { applyPreferredModel() {}, refreshSessions() {} },
+        });
+        const token = "# FP16";
+        const options = { sessionId, promptPreset: "memory-tuning-assistant" };
+        if (offsets) {
+            Object.assign(options, {
+                protocolVersion: 2, sendId: "native-resource-selection", expectedAgent: agent,
+                selections: Array.from({ length: offsets.length || 1 }, (_, i) => fp16(String(i))),
+                attachments: offsets.map((start, i) => ({ selectionId: String(i), token, start, end: start + token.length })),
+            });
+        }
+        const accepted = await chat.prompt(text, options);
+        assert.equal(accepted.ok, true);
+        const { arguments: [, { prompt }], result } = request.mock.calls[0];
+        await result;
+        assert.deepEqual(prompt.slice(0, 2).map(block => block.resource.uri),
+            ["insight-assistant-preset://project", "insight-hidden-context://project"]);
+        const { userText, visibleUserText } = runtime.mock.calls[0].arguments[0];
+        if (offsets) assert.match(prompt[2].text, /^<context ref="insight-selection:\/\/project">/);
+        assert.equal(userText, ["Preset instructions", ...prompt.slice(2).map(block => block.text)].join("\n"));
+        assert.equal(visibleUserText, text);
+        const session = context.sessions.get(sessionId);
+        assert.equal(session.title, text.trim());
+        session.runtimeSession = undefined;
+        session.messages = [];
+        await service.handleRequest("session/load", { sessionId });
+        const [, kind, body, id] = replayed[0];
+        assert.equal(kind, "user_message_chunk");
+        assert.equal(body, text);
+        assert.equal(id, accepted.messageId);
+        if (offsets?.length) {
+            const [message] = analysis.store.hydrateMessages(agent, sessionId, [{ id, role: "user", content: body }]);
+            assert.deepEqual(message.inlineRefs.map(ref => ref.start), offsets);
+            for (const ref of message.inlineRefs) assert.equal(body.slice(ref.start, ref.end), token);
+        }
+    });
+}
+
+test("native selection offsets survive persistence, session reload and inline ref hydration", async t => {
+    const { root, context, replayed, service, sessionId } = await nativeHistory(t);
+    const agent = "msinsight-native";
+    const messageId = "host-message";
+    const token = "# FP16";
+    const text = "  \n " + token + " 是什么？";
+    const options = {
+        protocolVersion: 2, sendId: "native-selection-reload", sessionId,
+        selections: [fp16("t")],
+        attachments: [{ selectionId: "t", token, start: 4, end: 4 + token.length }],
+    };
+    const { inlineRefs } = normalizePrompt(text, options);
+    const filePath = join(root, "refs.json");
+    const store = await createPromptStore({ filePath });
+    await store.send({ agent, text, options }, async () => {
+        await service.handleRequest("session/prompt", {
+            sessionId, _meta: { msinsightSelection: { messageId, selectionTurnRef: "this-turn" } },
+            prompt: [{ type: "text", text: "hidden selection" }, { type: "text", text }],
+        });
+        store.record(agent, sessionId, { id: messageId, inlineRefs }, text);
+        return { ok: true, sessionId, messageId };
+    });
+
+    const session = context.sessions.get(sessionId);
+    session.runtimeSession = undefined;
+    session.messages = [];
+    await service.handleRequest("session/load", { sessionId });
+    const [user] = replayed;
+    assert.deepEqual(user, [sessionId, "user_message_chunk", text, messageId]);
+    const restored = await createPromptStore({ filePath });
+    const [message] = restored.hydrateMessages(agent, sessionId, [{ id: user[3], role: "user", content: user[2] }]);
+    const [ref] = message.inlineRefs;
+    assert.equal(message.content.slice(ref.start, ref.end), token);
+    assert.equal(ref.token, token);
+});
+
+test("only selection replay forwards the host user message id", async () => {
+    const fixture = createContext();
+    const service = createNativeSessionService(fixture.context);
+    const { sessionId } = await service.handleRequest("session/new", {});
+    const session = fixture.context.sessions.get(sessionId);
+    session.messages = [
+        { id: "plain", role: "user", content: [{ type: "text", text: "same" }] },
+        { id: "bound", hasSelection: true, role: "user", content: [{ type: "text", text: "same" }] },
+    ];
+    await service.handleRequest("session/load", { sessionId });
+    assert.deepEqual(fixture.replayed, [
+        [sessionId, "user_message_chunk", "same"],
+        [sessionId, "user_message_chunk", "same", "bound"],
     ]);
 });
 

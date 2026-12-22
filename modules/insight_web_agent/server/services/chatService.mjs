@@ -16,6 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import { getSessionContext } from "../state/runtimeState.mjs";
+import { selectionBlock } from "./selectionTurns.mjs";
 import { setAgentCapabilities } from "./capabilityService.mjs";
 import { appendChunk, appendContentBlock, setAgentActivity, setLocalTitle, upsertToolCall } from "./messageService.mjs";
 import { errorCause, errorResult } from "./errorResult.mjs";
@@ -29,14 +30,35 @@ import { visibleCitationResult } from "./rag/citationCorrelation.mjs";
 
 const WORKSPACE_INTERRUPTION_LIMIT = 3;
 
-export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionService, state, sessionManager, contextAssembler, frontendCommandService, workspaceCorrelation, permissionService, citationService, citationCorrelation, projectStore, actionStore, traceObserver, getPromptConfigurationError, memoryTuningPrompt = "", slowCardAnalysisPrompt = "" }) => {
+export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionService, state, sessionManager, contextAssembler, frontendCommandService, workspaceCorrelation, permissionService, citationService, citationCorrelation, projectStore, actionStore, analysis, traceObserver, getPromptConfigurationError, memoryTuningPrompt = "", slowCardAnalysisPrompt = "" }) => {
     const adapter = acpAdapter ?? acpClient;
     const serviceContext = { eventBus, state, citationService, hiddenPromptTexts: [memoryTuningPrompt, slowCardAnalysisPrompt] };
-    const workspaceTurns = new WeakMap();
-    const currentTurn = (sessionId) => workspaceTurns.get(state.sessionContexts.get(sessionId));
+    const activeTurns = new WeakMap();
+    // Native holds its session lock through final persistence, even after abort.
+    const NATIVE_DRAIN_GRACE_MS = 5000;
+    const isNativeAgent = () => (adapter?.agentId ?? state.activeAgentName) === "msinsight-native";
+    const nativeFlights = new Map();
+    const cancelledIds = new Map();
+    let cancelledGeneration = analysis?.turns?.generation;
+    const cancelledFor = sessionId => {
+        if (cancelledGeneration !== analysis?.turns?.generation) {
+            cancelledIds.clear();
+            cancelledGeneration = analysis?.turns?.generation;
+        }
+        return cancelledIds.get(sessionId);
+    };
+    // The latest cancelled turn is complete; only older turns share a bounded tail.
+    const retainIds = (previous, latest) => new Set([...(previous ? [...previous].slice(-64) : []), ...latest]);
+    const flightFor = sessionId => {
+        const flight = nativeFlights.get(sessionId);
+        // A committed Agent replacement advances generation; a failed reload does not.
+        if (!flight || flight.generation === analysis?.turns.generation) return flight;
+        nativeFlights.delete(sessionId);
+    };
+    const currentTurn = (sessionId) => activeTurns.get(state.sessionContexts.get(sessionId));
     const captureWorkspaceTurn = (sessionId) => {
-        const assistant = currentTurn(sessionId)?.assistant;
-        return state.sessionContexts.get(sessionId)?.pendingPrompt && !assistant?.completionStatus ? assistant?.id : undefined;
+        const turn = currentTurn(sessionId);
+        return turn?.accepting && !turn.assistant.completionStatus ? turn.assistant.id : undefined;
     };
     const isWorkspacePaused = (sessionId) => currentTurn(sessionId)?.assistant.completionStatus === "workspace_interference";
     const recordWorkspaceOutcome = (sessionId, turnId, outcome) => {
@@ -53,7 +75,7 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
         turn.assistant.completionStatus = "workspace_interference";
         queueMicrotask(() => {
             if (currentTurn(sessionId) === turn && state.sessionContexts.get(sessionId)?.pendingPrompt) {
-                void cancel(sessionId, "workspace_interference");
+                void cancel(sessionId);
             }
         });
         return true;
@@ -94,8 +116,34 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
         }
     };
 
-    const prompt = async (text, options = {}) => {
-        const promptText = String(text ?? "").trim();
+    const preparing = new WeakMap();
+    // Rehydrate project metadata for retries without storing project paths in selection receipts.
+    const withProject = (result, agent) => result.sessionId && projectStore
+        ? { ...result, ...projectStore.describe(agent, result.sessionId) } : result;
+    const prompt = (text, options = {}) => {
+        const agent = state.activeAgentName;
+        const atomic = analysis && (options.sendId !== undefined || options.selections !== undefined ||
+            options.attachments !== undefined || options.ambientContext !== undefined);
+        const result = atomic ? analysis.prompt(text, options, dispatch) : dispatch(text, options);
+        return result.then(value => value.ok ? withProject(value, agent) : value);
+    };
+
+    const dispatch = async (text, options, request) => {
+        // Plain prompts share Agent ownership checks but have no receipt or sendId.
+        const agent = options.expectedAgent ?? state.activeAgentName;
+        const generation = analysis?.turns?.generation;
+        const validateOwner = request?.validateOwner ?? (() => {
+            if (agent !== state.activeAgentName || generation !== analysis?.turns?.generation) {
+                return { status: 409, error: "AGENT_CHANGED", code: "AGENT_CHANGED" };
+            }
+            if (state.runtimeReloading) {
+                return { status: 409, error: "agent_busy", code: "agent_busy", messageKey: "agent_reloading" };
+            }
+        });
+        const invalidOwner = validateOwner();
+        if (invalidOwner) return invalidOwner;
+        const rawText = String(text ?? "");
+        const promptText = request?.attachments.length && rawText.trim() ? rawText : rawText.trim();
         const images = normalizeImages(options.images);
         // Presets select only bundled host instructions for this turn, never a client-supplied path.
         const promptPresets = new Map([
@@ -113,7 +161,7 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
         // Base rules are loaded from workspace AGENTS.md, not copied into each turn.
         // Only an explicit assistant selection contributes a one-shot prompt resource.
         const hostPrompt = assistantPrompt;
-        if (!promptText && !images.length) {
+        if (!promptText && !images.length && !request?.selections.length) {
             console.warn("Prompt rejected: message is empty");
             return errorResult("empty_prompt", "Enter a message or attach an image before sending", 400);
         }
@@ -130,24 +178,28 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
         if (configurationError) {
             return errorResult("agent_not_configured", configurationError.message, 400);
         }
-        if (state.runtimeReloading) {
-            return errorResult("agent_busy", "Wait for the Agent runtime operation to finish before sending a message", 409);
-        }
         let ownedPromptContext;
+        let selectionTurn;
+        const setup = { cancelled: false, sendId: options.sendId };
         try {
             let sessionId = String(options.sessionId ?? "").trim() || undefined;
             if (options.newSession) {
                 console.log("Prompt is creating a new session");
-                sessionId = await sessionService.createSessionContext({ messages: [], mode: options.mode });
+                sessionId = await sessionService.createSessionContext({
+                    messages: [], mode: options.mode, validateOwner, activeContext: request?.activeContext,
+                });
+                const rejected = validateOwner();
+                if (rejected) return rejected;
                 if (options.mode) {
                     const modeResult = await sessionService.setMode(options.mode, sessionId);
                     if (modeResult?.error) {
                         throw new Error(modeResult.message ?? modeResult.error);
                     }
+                    const changed = validateOwner();
+                    if (changed) return changed;
                 }
                 sessionService.broadcastState();
             }
-
             if (!sessionId) {
                 console.warn("Prompt rejected: sessionId is required");
                 return errorResult("session_id_required", "sessionId is required to send a message", 400);
@@ -163,14 +215,28 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
                 );
             }
             const project = options.project ?? { name: "", path: "" };
-            const conflict = projectStore?.bind(state.activeAgentName, sessionId, project);
+            const conflict = projectStore?.check(state.activeAgentName, sessionId, project);
             if (conflict) return conflict;
             sessionContext.pendingPrompt = true;
             ownedPromptContext = sessionContext;
-            const hiddenContext = await contextAssembler?.assemble?.(sessionContext, options.pageObservation);
-            await sessionService.applyPreferredModel(sessionId);
+            preparing.set(sessionContext, setup);
+            const hiddenContext = await contextAssembler?.assemble?.(sessionContext, options.pageObservation, request?.activeContext);
+            if (!setup.cancelled && !validateOwner()) await sessionService.applyPreferredModel(sessionId);
 
-            const displayText = promptText || imagePromptTitle(images);
+            if (setup.cancelled) {
+                return { status: 409, error: "prompt_cancelled", code: "prompt_cancelled" };
+            }
+            if (preparing.get(sessionContext) !== setup || state.sessionContexts.get(sessionId) !== sessionContext) {
+                return validateOwner() ?? errorResult("prompt_cancelled", "Prompt setup was cancelled", 409);
+            }
+            preparing.delete(sessionContext);
+            // Commit the first binding only after all asynchronous preparation has succeeded.
+            const rejected = (request?.validate ?? validateOwner)() ?? projectStore?.bind(state.activeAgentName, sessionId, project);
+            if (rejected) {
+                sessionContext.pendingPrompt = false;
+                return rejected;
+            }
+            const displayText = promptText || (images.length ? imagePromptTitle(images) : request.selections.map(s => s.title).join(", "));
             if (!sessionContext.messages.some((message) => message.role === "user")) {
                 setLocalTitle(state, sessionId, displayText);
             }
@@ -183,28 +249,43 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
             const userMessage = {
                 id: crypto.randomUUID(),
                 role: "user",
-                ...(promptText ? {} : { hasGeneratedImageTitle: true }),
+                ...(promptText || !images.length ? {} : { hasGeneratedImageTitle: true }),
+                ...(request?.inlineRefs.length ? { inlineRefs: request.inlineRefs } : {}),
                 content: [
                     { id: crypto.randomUUID(), type: "text", text: displayText },
                     ...images.map((image) => ({ ...image, type: "image" })),
                 ],
             };
+            if (request) {
+                selectionTurn = analysis.turns.open({ sessionId, messageId: userMessage.id, selections: request.selections, proof: request.proof });
+                analysis.store.record(request.agent, sessionId, userMessage, displayText);
+            }
+            const block = request && selectionBlock(selectionTurn, request, userMessage.id);
             const run = traceObserver?.start(sessionId, sessionContext, options.promptPreset ?? "none",
                 promptText, images.length, Boolean(hiddenContext?.pageObservation));
             sessionContext.messages.push(userMessage, assistant);
-            workspaceTurns.set(sessionContext, { assistant, interruptions: 0, toolCalls: new Map() });
+            const turn = { assistant, sendId: options.sendId, accepting: false, toolIds: new Set(), sourceMessageIds: new Set(), interruptions: 0, toolCalls: new Map() };
+            activeTurns.set(sessionContext, turn);
             eventBus.broadcast({ type: "message_added", sessionId, message: userMessage });
             eventBus.broadcast({ type: "message_added", sessionId, message: assistant });
             eventBus.broadcast({ type: "prompt_status", sessionId, pendingPrompt: true });
 
-            runPrompt(sessionId, promptText, images, hiddenContext, assistant, hostPrompt, run);
+            runPrompt(sessionId, block ? displayText : promptText, images, hiddenContext, turn, hostPrompt, block, selectionTurn, run, validateOwner);
             sessionService.refreshSessions();
-            return { ok: true, sessionId, ...projectStore?.describe(state.activeAgentName, sessionId), ...(run && { traceId: run.trace.traceId }) };
+            return { ok: true, sessionId,
+                ...(run && { traceId: run.trace.traceId }), ...(request ? { messageId: userMessage.id } : {}) };
         } catch (error) {
             const sessionId = ownedPromptContext?.sessionId ?? String(options.sessionId ?? "").trim();
+            analysis?.turns.close(selectionTurn);
             if (ownedPromptContext) {
+                if (setup.cancelled || (preparing.has(ownedPromptContext) && preparing.get(ownedPromptContext) !== setup)) {
+                    return errorResult("prompt_cancelled", "Prompt setup was cancelled", 409);
+                }
+                preparing.delete(ownedPromptContext);
                 ownedPromptContext.pendingPrompt = false;
             }
+            const rejected = error?.ownerFailure ?? validateOwner();
+            if (rejected) return rejected;
             const cause = errorCause(error);
             appendChunk(serviceContext, sessionId, "assistant", "text", `Error: ${cause}`);
             eventBus.broadcast({ type: "prompt_status", sessionId, pendingPrompt: false });
@@ -218,8 +299,30 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
         }
     };
 
-    const runPrompt = async (sessionId, promptText, images, hiddenContext, assistant, hostPrompt, run) => {
+    const runPrompt = async (sessionId, promptText, images, hiddenContext, turn, hostPrompt, block, selectionTurn, run, validateOwner) => {
+        const { assistant } = turn;
         try {
+            const nativeAgent = isNativeAgent();
+            const previous = nativeAgent ? flightFor(sessionId) : undefined;
+            if (previous) {
+                let timer;
+                try {
+                    await Promise.race([previous.drain, new Promise((resolve) => {
+                        turn.cancelWait = resolve;
+                        timer = setTimeout(resolve, NATIVE_DRAIN_GRACE_MS);
+                    })]);
+                } finally {
+                    delete turn.cancelWait;
+                    clearTimeout(timer);
+                }
+                if (currentTurn(sessionId) !== turn || wasStopped(assistant)) return;
+                if (nativeFlights.get(sessionId) === previous) nativeFlights.delete(sessionId);
+            }
+            const rejected = validateOwner();
+            if (rejected) throw new Error(rejected.code);
+            // Reclaim any orphaned session/prompt waiter and its idle timeout timer left by
+            // a cancelled turn before dispatching the next prompt on this session.
+            adapter.abandonSessionPrompts?.(sessionId);
             console.log(`Prompt execution started: sessionId=${sessionId}, textLength=${promptText.length}, images=${images.length}, hiddenContext=${Boolean(hiddenContext)}`);
             const context = actionStore ? { ...hiddenContext, createAction: {
                 sessionId,
@@ -227,31 +330,60 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
             } } : hiddenContext;
             const prompt = createPromptContent(promptText, images, context, hostPrompt);
             run?.request(prompt);
-            await adapter.request("session/prompt", { sessionId, prompt });
+            if (block) {
+                const insertAt = prompt.findIndex(item => item.type !== "resource");
+                prompt.splice(insertAt < 0 ? prompt.length : insertAt, 0, block);
+            }
+            const native = block && nativeAgent;
+            turn.accepting = true;
+            const request = adapter.request("session/prompt", {
+                sessionId, prompt,
+                ...(native ? { _meta: { msinsightSelection: { selectionTurnRef: selectionTurn?.selectionTurnRef,
+                    messageId: selectionTurn?.messageId } } } : {}),
+            });
+            let flight;
+            if (nativeAgent) {
+                flight = {
+                    generation: analysis?.turns.generation,
+                    drain: Promise.resolve(request).catch(() => {}),
+                };
+                nativeFlights.set(sessionId, flight);
+            }
+            try {
+                await request;
+            } finally {
+                if (flight && nativeFlights.get(sessionId) === flight) nativeFlights.delete(sessionId);
+            }
+            if (currentTurn(sessionId) !== turn || wasStopped(assistant)) return;
             console.log(`Prompt execution completed: sessionId=${sessionId}`);
 
-            if (!assistant.content.length && assistant.completionStatus !== "workspace_interference") {
+            if (!assistant.content.length) {
                 const sessionContext = getSessionContext(state, sessionId);
                 sessionContext.messages = sessionContext.messages.filter((message) => message !== assistant);
                 eventBus.broadcast({ type: "message_removed", sessionId, id: assistant.id });
             }
         } catch (error) {
-            console.error(`Prompt execution failed: sessionId=${sessionId}, error=${error.message}`);
-            if (!wasStopped(assistant)) {
+            if (error?.code === "ACP_PROMPT_ABANDONED" && wasStopped(assistant)) {
+                console.warn(`Abandoned cancelled ACP prompt waiter: sessionId=${sessionId}`);
+            } else {
+                console.error(`Prompt execution failed: sessionId=${sessionId}, error=${error.message}`);
+            }
+            if (currentTurn(sessionId) === turn && !wasStopped(assistant)) {
                 assistant.completionStatus = "failed";
                 appendChunk(serviceContext, sessionId, "assistant", "text", `Error: ${error.message}`);
             }
         } finally {
+            turn.accepting = false;
+            turn.toolIds.clear();
+            analysis?.turns.close(selectionTurn);
             if (citationCorrelation) await citationCorrelation.flush(assistant);
-            const turn = currentTurn(sessionId);
-            if (turn?.assistant === assistant) turn.toolCalls.clear();
+            turn.toolCalls.clear();
             assistant.completionStatus ??= "completed";
             run?.finish(assistant.completionStatus);
             assistant.completedAt ??= Date.now();
             await citationService?.finalizeMessage(sessionId, assistant).catch((error) => console.warn(`Citation receipt persistence failed: ${error.code ?? "write_failed"}`));
-            const sessionContext = getSessionContext(state, sessionId);
-            // Cancellation already ended this turn; a late result must not end a newer prompt.
-            if (!wasStopped(assistant)) {
+            if (currentTurn(sessionId) === turn && !wasStopped(assistant)) {
+                const sessionContext = state.sessionContexts.get(sessionId);
                 setAgentActivity(serviceContext, sessionId, undefined);
                 sessionContext.pendingPrompt = false;
                 eventBus.broadcast({ type: "prompt_status", sessionId, pendingPrompt: false, completionStatus: assistant.completionStatus, completedAt: assistant.completedAt });
@@ -259,29 +391,62 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
         }
     };
 
-    const cancel = async (sessionId, completionStatus = "cancelled") => {
-        if (!sessionId) {
-            console.warn("Cancel rejected: sessionId is required");
-            return errorResult("session_id_required", "sessionId is required to cancel a message", 400);
+    const cancel = async (sessionId, sendId) => {
+        if (!sessionId && !(typeof sendId === "string" && sendId.trim())) {
+            console.warn("Cancel rejected: sessionId or sendId is required");
+            return errorResult("session_id_required", "sessionId or sendId is required to cancel a message", 400);
         }
+        analysis?.cancelPreparation?.(sessionId, sendId);
+        // The client may abort its POST before learning the new session ID. Only cancel
+        // the matching setup/turn, never a later prompt on the same session.
+        if (sendId && !sessionId) {
+            for (const [id, context] of state.sessionContexts) {
+                if ((preparing.get(context) ?? activeTurns.get(context))?.sendId === sendId) {
+                    sessionId = id;
+                    break;
+                }
+            }
+        }
+        if (!sessionId) return { ok: true };
+        const sessionContext = state.sessionContexts.get(sessionId);
+        const setup = preparing.get(sessionContext);
+        const turn = currentTurn(sessionId);
+        if (sendId && (setup ?? turn)?.sendId !== sendId) return { ok: true };
+        analysis?.turns.closeSession(sessionId);
+        if (setup) {
+            setup.cancelled = true;
+            preparing.delete(sessionContext);
+            sessionContext.pendingPrompt = false;
+            return { ok: true };
+        }
+        const assistant = turn?.assistant;
+        if (!sessionContext?.pendingPrompt || !assistant || assistant.completedAt != null ||
+            (assistant.completionStatus && assistant.completionStatus !== "workspace_interference")) return { ok: true };
+
+        turn.cancelWait?.();
+        const dispatched = turn.accepting;
+        turn.accepting = false;
+        const previous = cancelledFor(sessionId);
+        cancelledIds.set(sessionId, {
+            messages: retainIds(previous?.messages, turn.sourceMessageIds),
+            tools: retainIds(previous?.tools, turn.toolIds),
+        });
+        if (dispatched && !isNativeAgent()) adapter.abandonSessionPrompts?.(sessionId);
+        assistant.completionStatus ??= "cancelled";
+        assistant.completedAt = Date.now();
+        turn.toolCalls.clear();
         frontendCommandService?.cancelSession?.(sessionId);
         permissionService?.rejectSessionRequests?.(sessionId, "invalidated");
-        const sessionContext = getSessionContext(state, sessionId);
-        const turn = currentTurn(sessionId);
-        const assistant = turn?.assistant ?? sessionContext.messages.findLast((message) => message.role === "assistant" && !message.permission);
-        if (assistant && sessionContext.pendingPrompt) {
-            assistant.completionStatus = completionStatus;
-            traceObserver?.active(sessionContext)?.finish(completionStatus);
-            assistant.completedAt = Date.now();
-            turn?.toolCalls.clear();
-            await citationService?.finalizeMessage(sessionId, assistant).catch((error) => console.warn(`Citation receipt persistence failed: ${error.code ?? "write_failed"}`));
-        }
-        try {
-            if (adapter.notify) await adapter.notify("session/cancel", { sessionId });
-            else await adapter.request("session/cancel", { sessionId });
-            console.log(`ACP session cancel sent: sessionId=${sessionId}`);
-        } catch (error) {
-            console.warn(`Failed to cancel session ${sessionId} with ACP: ${error.message}`);
+        traceObserver?.active(sessionContext)?.finish(assistant.completionStatus);
+        await citationService?.finalizeMessage(sessionId, assistant).catch((error) => console.warn(`Citation receipt persistence failed: ${error.code ?? "write_failed"}`));
+        if (dispatched) {
+            try {
+                if (adapter.notify) await adapter.notify("session/cancel", { sessionId });
+                else await adapter.request("session/cancel", { sessionId });
+                console.log(`ACP session cancel sent: sessionId=${sessionId}`);
+            } catch (error) {
+                console.warn(`Failed to cancel session ${sessionId} with ACP: ${error.message}`);
+            }
         }
         // A late transport acknowledgement must not clear the activity of a resumed turn.
         if (currentTurn(sessionId) !== turn || state.sessionContexts.get(sessionId) !== sessionContext) return { ok: true };
@@ -292,11 +457,27 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
     };
 
     const handleAcpNotification = (message) => {
+        if (message.kind === "transport_error") {
+            nativeFlights.clear();
+            cancelledIds.clear();
+            analysis?.turns.reset();
+        }
         if (message.method !== "session/update") return;
         const params = message.params ?? {};
         const sessionId = params.sessionId ?? params.session_id;
         const update = params.update ?? params.sessionUpdate ?? params.session_update ?? params;
+        const sourceMessageId = update.messageId ?? update.message_id ?? params.messageId ?? params.message_id;
         const kind = normalizeUpdateKind(update.sessionUpdate ?? update.session_update ?? update.type ?? update.kind);
+        const tool = kind === "tool_call" || kind === "tool_call_update";
+        const source = tool ? update.toolCall ?? update.tool_call ?? update : undefined;
+        const id = tool ? String(source.toolCallId ?? source.tool_call_id ?? source.id ?? "").trim() : "";
+        const turn = currentTurn(sessionId);
+        // Reject before the adapter extends the idle deadline or Trace observes this update.
+        if (sessionId && !state.sessionContexts.get(sessionId)?.replayingHistory) {
+            const cancelled = cancelledFor(sessionId);
+            if (cancelled?.messages.has(sourceMessageId) || cancelled?.tools.has(id)) return false;
+            if (kind === "tool_call_update" && turn && !turn.toolIds.has(id)) return false;
+        }
 
         if (kind === "available_commands_update") {
             state.availableCommands = normalizeAvailableCommands(update.availableCommands ?? update.available_commands ?? []);
@@ -305,7 +486,7 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
         }
 
         if (!sessionId) return;
-        getSessionContext(state, sessionId);
+        const sessionContext = getSessionContext(state, sessionId);
         sessionManager?.handleAgentEvent?.(sessionId, { kind, update, params });
 
         if (kind === "session_info_update") {
@@ -321,13 +502,19 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
             return;
         }
 
-        const sessionContext = getSessionContext(state, sessionId);
-        if (!sessionContext.replayingHistory && (!sessionContext.pendingPrompt || wasStopped(currentTurn(sessionId)?.assistant))) return;
+        if (!sessionContext.replayingHistory) {
+            if (!sessionContext.pendingPrompt || preparing.has(sessionContext)) return;
+            // SessionManager can own a prompt independently. Never use that path for a
+            // chat turn (including its cancellation, drain and completion windows).
+            if (turn ? !turn.accepting || turn.assistant.completionStatus : flightFor(sessionId)) return;
+        }
         const run = traceObserver?.active(sessionContext);
         run?.update(kind, update);
         // Replay fragments are private until session/load completes and history is filtered.
         // Configuration updates above remain independent of history presentation.
-        const sourceMessageId = update.messageId ?? update.message_id;
+        if (!sessionContext.replayingHistory && typeof sourceMessageId === "string" && sourceMessageId) {
+            turn?.sourceMessageIds?.add(sourceMessageId);
+        }
         const contentContext = {
             ...serviceContext,
             eventBus: sessionContext.refreshingConfigOnly || sessionContext.collectingHistory
@@ -336,9 +523,8 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
                 ? sourceMessageId : undefined,
         };
 
-        if (kind === "tool_call" || kind === "tool_call_update") {
-            const source = update.toolCall ?? update.tool_call ?? update;
-            const id = String(source.toolCallId ?? source.tool_call_id ?? source.id ?? "").trim();
+        if (tool) {
+            if (turn && !sessionContext.replayingHistory && id) turn.toolIds.add(id);
             const owner = sessionContext.collectingHistory ? findHistoryTool(sessionContext.messages, id) : undefined;
             const previous = owner?.block.toolCall ?? sessionContext.messages.at(-1)?.content?.find(
                 (block) => block.type === "tool" && block.toolCall.toolCallId === id,
@@ -392,6 +578,12 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
     };
 
     return {
+        updateScope: analysis?.updateScope,
+        promptStatus: analysis && (id => {
+            const receipt = analysis.status(id);
+            const projectName = receipt.sessionId && projectStore?.describe(state.activeAgentName, receipt.sessionId).projectName;
+            return projectName ? { ...receipt, projectName } : receipt;
+        }),
         cancel, captureWorkspaceTurn, handleAcpNotification, initialize, isWorkspacePaused, prompt, recordWorkspaceOutcome,
         resolveActions: actionStore?.resolve,
         traces: traceObserver?.traces, trace: traceObserver?.trace,

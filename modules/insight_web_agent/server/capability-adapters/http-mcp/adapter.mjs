@@ -155,13 +155,16 @@ const createMcpSession = async ({ capabilityCenter, sessions, onInitialize, work
         try {
             const sessionId = ["rag_retrieve", "create_action", "publish_report"].includes(request.params.name)
                 ? resolveCitationSession?.(request.params._meta?.["ai.opencode/sessionID"]) : undefined;
+            const turnSignal = capabilityCenter.selectionSignal?.(request.params.name, request.params.arguments);
+            const combined = turnSignal ? AbortSignal.any([signal, turnSignal]) : signal;
             const result = await capabilityCenter.invoke({
                 invocationId,
                 name: request.params.name,
                 input: request.params.arguments ?? {},
-                signal,
+                signal: combined,
                 ...(sessionId ? { sessionId, trustedSession: true } : {}),
             });
+            combined.throwIfAborted();
             response = capabilityResult(result);
         } catch (error) {
             response = capabilityFailure(error, request.params.name);

@@ -141,6 +141,9 @@ export class Session {
     memoryCardInfos: Array<Required<CardRankInfo>> = [];
     operatorCardInfos: Array<Required<CardRankInfo>> = [];
     iERankIds: string[] = [];
+    statisticDbPaths: Record<string, string> = {};
+    // Name and path alone cannot distinguish a re-import of the same physical file.
+    projectImports = new Map<string, number>();
     deviceIds: any = {};
     threadIds: number[] = [];
     module: string = '';
@@ -226,6 +229,10 @@ export class Session {
     set dataSources(data: DataSource[]) {
         this._dataSources = data;
         this._dataSourceIndexMap = new Map();
+        const names = new Set(data.map(source => source.projectName));
+        for (const name of this.projectImports.keys()) {
+            if (!names.has(name)) this.projectImports.delete(name);
+        }
         data.forEach((item, index): void => {
             this._dataSourceIndexMap.set(item.projectName, index);
         });
@@ -287,6 +294,7 @@ export class Session {
         this.memoryCardInfos = [];
         this.operatorCardInfos = [];
         this.iERankIds = [];
+        this.statisticDbPaths = {};
         this.compareSet = {
             baseline: { projectName: '', fileType: 'UNKNOWN', filePath: '', rankId: '' },
             comparison: { projectName: '', fileType: 'UNKNOWN', filePath: '', rankId: '' },

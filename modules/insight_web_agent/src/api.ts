@@ -16,11 +16,12 @@
  * -------------------------------------------------------------------------
  */
 import type { ActionItem, AgentConfigSaveResult, AgentConfigServer, AgentConfigSnapshot, AgentServerItem, AgentSessionConfig, AppState, BuiltinAgentConfig, ChatMessage, ConfigOption, ImageAttachment, PermissionDecision, PromptPreset, SessionConfigUpdateResult, SessionExportDocument, SessionExportFilters, SessionExportStatus, SessionItem } from './types';
+import type { ProjectScope, SelectionPrompt } from '@insight/lib/selection/types';
 import { sortByTimeDescending } from '@insight/lib/utils';
 import i18n from '@insight/lib/i18n';
 import { apiErrorMessage } from './apiErrorMessage';
 import type { ErrorResponseBody } from './apiErrors';
-import { getProject, type HostContext } from './connection';
+import { getProject, type ActiveProject, type HostContext } from './connection';
 import { apiUrl, ACP_STATUS, ACP_NODE_VERSION, ACP_STARTUP_STATUS_URL, capabilityAuthHeaders } from './env';
 import { reportBackendAvailable, reportBackendUnavailable } from './backendConnection';
 import { canAttemptAcpRequest, type AcpRuntimeStatus, type AcpUnavailableReason } from './acpStatus';
@@ -32,10 +33,12 @@ export const fetchReport = (artifactId: string, version: number, signal?: AbortS
     requestJson(`/api/artifacts/${encodeURIComponent(artifactId)}?version=${version}`, { signal })
 );
 
-interface PromptResponse {
+export interface PromptResponse {
     projectName?: string;
     projectPath?: string;
     ok?: boolean;
+    pending?: boolean;
+    messageId?: string;
     sessionId?: string;
     traceId?: string;
     error?: string;
@@ -116,8 +119,8 @@ const connectionFailureStatus = (): AcpUnavailableReason => {
 };
 
 const isAbortError = (error: unknown): boolean => (
-    (error instanceof DOMException && error.name === 'AbortError')
-    || (error instanceof Error && error.name === 'AbortError')
+    (error instanceof DOMException && error.name === 'AbortError') ||
+    (error instanceof Error && error.name === 'AbortError')
 );
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => {
@@ -332,13 +335,28 @@ export const sendPrompt = async (
     mode?: string,
     pageObservation?: Record<string, unknown>,
     promptPreset?: PromptPreset,
+    binding?: (SelectionPrompt & { project?: ActiveProject; expectedAgent: string }) | { expectedAgent?: string; project?: never },
+    signal?: AbortSignal,
 ): Promise<PromptResponse> => {
-    const project = window.parent === window ? undefined : await getProject(i18n.t('insightWebAgent:projectChanging'));
+    const project = binding?.project ?? (window.parent === window ? undefined : await getProject(i18n.t('insightWebAgent:projectChanging')));
     return requestJson<PromptResponse>('/api/prompt', {
         method: 'POST',
-        body: JSON.stringify({ text, newSession, sessionId, images, mode, pageObservation, promptPreset, project }),
-    });
+        signal,
+        body: JSON.stringify({ text, newSession, sessionId, images, mode, pageObservation, promptPreset, ...binding, project }),
+    }, binding && 'sendId' in binding ? { connectionRetries: 0 } : undefined);
 };
+
+export interface PromptStatus extends Pick<PromptResponse, 'projectName' | 'traceId'> {
+    status: 'accepted' | 'pending' | 'not_found';
+    sessionId?: string;
+    messageId?: string;
+}
+
+export const fetchPromptStatus = (sendId: string, signal?: AbortSignal): Promise<PromptStatus> =>
+    requestJson(`/api/prompt/status?${new URLSearchParams({ sendId })}`, { cache: 'no-store', signal }, { connectionRetries: 0 });
+
+export const publishProjectScope = (scope: ProjectScope): Promise<{ ok: boolean; scopeVersion: number }> =>
+    requestJson('/api/analysis/project-scope', { method: 'POST', body: JSON.stringify(scope) }, { connectionRetries: 0 });
 
 export const updateContext = (context: HostContext): Promise<OkResponse> => {
     return requestJson<OkResponse>('/api/context', {
@@ -369,10 +387,10 @@ export const respondFrontendCommand = (body: ReceiptBody | PreparedReceipt, opti
     signal: options?.signal,
 }, options ? { connectionRetries: 0, startupWait: 'fail_fast' } : undefined);
 
-export const cancelPrompt = (sessionId?: string): Promise<OkResponse> => {
+export const cancelPrompt = (target?: string | { sessionId?: string; sendId?: string }): Promise<OkResponse> => {
     return requestJson<OkResponse>('/api/cancel', {
         method: 'POST',
-        body: JSON.stringify({ sessionId }),
+        body: JSON.stringify(typeof target === 'object' ? target : { sessionId: target }),
     });
 };
 

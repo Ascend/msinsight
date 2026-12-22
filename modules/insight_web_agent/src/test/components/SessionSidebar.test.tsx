@@ -17,6 +17,7 @@
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import i18n from '@insight/lib/i18n';
 import { useChatState } from '../../hooks/useChatState';
 import { SessionSidebar } from '../../components/SessionSidebar';
 import { SessionHistoryPopover } from '../../components/SessionHistoryPopover';
@@ -87,6 +88,30 @@ test('the read-only catalog distinguishes Host tools from CLI tools and bundled 
     expect(dialog).not.toHaveTextContent('msinsight-capabilities');
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /save|reload MCP/i })).not.toBeInTheDocument();
+});
+
+test.each(['enUS', 'zhCN'])('the capability catalog shows localized analysis tools instead of model instructions (%s)', async language => {
+    const descriptions = [
+        ['list_imported_data', 'List imported projects, data files, and selection details for the current turn.', '查询当前已导入工程、数据文件清单及本轮选区明细。'],
+        ['get_view_data_mapping', 'See how view fields map to database tables, columns, or file fields.', '查看界面字段与数据库表、列或文件字段的对应关系。'],
+        ['query_imported_sqlite', 'Run read-only queries on imported SQLite databases and verify selections.', '对已导入的 SQLite 数据库执行只读查询，核验选区数据。'],
+        ['read_imported_file', 'Read imported CSV, JSON, source code, and binary TLV files in read-only mode.', '以只读方式访问已导入的 CSV、JSON、源码和二进制 TLV 文件。'],
+    ];
+    await i18n.changeLanguage(language);
+    const { unmount } = renderSidebar({
+        availableCapabilities: descriptions.map(([name]) => ({ kind: 'tool', name, description: 'Model instructions' })),
+    });
+    try {
+        fireEvent.click(screen.getByRole('button', { name: language === 'zhCN' ? '能力中心' : 'Capability center' }));
+        const dialog = await screen.findByRole('dialog');
+        for (const [name, en, zh] of descriptions) {
+            expect(within(dialog).getByText(name).closest('li')).toHaveTextContent(language === 'zhCN' ? zh : en);
+        }
+        expect(dialog).not.toHaveTextContent('Model instructions');
+    } finally {
+        unmount();
+        await i18n.changeLanguage('enUS');
+    }
 });
 
 test('the debug viewer has an independent toolbar action and no visibility shortcut', () => {

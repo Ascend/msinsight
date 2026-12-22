@@ -7,6 +7,10 @@
  * -------------------------------------------------------------------------
  */
 
+import { getProject } from '../connection';
+import { fetchState, sendPrompt } from '../api';
+import { clearBackendConnectionFailure, reportBackendUnavailable, subscribeBackendUnavailable } from '../backendConnection';
+
 jest.mock('../env', () => ({
     apiUrl: (path: string) => `http://127.0.0.1:9090${path}`,
     capabilityAuthHeaders: () => ({}),
@@ -15,8 +19,7 @@ jest.mock('../env', () => ({
     ACP_NODE_VERSION: '',
 }));
 
-import { fetchState } from '../api';
-import { clearBackendConnectionFailure, reportBackendUnavailable, subscribeBackendUnavailable } from '../backendConnection';
+jest.mock('../connection', () => ({ getProject: jest.fn() }));
 
 afterEach(() => {
     clearBackendConnectionFailure();
@@ -36,6 +39,39 @@ test('retries a connection failure before asking the UI to treat the backend as 
     await fetchState();
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
+test('plain prompts retry connection failures, but selection POSTs leave recovery to receipts', async () => {
+    const fetchMock = jest.fn().mockRejectedValueOnce(new TypeError('offline'))
+        .mockResolvedValueOnce({ ok: true, status: 200, text: async () => '{"ok":true}' });
+    global.fetch = fetchMock;
+    await expect(sendPrompt('plain', true, undefined, [], undefined, undefined, undefined, { expectedAgent: 'agent' }))
+        .resolves.toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ text: 'plain', newSession: true, images: [], expectedAgent: 'agent' });
+    fetchMock.mockReset().mockRejectedValue(new TypeError('offline'));
+    await expect(sendPrompt('selected', true, undefined, [], undefined, undefined, undefined, {
+        expectedAgent: 'agent', sendId: 'a'.repeat(32), protocolVersion: 2, selections: [], attachments: [],
+    })).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+test('plain prompt does not POST if the Agent switches during host project confirmation', async () => {
+    const parent = window.parent;
+    Object.defineProperty(window, 'parent', { configurable: true, value: {} });
+    try {
+        const controller = new AbortController();
+        global.fetch = jest.fn();
+        (getProject as jest.Mock).mockImplementationOnce(async () => {
+            controller.abort();
+            return { name: 'trace', path: '/p' };
+        });
+        await expect(sendPrompt('plain', true, undefined, [], undefined, undefined, undefined,
+            { expectedAgent: 'agent-a' }, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+        expect(global.fetch).not.toHaveBeenCalled();
+    } finally {
+        Object.defineProperty(window, 'parent', { configurable: true, value: parent });
+    }
 });
 
 test('closes the unavailable state after a later request succeeds', async () => {

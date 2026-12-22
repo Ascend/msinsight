@@ -1,0 +1,108 @@
+/*
+ * Copyright (c) 2026 Huawei Technologies Co.,Ltd.
+ * msinsight is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *          http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
+ * EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+ * MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+.insight-selection-popup {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: max-content;
+    max-width: calc(100vw - 16px);
+    -webkit-user-select: none;
+    user-select: none;
+    z-index: 10000;
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    height: 32px;
+    padding: 2px;
+    background: #fff;
+    color: #252b36;
+    border: 1px solid #8883;
+    border-radius: 8px;
+    box-shadow: 0 3px 14px #0002;
+}
+
+.theme_dark .insight-selection-popup {
+    background: #30343b;
+    color: #e8ecf2;
+}
+
+.insight-selection-drag-handle {
+    display: grid;
+    place-items: center;
+    flex: 0 0 20px;
+    height: 100%;
+    border-radius: 4px;
+    opacity: 0.65;
+    cursor: grab;
+    touch-action: none;
+}
+
+.insight-selection-drag-handle::before {
+    content: '';
+    width: 8px;
+    height: 12px;
+    background: radial-gradient(circle, currentColor 1px, transparent 1.25px) 0 0 / 4px 4px;
+}
+
+.insight-selection-drag-handle:hover {
+    opacity: 1;
+    background: #8882;
+}
+
+.insight-selection-drag-handle.is-dragging {
+    cursor: grabbing;
+    opacity: 1;
+}
+
+.insight-selection-popup button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 9px;
+    height: 100%;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    white-space: nowrap;
+    font-size: 13px;
+}
+
+.insight-selection-popup button,
+.insight-selection-popup .insight-selection-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.insight-selection-popup button > :first-child {
+    flex-shrink: 0;
+}
+
+@media (max-width: 240px) {
+    .insight-selection-popup button {
+        gap: 4px;
+        padding: 0 5px;
+    }
+}
+
+.insight-selection-popup button:hover, .insight-selection-popup button:focus-visible {
+    background: #8882;
+}
+
+.insight-selection-divider {
+    width: 1px;
+    height: 14px;
+    margin: 0 2px;
+    background: #8885;
+}

@@ -21,9 +21,10 @@ import { once } from "node:events";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-const nativeAgentPath = resolve("modules/insight_web_agent/server/native-agent/index.mjs");
+const nativeAgentPath = fileURLToPath(new URL("../../native-agent/index.mjs", import.meta.url));
 
 const waitForResponses = (child, expectedCount) => new Promise((resolveResponses, reject) => {
     const responses = [];

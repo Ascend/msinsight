@@ -17,6 +17,7 @@
  */
 
 import React from 'react';
+import { useTermSelectionFloat } from '@insight/lib/selection';
 import { observer } from 'mobx-react';
 import { useTranslation } from 'react-i18next';
 import { formatTimelineTimestamp } from '@/entities/numa/formatters';
@@ -36,6 +37,7 @@ interface NumaOverviewPageProps {
 }
 
 export const NumaOverviewPage: React.FC<NumaOverviewPageProps> = observer(({ store }) => {
+    useTermSelectionFloat('numa');
     const { t } = useTranslation('numa');
     const data = store.data;
     const selected = store.selected;

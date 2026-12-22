@@ -1,5 +1,27 @@
 {
     "lib": {
+        "selection": {
+            "insert": "置入智能对话",
+            "copy": "复制",
+            "append": "追加到输入框",
+            "tooLarge": "无法完整保留选区，请缩小范围或分批置入。",
+            "tooMany": "每条消息最多置入 12 个选区。",
+            "reasons": {
+                "parsingNotReady": "时间线基准时间尚未就绪（数据可能仍在解析中），请等待解析完成后重试。",
+                "timeRangeInvalid": "选中的时间范围无效，请重新拖选。",
+                "timeOutOfRange": "选区时间戳超出有效范围（如跨天或异常基准时间），请缩小范围或单卡选择。",
+                "sliceMissingField": "当前切片缺少必要定位信息（卡号、进程或线程标识），暂不支持置入。",
+                "sliceSourceMismatch": "当前切片与所属泳道归属信息不一致，请重新点选。",
+                "boxSelectionInvalid": "框选区域未命中有效的线程泳道层级，请重新框选。",
+                "tooManyLanes": "单次最多置入 64 条泳道，请减少选中泳道数量。",
+                "tooManyThreads": "单条聚合泳道包含超过 64 个线程，请展开后单独选择。",
+                "payloadTooLarge": "选区数据量超过单条上限（24KB），请缩小范围或分批置入。",
+                "duplicateSelection": "该选区已在输入框中，无需重复置入。"
+            },
+            "invalid": "选区内容无效，请重新选择。",
+            "changed": "来源或草稿已更新，请在当前页面重新选择。",
+            "unavailable": "智能对话尚未就绪，请稍后再试。"
+        },
         "Please enter": "请输入",
         "Please select": "请选择",
         "No data": "暂无数据"

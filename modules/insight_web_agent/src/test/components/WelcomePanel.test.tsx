@@ -104,6 +104,7 @@ test.each([
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
     await waitFor(() => expect(mockSendPrompt).toHaveBeenCalledWith(
         'edited analysis request', true, undefined, [], undefined, undefined, preset,
+        { expectedAgent: undefined }, expect.any(AbortSignal),
     ));
 
     act(() => eventSource.onmessage?.({ data: JSON.stringify({ type: 'prompt_status', sessionId: 'session-1', pendingPrompt: false }) }));
@@ -111,6 +112,7 @@ test.each([
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
     await waitFor(() => expect(mockSendPrompt).toHaveBeenLastCalledWith(
         'next question', false, 'session-1', [], undefined, undefined, undefined,
+        { expectedAgent: undefined }, expect.any(AbortSignal),
     ));
 });
 
@@ -167,5 +169,6 @@ test.each([
     act(() => eventSource.onmessage?.({ data: JSON.stringify({ type: 'prompt_status', sessionId: 'session-1', pendingPrompt: false }) }));
     await waitFor(() => expect(mockSendPrompt).toHaveBeenLastCalledWith(
         prompt, false, 'session-1', [], undefined, undefined, preset,
+        { expectedAgent: undefined }, expect.any(AbortSignal),
     ));
 });

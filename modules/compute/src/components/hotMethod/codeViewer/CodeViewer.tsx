@@ -76,7 +76,7 @@ const CodeViewer = ({ code, selectedLine, hoverline, style, className = '', hand
         <div style={ { ...style ?? {} }} className={className} {...restProps} >
             {
                 (code !== '' && code !== null && code !== undefined) && (
-                    <pre>
+                    <pre data-no-selection>
                         <code
                             className={'language-cpp'}
                             onClick={handleClick}>

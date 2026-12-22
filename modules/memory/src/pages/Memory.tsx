@@ -17,6 +17,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { useTermSelectionFloat } from '@insight/lib/selection';
 import { observer } from 'mobx-react-lite';
 import { runInAction } from 'mobx';
 import { Session } from '../entity/session';
@@ -82,6 +83,7 @@ const getDisplayStrategy = (session: Session, memorySession: MemorySession): Mem
 };
 
 const Memory = observer(({ session, isDark }: { session: Session; isDark: boolean }) => {
+    useTermSelectionFloat('memory');
     const { memoryStore } = useRootStore();
     const memorySession = memoryStore.activeSession;
     const [strategy, setStrategy] = useState<MemoryHeaderStrategy>(new NormalDisplayStrategy());

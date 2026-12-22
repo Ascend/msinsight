@@ -1,5 +1,21 @@
 {
   "insightWebAgent": {
+    "selection": {
+      "snapshot": "来源已变更。将发送捕获时的快照，不会用当前工程重新核验。",
+      "moreItems": "另有 {{count}} 条…",
+      "source": "来源：{{source}}",
+      "depthRange": "层级：{{startDepth}}–{{endDepth}}",
+      "timeRange": "时间范围：{{start}} ~ {{end}}（{{duration}}）",
+      "filteredSnapshot": "此快照仅保留捕获时的筛选范围和可用事实，不包含全部原始行。",
+      "invalid": "选区无效，请重新选择。",
+      "protocol": "当前服务端不支持选区协议 v2。请更新服务端后再发送，选区已保留。",
+      "agent": "智能体已切换，未发送原消息。",
+      "unknown": "尚未确认服务端是否接收。再次点击只查询状态，不会重发。",
+      "check": "查询发送状态",
+      "retry": "仍无法确认发送状态。再次点击发送将使用原发送编号重试，编辑后发送将视为新消息。",
+      "restore": "恢复未发送的选区消息",
+      "scope": "工程信息尚未同步，请确认来源后重试。"
+    },
     "capabilityCenter": "能力中心",
     "capabilityBuiltinTools": "MSInsight 内置工具",
     "capabilityPage": "查询和操作当前页面，结果取决于已加载的数据和页面状态。",
@@ -8,6 +24,10 @@
     "actionLoadRetry": "操作加载失败，点击重试",
     "capabilityRetrieve": "根据查询内容检索本地知识库。",
     "capabilityReport": "创建报告或按报告 ID 和版本更新已有报告。",
+    "capabilityImportedData": "查询当前已导入工程、数据文件清单及本轮选区明细。",
+    "capabilityViewDataMapping": "查看界面字段与数据库表、列或文件字段的对应关系。",
+    "capabilityQueryImportedSqlite": "对已导入的 SQLite 数据库执行只读查询，核验选区数据。",
+    "capabilityReadImportedFile": "以只读方式访问已导入的 CSV、JSON、源码和二进制 TLV 文件。",
     "capabilitySnapshot": "使用 pt-snap 分析内存快照。",
     "capabilityCli": "CLI 工具",
     "capabilityBuiltinMcp": "内置 MCP 服务",

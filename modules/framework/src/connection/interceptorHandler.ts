@@ -59,6 +59,7 @@ interface ParseOperatorNotification {
 }
 interface ParseStatisticNotification {
     rankIds: string[];
+    dbPath?: string;
 }
 interface ParseLeaksNotification {
     deviceIds: object;
@@ -181,13 +182,18 @@ export const parseOperatorSuccessHandler: NotificationInterceptor<ParseOperatorN
 
 export const parseStatisticSuccessHandler: NotificationInterceptor<ParseStatisticNotification> = (data): void => {
     const session = store.sessionStore.activeSession;
-    const iERankIds: Set<string> = new Set([...session.iERankIds]);
-    data.rankIds.forEach((item) => {
-        if (!iERankIds.has(item)) {
-            iERankIds.add(item);
+    if (!session || !Array.isArray(data.rankIds)) return;
+    const iERankIds = new Set([...session.iERankIds, ...data.rankIds]);
+    const statisticDbPaths = { ...session.statisticDbPaths };
+    if (data.dbPath) {
+        for (const id of data.rankIds) {
+            if (!id || ['__proto__', 'constructor', 'prototype'].includes(id)) continue;
+            const previous = Object.prototype.hasOwnProperty.call(statisticDbPaths, id) ? statisticDbPaths[id] : undefined;
+            // An ambiguous rank is not a deterministic file binding.
+            statisticDbPaths[id] = previous === undefined || previous === data.dbPath ? data.dbPath : '';
         }
-    });
-    updateSession({ iERankIds: [...iERankIds] });
+    }
+    updateSession({ iERankIds: [...iERankIds], statisticDbPaths });
 };
 
 export const parseLeaksSuccessHandler: NotificationInterceptor<ParseLeaksNotification> = (data): void => {

@@ -30,6 +30,10 @@ const descriptions = new Map([
     ['create_action', 'capabilityCreateAction'],
     ['rag_retrieve', 'capabilityRetrieve'],
     ['publish_report', 'capabilityReport'],
+    ['list_imported_data', 'capabilityImportedData'],
+    ['get_view_data_mapping', 'capabilityViewDataMapping'],
+    ['query_imported_sqlite', 'capabilityQueryImportedSqlite'],
+    ['read_imported_file', 'capabilityReadImportedFile'],
     ['pt_snap', 'capabilitySnapshot'],
     ['msprof-mcp', 'capabilityMsprof'],
 ]);

@@ -33,19 +33,24 @@ export const createSessionProjectStore = rootDir => {
             rmSync(temporary, { force: true });
         }
     };
+    const check = (agent, sessionId, project) => {
+        if (unavailable || !validProject(project)) return { error: "project_unavailable", status: 409 };
+        const bound = bindings.get(key(agent, sessionId));
+        if (bound && (bound.name !== project.name || bound.path !== project.path)) {
+            return { error: "project_mismatch", status: 409, messageParams: { project: bound.name } };
+        }
+    };
     return {
+        check,
         describe(agent, sessionId) {
             const project = bindings.get(key(agent, sessionId));
             return project ? { projectName: project.name, projectPath: project.path } : {};
         },
         bind(agent, sessionId, project) {
-            if (unavailable || !validProject(project)) return { error: "project_unavailable", status: 409 };
+            const conflict = check(agent, sessionId, project);
+            if (conflict) return conflict;
             const id = key(agent, sessionId);
-            const bound = bindings.get(id);
-            if (bound && (bound.name !== project.name || bound.path !== project.path)) {
-                return { error: "project_mismatch", status: 409, messageParams: { project: bound.name } };
-            }
-            if (!bound && hasProjectIdentity(project)) {
+            if (!bindings.has(id) && hasProjectIdentity(project)) {
                 try {
                     persist(id, { name: project.name, path: project.path });
                 } catch {

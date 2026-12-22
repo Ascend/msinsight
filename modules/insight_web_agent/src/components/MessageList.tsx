@@ -23,6 +23,7 @@ import type React from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ChatMessage, ConversationNotice, MessageContentBlock, PermissionDecision, ToolCallItem } from '../types';
 import { isReportTool } from '../artifacts';
+import { HistorySelections } from './SelectionChips';
 import { getUserPromptText } from '../userPromptText';
 import { ReportCard } from './ReportWorkspace';
 import arrowDownIcon from '../icons/arrow-down.svg';
@@ -997,9 +998,14 @@ const UserPromptCard = ({ message, completions }: { message: ChatMessage; comple
                 <div>
                     <div className="user-prompt-shell">
                         <div className="user-prompt-content" onWheel={handleWheel} ref={contentRef}>
-                            {text && <div className="user-prompt-text">
-                                {completion ? <><CommandChip item={completion} />{text.slice(completion.name.length + 1)}</> : text}
-                            </div>}
+                            {(text || message.inlineRefs?.length)
+                                ? <div className="user-prompt-text">
+                                    {completion && <CommandChip item={completion} />}
+                                    {message.inlineRefs?.length
+                                        ? <HistorySelections text={text} refs={message.inlineRefs} offset={completion ? completion.name.length + 1 : 0} />
+                                        : text.slice(completion ? completion.name.length + 1 : 0)}
+                                </div>
+                                : null}
                             {message.content.map((block) => block.type === 'tool'
                                 ? <ContentBlock block={block} key={block.id} streaming={false} />
                                 : null)}

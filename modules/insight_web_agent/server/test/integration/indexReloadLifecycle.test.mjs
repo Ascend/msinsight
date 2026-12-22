@@ -553,6 +553,9 @@ test("failed settings reload preserves old-runtime notifications and never broad
         return log.includes("initialize:fail") ? true : undefined;
     }, { timeoutMs: 1000, errorMessage: () => `failed runtime was not initialized\n${serverOutput}` });
     await writeFile(notifyFlagPath, "notify", "utf8");
+    const duringReload = (await requestJson(port, "/api/state")).body;
+    assert.equal(duringReload.activeAgentName, "Stable");
+    assert.equal(duringReload.initialized, true);
 
     const reloadResult = await reloadPromise;
     assert.equal(reloadResult.status, 500);

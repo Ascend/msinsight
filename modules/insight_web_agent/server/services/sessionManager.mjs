@@ -15,9 +15,19 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
+import { assertSessionOwner } from "../capability-center/sessionIntegration.mjs";
 import { createPromptContent } from "./chatService.mjs";
 import { getSessionContext } from "../state/runtimeState.mjs";
 import { errorCause, errorResult } from "./errorResult.mjs";
+
+// Keep the owner check inside the callback: the integration may queue it or reuse a connection.
+export function requestNewSession(adapter, cwd, integration, validateOwner) {
+    const create = (mcpServers) => {
+        assertSessionOwner(validateOwner);
+        return adapter.request("session/new", { cwd, additionalDirectories: [], mcpServers });
+    };
+    return integration?.withMcpServers ? integration.withMcpServers(create, undefined, validateOwner) : create([]);
+}
 
 export const createSessionManager = ({ adapter, eventBus, state, config, auditLogger, permissionService, capabilitySessionIntegration }) => {
     let sessionService;
@@ -31,22 +41,16 @@ export const createSessionManager = ({ adapter, eventBus, state, config, auditLo
         configOptions: [...(context.configOptions ?? [])],
     });
 
-    const startSession = async ({ agentId, mode, view, profileId, grants } = {}) => {
-        // Session Integration 只包装 ACP 参数，真正的 Session 创建仍由原 Agent 完成。
-        const create = (mcpServers) => adapter.request("session/new", {
-            cwd: getAgentCwd(),
-            additionalDirectories: [],
-            mcpServers,
-        });
-        const session = capabilitySessionIntegration?.withMcpServers
-            ? await capabilitySessionIntegration.withMcpServers(create)
-            : await create([]);
+    const startSession = async ({ agentId, mode, view, profileId, grants, activeContext, validateOwner } = {}) => {
+        const session = await requestNewSession(adapter, getAgentCwd(), capabilitySessionIntegration, validateOwner);
+        assertSessionOwner(validateOwner);
+        const source = activeContext === undefined ? state.activeContext : activeContext;
         const context = getSessionContext(state, session.sessionId);
         context.agentId = agentId ?? adapter.agentId ?? state.activeAgentName;
         context.runtime = adapter.runtime ?? "stdio";
         context.mode = mode ?? context.mode ?? "free_chat";
-        context.view = view ?? state.activeContext?.activeModule;
-        context.profileId = profileId ?? state.activeContext?.profileId;
+        context.view = view ?? source?.activeModule;
+        context.profileId = profileId ?? source?.profileId;
         context.grants = grants instanceof Set ? new Set(grants) : new Set(grants ?? []);
         context.messages = context.messages ?? [];
         context.pendingPrompt = false;

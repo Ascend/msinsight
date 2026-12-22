@@ -137,6 +137,53 @@ test('other ACP agents keep their labels even when configured as OpenCode', () =
     expect(screen.getByRole('button', { name: 'A / Model' })).toBeInTheDocument();
 });
 
+function renderSelection(): { input: HTMLTextAreaElement; setInput: jest.Mock } {
+    const { setInput } = renderComposer({
+        input: 'a # FP16 b',
+        composerChips: [{ start: 2, end: 8, token: '# FP16', selection: { id: 'term', viewKey: 'ui.term' } }],
+    });
+    return { input: screen.getByRole('textbox') as HTMLTextAreaElement, setInput };
+}
+
+test.each([['Backspace', 8], ['Delete', 2]] as const)('IME key 229 still deletes a whole selection with %s', (key, at) => {
+    const { input, setInput } = renderSelection();
+    input.setSelectionRange(at, at);
+    expect(fireEvent.keyDown(input, { key, keyCode: 229 })).toBe(false);
+    expect(setInput).toHaveBeenCalledWith('a  b', [2, 8]);
+});
+
+test('composition snaps out of the token and real IME backspace is left to the IME', () => {
+    const { input, setInput } = renderSelection();
+    input.setSelectionRange(7, 7);
+    fireEvent.compositionStart(input);
+    expect(input.selectionStart).toBe(8);
+    fireEvent.compositionUpdate(input, { data: 'pin' });
+    expect(fireEvent.keyDown(input, { key: 'Backspace', keyCode: 229 })).toBe(true);
+    expect(setInput).not.toHaveBeenCalled();
+    fireEvent.compositionEnd(input);
+});
+
+test('native beforeinput, paste and drop cannot split a chip', () => {
+    const { input, setInput } = renderSelection();
+    input.setSelectionRange(3, 3);
+    fireEvent(input, new InputEvent('beforeinput', { inputType: 'insertText', data: 'x' }));
+    expect(input.selectionStart).toBe(2);
+    input.setSelectionRange(4, 7);
+    fireEvent.paste(input, { clipboardData: { files: [], items: [] } });
+    expect([input.selectionStart, input.selectionEnd]).toEqual([2, 8]);
+    input.setSelectionRange(7, 7);
+    expect(fireEvent.drop(input, { dataTransfer: { getData: () => 'text' } })).toBe(false);
+    expect(setInput).toHaveBeenCalledWith('a # FP16text b', [8, 8]);
+});
+
+test('beforeinput protects boundary deletion without a keydown', () => {
+    const { input, setInput } = renderSelection();
+    input.setSelectionRange(8, 8);
+    const event = new InputEvent('beforeinput', { inputType: 'deleteContentBackward', cancelable: true });
+    expect(fireEvent(input, event)).toBe(false);
+    expect(setInput).toHaveBeenCalledWith('a  b', [2, 8]);
+});
+
 test('model-only native config does not also render an assistant picker', () => {
     const { container } = renderComposer({
         configOptions: [{

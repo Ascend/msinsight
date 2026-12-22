@@ -50,6 +50,20 @@ test('display formatting follows language changes while Error message and stack 
     expect(error.status).toBe(409);
 });
 
+test('prompt reload messageKey overrides the busy code without changing the default busy message', async () => {
+    const changed = { code: 'AGENT_CHANGED', error: 'AGENT_CHANGED' };
+    const busy = { code: 'agent_busy', error: 'agent_busy' };
+    const reloading = { ...busy, messageKey: 'agent_reloading' };
+    await i18n.changeLanguage('enUS');
+    expect(apiErrorMessage(changed)).toBe('The Agent or its runtime changed. Check the active Agent and resend your message.');
+    expect(apiErrorMessage(reloading)).toBe('The Agent is reloading. Try again shortly.');
+    expect(apiErrorMessage(busy)).toBe('The Agent is busy. Wait for the current message or permission request to finish.');
+    await i18n.changeLanguage('zhCN');
+    expect(apiErrorMessage(changed)).toBe('Agent 或其运行环境已变更，请确认当前 Agent 后重新发送。');
+    expect(apiErrorMessage(reloading)).toBe('Agent 正在重新加载，请稍后重试。');
+    expect(apiErrorMessage(busy)).toBe('Agent 正忙，请等待当前消息或权限请求处理完成。');
+});
+
 test('validation subcodes and unknown error fallback are translated', async () => {
     await i18n.changeLanguage('zhCN');
     const error = new ApiRequestError(400, '/api/agent-config/builtin', {

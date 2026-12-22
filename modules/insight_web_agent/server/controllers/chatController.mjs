@@ -48,6 +48,16 @@ export const createChatController = ({ chatService, state }) => ({
         return json(res, publicState(state));
     },
 
+    projectScope(_req, res, body) {
+        const result = chatService.updateScope(body);
+        return json(res, normalizeBody(result), result.status ?? 200);
+    },
+
+    promptStatus(_req, res, sendId) {
+        res.setHeader("cache-control", "no-store");
+        return json(res, chatService.promptStatus(sendId));
+    },
+
     async prompt(_req, res, body) {
         console.log(`Prompt requested: sessionId=${String(body?.sessionId ?? "")}, newSession=${Boolean(body?.newSession)}, images=${Array.isArray(body?.images) ? body.images.length : 0}`);
         const result = await chatService.prompt(body?.text, {
@@ -58,6 +68,12 @@ export const createChatController = ({ chatService, state }) => ({
             mode: body?.mode,
             pageObservation: body?.pageObservation,
             promptPreset: body?.promptPreset,
+            protocolVersion: body?.protocolVersion,
+            sendId: body?.sendId,
+            expectedAgent: body?.expectedAgent,
+            selections: body?.selections,
+            attachments: body?.attachments,
+            ambientContext: body?.ambientContext,
         });
         if (result.error) console.warn(`Prompt request failed: sessionId=${String(body?.sessionId ?? "")}, error=${result.error}`);
         else console.log(`Prompt request accepted: sessionId=${result.sessionId}`);
@@ -66,7 +82,7 @@ export const createChatController = ({ chatService, state }) => ({
 
     async cancel(_req, res, body) {
         console.log(`Cancel prompt requested: sessionId=${String(body?.sessionId ?? "")}`);
-        const result = await chatService.cancel(body?.sessionId);
+        const result = await chatService.cancel(body?.sessionId, body?.sendId);
         if (result.error) console.warn(`Cancel prompt failed: sessionId=${String(body?.sessionId ?? "")}, error=${result.error}`);
         return json(res, normalizeBody(result), result.status ?? 200);
     },

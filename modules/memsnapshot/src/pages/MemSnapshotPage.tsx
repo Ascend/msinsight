@@ -16,6 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import React, { useEffect } from 'react';
+import { useTermSelectionFloat } from '@insight/lib/selection';
 import { observer } from 'mobx-react';
 import type { MemSnapshotContext as Session } from '../state/MemSnapshotContext';
 import MemoryStack from '../components/MemoryStack';
@@ -260,6 +261,7 @@ const getFileName = (filePath: string): string => {
 const index = observer((props: {
     session: Session;
 }) => {
+    useTermSelectionFloat('memsnapshot');
     const { session } = props;
     const { t } = useTranslation('leaks');
     useBlockWorkerMessage(session);

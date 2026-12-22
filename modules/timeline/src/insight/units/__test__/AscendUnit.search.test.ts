@@ -709,6 +709,57 @@ describe('ThreadUnit trace layout', () => {
         expect(unit.isTraceLoading).toBe(false);
     });
 
+    const fetchHardwareDetail = (args: string): { session: Session; pending: Promise<Record<string, unknown>> } => {
+        const metadata = { ...MERGED_METADATA, threadId: '2', dataSource };
+        const unit = new ThreadUnit(metadata);
+        const session = createSession();
+        session.projectName = 'test';
+        session.selectedData = { id: '101', name: 'A', duration: 20, startTime: 100, processId: 'p', threadId: '2' };
+        session.selectedDataUnit = unit;
+        const Detail = unit.bottomPanelRender?.(session, metadata)[0].Detail;
+        const panel = Detail?.({ session, height: 300 }) as ReactElement<{
+            detail: SingleDataDesc<Record<string, unknown>, ThreadMetaData>;
+        }>;
+        window.request = jest.fn().mockResolvedValue({ data: { args, rawStartTime: '1700000000000000100' } });
+        return { session, pending: panel.props.detail.fetchData(session, metadata) };
+    };
+
+    it.each([
+        { args: 'plain text', ids: {} },
+        { args: '{"taskId":', ids: {} },
+        { args: 'null', ids: {} },
+        { args: '[]', ids: {} },
+        { args: '123', ids: {} },
+        { args: '{"taskId":0,"streamId":2}', ids: { taskId: '0', streamId: '2' } },
+        { args: '{"connectionId":"9007199254740993"}', ids: { connectionId: '9007199254740993' } },
+        { args: '{"taskId":9007199254740993,"streamId":1.5,"connectionId":true}', ids: {} },
+        { args: '{"taskId":{},"streamId":2}', ids: { streamId: '2' } },
+    ])('returns hardware detail and copies only valid IDs from $args', async ({ args, ids }) => {
+        const { session, pending } = fetchHardwareDetail(args);
+        const rawStartTime = '1700000000000000100';
+        const expected = { ...session.selectedData, rawStartTime, ...ids };
+        await expect(pending).resolves.toMatchObject({ args, rawStartTime });
+        expect(session.selectedData).toStrictEqual(expected);
+    });
+
+    it.each(['same', 'next', 'project'])('applies late hardware detail only to its original slice and project (%s)', async change => {
+        const args = JSON.stringify({ taskId: 0, streamId: 2, connectionId: '9007199254740993', ignoredField: 'ignore' });
+        const { session, pending } = fetchHardwareDetail(args);
+        const original = session.selectedData;
+        if (!original) throw new Error('Missing selected hardware slice');
+        if (change === 'next') session.selectedData = { ...original, id: '102', name: 'B' };
+        if (change === 'project') session.projectName = 'other';
+        await pending;
+        expect(window.request).toHaveBeenCalledWith(dataSource, expect.objectContaining({ command: 'unit/threadDetail' }));
+        if (change === 'same') {
+            expect(original).toMatchObject({ rawStartTime: '1700000000000000100', taskId: '0', streamId: '2', connectionId: '9007199254740993' });
+            expect(original).not.toHaveProperty('ignoredField');
+        } else {
+            expect(original).not.toHaveProperty('rawStartTime');
+            expect(session.selectedData).not.toHaveProperty('taskId');
+        }
+    });
+
     it('caps a deep lane and clears its hidden-depth notice after zooming to ordinary data', async () => {
         const metadata = { ...MERGED_METADATA, threadId: '2', threadIdList: undefined, dataSource } as ThreadMetaData;
         const unit = new ThreadUnit(metadata);

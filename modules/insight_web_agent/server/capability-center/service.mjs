@@ -17,6 +17,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { MSINSIGHT_CAPABILITY } from "./definitions.mjs";
+import { registerAnalysisCapabilities } from "./publicAnalysisCapabilities.mjs";
 import { createRagCapability } from "./ragCapability.mjs";
 import { createActionCapability } from "./actionCapability.mjs";
 import { createArtifactCapability } from "./artifactCapability.mjs";
@@ -29,7 +30,7 @@ import { readDiagnosticProperty } from "../utils/toolErrorBudget.mjs";
 const SOURCE_BY_NAME = Object.freeze({ msinsight: "command", rag_retrieve: "rag" });
 
 // 能力中心是所有 Adapter 的统一执行入口；HTTP MCP 与 Native Tool 不得各自维护业务实现。
-export const createCapabilityCenter = ({ actionStore, frontendCommandService, ragService, artifactService, citationService, citationCorrelation, logger = console } = {}) => {
+export const createCapabilityCenter = ({ actionStore, analysis, frontendCommandService, ragService, artifactService, citationService, citationCorrelation, logger = console } = {}) => {
     const registry = createCapabilityRegistry();
     registry.register({
         ...MSINSIGHT_CAPABILITY,
@@ -60,6 +61,7 @@ export const createCapabilityCenter = ({ actionStore, frontendCommandService, ra
     registry.register(createActionCapability(frontendCommandService, actionStore));
     registry.register(createRagCapability({ ragService, citationService, citationCorrelation, logger }));
     if (artifactService) registry.register(createArtifactCapability({ artifactService, frontendCommandService, actionStore }));
+    if (analysis) registerAnalysisCapabilities(registry, analysis);
 
     // MCP 调用当前没有可信 ACP Session ID，因此 sessionId/agentInstanceId 只是可选上下文，不能作为安全边界。
     const invoke = async ({ invocationId = randomUUID(), name, input, sessionId, agentInstanceId, signal, trustedSession = false } = {}) => {
@@ -74,14 +76,22 @@ export const createCapabilityCenter = ({ actionStore, frontendCommandService, ra
             sessionId: String(sessionId ?? ""), agentInstanceId: String(agentInstanceId ?? ""), signal,
         };
         try {
-            return await registry.execute(name, input, context);
+            const ref = input?.selectionTurnRef;
+            if (analysis && ref !== undefined && ["list_imported_data", "query_imported_sqlite"].includes(name)) {
+                context.turn = analysis.turns.requireActive(ref, sessionId);
+                const turnSignal = context.turn.abortController.signal;
+                context.signal = signal ? AbortSignal.any([signal, turnSignal]) : turnSignal;
+            }
+            const result = await registry.execute(name, input, context);
+            if (context.turn) analysis.turns.requireActive(ref, sessionId);
+            return result;
         } catch (error) {
             const code = readDiagnosticProperty(error, "code");
             const validation = ["CAPABILITY_INVALID_ARGUMENT", "CAPABILITY_NOT_FOUND", "COMMAND_INVALID", "COMMAND_NOT_FOUND"].includes(code);
             const busy = ["CLI_BUSY", "COMMAND_BUSY", "RAG_BUSY", "TABLE_BUSY", "CAPABILITY_CONCURRENT"].includes(code);
-            const denied = ["COMMAND_PERMISSION_DENIED", "CAPABILITY_DENIED_BY_USER"].includes(code);
+            const denied = ["COMMAND_PERMISSION_DENIED", "CAPABILITY_DENIED_BY_USER", "PATH_FORBIDDEN", "OUT_OF_SCOPE"].includes(code);
             const reason = readDiagnosticProperty(readDiagnosticProperty(error, "details"), "reason");
-            const refresh = code === "TABLE_STATE_STALE" || (code === "COMMAND_UNAVAILABLE"
+            const refresh = ["TABLE_STATE_STALE", "CONTEXT_EXPIRED", "STALE_SOURCE", "INVALID_CURSOR"].includes(code) || (code === "COMMAND_UNAVAILABLE"
                 && ["module_not_active", "module_not_registered", "command_not_registered"].includes(reason));
             const fallback = validation
                 ? { ...context, stage: "validate", outcome: "not_started", retryAdvice: "correct_input" }
@@ -99,5 +109,10 @@ export const createCapabilityCenter = ({ actionStore, frontendCommandService, ra
         }
     };
 
-    return { invoke, list: registry.list, register: registry.register };
+    function selectionSignal(name, input) {
+        if (analysis && input?.selectionTurnRef && ["list_imported_data", "query_imported_sqlite"].includes(name)) {
+            return analysis.turns.requireActive(input.selectionTurnRef).abortController.signal;
+        }
+    }
+    return { invoke, list: registry.list, register: registry.register, selectionSignal };
 };

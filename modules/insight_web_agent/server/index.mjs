@@ -35,6 +35,7 @@ import { createAgentConfigService, isBusy } from "./services/agentConfigService.
 import { withRuntimeReload } from "./services/runtimeOperationService.mjs";
 import { ACP_AGENT_CATALOG, agentConfigForLog, discoverAgents, presentListedAgentServers, presentRunnableAgentServers, resolveAgentServer, sameAgentLaunch } from "./services/agentDiscoveryService.mjs";
 import { agentLaunchKey } from "./services/agentIdentityService.mjs";
+import { createAnalysisRuntime } from "./services/analysisRuntime.mjs";
 import { createChatService } from "./services/chatService.mjs";
 import { getNativeConfigurationError } from "./native-agent/config/modelConfiguration.mjs";
 import { createContextAssembler } from "./services/contextAssembler.mjs";
@@ -174,7 +175,7 @@ const createActiveAcpAdapter = (agentServer, sharedWorkspacePath, { autoConnect 
                 console.warn(`Failed to close MCP sessions after ACP transport error: ${error.message}`);
             });
         }
-        chatService?.handleAcpNotification(message);
+        return chatService?.handleAcpNotification(message);
     });
     installHostHandlers(adapter, sharedWorkspacePath);
     if (autoConnect) adapter.connect();
@@ -232,7 +233,8 @@ const actionStore = createSessionActionStore({ rootDir: config.rootDir, state, p
 const artifactService = createArtifactService({ storeDir: join(config.rootDir, ".msinsight_artifacts") });
 const citationService = createCitationService({ state, eventBus, storeDir: join(config.rootDir, ".msinsight_citations") });
 const citationCorrelation = createCitationCorrelation({ state, citationService });
-const capabilityCenter = createCapabilityCenter({ actionStore, frontendCommandService, ragService, artifactService, citationService, citationCorrelation });
+const analysis = await createAnalysisRuntime({ state, rootDir: config.rootDir, resourceDir: config.resourceDir });
+const capabilityCenter = createCapabilityCenter({ actionStore, analysis, frontendCommandService, ragService, artifactService, citationService, citationCorrelation });
 registerConfiguredCapabilities({
     capabilityCenter,
     definitions: config.configuredCapabilities,
@@ -306,6 +308,9 @@ const acpAdapter = {
     notify(method, params) {
         return activeAcpClient.notify(method, params);
     },
+    abandonSessionPrompts(sessionId) {
+        return activeAcpClient.abandonSessionPrompts?.(sessionId) ?? 0;
+    },
 };
 const auditLogger = createAuditLogger({ cwd: config.cwd, debug: config.debug });
 const contextAssembler = createContextAssembler({ state });
@@ -331,6 +336,7 @@ if (process.env.MSINSIGHT_TRACE_BUILD === "debug") {
 const sessionService = createSessionService({
     projectStore,
     actionStore,
+    analysis,
     citationService,
     traceArchive,
     titleStore: sessionTitleStore,
@@ -345,6 +351,7 @@ const sessionService = createSessionService({
 chatService = createChatService({
     projectStore,
     actionStore,
+    analysis,
     citationCorrelation,
     citationService,
     traceObserver,
@@ -402,6 +409,8 @@ const reloadRuntime = async ({ activeAgentName, persistActiveAgent = false, relo
         stagedAcpMessageBuffers.set(nextClient, nextClientMessages);
         permissionService.updateTimeout(config.permissionRequestTimeoutMs);
         permissionService.resetRuntime();
+        // RAG status, SSE subscriptions and GET /state may run while initialize awaits ACP.
+        state.publicBeforeReload = publicState(state);
         resetRuntimeForAgent(state, { agentServers: listedAgentServers(), activeAgentName: nextAgentServer.name });
         state.activeContext = previousState.activeContext;
         if (shuttingDown) throw new Error("Host is shutting down");
@@ -421,6 +430,8 @@ const reloadRuntime = async ({ activeAgentName, persistActiveAgent = false, relo
             saveActiveAgent(nextAgentServer.name);
             config.requestedActiveAgentName = nextAgentServer.name;
         }
+        state.publicBeforeReload = undefined;
+        analysis.turns.reset();
         try {
             await previousClient.disconnect();
         } catch (disconnectError) {
@@ -442,6 +453,7 @@ const reloadRuntime = async ({ activeAgentName, persistActiveAgent = false, relo
         restoreRuntimeConfig(previousConfig);
         permissionService.updateTimeout(config.permissionRequestTimeoutMs);
         restoreRuntimeState(state, previousState);
+        state.publicBeforeReload = undefined;
         activeAcpMessageBuffer = undefined;
         for (const message of previousClientMessages) chatService?.handleAcpNotification(message);
         if (broadcast) eventBus.broadcast({ type: "state", state: publicState(state) });
@@ -676,6 +688,7 @@ const shutdown = (exitCode = 0) => {
     shutdownPromise = (async () => {
         frontendCommandService.dispose();
         await sessionBatchExportService.dispose();
+        analysis.close();
         await ragService.close();
         await httpMcpAdapter.close();
         eventBus.close();

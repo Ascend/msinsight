@@ -17,6 +17,7 @@
  */
 
 import React, { useEffect } from 'react';
+import { useTermSelectionFloat } from '@insight/lib/selection';
 import { observer } from 'mobx-react-lite';
 import { useTranslation } from 'react-i18next';
 import { CollapsiblePanel, Select } from '@insight/lib/components';
@@ -30,6 +31,7 @@ import {
 } from './styles';
 
 export const Home: React.FC = observer(() => {
+    useTermSelectionFloat('onchip');
     const { t } = useTranslation('triton');
     const { tritonStore } = useStores();
 

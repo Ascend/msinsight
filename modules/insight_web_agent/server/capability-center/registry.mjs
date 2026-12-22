@@ -47,7 +47,7 @@ export const createCapabilityRegistry = ({ capabilities = [] } = {}) => {
         async execute(name, input, context) {
             const capability = registry.get(String(name ?? ""));
             if (!capability) throw capabilityError("CAPABILITY_NOT_FOUND", `Capability '${name}' is unavailable.`);
-            const normalizedInput = input ?? {};
+            const normalizedInput = input === undefined ? {} : input;
             capability.validate?.(normalizedInput);
             return capability.execute(normalizedInput, context ?? {});
         },

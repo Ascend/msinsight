@@ -693,10 +693,20 @@ export const copyToClipboard = async (text: string): Promise<void> => {
         input.style.position = 'fixed';
         input.style.opacity = '0';
         document.body.appendChild(input);
-        input.select();
-        const copied = document.execCommand('copy');
-        document.body.removeChild(input);
-        if (!copied) throw new Error('document.execCommand copy failed');
+        const active = document.activeElement;
+        const selection = window.getSelection();
+        const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : undefined;
+        try {
+            input.select();
+            if (!document.execCommand('copy')) throw new Error('document.execCommand copy failed');
+        } finally {
+            input.remove();
+            if (active instanceof HTMLElement) active.focus({ preventScroll: true });
+            if (range && selection) {
+                selection.removeAllRanges();
+                selection.addRange(range);
+            }
+        }
     };
 
     try {

@@ -18,6 +18,7 @@
 import { ThemeProvider } from '@emotion/react';
 import { observer } from 'mobx-react';
 import React, { useEffect, useState } from 'react';
+import { useTermSelectionFloat } from '@insight/lib/selection';
 import { SharedConfigProvider } from '@insight/lib';
 import { useRootStore } from './context/context';
 import { themeInstance } from './theme/theme';
@@ -26,6 +27,7 @@ import { GlobalStyles } from '@insight/lib/theme';
 import { getInitStatus, registerEventHandlers, deregisterEventHandlers } from './index';
 
 export const App = observer(() => {
+    useTermSelectionFloat('statistic');
     const { sessionStore } = useRootStore();
     const session = sessionStore.activeSession;
     const [locale, setLocale] = useState<'zhCN' | 'enUS'>('zhCN');

@@ -16,6 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useTermSelectionFloat } from '@insight/lib/selection';
 import { useTranslation } from 'react-i18next';
 import { observer } from 'mobx-react';
 import { ExclamationCircleFilled } from '@ant-design/icons';
@@ -108,6 +109,7 @@ const defaultSlowRankRes = {
 };
 
 export const Index = observer(({ session, clusterPath }: { session: Session; clusterPath: string }): JSX.Element => {
+    useTermSelectionFloat('summary');
     const { generateConditions } = parallelismStore;
     const { t } = useTranslation('summary');
     const [isPipeline, setIsPipeline] = useState(false);

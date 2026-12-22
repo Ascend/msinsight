@@ -74,7 +74,9 @@ test("native capability adapter exposes built-in capabilities without a product 
 
     const definitions = loadNativeCapabilityDefinitions({ resourceDir });
 
-    assert.deepEqual(definitions.map(({ name }) => name), ["msinsight", "create_action", "rag_retrieve", "publish_report"]);
+    assert.deepEqual(definitions.map(({ name }) => name), [
+        "msinsight", "create_action", "rag_retrieve", "publish_report", "list_imported_data", "get_view_data_mapping", "query_imported_sqlite", "read_imported_file",
+    ]);
     assert.equal(definitions[0].requiresApproval, false);
     assert.equal(definitions[1].requiresApproval, false);
 });
@@ -113,12 +115,14 @@ test("native capability adapter loads CLI definitions from the product config", 
     const definitions = loadNativeCapabilityDefinitions({ resourceDir, env: { PATH: "" } });
     const tools = createCapabilityTools({ definitions });
 
-    assert.deepEqual(tools.map(({ name }) => name), ["msinsight", "create_action", "rag_retrieve", "publish_report", "pt_snap"]);
+    assert.deepEqual(tools.map(({ name }) => name), [
+        "msinsight", "create_action", "rag_retrieve", "publish_report", "list_imported_data", "get_view_data_mapping", "query_imported_sqlite", "read_imported_file", "pt_snap",
+    ]);
     assert.equal(definitions[0].requiresApproval, false);
     assert.equal(definitions[1].requiresApproval, false);
-    assert.equal(definitions[4].requiresApproval, true);
-    assert.equal(definitions[4].timeoutMs, 45000);
-    assert.deepEqual(tools[4].inputSchema, PT_SNAP_DEFINITION.inputSchema);
+    assert.equal(definitions.at(-1).requiresApproval, true);
+    assert.equal(definitions.at(-1).timeoutMs, 45000);
+    assert.deepEqual(tools.at(-1).inputSchema, PT_SNAP_DEFINITION.inputSchema);
 });
 
 test("native request timeout covers the per-tool default and invocation override", () => {

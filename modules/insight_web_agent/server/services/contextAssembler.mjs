@@ -17,26 +17,26 @@
  */
 import { sanitizePageObservation } from "./pageContextService.mjs";
 
-const createStructuredDataProvider = ({ state }) => ({
+const createStructuredDataProvider = () => ({
     name: "structured",
     schemaVersion: "1.0",
     isApplicable: () => true,
-    async produce() {
+    async produce(_sessionContext, activeContext) {
         // TODO: Refine hidden-context normalization after the schema is finalized.
         // For now, /api/context is the source of truth and its raw payload is forwarded unchanged.
-        return { contentRefs: state.activeContext };
+        return { contentRefs: activeContext ?? undefined };
     },
 });
 
 export const createContextAssembler = ({ state }) => {
-    const providers = [createStructuredDataProvider({ state })];
+    const providers = [createStructuredDataProvider()];
     return {
-        async assemble(sessionContext, pageObservation) {
+        async assemble(sessionContext, pageObservation, activeContext = state.activeContext) {
             const sanitizedPageObservation = isObject(pageObservation) ? sanitizePageObservation(pageObservation) : undefined;
             const contextProviders = [];
             for (const provider of providers) {
                 if (!provider.isApplicable(sessionContext)) continue;
-                const { contentRefs } = await provider.produce(sessionContext);
+                const { contentRefs } = await provider.produce(sessionContext, activeContext);
                 contextProviders.push({
                     name: provider.name,
                     schemaVersion: provider.schemaVersion,
@@ -45,7 +45,7 @@ export const createContextAssembler = ({ state }) => {
             }
             return {
                 schemaVersion: "1.0",
-                ...(state.activeContext?.projectRoot ? { projectRoot: state.activeContext.projectRoot } : {}),
+                ...(activeContext?.projectRoot ? { projectRoot: activeContext.projectRoot } : {}),
                 ...(isObject(sanitizedPageObservation) ? { pageObservation: sanitizedPageObservation } : {}),
                 session: {
                     id: sessionContext.sessionId,

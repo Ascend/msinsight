@@ -31,6 +31,7 @@ export interface ImeKeyboardLike {
 }
 
 export interface ImeCompositionTracker {
+    isComposing: () => boolean;
     shouldIgnoreShortcut: (event: ImeKeyboardLike) => boolean;
     consumeSuppressedEnter: (event: ImeKeyboardLike) => boolean;
     onCompositionStart: () => void;
@@ -66,6 +67,7 @@ export const createImeCompositionTracker = (): ImeCompositionTracker => {
 
     return {
         reset,
+        isComposing: () => composing,
         onCompositionStart: (): void => {
             composing = true;
         },

@@ -32,6 +32,8 @@ import agentIcon from '../icons/agent.svg';
 import modelIcon from '../icons/model.svg';
 import { modelDisplayOptions, type ModelOption } from '../modelDisplayName';
 import { CommandChip, CompletionIcon, findLeadingCompletion, getCompletionItems, type CompletionItem } from './CommandChip';
+import { atomicRange } from '../selectionText';
+import { SelectionOverlay } from './SelectionChips';
 import { AgentSelect } from './AgentSelect';
 
 const Container = styled.div`
@@ -329,6 +331,7 @@ const Container = styled.div`
 
     /* Overlay and caret measurements must use the textarea's text metrics. */
     .draft-chip,
+    .selection-overlay,
     .draft-line-probe,
     textarea {
         font: inherit;
@@ -375,7 +378,22 @@ const Container = styled.div`
         --chip-trailing: 4px;
     }
 
-    .draft-editor[data-chip-fits='true']:has(.draft-chip) :is(textarea, .draft-line-probe) {
+    .selection-overlay {
+        position: absolute;
+        inset: 0 auto auto 0;
+        white-space: pre-wrap;
+        overflow-wrap: break-word;
+        pointer-events: none;
+        color: ${props => props.theme.textColorPrimary};
+    }
+
+    .draft-editor.has-selections textarea {
+        position: relative;
+        color: transparent;
+        caret-color: ${props => props.theme.textColorPrimary};
+    }
+
+    .draft-editor[data-chip-fits='true']:has(.draft-chip) :is(textarea, .draft-line-probe, .selection-overlay) {
         text-indent: calc(var(--chip-leading) + var(--chip-trailing));
     }
 
@@ -625,7 +643,10 @@ export const Composer = (): JSX.Element => {
     const [chipSelection, setChipSelection] = useState<'start' | 'selected'>();
     const [queueExpanded, setQueueExpanded] = useState(true);
     const { t } = useTranslation('insightWebAgent');
-    const { activeAgentName, agentInfo, addImages, availableCommands, availableSkills, browsingInputHistory, moveInputHistory, cancelMessage, clearQueuedPrompts, composerRef, configOptions, configOptionsLoading, contextUsage, currentSessionId, images, input, pendingPrompt, queuedCount, queuedPrompts, removeImage, removeQueuedPrompt, sendMessage, setInput, setMode, setModel } = useChatState();
+    const {
+        composerChips = [], undoSelectionEdit, redoSelectionEdit, canUndoSelection, canRedoSelection, recoverSelection, checkingAcceptance,
+        activeAgentName, agentInfo, addImages, availableCommands, availableSkills, browsingInputHistory, moveInputHistory, cancelMessage, clearQueuedPrompts, composerRef, configOptions, configOptionsLoading, contextUsage, currentSessionId, images, input, pendingPrompt, queuedCount, queuedPrompts, removeImage, removeQueuedPrompt, sendMessage, setInput, setMode, setModel,
+    } = useChatState();
     const [typedDuringReply, setTypedDuringReply] = useState(false);
     const [inputFocused, setInputFocused] = useState(false);
     const draftChip = insertedItem && findLeadingCompletion(input, [insertedItem]);
@@ -724,7 +745,80 @@ export const Composer = (): JSX.Element => {
         }
     };
 
+    const replacedRange = useRef<[number, number]>();
+    const structuredHistory = composerChips.length > 0 || canUndoSelection === true || canRedoSelection === true;
+    const commitInput = (text: string): void => {
+        const range = replacedRange.current;
+        replacedRange.current = undefined;
+        if (range) setInput(text, range);
+        else setInput(text);
+    };
+    const replaySelection = (redo: boolean): void => {
+        replacedRange.current = undefined;
+        const replay = redo ? redoSelectionEdit : undoSelectionEdit;
+        if (replay?.()) markDraftEdited();
+        else if (composerRef.current && composerRef.current.value !== input) composerRef.current.value = input;
+    };
+
+    const guardSelection = (textarea: HTMLTextAreaElement, key?: string): boolean => {
+        if (!composerChips.length || ime.isComposing()) return false;
+        const { selectionStart: start, selectionEnd: end } = textarea;
+        const [from, to] = atomicRange(composerChips, start, end, key);
+        if (from === start && to === end) return false;
+        if (key === 'Backspace' || key === 'Delete') {
+            markDraftEdited();
+            textarea.setRangeText('', from, to, 'start');
+            replacedRange.current = [from, to];
+            commitInput(textarea.value);
+            return true;
+        }
+        textarea.setSelectionRange(from, to, textarea.selectionDirection);
+        return false;
+    };
+
+    const prepareEdit = (textarea: HTMLTextAreaElement, key?: string): boolean => {
+        if (!composerChips.length || ime.isComposing()) return false;
+        if (guardSelection(textarea, key)) return true;
+        replacedRange.current = [textarea.selectionStart, textarea.selectionEnd];
+        return false;
+    };
+
+    // execCommand can emit input alone. Let the browser advance its own Undo/Redo stack,
+    // but only restore drafts from structured history, never from the textarea text.
+    useLayoutEffect(() => {
+        const editor = composerRef.current;
+        if (!editor || !structuredHistory) return;
+        let fallback: number | undefined;
+        const onInput = (event: Event): void => {
+            window.clearTimeout(fallback);
+            if (isHistoryInput(event)) replaySelection(event.inputType === 'historyRedo');
+        };
+        const beforeInput = (event: InputEvent): void => {
+            window.clearTimeout(fallback);
+            if (event.isComposing || event.defaultPrevented) return;
+            if (isHistoryInput(event)) {
+                // A microtask can run between trusted beforeinput and input events.
+                fallback = window.setTimeout(() => {
+                    if (!event.defaultPrevented) replaySelection(event.inputType === 'historyRedo');
+                }, 0);
+                return;
+            }
+            const key = event.inputType === 'deleteContentBackward'
+                ? 'Backspace'
+                : event.inputType === 'deleteContentForward' ? 'Delete' : undefined;
+            if (prepareEdit(editor, key)) event.preventDefault();
+        };
+        editor.addEventListener('beforeinput', beforeInput);
+        editor.addEventListener('input', onInput);
+        return () => {
+            window.clearTimeout(fallback);
+            editor.removeEventListener('beforeinput', beforeInput);
+            editor.removeEventListener('input', onInput);
+        };
+    });
+
     const handleSelection = (textarea: HTMLTextAreaElement): void => {
+        guardSelection(textarea);
         if (!chipEnd) return;
         const { selectionStart: start, selectionEnd: end, selectionDirection } = textarea;
         if (start === end && start > 0 && start < chipEnd) {
@@ -741,10 +835,38 @@ export const Composer = (): JSX.Element => {
 
     const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
         const isPlainEnter = event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey;
+        // Key code 229 alone does not mean a composition is in progress.
+        if ((event.key === 'Backspace' || event.key === 'Delete') && prepareEdit(event.currentTarget, event.key)) {
+            event.preventDefault();
+            return;
+        }
         if (ime.shouldIgnoreShortcut(event)) return;
         if (ime.consumeSuppressedEnter(event)) {
             event.preventDefault();
             return;
+        }
+        if (structuredHistory && (event.ctrlKey || event.metaKey) && !event.altKey) {
+            const key = event.key.toLowerCase();
+            if (key === 'z' || key === 'y') {
+                event.preventDefault();
+                replaySelection(key === 'y' || event.shiftKey);
+                return;
+            }
+        }
+        if (composerChips.length) {
+            const editor = event.currentTarget;
+            const { selectionStart: start, selectionEnd: end } = editor;
+            if ((event.key.length === 1 || event.key === 'Enter') && !event.ctrlKey && !event.metaKey) prepareEdit(editor);
+            if (start === end && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
+                const token = composerChips.find(c => (event.key === 'ArrowLeft' && start === c.end) ||
+                    (event.key === 'ArrowRight' && start === c.start));
+                if (token) {
+                    event.preventDefault();
+                    const target = event.key === 'ArrowLeft' ? token.start : token.end;
+                    editor.setSelectionRange(target, target);
+                    return;
+                }
+            }
         }
         const isPlainArrow = !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
         if (showCommandMenu && isPlainArrow && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
@@ -807,7 +929,9 @@ export const Composer = (): JSX.Element => {
 
     const handlePaste = async (event: any): Promise<void> => {
         const files = getPastedImageFiles(event.clipboardData);
-        if (files.length) {
+        if (!files.length) {
+            prepareEdit(event.currentTarget);
+        } else {
             event.preventDefault();
             markDraftEdited();
             addImages(await readImageFiles(files));
@@ -816,6 +940,8 @@ export const Composer = (): JSX.Element => {
 
     return (
         <Container>
+            {recoverSelection && <button type="button" className="queue-toggle" onClick={recoverSelection}>{t('selection.restore')}</button>}
+            {checkingAcceptance && <div role="status">{t('selection.unknown')}</div>}
             {queuedPrompts.length ? (
                 <div className={`queue-preview${queueExpanded ? '' : ' collapsed'}`}>
                     <div className="queue-header">
@@ -878,13 +1004,15 @@ export const Composer = (): JSX.Element => {
                             ))}
                         </div>
                     ) : null}
-                    <div className="draft-editor">
+                    <div className={composerChips.length ? 'draft-editor has-selections' : 'draft-editor'}>
+                        {composerChips.length > 0 && <SelectionOverlay text={input} chips={composerChips} composer={composerRef} />}
                         <textarea
                             ref={composerRef}
                             aria-autocomplete={showCommandMenu ? 'list' : undefined}
                             aria-controls={showCommandMenu ? commandMenuId : undefined}
                             aria-activedescendant={showCommandMenu ? `${commandMenuId}-${activeCommandIndex}` : undefined}
                             onBlur={() => {
+                                replacedRange.current = undefined;
                                 setInputFocused(false);
                                 setChipSelection(undefined);
                             }}
@@ -893,12 +1021,28 @@ export const Composer = (): JSX.Element => {
                                 if (chipRef.current) chipRef.current.style.transform = `translateY(${-event.currentTarget.scrollTop}px)`;
                             }}
                             onChange={(event) => {
+                                if (structuredHistory && isHistoryInput(event.nativeEvent)) return;
                                 markDraftEdited();
                                 if (browsingInputHistory) setInsertedItem(chip);
-                                setInput(event.target.value);
+                                commitInput(event.target.value);
                             }}
                             onCompositionEnd={ime.onCompositionEnd}
-                            onCompositionStart={ime.onCompositionStart}
+                            onBeforeInput={event => prepareEdit(event.currentTarget)}
+                            onDrop={event => {
+                                if (!composerChips.length) return;
+                                const text = event.dataTransfer.getData('text/plain');
+                                if (!text) return;
+                                prepareEdit(event.currentTarget);
+                                event.preventDefault();
+                                markDraftEdited();
+                                const editor = event.currentTarget;
+                                editor.setRangeText(text, editor.selectionStart, editor.selectionEnd, 'end');
+                                commitInput(editor.value);
+                            }}
+                            onCompositionStart={event => {
+                                prepareEdit(event.currentTarget);
+                                ime.onCompositionStart();
+                            }}
                             onCompositionUpdate={ime.onCompositionUpdate}
                             onFocus={() => setInputFocused(true)}
                             onKeyDown={handleKeyDown}
@@ -943,11 +1087,11 @@ export const Composer = (): JSX.Element => {
                     ) : null}
                     <span className="shortcut-hint" />
                     <button
-                        aria-label={showStop ? t('cancel') : t('send')}
+                        aria-label={checkingAcceptance ? t('selection.check') : showStop ? t('cancel') : t('send')}
                         className={`send-button${showStop ? ' executing' : ''}`}
                         disabled={!showStop && !hasDraft}
                         onClick={submitOrCancel}
-                        title={showStop ? t('cancel') : t('send')}
+                        title={checkingAcceptance ? t('selection.check') : showStop ? t('cancel') : t('send')}
                         type="button"
                     >
                         {showStop ? <span className="stop-icon" aria-hidden="true" /> : <ArrowUpOutlined />}
@@ -987,10 +1131,16 @@ const ContextRing = ({ usage }: { usage: ContextUsage }): JSX.Element => {
     );
 };
 
-const getQueuedPromptPreview = (prompt: { text: string; images: unknown[] }, t: TFunction): string => {    const text = prompt.text.trim().replace(/\s+/g, ' ');
+const getQueuedPromptPreview = (prompt: { text: string; images: unknown[] }, t: TFunction): string => {
+    const text = prompt.text.trim().replace(/\s+/g, ' ');
     if (text && prompt.images.length) return `${text} (${t('imageAttachment', { count: prompt.images.length })})`;
     if (text) return text;
     return prompt.images.length === 1 ? t('image') : t('images', { count: prompt.images.length });
+};
+
+const isHistoryInput = (event: Event): event is InputEvent & { inputType: 'historyUndo' | 'historyRedo' } => {
+    const { inputType } = event as InputEvent;
+    return inputType === 'historyUndo' || inputType === 'historyRedo';
 };
 
 // Let the browser move up through wrapped lines before recalling an older prompt.

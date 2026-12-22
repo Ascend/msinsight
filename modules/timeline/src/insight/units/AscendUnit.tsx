@@ -204,6 +204,19 @@ const isHidden = (val: string | undefined): boolean => {
     return val === undefined || val === '';
 };
 
+// Keep only the physical keys of this exact response; never retain the full args payload.
+function hardwareIds(args: string): Record<string, string> {
+    const fields = safeJSONParse(args);
+    if (fields === null || typeof fields !== 'object' || Array.isArray(fields)) return {};
+
+    const result: Record<string, string> = {};
+    for (const key of ['taskId', 'streamId', 'connectionId']) {
+        const value = fields[key];
+        if (typeof value === 'string' || Number.isSafeInteger(value)) result[key] = String(value);
+    }
+    return result;
+}
+
 const singleSliceDetail = singleData({
     name: 'SingleSlice',
     renderFields: [
@@ -234,6 +247,7 @@ const singleSliceDetail = singleData({
     fetchData: async (session: Session, metadata: ThreadMetaData) => {
         const selectedSliceData = session.selectedData as SelectedDataType;
         const selectedDataUnit = session.selectedDataUnit;
+        const projectName = session.projectName;
         const selectedMetaType = selectedSliceData.metaType ?? '';
         const selectedProcessId = selectedSliceData.processId ?? '';
         const selectedThreadId = selectedSliceData.threadId ?? '';
@@ -267,10 +281,12 @@ const singleSliceDetail = singleData({
             depth: selectedSliceData?.depth,
             ...res,
         };
-        if (data.rawStartTime !== undefined && session.selectedData === selectedSliceData &&
-            session.selectedDataUnit === selectedDataUnit) {
+        if (session.projectName === projectName && session.selectedData === selectedSliceData && session.selectedDataUnit === selectedDataUnit) {
             runInAction(() => {
-                (session.selectedData as SelectedDataType).rawStartTime = data.rawStartTime;
+                if (data.rawStartTime !== undefined) selectedSliceData.rawStartTime = data.rawStartTime;
+                if (selectedMetadata.metaType === 'Ascend Hardware' && data.args) {
+                    Object.assign(selectedSliceData, hardwareIds(data.args));
+                }
             });
         }
         return data;
@@ -624,41 +640,21 @@ export const ThreadUnit = unit<ThreadMetaData>({
         mapFunc: async (session: Session, metaData: unknown, thisUnit?: InsightUnit) => {
             if (thisUnit === undefined) { return []; }
             const threadMetaData = metaData as ThreadMetaData;
-            // 查询泳道chart参数加上时间偏移
-            const timestampOffset = getTimeOffset(session, threadMetaData);
-            const requestParams = getThreadTracesRequestParams(session, threadMetaData, timestampOffset);
+            const merged = threadMetaData.threadSourceList !== undefined;
+            const sources = (threadMetaData.threadSourceList ?? [threadMetaData]).map(({ cardId, dbPath, processId, threadId, metaType }) => ({
+                cardId, dbPath, processId, threadId, metaType: metaType ?? threadMetaData.metaType,
+            }));
+            // Query and lay out each source with the same frozen offset, even across cards.
+            const offsets = sources.map(source => getTimeOffset(session, { ...source, offsetSide: threadMetaData.offsetSide }));
             try {
                 thisUnit.isTraceLoading = true;
-                const sources = threadMetaData.threadSourceList ?? [{
-                    cardId: threadMetaData.cardId ?? '',
-                    dbPath: threadMetaData.dbPath ?? '',
-                    processId: threadMetaData.processId,
-                    threadId: threadMetaData.threadId,
-                    threadName: threadMetaData.threadName,
-                    metaType: threadMetaData.metaType,
-                }];
-                const requests: any[] = await Promise.all(sources.map(async source => {
+                const requests: any[] = await Promise.all(sources.map(async (source, index) => {
                     try {
-                        if (threadMetaData.threadSourceList === undefined) {
-                            return await window.request(
-                                threadMetaData.dataSource,
-                                { command: 'unit/threadTraces', params: requestParams }, { silent: true },
-                            );
-                        }
+                        const params = getThreadTracesRequestParams(session, threadMetaData, offsets[index]);
+                        if (merged) Object.assign(params, source, { threadIdList: undefined });
                         return await window.request(
-                            (source.dbPath === '' ? threadMetaData.dataSource : source.dbPath) as DataSource,
-                            {
-                                command: 'unit/threadTraces',
-                                params: {
-                                    ...requestParams,
-                                    cardId: source.cardId,
-                                    dbPath: source.dbPath,
-                                    processId: source.processId,
-                                    threadId: source.threadId,
-                                    threadIdList: undefined,
-                                    metaType: source.metaType ?? threadMetaData.metaType,
-                                },
-                            }, { silent: true },
+                            (merged && source.dbPath ? source.dbPath : threadMetaData.dataSource) as DataSource,
+                            { command: 'unit/threadTraces', params }, { silent: true },
                         );
                     } catch (error) {
                         logger('ThreadUnit', `Failed to load merged stream ${source.threadId} from ${source.dbPath}: ${String(error)}`, 'warn');
@@ -676,11 +672,12 @@ export const ThreadUnit = unit<ThreadMetaData>({
                 // Single lanes use the backend's canonical depths for call stacks, flows and jumps.
                 // Only explicit merged sources need a shared frontend layout.
                 let { data: threadTraceList, maxDepth, currentMaxDepth, havePythonFunction } = validRequests[0].request;
-                if (threadMetaData.threadSourceList !== undefined) {
-                    const sourceData = validRequests.flatMap(item => (item.request.data ?? []).flatMap((row: any[]) => row.map((data: any) => ({
+                if (merged) {
+                    const sourceData = validRequests.flatMap(({ request, index }) => (request.data ?? []).flatMap((row: any[]) => row.map(data => ({
                         ...data,
-                        dbPath: sources[item.index].dbPath,
-                        threadId: data.threadId ?? sources[item.index].threadId,
+                        source: sources[index],
+                        originalStartTime: data.startTime,
+                        startTime: data.startTime - offsets[index],
                     }))));
                     const sortedData = sourceData.slice().sort((first: any, second: any) => {
                         if (first.startTime !== second.startTime) { return first.startTime - second.startTime; }
@@ -715,16 +712,20 @@ export const ThreadUnit = unit<ThreadMetaData>({
                         uintColor = colorPalette[hashToNumber(data.name, colorPalette.length)];
                     }
                     return {
-                        startTime: data.startTime - timestampOffset,
-                        originalStartTime: data.startTime,
+                        startTime: merged ? data.startTime : data.startTime - offsets[0],
+                        originalStartTime: merged ? data.originalStartTime : data.startTime,
                         duration: data.duration,
                         name: data.name,
                         type: data.name,
                         color: uintColor,
                         depth: data.depth,
-                        threadId: getSelectedThreadId(threadMetaData, data.threadId),
-                        cardId: threadMetaData.cardId,
-                        dbPath: threadMetaData.dbPath,
+                        ...(merged
+                            ? data.source
+                            : {
+                                threadId: getSelectedThreadId(threadMetaData, data.threadId),
+                                cardId: threadMetaData.cardId,
+                                dbPath: threadMetaData.dbPath,
+                            }),
                         cname: data.cname,
                         id: data.id,
                     } as StackStatusData;
@@ -750,7 +751,8 @@ export const ThreadUnit = unit<ThreadMetaData>({
                         return;
                     }
 
-                    const check = selectedData !== undefined && isSameUnit(selectedUnitMetaData, threadMetaData);
+                    const check = selectedData !== undefined && (session.selectedDataUnit?.metadata === threadMetaData ||
+                        isSameUnit(selectedUnitMetaData, threadMetaData));
                     ctx.strokeStyle = theme.textColorPrimary;
                     if (foregroundTargetData !== undefined) {
                         drawRectBorder(foregroundTargetData, session, xScale, yScale, ctx);

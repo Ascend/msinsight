@@ -72,7 +72,12 @@ const publicAgentServers = (agentServers = []) => agentServers.map((agent) => ({
     available: agent.available !== false,
 }));
 
-export const publicState = (state) => ({
+export const publicState = (state) => state.publicBeforeReload
+    ? { ...state.publicBeforeReload, ragStatus: state.ragStatus }
+    : currentPublicState(state);
+
+const currentPublicState = (state) => ({
+    selectionProtocolVersion: 2,
     initialized: state.initialized,
     ragStatus: state.ragStatus,
     configOptions: state.configOptions,

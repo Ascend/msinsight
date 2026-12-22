@@ -22,6 +22,10 @@
     "./AgentReport": "./src/AgentReport/index.ts",
     "./ModuleAgentCommandClient": "./src/ModuleAgentCommandClient/index.ts",
     "./theme": "./src/theme/index.ts",
+    "./selection": "./src/selection/index.ts",
+    "./selection/types": "./src/selection/types.ts",
+    "./selection/selection": "./src/selection/selection.ts",
+    "./selection/channel": "./src/selection/channel.ts",
     "./resize": "./src/resize/index.ts"
   },
   "scripts": {

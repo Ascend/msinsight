@@ -4,7 +4,7 @@
  * MindStudio is licensed under Mulan PSL v2.
  */
 
-const CONTEXT_REF = "insight-(?:hidden-context|system-prompt|assistant-preset)://project";
+const CONTEXT_REF = "insight-(?:hidden-context|system-prompt|assistant-preset|selection)://project";
 const contextMarker = () => new RegExp(`<context\\s+ref=["'](${CONTEXT_REF})["']\\s*(/?)>|\\[(${CONTEXT_REF})\\]|(${CONTEXT_REF})`, "g");
 const legacyContextHead = new RegExp(CONTEXT_REF);
 
@@ -199,6 +199,13 @@ export const filterHistoryMessages = (messages, hiddenPromptTexts = []) => messa
         } else {
             content.push({ ...block });
         }
+    }
+    // Some ACP providers assign their own message IDs. Recover the host ID from the
+    // explicit replay block; promptStore still requires a matching visible text hash.
+    if (message.role === "user") {
+        const raw = content.filter(b => b.type === "text").map(b => b.text).join("");
+        const id = /<context ref="insight-selection:\/\/project">\{"messageId":"([a-f0-9-]{36})"/.exec(raw)?.[1];
+        if (id) message = { ...message, id };
     }
     const filtered = [];
     for (let index = 0; index < content.length;) {

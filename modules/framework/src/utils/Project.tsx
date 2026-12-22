@@ -180,6 +180,7 @@ UpdateProjectParam): void => {
         if (projectAction === ProjectAction.ADD_FILE) {
             // 更新项目目录
             session.dataSources = getMergedDataSources(session.dataSources, dataSource, hasConflict);
+            session.projectImports.set(projectName, (session.projectImports.get(projectName) ?? 0) + 1);
             // 如果存在冲突 或 切换的子目录存在多个，则选中一级目录
             if (hasConflict || children.length > 1) {
                 const firstFile = getProjectFirstFile(dataSource);

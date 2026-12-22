@@ -59,7 +59,9 @@ export const createAcpAdapter = ({
     }
 
     const notifySubscribers = (message) => {
-        for (const subscriber of subscribers) subscriber(message);
+        for (const subscriber of subscribers) {
+            if (subscriber(message) === false) return false;
+        }
     };
 
     const handleTransportError = (error) => {
@@ -130,7 +132,10 @@ export const createAcpAdapter = ({
                 const onTimeout = () => {
                     pending.delete(id);
                     if (sessionId && child && !disconnecting) writeJson(child, { jsonrpc: "2.0", method: "session/cancel", params: { sessionId, _meta: { msinsightCancelSource: "idle_timeout" } } });
-                    reject(new Error(`ACP request ${sessionId ? "idle " : ""}timed out: ${method}`));
+                    reject(Object.assign(
+                        new Error(`ACP request ${sessionId ? "idle " : ""}timed out: ${method}`),
+                        { code: sessionId ? "ACP_IDLE_TIMEOUT" : "ACP_TIMEOUT" },
+                    ));
                 };
                 waiter.refreshTimeout = () => {
                     clearTimeout(waiter.timeout);
@@ -149,6 +154,23 @@ export const createAcpAdapter = ({
         },
         notify(method, params) {
             send({ jsonrpc: "2.0", method, params });
+        },
+        abandonSessionPrompts(sessionId) {
+            const target = String(sessionId ?? "").trim();
+            if (!target) return 0;
+            let count = 0;
+            for (const [id, waiter] of pending) {
+                if (waiter.method === "session/prompt" && waiter.sessionId === target) {
+                    pending.delete(id);
+                    clearTimeout(waiter.timeout);
+                    waiter.reject(Object.assign(
+                        new Error("ACP session prompt abandoned after cancel"),
+                        { code: "ACP_PROMPT_ABANDONED" },
+                    ));
+                    count += 1;
+                }
+            }
+            return count;
         },
         registerHandler(method, handler) {
             hostHandlers.set(method, handler);
@@ -224,14 +246,13 @@ const handleAcpLine = async ({ child, debug, line, hostHandlers, notifySubscribe
         if (debug) console.error(`Ignoring non-ACP stdout: bytes=${Buffer.byteLength(line, "utf8")}`);
         return;
     }
-    refreshPromptIdleTimeout(pending, message);
-
     if (message.method && message.id === undefined) {
         if (debug) console.error(`ACP notification: method=${String(message.method)}`);
-        notifySubscribers(message);
+        if (notifySubscribers(message) !== false) refreshPromptIdleTimeout(pending, message);
         return;
     }
 
+    refreshPromptIdleTimeout(pending, message);
     if (message.method && message.id !== undefined) {
         const handler = hostHandlers.get(message.method);
         if (!handler) {
