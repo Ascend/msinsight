@@ -80,8 +80,7 @@ class ThreadPool {
 
   private:
     bool running = true;
-    bool waiting = false;
-    std::atomic<int> runningTasks{0};
+    int runningTasks = 0;
     Dic::SafeQueue<std::function<void()>> taskQueue;
     std::vector<std::thread> threads;
     std::mutex taskMutex;

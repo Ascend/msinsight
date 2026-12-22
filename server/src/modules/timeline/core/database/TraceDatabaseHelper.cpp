@@ -397,7 +397,7 @@ std::unique_ptr<SqliteResultSet> TraceDatabaseHelper::QueryThreadTracesSummary(c
 std::unique_ptr<SqliteResultSet> TraceDatabaseHelper::QueryHardwareTracesSummary(const std::string& rankId, uint64_t minTimestamp,
     std::unique_ptr<SqlitePreparedStatement> &stmt, const Protocol::UnitThreadTracesSummaryParams &requestParams)
 {
-    std::string sql = "SELECT startNs - ? as start_time, endNs - startNs as duration, endNs - ? as end_time "
+    std::string sql = "SELECT startNs - ? AS start_time, endNs - ? AS end_time "
         "FROM " + TABLE_TASK + " WHERE deviceId = ? AND start_time >= ? AND start_time <= ? ORDER BY startNs;";
     return ExecuteQuery(stmt, sql, minTimestamp, minTimestamp, rankId,
                         requestParams.startTime, requestParams.endTime);
@@ -493,18 +493,14 @@ std::unique_ptr<SqliteResultSet> TraceDatabaseHelper::QueryProcessUnitTracesSumm
     std::unique_ptr<SqlitePreparedStatement> &stmt, const Protocol::UnitThreadTracesSummaryParams &requestParams)
 {
     uint64_t pid = NumberUtil::StringToUnsignedLongLong(requestParams.processId) >> 32;
-    std::string sql = "SELECT startNs - ? as start_time, endNs - startNs as duration, endNs - ? as end_time "
-        " FROM " + TABLE_CANN_API + " WHERE (globalTid >> 32) = ? "
-        " AND startNs BETWEEN ( ? + ? ) AND ( ? + ? ) UNION ALL SELECT startNs - ? as start_time,endNs - startNs as duration,"
-        "    endNs - ? as end_time from  " + TABLE_API + " WHERE (globalTid >> 32) = ? "
-        " AND startNs BETWEEN ( ? + ? ) AND ( ? + ? ) "
-         " UNION ALL SELECT startNs - ? AS start_time, endNs - startNs AS duration, endNs - ? AS end_time FROM "
-         + TABLE_MSTX_EVENTS + " WHERE (globalTid >> 32) = ? AND startNs BETWEEN ( ? + ? ) AND ( ? + ? )"
-         " UNION ALL SELECT startNs - ? AS start_time, endNs - startNs AS duration, endNs - ? AS end_time FROM " +
-         TABLE_OSRT_API + " WHERE (globalTid >> 32) = ? AND startNs BETWEEN ( ? + ? ) AND ( ? + ? )"
-         " UNION ALL SELECT startNs - ? AS start_time, endNs - startNs AS duration, endNs - ? AS end_time FROM " +
-         TABLE_DPU_TASK + " WHERE (globalTid >> 32) = ? AND startNs BETWEEN ( ? + ? ) AND ( ? + ? )"
-        " ORDER BY start_time;";
+    // 摘要只需要起止时间，省去 duration 的重复转换和排序开销。
+    const auto intervals = [](const std::string &table) {
+        return "SELECT startNs - ? AS start_time, endNs - ? AS end_time FROM " + table +
+            " WHERE (globalTid >> 32) = ? AND startNs BETWEEN (? + ?) AND (? + ?)";
+    };
+    const std::string sql = intervals(TABLE_CANN_API) + " UNION ALL " + intervals(TABLE_API) +
+        " UNION ALL " + intervals(TABLE_MSTX_EVENTS) + " UNION ALL " + intervals(TABLE_OSRT_API) +
+        " UNION ALL " + intervals(TABLE_DPU_TASK) + " ORDER BY start_time;";
     return ExecuteQuery(stmt, sql, minTimestamp, minTimestamp, pid,
                         requestParams.startTime, minTimestamp, requestParams.endTime, minTimestamp,
                         minTimestamp, minTimestamp, pid,
@@ -1400,18 +1396,18 @@ bool TraceDatabaseHelper::QueryEventsViewData4Text(std::unique_ptr <SqlitePrepar
 void TraceDatabaseHelper::ComputeSummarySlice(std::unique_ptr<SqliteResultSet> &resultSet,
     uint64_t unitTime, Protocol::UnitThreadTracesSummaryBody &responseBody)
 {
-    bool resultNotEmpty = false;
-    uint64_t tempStartTime = 0;
-    uint64_t tempEndTime = 0;
+    if (!resultSet->Next()) {
+        return;
+    }
+    // 只解析一次列名，避免逐行查找。
+    const auto columns = resultSet->GetColumns();
+    const int startColumn = columns.at("start_time");
+    const int endColumn = columns.at("end_time");
+    uint64_t tempStartTime = resultSet->GetUint64(startColumn);
+    uint64_t tempEndTime = resultSet->GetUint64(endColumn);
     while (resultSet->Next()) {
-        if (!resultNotEmpty) {
-            tempStartTime = resultSet->GetUint64("start_time");
-            tempEndTime = resultSet->GetUint64("end_time");
-            resultNotEmpty = true;
-            continue;
-        }
-        uint64_t curEndTime = resultSet->GetUint64("end_time");
-        uint64_t curStartTime = resultSet->GetUint64("start_time");
+        const uint64_t curEndTime = resultSet->GetUint64(endColumn);
+        const uint64_t curStartTime = resultSet->GetUint64(startColumn);
         if (curEndTime < curStartTime) {
             continue;
         }
@@ -1426,29 +1422,25 @@ void TraceDatabaseHelper::ComputeSummarySlice(std::unique_ptr<SqliteResultSet> &
         tempEndTime = curEndTime;
         responseBody.data.emplace_back(summary);
     }
-    if (resultNotEmpty) {
-        ThreadTracesSummary summary;
-        summary.startTime = tempStartTime;
-        summary.duration = tempEndTime > tempStartTime ? tempEndTime - tempStartTime : 0;
-        responseBody.data.emplace_back(summary);
-    }
+    ThreadTracesSummary summary;
+    summary.startTime = tempStartTime;
+    summary.duration = tempEndTime > tempStartTime ? tempEndTime - tempStartTime : 0;
+    responseBody.data.emplace_back(summary);
 }
 
 void TraceDatabaseHelper::QueryAllSliceInRangeByTrackIdHelper(std::unique_ptr<SqliteResultSet> &resultSet,
     uint64_t unitTime, uint64_t minTimestamp, Protocol::UnitThreadTracesSummaryBody &responseBody)
 {
-    bool resultNotEmpty = false;
-    uint64_t tempStartTime = 0;
-    uint64_t tempEndTime = 0;
+    // 汇总查询前两列依次为开始和结束时间，按位置读取避免逐行查列名。
+    if (!resultSet->Next()) {
+        ServerLog::Info("Summary Size is: ", responseBody.data.size());
+        return;
+    }
+    uint64_t tempStartTime = resultSet->GetUint64(0);
+    uint64_t tempEndTime = resultSet->GetUint64(1);
     while (resultSet->Next()) {
-        if (!resultNotEmpty) {
-            tempStartTime = resultSet->GetUint64("timestamp");
-            tempEndTime = resultSet->GetUint64("end_time");
-            resultNotEmpty = true;
-            continue;
-        }
-        uint64_t curStartTime = resultSet->GetUint64("timestamp");
-        uint64_t curEndTime = resultSet->GetUint64("end_time");
+        const uint64_t curStartTime = resultSet->GetUint64(0);
+        const uint64_t curEndTime = resultSet->GetUint64(1);
         if (tempEndTime + unitTime >= curStartTime) {
             tempEndTime = tempEndTime > curEndTime ? tempEndTime : curEndTime;
             continue;
@@ -1460,12 +1452,10 @@ void TraceDatabaseHelper::QueryAllSliceInRangeByTrackIdHelper(std::unique_ptr<Sq
         tempEndTime = curEndTime;
         responseBody.data.emplace_back(summary);
     }
-    if (resultNotEmpty) {
-        ThreadTracesSummary summary;
-        summary.startTime = tempStartTime - minTimestamp;
-        summary.duration = tempEndTime - tempStartTime;
-        responseBody.data.emplace_back(summary);
-    }
+    ThreadTracesSummary summary;
+    summary.startTime = tempStartTime - minTimestamp;
+    summary.duration = tempEndTime - tempStartTime;
+    responseBody.data.emplace_back(summary);
     ServerLog::Info("Summary Size is: ", responseBody.data.size());
 }
 

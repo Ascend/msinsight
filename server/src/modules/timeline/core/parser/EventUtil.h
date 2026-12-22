@@ -32,6 +32,18 @@ namespace Dic {
 namespace Module {
 namespace Timeline {
 using namespace Trace;
+struct EventDecoder;
+class EventDecoderScope {
+  public:
+    explicit EventDecoderScope(std::shared_ptr<EventDecoder> &worker);
+    ~EventDecoderScope();
+    EventDecoderScope(const EventDecoderScope &) = delete;
+    EventDecoderScope &operator=(const EventDecoderScope &) = delete;
+
+  private:
+    EventDecoder *previous;
+};
+
 class EventUtil {
   public:
     static EventUtil &Instance() {

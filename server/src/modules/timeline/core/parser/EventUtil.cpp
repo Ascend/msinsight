@@ -28,6 +28,60 @@ using namespace Server;
 namespace {
 thread_local int64_t g_timestampOffsetNs = 0;
 
+struct SliceArgsBuffer {
+    rapidjson::StringBuffer buffer;
+    rapidjson::Writer<rapidjson::StringBuffer> writer{buffer};
+
+    std::optional<std::string> Read(const rapidjson::Value &json) {
+        const auto args = json.FindMember("args");
+        if (args == json.MemberEnd()) {
+            return std::nullopt;
+        }
+        const auto &value = args->value;
+        if (value.IsString()) {
+            return value.GetString();
+        }
+        buffer.Clear();
+        writer.Reset(buffer);
+        value.Accept(writer);
+        // 复用临时缓冲区前，批次必须已持有事件数据。
+        return std::string(buffer.GetString(), buffer.GetSize());
+    }
+};
+
+} // namespace
+
+struct EventDecoder {
+    Slice event;
+    std::optional<SliceArgsBuffer> args;
+    MetaData metadata;
+    Flow flow;
+    Counter counter;
+    Counter allocated;
+};
+
+// 解码对象由解析池跨分片持有，线程退出时只释放借用指针。
+static thread_local EventDecoder *activeDecoder = nullptr;
+
+EventDecoderScope::EventDecoderScope(std::shared_ptr<EventDecoder> &worker) : previous(activeDecoder) {
+    if (!worker) {
+        worker = std::make_shared<EventDecoder>();
+    }
+    activeDecoder = worker.get();
+}
+
+EventDecoderScope::~EventDecoderScope() { activeDecoder = previous; }
+
+namespace {
+EventDecoder &Decoder() {
+    if (activeDecoder) {
+        return *activeDecoder;
+    }
+    // 独立转换仍使用线程本地工厂。
+    static thread_local EventDecoder standalone;
+    return standalone;
+}
+
 bool IsSuccessfulZeroTimestamp(const EventUtil::json_t &json) {
     if (!json.HasMember("ts") || json["ts"].IsNull()) {
         return false;
@@ -91,8 +145,9 @@ void EventUtil::Register() {
 void EventUtil::UnRegister() { jsonToEventFactory.clear(); }
 
 std::string EventUtil::Type(const json_t &json) {
-    if (json.HasMember("ph") && json["ph"].IsString()) {
-        return json["ph"].GetString();
+    const auto phase = json.FindMember("ph");
+    if (phase != json.MemberEnd() && phase->value.IsString()) {
+        return phase->value.GetString();
     }
     return "";
 }
@@ -116,7 +171,8 @@ std::optional<EventUtil::JsonToEventFunc> EventUtil::GetJsonToEventFunc(const st
 }
 
 Trace::Event *EventUtil::ToSliceEvent(const json_t &json) {
-    thread_local static std::shared_ptr<Slice> event = std::make_shared<Slice>();
+    auto *decoder = &Decoder();
+    auto *event = &decoder->event;
     event->type = Type(json);
     event->ts = ConvertTsToNs(json);
     event->dur = NumberUtil::ConvertUsStrToNanoseconds(JsonUtil::GetDumpString(json, "dur"));
@@ -124,9 +180,16 @@ Trace::Event *EventUtil::ToSliceEvent(const json_t &json) {
     event->tid = JsonUtil::GetDumpString(json, "tid");
     event->pid = JsonUtil::GetDumpString(json, "pid");
     event->cat = JsonUtil::GetOptionalString(json, "cat");
-    event->args = JsonUtil::GetOptionalString(json, "args");
+    if (!decoder->args) {
+        decoder->args.emplace();
+    }
+    event->args = decoder->args->Read(json);
+    // 释放超大载荷和写入栈，避免线程池长期占用内存。
+    if (decoder->args->buffer.GetSize() > 64 * 1024) {
+        decoder->args.reset();
+    }
     event->groupId = JsonUtil::GetString(json, "group_id");
-    return event.get();
+    return event;
 }
 
 Trace::Event *EventUtil::ToSimulationSliceEvent(const json_t &json) {
@@ -172,7 +235,7 @@ Trace::Event *EventUtil::ToSimulationEndSliceEvent(const json_t &json) {
 }
 
 Trace::Event *EventUtil::ToMetaDataEvent(const json_t &json) {
-    thread_local static std::shared_ptr<MetaData> event = std::make_shared<MetaData>();
+    auto *event = &Decoder().metadata;
     event->type = Type(json);
     event->name = JsonUtil::GetString(json, "name");
     event->tid = JsonUtil::GetDumpString(json, "tid");
@@ -182,11 +245,11 @@ Trace::Event *EventUtil::ToMetaDataEvent(const json_t &json) {
         event->args.labels = JsonUtil::GetString(json["args"], "labels");
         event->args.sortIndex = JsonUtil::GetInteger(json["args"], "sort_index");
     }
-    return event.get();
+    return event;
 }
 
 Trace::Event *EventUtil::ToFlowEvent(const json_t &json) {
-    thread_local static std::shared_ptr<Flow> event = std::make_shared<Flow>();
+    auto *event = &Decoder().flow;
     event->type = Type(json);
     event->ts = ConvertTsToNs(json);
     event->tid = JsonUtil::GetDumpString(json, "tid");
@@ -194,11 +257,11 @@ Trace::Event *EventUtil::ToFlowEvent(const json_t &json) {
     event->flowId = JsonUtil::GetDumpString(json, "id");
     event->name = JsonUtil::GetString(json, "name");
     event->cat = JsonUtil::GetOptionalString(json, "cat");
-    return event.get();
+    return event;
 }
 
 Trace::Event *EventUtil::ToCounterEvent(const json_t &json) {
-    thread_local static std::shared_ptr<Counter> event = std::make_shared<Counter>();
+    auto *event = &Decoder().counter;
     event->type = Type(json);
     if (json.HasMember("id")) {
         event->name = JsonUtil::GetString(json, "name") + "[" + std::to_string(JsonUtil::GetInteger(json, "id")) + "]";
@@ -210,7 +273,7 @@ Trace::Event *EventUtil::ToCounterEvent(const json_t &json) {
     event->ts = ConvertTsToNs(json);
     event->cat = JsonUtil::GetOptionalString(json, "cat");
     event->args = JsonUtil::GetDumpString(json, "args");
-    return event.get();
+    return event;
 }
 
 Trace::Event *EventUtil::TryToCpuTensorAllocatedCounter(const json_t &json) {
@@ -230,7 +293,7 @@ Trace::Event *EventUtil::TryToCpuTensorAllocatedCounter(const json_t &json) {
     if (args.HasMember("Device Type") && JsonUtil::GetInteger(args, "Device Type") != kCpuDeviceType) {
         return nullptr;
     }
-    thread_local static std::shared_ptr<Counter> event = std::make_shared<Counter>();
+    auto *event = &Decoder().allocated;
     event->type = Type(json);
     event->name = kLaneName;
     event->tid = kLaneName;
@@ -238,7 +301,7 @@ Trace::Event *EventUtil::TryToCpuTensorAllocatedCounter(const json_t &json) {
     event->ts = ConvertTsToNs(json);
     event->cat = JsonUtil::GetOptionalString(json, "cat");
     event->args = "{\"Allocated (B)\":" + std::to_string(JsonUtil::GetInteger(args, "Total Allocated")) + "}";
-    return event.get();
+    return event;
 }
 
 void EventUtil::SetTimestampOffsetNs(int64_t ns) { g_timestampOffsetNs = ns; }

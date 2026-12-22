@@ -27,7 +27,9 @@
 #include "DomainObject.h"
 #include "SliceAnalyzer.h"
 #include "FlowAnalyzer.h"
+#include <functional>
 #include <optional>
+#include <shared_mutex>
 
 // clang-format off
 namespace Dic::Module::FullDb {
@@ -211,7 +213,7 @@ class DbTraceDataBase : public VirtualTraceDatabase {
     bool InitConnectionCats();
     // 旧缓存按版本补建；解析状态失效时 refresh 重建 Graph，零匹配也保存完成状态。
     bool InitHostToDeviceGraphConnectionCats(bool refresh = false);
-    bool UpdateWaitTime();
+    bool UpdateWaitTime(std::function<bool()> cancelled = {});
     bool GenerateOverlapAnalysis();
     bool QueryRankOverlapInput(const std::string &deviceId, RANK_OVERLAP_INPUT &input);
     bool ReplaceOverlapAnalysisForDevice(const std::string &deviceId, const std::vector<OVERLAP_INFO> &rows);
@@ -362,7 +364,8 @@ class DbTraceDataBase : public VirtualTraceDatabase {
     void DealHostMetadata(const std::string &fileId, std::vector<std::unique_ptr<Protocol::UnitTrack>> &metaData,
         std::map<std::string, std::vector<MetaDataDto>> &threadMap);
     bool UpdateTaskInfoWaitTime(std::unique_ptr<SqlitePreparedStatement> &updateComputeStmt,
-        std::unique_ptr<SqlitePreparedStatement> &updateCommunicationStmt, const std::vector<WAIT_TIME> &batch);
+        std::unique_ptr<SqlitePreparedStatement> &updateCommunicationStmt, const std::vector<WAIT_TIME> &batch,
+        const std::function<bool()> &cancelled);
     void QueryTaskTimeInfo(bool isComputing, std::vector<OVERLAP_INFO> &timeInfoList, const std::string &deviceId);
     bool InsertOverlapAnalysisInfo(const std::vector<OVERLAP_INFO> &overlapInfoList, const std::string &rankId);
     std::vector<Protocol::SimpleSlice> QueryThreadByPid(const Protocol::Metadata &metaData, uint64_t startTime,
@@ -409,7 +412,12 @@ class DbTraceDataBase : public VirtualTraceDatabase {
         const Protocol::SearchAllSliceParams &params, Protocol::SearchAllSlicesBody &body, uint64_t minTimestamp);
     void AddColumns2Table(
         const bool isExist, const std::string &tableName, const std::string &columnName, const std::string &columnType);
-    static std::map<std::string, std::map<std::string, std::string>> stringsCache;
+    struct StringCache {
+        std::map<std::string, std::string> values;
+        bool loaded = false;
+    };
+    inline static std::shared_mutex stringsMutex;
+    inline static std::map<std::string, std::shared_ptr<StringCache>> stringsCache;
     static std::string GetSingleSearchCountLockRangeSql(const SearchCountParams &params, const TrackQuery &item);
     static std::string GetKernelDetailFilterSqlWithHCCL(const KernelDetailsParams &requestParams);
 

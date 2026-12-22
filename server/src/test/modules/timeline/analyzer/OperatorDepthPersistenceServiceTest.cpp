@@ -17,12 +17,18 @@
  */
 
 #include <functional>
+#include <atomic>
+#include <chrono>
+#include <filesystem>
 #include <optional>
+#include <string_view>
 
 #include <gtest/gtest.h>
 
 #include "ConstantDefs.h"
 #include "DbTraceDataBase.h"
+#include "ImportArtifactStore.h"
+#include "ImportMemoryBudget.h"
 #include "OperatorDepthPersistenceService.h"
 #include "LaneBlocks.h"
 #include "TraceDatabaseHelper.h"
@@ -63,12 +69,13 @@ class TestDbTraceDatabase : public FullDb::DbTraceDataBase {
         db = dbPtr;
         path = ":memory:";
     }
+    sqlite3 *Handle() { return db; }
 };
 
 class OperatorDepthPersistenceServiceAccessor : public OperatorDepthPersistenceService {
   public:
-    static bool Run(Database &database, const std::function<bool()> &work) {
-        return RunWithStatusAndTransaction(database, work);
+    static bool Run(Database &database, const PersistenceWork &work, const PersistenceWork &publish = {}) {
+        return RunWithStatusAndTransaction(database, work, publish);
     }
 };
 
@@ -137,6 +144,25 @@ uint32_t QueryDbDepth(sqlite3 *db, const std::string &tableName, uint64_t rowId)
 }
 }
 
+TEST(WaitTimePersistenceTest, ResetDuringWriteRollsBackAndAllowsRetry) {
+    std::recursive_mutex mutex;
+    TestDbTraceDatabase database(mutex);
+    auto *db = OpenInMemoryDatabase();
+    database.SetDbPtr(db);
+    ASSERT_TRUE(database.ExecSql("CREATE TABLE TASK(deviceId,startNs,endNs,globalTaskId,connectionId);"
+                                 "INSERT INTO TASK VALUES(0,1,3,1,1),(0,8,9,2,2);"
+                                 "CREATE TABLE COMPUTE_TASK_INFO(globalTaskId,waitNs);"
+                                 "INSERT INTO COMPUTE_TASK_INFO VALUES(1,NULL),(2,NULL);"
+                                 "CREATE TABLE COMMUNICATION_OP(connectionId,startNs,endNs,waitNs)"));
+    const auto before = sqlite3_total_changes(db);
+    EXPECT_FALSE(database.UpdateWaitTime([&] { return sqlite3_total_changes(db) > before; }));
+    EXPECT_GT(sqlite3_total_changes(db), before);
+    EXPECT_TRUE(sqlite3_get_autocommit(db));
+    EXPECT_EQ(QueryRowCount(db, "COMPUTE_TASK_INFO WHERE waitNs IS NULL"), 2U);
+    ASSERT_TRUE(database.UpdateWaitTime());
+    EXPECT_EQ(QueryRowCount(db, "COMPUTE_TASK_INFO WHERE globalTaskId=2 AND waitNs=5"), 1U);
+}
+
 TEST(WaitTimePersistenceTest, KeepsDeviceHistoryAcrossBatchesAndRollsBackFailedBatch) {
     std::recursive_mutex mutex;
     TestDbTraceDatabase database(mutex);
@@ -198,6 +224,28 @@ TEST(OperatorDepthPersistenceServiceTest, LaneBlocksPreserveClosedBoundariesAndR
     ASSERT_TRUE(database.ExecSql("DELETE FROM MSI_LANE_BLOCK WHERE seq=1"));
     EXPECT_FALSE(LaneBlocks::Read(database, "T:0:7", 0, 10000, 0, page));
     EXPECT_EQ(page.size(), 3U);
+}
+
+TEST(OperatorDepthPersistenceServiceTest, DecimalHostLanesKeepTimestampPrecisionAndRowIdTies) {
+    std::recursive_mutex mutex;
+    TestDbTraceDatabase database(mutex);
+    auto *db = OpenInMemoryDatabase();
+    database.SetDbPtr(db);
+    ASSERT_TRUE(database.ExecSql(
+        "CREATE TABLE PYTORCH_API(startNs TEXT,endNs TEXT,globalTid INTEGER,type INTEGER,depth INTEGER);"
+        "INSERT INTO PYTORCH_API VALUES('1778685813276009602','1778685813276009605',7,0,NULL),"
+        "('1778685813276009601','1778685813276009603',7,NULL,NULL),"
+        "('1778685813276009602','1778685813276009604',7,0,NULL),"
+        "('1778685813276009602','1778685813276009604',7,50003,NULL)"));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "db"));
+    std::vector<SliceDomain> rows;
+    ASSERT_TRUE(LaneBlocks::Read(database, "P:7", 0, 5, 1778685813276009600ULL, rows));
+    ASSERT_EQ(rows.size(), 3U);
+    EXPECT_EQ(rows[0].id, 2U);
+    EXPECT_EQ(rows[1].id, 1U);
+    EXPECT_EQ(rows[2].id, 3U);
+    EXPECT_EQ(QueryDbDepth(db, "PYTORCH_API", 3), 2U);
+    EXPECT_EQ(QueryDbDepth(db, "PYTORCH_API", 4), 0U);
 }
 
 TEST(OperatorDepthPersistenceServiceTest, DecimalPythonBlocksPreserveOrderAndRejectMixedWidthBounds) {
@@ -307,6 +355,11 @@ TEST(OperatorDepthPersistenceServiceTest, FailureRollsBackDepthAndKeepsNotFinish
         EXPECT_TRUE(database.ExecSql("INSERT INTO depth_updates VALUES (1, 3);"));
         return false;
     }));
+    EXPECT_EQ(QueryRowCount(db, "depth_updates"), 0);
+    EXPECT_TRUE(database.CheckValueFromStatusInfoTable(OPERATOR_DEPTH, NOT_FINISH_STATUS));
+    EXPECT_FALSE(OperatorDepthPersistenceServiceAccessor::Run(
+        database, [&] { return database.ExecSql("INSERT INTO depth_updates VALUES (1, 3)"); },
+        []() -> bool { throw std::bad_alloc(); }));
     EXPECT_EQ(QueryRowCount(db, "depth_updates"), 0);
     EXPECT_TRUE(database.CheckValueFromStatusInfoTable(OPERATOR_DEPTH, NOT_FINISH_STATUS));
 }
@@ -436,6 +489,308 @@ TEST(OperatorDepthPersistenceServiceTest, TextSecondRunSkipsFinishedDepth) {
     EXPECT_EQ(QueryTextDepth(db, 1), 42);
 }
 
+TEST(OperatorDepthPersistenceServiceTest, TaskSummaryReusesDepthAndFallsBackForAmbiguousModels) {
+    std::recursive_mutex mutex;
+    TestDbTraceDatabase database(mutex);
+    auto *db = OpenInMemoryDatabase();
+    database.SetDbPtr(db);
+    ASSERT_TRUE(database.ExecSql("CREATE TEMP TABLE MSTX_EVENTS(connectionId INTEGER);"
+                                 "CREATE TABLE TASK(deviceId INTEGER,streamId INTEGER,startNs INTEGER,endNs INTEGER,"
+                                 "connectionId INTEGER,modelId INTEGER,depth INTEGER);"
+                                 "INSERT INTO TASK VALUES(0,7,3,4,1,4294967295,NULL),(0,7,0,5,2,4294967295,NULL),"
+                                 "(1,7,1,2,3,4294967295,NULL),(0,8,2,3,4,5,NULL)"));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "db"));
+    ASSERT_TRUE(ImportArtifactStore::HasTaskLanes(database, true));
+    EXPECT_EQ(QueryRowCount(db, "INSIGHT_IMPORT_RESULT_TASK_LANES WHERE deviceId=0 AND streamId=7 AND maxDepth=2"), 1U);
+    EXPECT_EQ(QueryRowCount(db, "INSIGHT_IMPORT_RESULT_TASK_LANES WHERE deviceId=1 AND maxDepth=1"), 1U);
+    sqlite3_set_authorizer(
+        db,
+        [](void *, int action, const char *name, const char *, const char *, const char *) {
+            return action == SQLITE_READ && name && std::string(name) == "TASK" ? SQLITE_DENY : SQLITE_OK;
+        },
+        nullptr);
+    auto models = database.QueryAllModelIdOfAscendHardwareThreads();
+    sqlite3_set_authorizer(db, nullptr, nullptr);
+    EXPECT_EQ(models["7"], "4294967295");
+    EXPECT_EQ(models["8"], "5");
+    ASSERT_TRUE(database.ExecSql("UPDATE TASK SET modelId=6 WHERE deviceId=1"));
+    EXPECT_FALSE(ImportArtifactStore::HasTaskLanes(database, false));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "db"));
+    EXPECT_TRUE(ImportArtifactStore::HasTaskLanes(database, false));
+    EXPECT_FALSE(ImportArtifactStore::HasTaskLanes(database, true));
+    ASSERT_TRUE(database.ExecSql("UPDATE TASK SET modelId=6 WHERE connectionId=1"));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "db"));
+    EXPECT_FALSE(ImportArtifactStore::HasTaskLanes(database, true));
+    models = database.QueryAllModelIdOfAscendHardwareThreads();
+    EXPECT_EQ(models["7"], "6");
+    EXPECT_EQ(models["8"], "5");
+    ASSERT_TRUE(database.ExecSql("INSERT INTO MSTX_EVENTS VALUES(1)"));
+    EXPECT_FALSE(ImportArtifactStore::HasTaskLanes(database, false));
+}
+
+namespace {
+std::atomic<int> taskModelQueries{0};
+std::atomic<int> taskReaders{0};
+int TraceTaskModelQueries(sqlite3 *db, char **, const sqlite3_api_routines *) {
+    ++taskReaders;
+    return sqlite3_trace_v2(
+        db, SQLITE_TRACE_STMT,
+        [](unsigned, void *, void *, void *sql) {
+            if (std::string_view(static_cast<const char *>(sql)).find("FROM main.TASK GROUP BY") !=
+                std::string_view::npos) {
+                ++taskModelQueries;
+            }
+            return 0;
+        },
+        nullptr);
+}
+
+class WalTaskSummaryTest : public testing::Test {
+  protected:
+    std::recursive_mutex mutex;
+    TestDbTraceDatabase database{mutex};
+    std::filesystem::path file;
+    void SetUp() override {
+        file = std::filesystem::temp_directory_path() /
+            ("wal-task-models-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".db");
+        ASSERT_TRUE(database.Database::OpenDb(file.u8string(), false));
+        ASSERT_TRUE(
+            database.ExecSql("PRAGMA journal_mode=WAL; CREATE TEMP TABLE MSTX_EVENTS(connectionId INTEGER);"
+                             "CREATE TABLE TASK(deviceId INTEGER,streamId INTEGER,startNs INTEGER,endNs INTEGER,"
+                             "connectionId INTEGER,modelId,depth INTEGER);"
+                             "WITH RECURSIVE s(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM s WHERE i<65536) "
+                             "INSERT INTO TASK SELECT i%2,7+i%3,i*2,i*2+1,i,9,NULL FROM s"));
+        taskModelQueries = 0;
+        taskReaders = 0;
+        ASSERT_EQ(sqlite3_auto_extension(reinterpret_cast<void (*)(void)>(TraceTaskModelQueries)), SQLITE_OK);
+    }
+    void TearDown() override {
+        sqlite3_cancel_auto_extension(reinterpret_cast<void (*)(void)>(TraceTaskModelQueries));
+        EXPECT_EQ(taskModelQueries.load(), 0);
+        database.CloseDb();
+        std::error_code error;
+        std::filesystem::remove(file.parent_path() / (file.stem().u8string() + DbSidecar::SUFFIX), error);
+        for (const auto &suffix : {"", "-wal", "-shm"}) {
+            std::filesystem::remove(file.u8string() + suffix, error);
+        }
+    }
+    void ExpectSourceModelFallback() {
+        EXPECT_TRUE(ImportArtifactStore::HasTaskLanes(database, false));
+        EXPECT_FALSE(ImportArtifactStore::HasTaskLanes(database, true));
+        std::map<std::string, std::string> expected;
+        auto query = database.CreatPreparedStatement("SELECT streamId,modelId FROM TASK GROUP BY streamId");
+        auto rows = query->ExecuteQuery();
+        while (rows->Next()) {
+            expected[rows->GetString(0)] = rows->GetString(1);
+        }
+        int sourceReads = 0;
+        sqlite3_set_authorizer(
+            database.Handle(),
+            [](void *count, int action, const char *table, const char *, const char *, const char *) {
+                if (action == SQLITE_READ && table && std::string(table) == "TASK") {
+                    ++*static_cast<int *>(count);
+                }
+                return SQLITE_OK;
+            },
+            &sourceReads);
+        const auto actual = database.QueryAllModelIdOfAscendHardwareThreads();
+        sqlite3_set_authorizer(database.Handle(), nullptr, nullptr);
+        EXPECT_EQ(actual, expected);
+        EXPECT_GT(sourceReads, 0);
+    }
+};
+}
+
+TEST_F(WalTaskSummaryTest, EmptyTaskDoesNotOpenBackgroundReader) {
+    ASSERT_TRUE(database.ExecSql("DELETE FROM TASK"));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "wal-models"));
+    EXPECT_EQ(taskReaders.load(), 0);
+}
+
+TEST_F(WalTaskSummaryTest, MixedModelsWithinLaneDoNotBecomeUniform) {
+    ASSERT_TRUE(database.ExecSql("UPDATE TASK SET modelId=10 WHERE ROWID=6"));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "wal-models"));
+    EXPECT_EQ(QueryRowCount(
+                  database.Handle(), "INSIGHT_IMPORT_RESULT_TASK_LANES WHERE deviceId=0 AND streamId=7 AND uniform=0"),
+        1u);
+    EXPECT_EQ(QueryRowCount(database.Handle(), "INSIGHT_IMPORT_RESULT_TASK_LANES WHERE uniform=1 AND modelId=9"), 5u);
+    ExpectSourceModelFallback();
+}
+
+TEST_F(WalTaskSummaryTest, SameStreamAcrossDevicesKeepsDistinctModels) {
+    ASSERT_TRUE(database.ExecSql("UPDATE TASK SET modelId=10 WHERE deviceId=1"));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "wal-models"));
+    EXPECT_EQ(QueryRowCount(
+                  database.Handle(), "INSIGHT_IMPORT_RESULT_TASK_LANES WHERE deviceId=0 AND uniform=1 AND modelId=9"),
+        3u);
+    EXPECT_EQ(QueryRowCount(
+                  database.Handle(), "INSIGHT_IMPORT_RESULT_TASK_LANES WHERE deviceId=1 AND uniform=1 AND modelId=10"),
+        3u);
+    ExpectSourceModelFallback();
+}
+
+TEST_F(WalTaskSummaryTest, NonIntegerModelDoesNotBecomeUniform) {
+    for (const auto *value : {"'9'", "NULL", "9.5", "X'09'"}) {
+        SCOPED_TRACE(value);
+        ASSERT_TRUE(database.ExecSql(std::string("UPDATE TASK SET modelId=") + value + " WHERE ROWID=6"));
+        ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "wal-models"));
+        EXPECT_EQ(QueryRowCount(database.Handle(),
+                      "INSIGHT_IMPORT_RESULT_TASK_LANES WHERE deviceId=0 AND streamId=7 AND uniform=0"),
+            1u);
+        ExpectSourceModelFallback();
+    }
+}
+
+TEST_F(WalTaskSummaryTest, AllAmbiguousLanesKeepModelFallback) {
+    ASSERT_TRUE(database.ExecSql("UPDATE TASK SET modelId=ROWID%5"));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "wal-models"));
+    EXPECT_EQ(QueryRowCount(database.Handle(), "INSIGHT_IMPORT_RESULT_TASK_LANES WHERE uniform=0"), 6u);
+    ExpectSourceModelFallback();
+}
+
+TEST_F(WalTaskSummaryTest, UniformIntegerModelsRemainReusableWithoutSourceReads) {
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "wal-models"));
+    ASSERT_TRUE(ImportArtifactStore::HasTaskLanes(database, true));
+    sqlite3_set_authorizer(
+        database.Handle(),
+        [](void *, int action, const char *table, const char *, const char *, const char *) {
+            return action == SQLITE_READ && table && std::string(table) == "TASK" ? SQLITE_DENY : SQLITE_OK;
+        },
+        nullptr);
+    const auto models = database.QueryAllModelIdOfAscendHardwareThreads();
+    sqlite3_set_authorizer(database.Handle(), nullptr, nullptr);
+    EXPECT_EQ(models, (std::map<std::string, std::string>{{"7", "9"}, {"8", "9"}, {"9", "9"}}));
+}
+
+TEST(OperatorDepthPersistenceServiceTest, OldTaskModelSummaryIsNotReusedAfterValidationChange) {
+    std::recursive_mutex mutex;
+    TestDbTraceDatabase database(mutex);
+    auto *db = OpenInMemoryDatabase();
+    database.SetDbPtr(db);
+    ASSERT_TRUE(database.ExecSql("CREATE TEMP TABLE MSTX_EVENTS(connectionId INTEGER);"
+                                 "CREATE TABLE TASK(deviceId INTEGER,streamId INTEGER,startNs INTEGER,endNs "
+                                 "INTEGER,connectionId INTEGER,modelId INTEGER,depth INTEGER);"
+                                 "INSERT INTO TASK VALUES(0,7,1,2,1,9,NULL)"));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "db"));
+    ASSERT_TRUE(database.ExecSql(
+        "UPDATE INSIGHT_IMPORT_RESULT_TASK_LANES SET modelId=99,uniform=1;"
+        "UPDATE INSIGHT_IMPORT_ENTRIES SET signature='task-lanes-v1' WHERE name='INSIGHT_IMPORT_RESULT_TASK_LANES'"));
+    EXPECT_TRUE(ImportArtifactStore::HasTaskLanes(database, false));
+    EXPECT_FALSE(ImportArtifactStore::HasTaskLanes(database, true));
+    EXPECT_EQ(database.QueryAllModelIdOfAscendHardwareThreads().at("7"), "9");
+}
+
+TEST(OperatorDepthPersistenceServiceTest, InterleavedTaskLanesKeepTimestampAndRowIdOrder) {
+    for (bool mixed : {false, true}) {
+        std::recursive_mutex mutex;
+        TestDbTraceDatabase database(mutex);
+        auto *db = OpenInMemoryDatabase();
+        database.SetDbPtr(db);
+        ASSERT_TRUE(
+            database.ExecSql("CREATE TABLE TASK(deviceId INTEGER,streamId INTEGER,startNs INTEGER,endNs INTEGER,"
+                             "connectionId INTEGER,modelId INTEGER,depth INTEGER);"
+                             "INSERT INTO TASK VALUES(0,7,4,6,1,8,NULL),(1,7,1,5,2,8,NULL),(0,7,1,7,3,8,NULL),"
+                             "(0,7,1,3,4,8,NULL),(0,8,1,7,5,9,NULL),(0,7,6,8,6,8,NULL)"));
+        if (mixed) {
+            // 部分记录不符合条件时，整表回到 SQLite 排序。
+            ASSERT_TRUE(database.ExecSql("INSERT INTO TASK VALUES(0,8,2.5,4,7,9,NULL)"));
+        }
+        ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "db"));
+        EXPECT_EQ(QueryRowCount(db, "TASK WHERE depth=0 AND connectionId IN (2,3,5)"), 3U);
+        EXPECT_EQ(QueryRowCount(db, "TASK WHERE depth=1 AND connectionId IN (1,4,6,7)"), mixed ? 4U : 3U);
+        EXPECT_EQ(QueryRowCount(db, "INSIGHT_IMPORT_RESULT_TASK_LANES"), 3U);
+    }
+}
+
+TEST(OperatorDepthPersistenceServiceTest, FailedCompactWriteRollsBackAndRetryPublishesExactDepth) {
+    std::recursive_mutex mutex;
+    TestDbTraceDatabase database(mutex);
+    auto *db = OpenInMemoryDatabase();
+    database.SetDbPtr(db);
+    ASSERT_TRUE(database.ExecSql("CREATE TABLE TASK(deviceId INTEGER,streamId INTEGER,startNs INTEGER,endNs INTEGER,"
+                                 "connectionId INTEGER,modelId INTEGER,depth INTEGER CHECK(depth<>1 OR endNs=4));"
+                                 "INSERT INTO TASK VALUES(0,1,0,8,1,0,99),(0,1,1,3,2,0,99)"));
+    EXPECT_FALSE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "db"));
+    EXPECT_FALSE(database.CheckValueFromStatusInfoTable(OPERATOR_DEPTH, FINISH_STATUS));
+    EXPECT_EQ(QueryRowCount(db, "TASK WHERE depth=99"), 2U);
+    ASSERT_TRUE(database.ExecSql("UPDATE TASK SET endNs=4 WHERE connectionId=2"));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "db"));
+    EXPECT_EQ(QueryDbDepth(db, "TASK", 1), 0U);
+    EXPECT_EQ(QueryDbDepth(db, "TASK", 2), 1U);
+    EXPECT_TRUE(database.CheckValueFromStatusInfoTable(OPERATOR_DEPTH, FINISH_STATUS));
+}
+
+TEST(OperatorDepthPersistenceServiceTest, HostDepthThenTaskUsesOneTaskUpdate) {
+    if (ImportMemoryBudget::Headroom() < 1024 * ImportMemoryBudget::MIB) {
+        GTEST_SKIP() << "Compact writeback requires 1 GiB headroom";
+    }
+    std::recursive_mutex mutex;
+    TestDbTraceDatabase database(mutex);
+    auto *db = OpenInMemoryDatabase();
+    database.SetDbPtr(db);
+    ASSERT_TRUE(database.ExecSql(
+        "CREATE TABLE CANN_API(globalTid INTEGER,type INTEGER,startNs INTEGER,endNs INTEGER,depth INTEGER);"
+        "INSERT INTO CANN_API VALUES(1,2,0,10,NULL);"
+        "CREATE TABLE PYTORCH_API(globalTid INTEGER,type INTEGER,startNs INTEGER,endNs INTEGER,depth INTEGER);"
+        "INSERT INTO PYTORCH_API VALUES(1,0,0,10,NULL);"
+        "CREATE TABLE TASK(deviceId INTEGER,streamId INTEGER,startNs INTEGER,endNs INTEGER,"
+        "connectionId INTEGER,modelId INTEGER,depth INTEGER);"
+        "INSERT INTO TASK VALUES(0,7,0,10,1,9,NULL),(0,7,2,5,2,9,NULL),(0,7,5,8,3,9,NULL)"));
+    int updates = 0;
+    ASSERT_EQ(sqlite3_trace_v2(
+                  db, SQLITE_TRACE_STMT,
+                  [](unsigned, void *count, void *, void *sql) {
+                      if (std::string_view(static_cast<const char *>(sql)).find("UPDATE TASK SET depth") == 0) {
+                          ++*static_cast<int *>(count);
+                      }
+                      return 0;
+                  },
+                  &updates),
+        SQLITE_OK);
+    const bool success = OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "db");
+    sqlite3_trace_v2(db, 0, nullptr, nullptr);
+    ASSERT_TRUE(success);
+    EXPECT_EQ(updates, 1);
+    EXPECT_EQ(QueryDbDepth(db, "TASK", 1), 0U);
+    EXPECT_EQ(QueryDbDepth(db, "TASK", 2), 1U);
+    EXPECT_EQ(QueryDbDepth(db, "TASK", 3), 1U);
+}
+
+TEST(OperatorDepthPersistenceServiceTest, TaskDepthAcrossOldRowIdLimitPreservesIdsAndOrder) {
+    std::recursive_mutex mutex;
+    TestDbTraceDatabase database(mutex);
+    auto *db = OpenInMemoryDatabase();
+    database.SetDbPtr(db);
+    ASSERT_TRUE(
+        database.ExecSql("CREATE TABLE TASK(deviceId INTEGER,streamId INTEGER,startNs INTEGER,endNs INTEGER,"
+                         "connectionId INTEGER,modelId INTEGER,depth INTEGER);"
+                         "INSERT INTO TASK(ROWID,deviceId,streamId,startNs,endNs,connectionId,modelId,depth) VALUES"
+                         "(19099786,0,1,10,30,1,7,NULL),(16777216,0,1,10,20,2,7,NULL),(1,0,1,0,40,3,7,NULL)"));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "db"));
+    EXPECT_EQ(QueryDbDepth(db, "TASK", 1), 0U);
+    EXPECT_EQ(QueryDbDepth(db, "TASK", 16777216), 1U);
+    EXPECT_EQ(QueryDbDepth(db, "TASK", 19099786), 2U);
+    std::vector<SliceDomain> rows;
+    ASSERT_TRUE(LaneBlocks::Read(database, "T:0:1", 0, 40, 0, rows));
+    ASSERT_EQ(rows.size(), 3U);
+    EXPECT_EQ(rows[2].id, 19099786U);
+    EXPECT_EQ(rows[2].depth, 2U);
+}
+
+TEST(OperatorDepthPersistenceServiceTest, TaskWritebackHandlesRowIdHolesAndDeepNesting) {
+    std::recursive_mutex mutex;
+    TestDbTraceDatabase database(mutex);
+    auto *db = OpenInMemoryDatabase();
+    database.SetDbPtr(db);
+    ASSERT_TRUE(database.ExecSql("CREATE TABLE TASK(deviceId INTEGER,streamId INTEGER,startNs INTEGER,endNs INTEGER,"
+                                 "connectionId INTEGER,modelId INTEGER,depth INTEGER);"
+                                 "WITH RECURSIVE s(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM s WHERE i<520) "
+                                 "INSERT INTO TASK(ROWID,deviceId,streamId,startNs,endNs,connectionId,modelId,depth) "
+                                 "SELECT 2*i,0,i%2,520-i,600,i,1,NULL FROM s"));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "db"));
+    EXPECT_EQ(QueryRowCount(db, "TASK WHERE depth=(520-connectionId)/2"), 520U);
+}
+
 TEST(OperatorDepthPersistenceServiceTest, DbTaskOrdinaryStreamsUseIndependentDepthSpaces) {
     std::recursive_mutex sqlMutex;
     TestDbTraceDatabase database(sqlMutex);
@@ -491,6 +846,32 @@ TEST(OperatorDepthPersistenceServiceTest, DbTaskLinkedToMultipleMstxDomainsRolls
     EXPECT_EQ(QueryDbDepth(db, "CANN_API", 1), 99);
     EXPECT_EQ(QueryDbDepth(db, "TASK", 1), 99);
     EXPECT_TRUE(database.CheckValueFromStatusInfoTable(OPERATOR_DEPTH, NOT_FINISH_STATUS));
+}
+
+TEST(OperatorDepthPersistenceServiceTest, HostSummarySeparatesApiTypesAndInvalidatesWithInput) {
+    std::recursive_mutex mutex;
+    TestDbTraceDatabase database(mutex);
+    auto *db = OpenInMemoryDatabase();
+    database.SetDbPtr(db);
+    CreateDbDepthTables(database);
+    ASSERT_TRUE(database.ExecSql("INSERT INTO CANN_API VALUES(0,10,4294967297,2,NULL),(1,9,4294967297,2,NULL),"
+                                 "(2,8,4294967297,3,NULL); INSERT INTO PYTORCH_API VALUES(0,10,4294967297,NULL,NULL),"
+                                 "(1,9,4294967297,50003,NULL),(2,8,4294967297,50003,NULL)"));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "db"));
+    ASSERT_TRUE(ImportArtifactStore::HasHostLanes(database));
+    EXPECT_EQ(QueryRowCount(db, "INSIGHT_IMPORT_RESULT_HOST_LANES WHERE globalTid=4294967297"), 4U);
+    EXPECT_EQ(QueryRowCount(db, "INSIGHT_IMPORT_RESULT_HOST_LANES WHERE kind=0 AND type=2 AND maxDepth=2"), 1U);
+    EXPECT_EQ(QueryRowCount(db, "INSIGHT_IMPORT_RESULT_HOST_LANES WHERE kind=0 AND type=3 AND maxDepth=1"), 1U);
+    EXPECT_EQ(QueryRowCount(db, "INSIGHT_IMPORT_RESULT_HOST_LANES WHERE kind=1 AND maxDepth=1"), 1U);
+    EXPECT_EQ(QueryRowCount(db, "INSIGHT_IMPORT_RESULT_HOST_LANES WHERE kind=2 AND maxDepth=2"), 1U);
+    ASSERT_TRUE(database.ExecSql("UPDATE PYTORCH_API SET type=0 WHERE type=50003"));
+    EXPECT_FALSE(ImportArtifactStore::HasHostLanes(database));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "db"));
+    EXPECT_EQ(QueryRowCount(db, "INSIGHT_IMPORT_RESULT_HOST_LANES WHERE kind=2"), 0U);
+    EXPECT_EQ(QueryRowCount(db, "INSIGHT_IMPORT_RESULT_HOST_LANES WHERE kind=1 AND maxDepth=3"), 1U);
+    ASSERT_TRUE(database.ExecSql("UPDATE CANN_API SET globalTid=NULL"));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistDbDepth(database, "db"));
+    EXPECT_FALSE(ImportArtifactStore::HasHostLanes(database));
 }
 
 TEST(OperatorDepthPersistenceServiceTest, DbCannPartitionsByGlobalTidAndType) {

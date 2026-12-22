@@ -22,23 +22,23 @@
 namespace Dic {
 using namespace Dic::Server;
 void ThreadPool::ThreadFunc(ThreadPool &threadPool, int index) {
-    bool hasTask = false;
-    while (threadPool.running) {
+    for (;;) {
         std::function<void()> func;
         {
             std::unique_lock<std::mutex> lock(threadPool.taskMutex);
-            if (threadPool.taskQueue.Empty()) {
-                threadPool.taskCv.wait(
-                    lock, [&threadPool]() { return !threadPool.running || !threadPool.taskQueue.Empty(); });
+            threadPool.taskCv.wait(
+                lock, [&threadPool]() { return !threadPool.running || !threadPool.taskQueue.Empty(); });
+            if (!threadPool.running) {
+                break;
             }
-            hasTask = threadPool.taskQueue.Pop(func);
-        }
-        if (hasTask) {
+            // Dequeue and account for the task before a concurrent reset can observe an idle pool.
+            threadPool.taskQueue.Pop(func);
             threadPool.runningTasks++;
-            func();
-            threadPool.runningTasks--;
         }
-        if (threadPool.waiting && threadPool.runningTasks == 0 && threadPool.taskQueue.Empty()) {
+        func();
+        // Change the wait predicate under the same mutex as WaitForAllTasks.
+        std::lock_guard<std::mutex> lock(threadPool.taskMutex);
+        if (--threadPool.runningTasks == 0 && threadPool.taskQueue.Empty()) {
             threadPool.taskDoneCv.notify_all();
         }
     }
@@ -56,7 +56,13 @@ ThreadPool::~ThreadPool() { ShutDown(); }
 
 void ThreadPool::Reset() {
     ServerLog::Info("[Thread pool] Reset.");
-    taskQueue.Clear();
+    {
+        std::lock_guard<std::mutex> lock(taskMutex);
+        taskQueue.Clear();
+        if (runningTasks == 0) {
+            taskDoneCv.notify_all();
+        }
+    }
     WaitForAllTasks();
     ServerLog::Info("[Thread pool] Reset end.");
 }
@@ -65,8 +71,11 @@ void ThreadPool::ShutDown() {
     ServerLog::Info("[Thread pool] Shut down.");
     if (running) {
         WaitForAllTasks();
-        taskQueue.Clear();
-        running = false;
+        {
+            std::lock_guard<std::mutex> lock(taskMutex);
+            taskQueue.Clear();
+            running = false;
+        }
         taskCv.notify_all();
         for (auto &thread : threads) {
             if (thread.joinable()) {
@@ -81,9 +90,7 @@ void ThreadPool::ShutDown() {
 void ThreadPool::WaitForAllTasks() {
     ServerLog::Info("[Thread pool] Wait for all tasks to complete.");
     std::unique_lock<std::mutex> lock(taskMutex);
-    waiting = true;
     taskDoneCv.wait(lock, [this]() { return runningTasks == 0 && taskQueue.Empty(); });
-    waiting = false;
     ServerLog::Info("[Thread pool] All tasks completed.");
 }
 ThreadPool &ThreadPool::Instance() {

@@ -22,7 +22,6 @@
 #include <functional>
 #include <limits>
 #include <queue>
-#include <set>
 #include <string>
 #include <unordered_map>
 
@@ -72,26 +71,26 @@ uint32_t AssignUnitDepthsByIntervalScan(const std::vector<SliceDepthUnit> &units
     return static_cast<uint32_t>(depthIntervals.size());
 }
 
-uint32_t AssignUnitDepthsByHeap(const std::vector<SliceDepthUnit> &units, std::vector<uint32_t> &unitDepths) {
+template <typename IntervalAt, typename Store>
+uint32_t AssignOrderedDepths(size_t count, IntervalAt intervalAt, Store store) {
     using BusyDepth = std::pair<uint64_t, uint32_t>;
     std::priority_queue<BusyDepth, std::vector<BusyDepth>, std::greater<BusyDepth>> busyDepths;
-    std::set<uint32_t> reusableDepths;
+    std::priority_queue<uint32_t, std::vector<uint32_t>, std::greater<uint32_t>> reusableDepths;
     uint32_t nextDepth = 0;
-    for (size_t i = 0; i < units.size(); ++i) {
-        const SliceInterval &interval = units[i].interval;
+    for (size_t i = 0; i < count; ++i) {
+        const SliceInterval interval = intervalAt(i);
         while (!busyDepths.empty() && busyDepths.top().first <= interval.startTime) {
-            reusableDepths.insert(busyDepths.top().second);
+            reusableDepths.push(busyDepths.top().second);
             busyDepths.pop();
         }
         uint32_t depth = 0;
         if (reusableDepths.empty()) {
             depth = nextDepth++;
         } else {
-            auto depthIt = reusableDepths.begin();
-            depth = *depthIt;
-            reusableDepths.erase(depthIt);
+            depth = reusableDepths.top();
+            reusableDepths.pop();
         }
-        unitDepths[i] = depth;
+        store(i, depth);
         busyDepths.emplace(interval.endTime, depth);
     }
     return nextDepth;
@@ -108,7 +107,21 @@ void BackfillSliceDepths(
 }
 }
 
+uint32_t OperatorDepthCalculator::AssignDepths(std::deque<LaneInterval> &ordered) {
+    return AssignOrderedDepths(
+        ordered.size(), [&](size_t i) { return SliceInterval{ordered[i].timestamp, ordered[i].endTime}; },
+        [&](size_t i, uint32_t depth) { ordered[i].depth = depth; });
+}
+
 uint32_t OperatorDepthCalculator::AssignDepths(std::vector<SliceDomain> &slices) {
+    // 已按时间排序的无分组泳道可直接写入深度。
+    const bool ordered = std::is_sorted(
+        slices.begin(), slices.end(), [](const auto &a, const auto &b) { return a.timestamp < b.timestamp; });
+    if (ordered && std::all_of(slices.begin(), slices.end(), [](const auto &s) { return s.groupId.empty(); })) {
+        return AssignOrderedDepths(
+            slices.size(), [&](size_t i) { return ToInterval(slices[i]); },
+            [&](size_t i, uint32_t depth) { slices[i].depth = depth; });
+    }
     std::vector<SliceDepthUnit> units;
     std::vector<size_t> sliceToUnit(slices.size(), INVALID_UNIT_INDEX);
     std::unordered_map<std::string, size_t> groupToUnit;
@@ -147,7 +160,9 @@ uint32_t OperatorDepthCalculator::AssignDepths(std::vector<SliceDomain> &slices)
     }
 
     std::vector<uint32_t> unitDepths(units.size(), 0);
-    uint32_t maxDepth = areUnitsOrderedByStartTime ? AssignUnitDepthsByHeap(units, unitDepths)
+    uint32_t maxDepth = areUnitsOrderedByStartTime ? AssignOrderedDepths(
+                                                         units.size(), [&](size_t i) { return units[i].interval; },
+                                                         [&](size_t i, uint32_t depth) { unitDepths[i] = depth; })
                                                    : AssignUnitDepthsByIntervalScan(units, unitDepths);
     BackfillSliceDepths(slices, sliceToUnit, unitDepths);
     return maxDepth;

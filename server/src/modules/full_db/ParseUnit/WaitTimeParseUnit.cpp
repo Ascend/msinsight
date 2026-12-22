@@ -38,7 +38,7 @@ bool WaitTimeParseUnit::PreCheck(
 
 bool WaitTimeParseUnit::HandleParseProcess(
     const ParseUnitParams &params, const std::shared_ptr<DbTraceDataBase> &database, std::string &error) {
-    if (!database->UpdateWaitTime()) {
+    if (!database->UpdateWaitTime(params.cancelled)) {
         error = "Failed to calculate or persist wait time.";
         return false;
     }

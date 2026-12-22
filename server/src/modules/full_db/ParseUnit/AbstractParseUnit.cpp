@@ -20,11 +20,15 @@
 #include "DataBaseManager.h"
 #include "DbTraceDataBase.h"
 #include "TextTraceDatabase.h"
+#include "ImportArtifactStore.h"
 
 namespace Dic::Module::FullDb {
 template <typename DatabaseType> bool AbstractParseUnit<DatabaseType>::Handle(const ParseUnitParams &params) {
     std::string error;
     bool res = Parse(params, error);
+    if (params.IsCancelled()) {
+        return false;
+    }
     if (params.notify) {
         SendNotify(params, res, error);
     }
@@ -60,14 +64,14 @@ bool AbstractParseUnit<DatabaseType>::Parse(const ParseUnitParams &params, std::
     if (!PreCheck(params, typedDatabase, error)) {
         return false;
     }
-    // Handle unit parse work
-    if (!HandleParseProcess(params, typedDatabase, error)) {
-        return false;
+    const auto process = [&]() {
+        return !params.IsCancelled() && HandleParseProcess(params, typedDatabase, error) && !params.IsCancelled() &&
+            typedDatabase->UpdateValueIntoStatusInfoTable(unitName, FINISH_STATUS);
+    };
+    if (unitName == WAIT_TIME_UNIT || unitName == CONNECTION_UNIT || unitName == OVERLAP_ANALYSIS_UNIT) {
+        return Timeline::DbSidecar::DerivedWrite(*typedDatabase, process);
     }
-
-    // insert or update status
-    typedDatabase->UpdateValueIntoStatusInfoTable(unitName, FINISH_STATUS);
-    return true;
+    return process();
 }
 
 template <typename DatabaseType>

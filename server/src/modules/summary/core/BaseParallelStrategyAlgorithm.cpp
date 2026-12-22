@@ -56,6 +56,7 @@ void BaseParallelStrategyAlgorithm::ClearStrategyConfigCache() {
     reducePpStatistic.clear();
     reduceCpMax.clear();
     reduceCpMin.clear();
+    commMatchSuccess = false;
     slowRankAdvice.clear();
 }
 

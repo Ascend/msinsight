@@ -55,6 +55,20 @@ interface Limits {
 // Wide, shallow traces may have hundreds of lanes. Bound payload size as well as lane count.
 const DEFAULT_LIMITS: Limits = { entries: 1024, slices: 100_000, estimatedBytes: 32 * 1024 * 1024 };
 
+function heapCacheBudget(): number {
+    const memory = (globalThis.performance as Performance & {
+        memory?: { jsHeapSizeLimit: number; usedJSHeapSize: number };
+    } | undefined)?.memory;
+    if (memory === undefined) { return DEFAULT_LIMITS.estimatedBytes; }
+    const { jsHeapSizeLimit: limit, usedJSHeapSize: used } = memory;
+    if (!Number.isFinite(limit) || !Number.isFinite(used) || limit <= 0 || used < 0) {
+        return DEFAULT_LIMITS.estimatedBytes;
+    }
+    // 浏览器堆余量只用于限制缓存，不能视为系统可用内存。
+    const reserve = Math.max(64 * 1024 * 1024, limit / 5);
+    return Math.max(0, Math.min(DEFAULT_LIMITS.estimatedBytes, limit / 64, (limit - used - reserve) / 8));
+}
+
 function sourceIdentity(source: unknown): unknown {
     if (source === null || typeof source !== 'object') { return source; }
     // Explorer children do not participate in routing and can contain an entire file tree.
@@ -82,9 +96,26 @@ export class ThreadTraceCache {
     private sliceCount = 0;
     private bytes = 0;
 
-    constructor(private readonly limits: Limits = DEFAULT_LIMITS) {}
+    constructor(private readonly limits: Limits = DEFAULT_LIMITS,
+        private readonly availableBytes: () => number = heapCacheBudget) {}
+
+    private trimToBudget(): number {
+        const available = this.availableBytes();
+        const budget = Number.isFinite(available) ? Math.max(0, Math.min(this.limits.estimatedBytes, available)) : 0;
+        while (this.entries.size > 0 && this.bytes > budget) { this.evict(); }
+        return budget;
+    }
+
+    private evict(): void {
+        const oldest = this.entries.keys().next().value as string;
+        const removed = this.entries.get(oldest) as Entry;
+        this.sliceCount -= removed.slices;
+        this.bytes -= removed.bytes;
+        this.entries.delete(oldest);
+    }
 
     fetch(key: string, load: () => Promise<ThreadTraceResponse | undefined>): Promise<ThreadTraceResponse | undefined> {
+        this.trimToBudget();
         const cached = this.entries.get(key);
         if (cached !== undefined) {
             this.entries.delete(key);
@@ -131,6 +162,8 @@ export class ThreadTraceCache {
             !Array.isArray(response.data) || !Number.isFinite(response.maxDepth) || !Number.isFinite(response.currentMaxDepth)) {
             return;
         }
+        const budget = this.trimToBudget();
+        if (budget === 0 || this.limits.entries < 1) { return; }
         let slices = 0;
         let bytes = 256 + key.length * 2 + response.data.length * 32;
         for (const row of response.data) {
@@ -147,17 +180,13 @@ export class ThreadTraceCache {
                     // Unknown nested payloads have no bounded estimate; load normally without retaining them.
                     if (typeof value === 'object' && value !== null) { return; }
                 }
-                if (bytes > this.limits.estimatedBytes) { return; }
+                if (bytes > budget) { return; }
             }
         }
-        if (bytes > this.limits.estimatedBytes || this.limits.entries < 1) { return; }
+        if (bytes > budget) { return; }
         while (this.entries.size > 0 && (this.entries.size >= this.limits.entries ||
-            this.sliceCount + slices > this.limits.slices || this.bytes + bytes > this.limits.estimatedBytes)) {
-            const oldest = this.entries.keys().next().value as string;
-            const removed = this.entries.get(oldest) as Entry;
-            this.sliceCount -= removed.slices;
-            this.bytes -= removed.bytes;
-            this.entries.delete(oldest);
+            this.sliceCount + slices > this.limits.slices || this.bytes + bytes > budget)) {
+            this.evict();
         }
         this.entries.set(key, { response, slices, bytes });
         this.sliceCount += slices;

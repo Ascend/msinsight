@@ -70,11 +70,12 @@ TEST_F(TextTraceDatabaseTest, InitStmt) {
 }
 
 TEST_F(TextTraceDatabaseTest, CreateTable) {
+    Dic::Test::Utf8TempDirectory directory;
     std::recursive_mutex sqlMutex;
     Dic::Module::Timeline::TextTraceDatabase database(sqlMutex);
-    database.CreateTable();
+    EXPECT_FALSE(database.CreateTable());
 
-    database.OpenDb("tttt", true);
+    ASSERT_TRUE(database.OpenDb(directory.Path("create.db"), true));
     bool success = database.CreateTable();
     database.CloseDb();
     EXPECT_EQ(success, true);
@@ -88,32 +89,50 @@ TEST_F(TextTraceDatabaseTest, DropTable) {
 }
 
 TEST_F(TextTraceDatabaseTest, CreateIndex) {
+    Dic::Test::Utf8TempDirectory directory;
     std::recursive_mutex sqlMutex;
     Dic::Module::Timeline::TextTraceDatabase database(sqlMutex);
-    database.CreateIndex();
+    EXPECT_FALSE(database.CreateIndex());
 
-    database.OpenDb("tttt", true);
+    ASSERT_TRUE(database.OpenDb(directory.Path("index.db"), true));
     ASSERT_TRUE(database.CreateTable());
-    bool success = database.CreateIndex();
-    database.CloseDb();
-    EXPECT_EQ(success, true);
+    ASSERT_TRUE(database.CreateIndex());
+    // 普通 JSON 缺少 flow 表仍须报错，只有 Ftrace 可以省略对应索引。
+    ASSERT_TRUE(database.ExecSql("DROP TABLE flow"));
+    EXPECT_FALSE(database.CreateIndex());
+    EXPECT_TRUE(database.CreateIndex(true));
+    EXPECT_FALSE(database.CheckTableExist("flow"));
+    EXPECT_TRUE(database.CheckTableExist("slice"));
 }
 
 TEST_F(TextTraceDatabaseTest, InsertSlice) {
+    Dic::Test::Utf8TempDirectory directory;
     std::recursive_mutex sqlMutex;
     const int size = 1000;
     Dic::Module::Timeline::TextTraceDatabase database(sqlMutex);
+    ASSERT_TRUE(database.OpenDb(directory.Path("slice.db"), false));
+    ASSERT_TRUE(database.CreateTable());
     bool success = true;
     for (int i = 0; i < size; i++) {
         Dic::Module::Timeline::Trace::Slice event;
         success = success && database.InsertSlice(event);
     }
     EXPECT_EQ(success, true);
+    auto stmt = database.CreatPreparedStatement("SELECT COUNT(*) AS rows,COUNT(depth) AS depths FROM slice");
+    ASSERT_NE(stmt, nullptr);
+    auto rows = stmt->ExecuteQuery();
+    ASSERT_NE(rows, nullptr);
+    ASSERT_TRUE(rows->Next());
+    EXPECT_EQ(rows->GetInt32("rows"), size);
+    EXPECT_EQ(rows->GetInt32("depths"), 0);
 }
 
 TEST_F(TextTraceDatabaseTest, InsertFlow) {
+    Dic::Test::Utf8TempDirectory directory;
     std::recursive_mutex sqlMutex;
     Dic::Module::Timeline::TextTraceDatabase database(sqlMutex);
+    ASSERT_TRUE(database.OpenDb(directory.Path("flow.db"), false));
+    ASSERT_TRUE(database.CreateTable());
     bool success = true;
     const int size = 1000;
     for (int i = 0; i < size; i++) {
@@ -121,11 +140,20 @@ TEST_F(TextTraceDatabaseTest, InsertFlow) {
         success = success && database.InsertFlow(event);
     }
     EXPECT_EQ(success, true);
+    auto stmt = database.CreatPreparedStatement("SELECT COUNT(*) AS rows FROM flow");
+    ASSERT_NE(stmt, nullptr);
+    auto rows = stmt->ExecuteQuery();
+    ASSERT_NE(rows, nullptr);
+    ASSERT_TRUE(rows->Next());
+    EXPECT_EQ(rows->GetInt32("rows"), size);
 }
 
 TEST_F(TextTraceDatabaseTest, InsertCounter) {
+    Dic::Test::Utf8TempDirectory directory;
     std::recursive_mutex sqlMutex;
     Dic::Module::Timeline::TextTraceDatabase database(sqlMutex);
+    ASSERT_TRUE(database.OpenDb(directory.Path("counter.db"), false));
+    ASSERT_TRUE(database.CreateTable());
     bool success = true;
     const int size = 1000;
     for (int i = 0; i < size; i++) {
@@ -133,6 +161,26 @@ TEST_F(TextTraceDatabaseTest, InsertCounter) {
         success = success && database.InsertCounter(event);
     }
     EXPECT_EQ(success, true);
+    auto stmt = database.CreatPreparedStatement("SELECT COUNT(*) AS rows FROM counter");
+    ASSERT_NE(stmt, nullptr);
+    auto rows = stmt->ExecuteQuery();
+    ASSERT_NE(rows, nullptr);
+    ASSERT_TRUE(rows->Next());
+    EXPECT_EQ(rows->GetInt32("rows"), size);
+}
+
+TEST_F(TextTraceDatabaseTest, ClosedDatabaseRejectsFullBatchesAndFlush) {
+    std::recursive_mutex mutex;
+    Dic::Module::Timeline::TextTraceDatabase database(mutex);
+    for (int i = 0; i < 999; ++i) {
+        ASSERT_TRUE(database.InsertSlice({}));
+        ASSERT_TRUE(database.InsertFlow({}));
+        ASSERT_TRUE(database.InsertCounter({}));
+    }
+    EXPECT_FALSE(database.InsertSlice({}));
+    EXPECT_FALSE(database.InsertFlow({}));
+    EXPECT_FALSE(database.InsertCounter({}));
+    EXPECT_FALSE(database.CommitData());
 }
 
 TEST_F(TextTraceDatabaseTest, Utf8ThreadAndCounterNamesRemainUnchanged) {

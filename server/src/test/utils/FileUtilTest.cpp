@@ -45,6 +45,11 @@ TEST(FileUtilTest, ConvertToLongPathOnWindows) {
     EXPECT_EQ(FileUtil::ConvertToLongPath("relative\\trace_view.json"), "relative\\trace_view.json");
     EXPECT_EQ(FileUtil::ConvertToLongPath(""), "");
 }
+#else
+TEST(FileUtilTest, ConvertToLongPathPreservesPosixPaths) {
+    EXPECT_EQ(FileUtil::ConvertToLongPath("/tmp/trace data/trace_view.json"), "/tmp/trace data/trace_view.json");
+    EXPECT_EQ(FileUtil::ConvertToLongPath("../rank_0/trace_view.json"), "../rank_0/trace_view.json");
+}
 #endif
 
 #ifdef _WIN32

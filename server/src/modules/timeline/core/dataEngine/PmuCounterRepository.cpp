@@ -10,6 +10,7 @@
  * See the Mulan PSL v2 for more details.
  */
 #include "PmuCounterRepository.h"
+#include "ImportArtifactStore.h"
 #include <limits>
 
 namespace Dic::Module::Timeline {
@@ -70,7 +71,8 @@ bool PmuCounterRepository::ReadCounters(std::vector<PmuCounterInfo> &counters,
             " FROM HOST_PMU_COUNTER_INFO c JOIN HOST_PMU_EVENTS e ON e.eventId=c.eventId" +
             (counterId.has_value() ? std::string(" WHERE c.counterId=?") : std::string()) +
             " ORDER BY c.cpu,e.name,e.source,c.eventId,c.counterId";
-        auto statement = database.CreatPreparedStatement(sql);
+        auto statement = counterId.has_value() ? database.CreatPreparedStatement(sql)
+                                               : ImportArtifactStore::Prepare(database, "pmu_metadata", sql);
         if (statement == nullptr) {
             return false;
         }

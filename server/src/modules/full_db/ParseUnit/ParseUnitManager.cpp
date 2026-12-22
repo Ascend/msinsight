@@ -28,6 +28,9 @@ void ParseUnitManager::RegisterUnit(const std::string &name, Creator unit) { uni
 
 void ParseUnitManager::ExecuteUnitList(const ParseUnitParams &params, const std::vector<std::string> &unitNameList) {
     for (const auto &unit_name : unitNameList) {
+        if (params.IsCancelled()) {
+            break;
+        }
         auto it = unitMap.find(unit_name);
         if (it != unitMap.end()) {
             Server::ServerLog::Info("Start execute parse unit, unit name:", it->first);

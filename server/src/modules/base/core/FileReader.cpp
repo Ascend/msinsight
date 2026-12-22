@@ -40,17 +40,14 @@ std::string Dic::Module::FileReader::ReadJsonArray(
         return str;
     }
     file.seekg(startPosition, std::ios::beg);
-    int64_t suffixLen = 2; // [ ]
-    int64_t len = endPosition - startPosition + 1 + suffixLen; // + [ ] + \0
-    auto buffer = std::make_unique<char[]>(len);
-    if (!file.read(buffer.get() + 1, len - suffixLen)) { // reserved '[' and ']'
-        file.close();
+    const auto length = endPosition - startPosition + 1;
+    std::string buffer(length + 2, '\0');
+    if (!file.read(buffer.data() + 1, length)) {
         Server::ServerLog::Error("Read json array. Failed to read file. filePath:", filePath, ", start:", startPosition,
             ", end:", endPosition);
         return "";
     }
-    file.close();
-    buffer[0] = '[';
-    buffer[len - 1] = ']';
-    return {buffer.get(), static_cast<uint64_t>(len)};
+    buffer.front() = '[';
+    buffer.back() = ']';
+    return buffer;
 }

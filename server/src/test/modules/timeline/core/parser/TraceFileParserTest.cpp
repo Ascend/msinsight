@@ -35,7 +35,10 @@ using namespace Dic::Module::Timeline;
  */
 class TraceFileParserTestHelper : public TraceFileParser {
   public:
-    explicit TraceFileParserTestHelper(std::shared_ptr<ThreadPool> threadPool) : TraceFileParser(threadPool) {}
+    explicit TraceFileParserTestHelper(std::shared_ptr<ThreadPool> threadPool)
+        : TraceFileParser(threadPool), testPool(std::move(threadPool)) {}
+
+    std::shared_ptr<ThreadPool> testPool;
 
     bool persistDepthResult = true;
     bool postParseResult = true;
@@ -49,8 +52,17 @@ class TraceFileParserTestHelper : public TraceFileParser {
     }
 
     void TestEndParseTask(const std::string &rankId, const std::vector<std::string> &filePathArr) {
-        EndParseTask(rankId, filePathArr, std::make_shared<std::vector<std::future<void>>>(),
-            std::chrono::high_resolution_clock::now());
+        auto database = DataBaseManager::Instance().GetTraceDatabaseByRankId(rankId);
+        ASSERT_NE(database, nullptr);
+        const auto source = database->GetDbPath() + ".json";
+        {
+            auto file = FileUtil::OpenWrite(source);
+            file << "[]";
+        }
+        ParserStatusManager::Instance().SetParserStatus(rankId, ParserStatus::INIT);
+        ASSERT_TRUE(InitParser({source}, rankId, database->GetDbPath()));
+        testPool->WaitForAllTasks();
+        std::filesystem::remove(source);
     }
 
     bool TestInitParser(
@@ -199,7 +211,8 @@ TEST_F(TraceFileParserDepthTest, DepthFailureAfterPostParseBlocksSuccessCallback
     EXPECT_NE(callbackMessage.find("persist operator depth"), std::string::npos);
     EXPECT_EQ(parser.stageOrder, (std::vector<std::string>{"post", "depth", "callback"}));
     EXPECT_EQ(ParserStatusManager::Instance().GetParserStatus(rankId), ParserStatus::TERMINATE);
-    EXPECT_FALSE(database->CheckValueFromStatusInfoTable(OPERATOR_DEPTH, FINISH_STATUS));
+    // 即使深度已持久化，失败时也不能发布完成标记。
+    EXPECT_TRUE(database->HasFinishedParseLastTime(NOT_FINISH_STATUS));
 }
 
 TEST_F(TraceFileParserDepthTest, RecalculatesDepthAfterPostParseReplacesSlices) {
@@ -218,6 +231,28 @@ TEST_F(TraceFileParserDepthTest, RecalculatesDepthAfterPostParseReplacesSlices) 
     EXPECT_EQ(resultSet->GetUint32("depth"), 1);
     EXPECT_FALSE(resultSet->Next());
     EXPECT_EQ(parser.stageOrder, (std::vector<std::string>{"post", "depth"}));
+}
+
+TEST_F(TraceFileParserDepthTest, CancelDuringExistingDepthBackfillSuppressesCompletion) {
+    struct CancelParser : TraceFileParserTestHelper {
+        using TraceFileParserTestHelper::TraceFileParserTestHelper;
+        bool PersistOperatorDepth(std::shared_ptr<TextTraceDatabase> db, const std::string &rank) override {
+            const bool ok = TraceFileParserTestHelper::PersistOperatorDepth(std::move(db), rank);
+            EXPECT_EQ(ParserStatusManager::Instance().SetTerminateStatus(rank), ParserStatus::RUNNING);
+            return ok;
+        }
+        void NotifyParseCompletionUnits(
+            std::shared_ptr<TextTraceDatabase>, const std::string &, const std::string &) override {
+            ADD_FAILURE() << "Cancelled import published completion units";
+        }
+    } parser(std::make_shared<ThreadPool>(1));
+    ParserStatusManager::Instance().SetParserStatus(rankId, ParserStatus::INIT);
+    std::function<void(const std::string, const std::string, bool, const std::string)> callback =
+        [](const auto &, const auto &, bool, const auto &) { ADD_FAILURE() << "Cancelled import sent callback"; };
+    parser.SetParseEndCallBack(callback);
+    ASSERT_TRUE(parser.TestInitParser({"/tmp/profiler.db"}, rankId, dbPath));
+    EXPECT_EQ(parser.stageOrder, (std::vector<std::string>{"depth"}));
+    EXPECT_EQ(ParserStatusManager::Instance().GetParserStatus(rankId), ParserStatus::FINISH);
 }
 
 TEST_F(TraceFileParserDepthTest, ExistingTextDatabaseBackfillsDepthBeforeSuccessCallback) {

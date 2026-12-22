@@ -32,28 +32,49 @@ ParserStatusManager &ParserStatusManager::Instance() {
 void ParserStatusManager::SetParserStatus(const std::string &fileId, ParserStatus status) {
     std::unique_lock lock(mutex);
     pendingRankAndFilePathMap.erase(fileId);
-    statusMap[fileId] = status;
+    const auto it = statusMap.find(fileId);
+    if (it != statusMap.end() && it->second.status->load() == status) {
+        return;
+    }
+    auto next = std::make_shared<std::atomic<ParserStatus>>(status);
+    // 新任务不能重新激活仍持有旧句柄的解码线程。
+    if (it != statusMap.end()) {
+        it->second.status->store(ParserStatus::UN_KNOW);
+    }
+    statusMap.insert_or_assign(fileId, RankState{std::move(next)});
 }
 
 void ParserStatusManager::ClearParserStatus(const std::string &fileId) {
     std::unique_lock lock(mutex);
     pendingRankAndFilePathMap.erase(fileId);
-    statusMap.erase(fileId);
+    auto it = statusMap.find(fileId);
+    if (it != statusMap.end()) {
+        it->second.status->store(ParserStatus::UN_KNOW);
+        statusMap.erase(it);
+    }
 }
 
 void ParserStatusManager::ClearAllParserStatus() {
     std::unique_lock lock(mutex);
+    resetting = false;
     pendingRankAndFilePathMap.clear();
+    for (auto &entry : statusMap) {
+        entry.second.status->store(ParserStatus::UN_KNOW);
+    }
     statusMap.clear();
     clusterStatusMap.clear();
 }
 
 ParserStatus ParserStatusManager::GetParserStatus(const std::string &fileId) {
     std::shared_lock lock(mutex);
-    if (statusMap.count(fileId) == 0) {
-        return ParserStatus::UN_KNOW;
-    }
-    return statusMap[fileId];
+    const auto it = statusMap.find(fileId);
+    return it == statusMap.end() ? ParserStatus::UN_KNOW : it->second.status->load();
+}
+
+std::shared_ptr<const std::atomic<ParserStatus>> ParserStatusManager::GetStatusHandle(const std::string &fileId) {
+    std::shared_lock lock(mutex);
+    const auto it = statusMap.find(fileId);
+    return it == statusMap.end() ? nullptr : it->second.status;
 }
 
 void ParserStatusManager::EraseClusterParserStatusByKeyWord(const std::string &keyWord) {
@@ -70,39 +91,42 @@ void ParserStatusManager::EraseClusterParserStatusByKeyWord(const std::string &k
 
 bool ParserStatusManager::IsClusterParserFinalState(const std::string &uniqueKey) {
     std::shared_lock lock(mutex);
-    // 如果没有状态记录视为结束
-    if (clusterStatusMap.count(uniqueKey) == 0) {
-        return true;
-    }
-    if (std::find(finalStateList.begin(), finalStateList.end(), clusterStatusMap[uniqueKey]) != finalStateList.end()) {
-        return true;
-    }
-    return false;
+    const auto it = clusterStatusMap.find(uniqueKey);
+    return it == clusterStatusMap.end() || it->second == ParserStatus::FINISH ||
+        it->second == ParserStatus::FINISH_ALL || it->second == ParserStatus::TERMINATE;
 }
 
 bool ParserStatusManager::SetRunningStatus(const std::string &fileId) {
     std::unique_lock lock(mutex);
     pendingRankAndFilePathMap.erase(fileId);
-    if (statusMap.count(fileId) == 0) {
+    const auto it = statusMap.find(fileId);
+    if (it == statusMap.end() || it->second.status->load() != ParserStatus::INIT) {
         return false;
     }
-    if (statusMap[fileId] != ParserStatus::INIT) {
-        return false;
-    }
-    statusMap[fileId] = ParserStatus::RUNNING;
+    it->second.status->store(ParserStatus::RUNNING);
     return true;
 }
 
-bool ParserStatusManager::SetFinishStatus(const std::string &fileId) {
+bool ParserStatusManager::SetFinishStatus(const std::string &fileId) { return CompleteParse(fileId, true); }
+
+bool ParserStatusManager::CompleteParse(const std::string &fileId, bool success) {
     std::unique_lock lock(mutex);
     pendingRankAndFilePathMap.erase(fileId);
-    if (statusMap.count(fileId) == 0) {
+    const auto it = statusMap.find(fileId);
+    if (it == statusMap.end()) {
         return false;
     }
-    if (statusMap[fileId] != ParserStatus::RUNNING && statusMap[fileId] != ParserStatus::TERMINATE) {
+    auto &rank = it->second;
+    const auto status = rank.status->load();
+    if (rank.failed) {
         return false;
     }
-    statusMap[fileId] = ParserStatus::FINISH;
+    if (status != ParserStatus::RUNNING && status != ParserStatus::TERMINATE) {
+        return false;
+    }
+    // A cancellation request becomes FINISH only after the worker acknowledges it.
+    rank.failed = !success && status == ParserStatus::RUNNING;
+    rank.status->store(rank.failed ? ParserStatus::TERMINATE : ParserStatus::FINISH);
     parseCv.notify_all();
     return true;
 }
@@ -110,73 +134,73 @@ bool ParserStatusManager::SetFinishStatus(const std::string &fileId) {
 ParserStatus ParserStatusManager::SetTerminateStatus(const std::string &fileId) {
     std::unique_lock lock(mutex);
     pendingRankAndFilePathMap.erase(fileId);
-    if (statusMap.count(fileId) == 0) {
+    const auto it = statusMap.find(fileId);
+    if (it == statusMap.end()) {
         return ParserStatus::UN_KNOW;
     }
-    auto oldStatus = statusMap[fileId];
+    const auto oldStatus = it->second.status->load();
     if (oldStatus != ParserStatus::FINISH && oldStatus != ParserStatus::FINISH_ALL) {
-        statusMap[fileId] = ParserStatus::TERMINATE;
+        it->second.status->store(ParserStatus::TERMINATE);
     }
     return oldStatus;
 }
 
 void ParserStatusManager::SetAllTerminateStatus() {
     std::unique_lock lock(mutex);
+    resetting = true;
+    // 集群第二阶段可能被线程池移出队列，通知线程不能继续等待它置 FINISH。
+    for (auto &[key, status] : clusterStatusMap) {
+        if (status == ParserStatus::INIT || status == ParserStatus::RUNNING) {
+            status = ParserStatus::TERMINATE;
+        }
+    }
+    parseCv.notify_all();
     pendingRankAndFilePathMap.clear();
     for (auto &statu : statusMap) {
-        if (statu.second != ParserStatus::FINISH && statu.second != ParserStatus::FINISH_ALL) {
-            statu.second = ParserStatus::TERMINATE;
+        const auto status = statu.second.status->load();
+        if (status != ParserStatus::FINISH && status != ParserStatus::FINISH_ALL) {
+            statu.second.status->store(ParserStatus::TERMINATE);
         }
     }
 }
 
-bool ParserStatusManager::SetStatusToInit(
-    const std::string &uniqueKey, std::map<std::string, ParserStatus> &statusMap) {
-    if (statusMap.count(uniqueKey) == 0) {
-        statusMap[uniqueKey] = ParserStatus::INIT;
-        return true;
-    }
-    return false;
+bool ParserStatusManager::WaitForReset(std::chrono::milliseconds timeout) {
+    std::unique_lock lock(mutex);
+    return parseCv.wait_for(lock, timeout, [this] { return resetting; });
 }
 
-bool ParserStatusManager::SetStatusToRunning(
-    const std::string &uniqueKey, std::map<std::string, ParserStatus> &statusMap) {
-    if (statusMap.count(uniqueKey) == 0) {
-        return false;
-    }
-    if (statusMap[uniqueKey] != ParserStatus::INIT) {
-        return false;
-    }
-    statusMap[uniqueKey] = ParserStatus::RUNNING;
-    return true;
-}
-
-bool ParserStatusManager::SetStatusToFinalState(
-    const std::string &uniqueKey, ParserStatus parserStatus, std::map<std::string, ParserStatus> &statusMap) {
-    if (statusMap.count(uniqueKey) == 0) {
-        return false;
-    }
-    if (statusMap[uniqueKey] != ParserStatus::INIT && statusMap[uniqueKey] != ParserStatus::RUNNING) {
-        return false;
-    }
-    statusMap[uniqueKey] = parserStatus;
-    return true;
+bool ParserStatusManager::IsResetting() {
+    std::shared_lock lock(mutex);
+    return resetting;
 }
 
 bool ParserStatusManager::SetClusterParseStatus(const std::string &uniqueKey, ParserStatus parserStatus) {
     std::unique_lock lock(mutex);
+    if (parserStatus == ParserStatus::INIT) {
+        return clusterStatusMap.emplace(uniqueKey, parserStatus).second;
+    }
+    const auto it = clusterStatusMap.find(uniqueKey);
+    if (it == clusterStatusMap.end()) {
+        return false;
+    }
     switch (parserStatus) {
-    case ParserStatus::INIT:
-        return SetStatusToInit(uniqueKey, clusterStatusMap);
     case ParserStatus::RUNNING:
-        return SetStatusToRunning(uniqueKey, clusterStatusMap);
+        if (it->second != ParserStatus::INIT) {
+            return false;
+        }
+        break;
     case ParserStatus::FINISH:
     case ParserStatus::FINISH_ALL:
     case ParserStatus::TERMINATE:
-        return SetStatusToFinalState(uniqueKey, parserStatus, clusterStatusMap);
+        if (it->second != ParserStatus::INIT && it->second != ParserStatus::RUNNING) {
+            return false;
+        }
+        break;
     default:
         return false;
     }
+    it->second = parserStatus;
+    return true;
 }
 
 bool ParserStatusManager::IsAllFinished(std::string &notFinishTask) {
@@ -188,7 +212,8 @@ bool ParserStatusManager::IsAllFinished(std::string &notFinishTask) {
         }
     }
     for (const auto &item : statusMap) {
-        if (item.second == ParserStatus::INIT || item.second == ParserStatus::RUNNING) {
+        const auto status = item.second.status->load();
+        if (status == ParserStatus::INIT || status == ParserStatus::RUNNING) {
             notFinishTask = item.first;
             return false;
         }
@@ -203,19 +228,32 @@ bool ParserStatusManager::IsAllFinished(std::string &notFinishTask) {
 }
 
 bool ParserStatusManager::IsFinished(const std::string &fileId) {
-    return statusMap.count(fileId) == 0 || statusMap[fileId] == ParserStatus::FINISH ||
-        statusMap[fileId] == ParserStatus::FINISH_ALL;
+    std::shared_lock lock(mutex);
+    return IsFinishedLocked(fileId);
+}
+
+bool ParserStatusManager::IsFinishedLocked(const std::string &fileId, bool allowFailure) const {
+    const auto it = statusMap.find(fileId);
+    if (it == statusMap.end() || (allowFailure && it->second.failed)) {
+        return true;
+    }
+    const auto status = it->second.status->load();
+    return status == ParserStatus::FINISH || status == ParserStatus::FINISH_ALL;
 }
 
 bool ParserStatusManager::IsKernelAndMemoryFinished(const std::string &fileId) {
-    return IsFinished(fileId) && IsFinished(KERNEL_PREFIX + fileId) && IsFinished(MEMORY_PREFIX + fileId);
+    std::shared_lock lock(mutex);
+    return IsKernelAndMemoryFinishedLocked(fileId);
+}
+
+bool ParserStatusManager::IsKernelAndMemoryFinishedLocked(const std::string &fileId, bool allowFailure) const {
+    return IsFinishedLocked(fileId, allowFailure) && IsFinishedLocked(KERNEL_PREFIX + fileId) &&
+        IsFinishedLocked(MEMORY_PREFIX + fileId);
 }
 
 void ParserStatusManager::WaitAllFinished(const std::vector<std::string> &fileIds) {
     std::unique_lock lock(mutex);
-    auto func = [this](const std::string &fileId) {
-        return !IsFinished(fileId) || !IsFinished(KERNEL_PREFIX + fileId) || !IsFinished(MEMORY_PREFIX + fileId);
-    };
+    auto func = [this](const std::string &fileId) { return !IsKernelAndMemoryFinishedLocked(fileId, true); };
     while (std::any_of(fileIds.begin(), fileIds.end(), func)) {
         parseCv.wait_for(lock, std::chrono::seconds(2)); // 最长等待时间2秒
     }

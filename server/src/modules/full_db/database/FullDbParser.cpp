@@ -30,6 +30,7 @@
 #include "CacheManager.h"
 #include "ParseUnitManager.h"
 #include "OperatorDepthPersistenceService.h"
+#include "ImportArtifactStore.h"
 #include "FullDbParser.h"
 #include "ProtocolManager.h"
 #include "MsprofFtraceImportService.h"
@@ -53,11 +54,13 @@ bool FullDbParser::Parse(const std::vector<std::string> &rankIds, const std::str
         Timeline::ParserStatusManager::Instance().SetParserStatus(id, Timeline::ParserStatus::INIT);
     }
     auto &instance = FullDbParser::Instance();
-    instance.threadPool->AddTask(InitOpenDb, TraceIdManager::GetTraceId(), fileId, rankIds);
+    instance.threadPool->AddTask(
+        InitOpenDb, TraceIdManager::GetTraceId(), fileId, rankIds, backgroundGeneration.load());
     return true;
 }
 
 void FullDbParser::Reset() {
+    CancelBackground();
     MsprofFtraceImportService::Instance().Reset(true);
     ServerLog::Info("Reset. wait task completed.");
     Timeline::ParserStatusManager::Instance().SetAllTerminateStatus();
@@ -89,16 +92,22 @@ std::shared_ptr<DbTraceDataBase> FullDbParser::GetTraceDatabase(const std::strin
     return std::dynamic_pointer_cast<DbTraceDataBase, Timeline::VirtualTraceDatabase>(db);
 }
 
-void FullDbParser::InitOpenDb(const std::string &filePath, const std::vector<std::string> &rankIds) {
-    ParserStatusManager::Instance().WaitStartParse();
+void FullDbParser::InitOpenDb(
+    const std::string &filePath, const std::vector<std::string> &rankIds, uint64_t generation) {
+    if (rankIds.empty() ||
+        !ParserStatusManager::Instance().WaitStartParse([generation] { return Cancelled(generation); })) {
+        return;
+    }
     if (MsprofFtraceImportService::Instance().HasSource(filePath)) {
         MsprofFtraceImportService::Instance().Schedule(filePath);
     }
     auto start = std::chrono::high_resolution_clock::now();
 
-    std::string dbId = (rankIds.size() > 0 && Global::BaselineManager::Instance().IsBaselineRankId(rankIds[0]))
-        ? rankIds[0]
-        : filePath;
+    std::string dbId =
+        Global::BaselineManager::Instance().IsBaselineRankId(rankIds.front()) ? rankIds.front() : filePath;
+    if (Cancelled(generation)) {
+        return;
+    }
     auto database = std::dynamic_pointer_cast<DbTraceDataBase, Timeline::VirtualTraceDatabase>(
         Timeline::DataBaseManager::Instance().GetTraceDatabaseByFileId(dbId));
     if (database == nullptr) {
@@ -108,24 +117,21 @@ void FullDbParser::InitOpenDb(const std::string &filePath, const std::vector<std
     if (database->IsThreadingAnalysisDatabase() && !database->HasStandardTimelineData()) {
         for (const auto &rankId : rankIds) {
             database->UpdateStartTime(rankId);
-            Timeline::ParserStatusManager::Instance().SetParserStatus(rankId, Timeline::ParserStatus::FINISH_ALL);
-            ParserCallBack(rankId, filePath, true);
         }
+        Publish(rankIds, "", filePath, generation);
         ServerLog::Info("Threading analysis database parse completed.");
         return;
     }
     std::string embeddedPlatformRankId;
-    if (!rankIds.empty() && HasPlatformTimelineData(database)) {
+    if (Cancelled(generation)) {
+        return;
+    }
+    if (HasPlatformTimelineData(database)) {
         embeddedPlatformRankId = BuildEmbeddedPlatformRankId(rankIds.front());
         if (!InitPlatform(embeddedPlatformRankId, filePath)) {
             ServerLog::Error("Failed to initialize embedded Platform Metrics from Insight database.");
-            for (const auto &rankId : rankIds) {
-                Timeline::ParserStatusManager::Instance().SetParserStatus(rankId, Timeline::ParserStatus::TERMINATE);
-                ParserCallBack(rankId, filePath, false, "Failed to initialize embedded Platform Metrics.");
-            }
-            Timeline::ParserStatusManager::Instance().SetParserStatus(
-                embeddedPlatformRankId, Timeline::ParserStatus::TERMINATE);
-            ParserCallBack(embeddedPlatformRankId, filePath, false, "Failed to initialize embedded Platform Metrics.");
+            Publish(rankIds, embeddedPlatformRankId, filePath, generation,
+                "Failed to initialize embedded Platform Metrics.");
             return;
         }
     }
@@ -141,45 +147,60 @@ void FullDbParser::InitOpenDb(const std::string &filePath, const std::vector<std
         ServerLog::Warn("Failed to upgrade Graph connection categories; existing categories remain available.");
     }
     auto &threadPool = FullDbParser::Instance().threadPool;
-    std::shared_ptr<std::vector<std::future<bool>>> futures = std::make_shared<std::vector<std::future<bool>>>();
+    auto futures = std::make_shared<std::vector<std::future<bool>>>();
     FileType type = DataBaseManager::Instance().GetFileTypeByRankId(rankIds[0]);
     for (const auto &item : rankIds) {
         database->UpdateStartTime(item);
     }
     database->InitStringsCache();
-    BuildProfilingInitTask(futures, dbId, threadPool);
+    if (Cancelled(generation)) {
+        return;
+    }
+    BuildProfilingInitTask(futures, dbId, threadPool, generation);
+    if (Cancelled(generation)) {
+        return;
+    }
     // EndParseTask中会等待所有future执行完成，然后发送parse/success事件，最后在执行一些需要异步完成的解析任务
-    threadPool->AddTask(
-        EndParseTask, TraceIdManager::GetTraceId(), rankIds, filePath, futures, start, embeddedPlatformRankId);
+    threadPool->AddTask(EndParseTask, TraceIdManager::GetTraceId(), rankIds, filePath, futures, start,
+        embeddedPlatformRankId, generation);
 
     // Init Memory
     if (type == FileType::MS_PROF && !database->CheckTableDataInvalid(TABLE_OPERATOR_MEMORY)) {
         for (const auto &rankId : rankIds) {
+            if (Cancelled(generation)) {
+                return;
+            }
             FullDb::DbMemoryDataBase::ParserEnd(rankId, false, dbId);
             FullDb::DbMemoryDataBase::ParseCallBack(rankId, filePath, false, "");
         }
         ServerLog::Error("There is no Memory Data in this db file");
     } else {
-        InitMemory(rankIds, filePath);
+        InitMemory(rankIds, filePath, generation);
     }
 
     // Init Operator
     if (!database->CheckTableDataInvalid(TABLE_COMPUTE_TASK_INFO) &&
         !database->CheckTableDataInvalid(TABLE_COMMUNICATION_OP)) {
         for (const auto &rankId : rankIds) {
+            if (Cancelled(generation)) {
+                return;
+            }
             FullDb::DbSummaryDataBase::ParserEnd(rankId, filePath, false, "");
         }
         ServerLog::Error("There is no operator data in this db file");
     } else {
-        InitSummary(rankIds, filePath);
+        InitSummary(rankIds, filePath, generation);
     }
 }
-void FullDbParser::BuildProfilingInitTask(
-    std::shared_ptr<std::vector<std::future<bool>>> &futures, std::string &dbId, std::unique_ptr<ThreadPool> &pool) {
+void FullDbParser::BuildProfilingInitTask(std::shared_ptr<std::vector<std::future<bool>>> &futures, std::string &dbId,
+    std::unique_ptr<ThreadPool> &pool, uint64_t generation) {
     futures->emplace_back(pool->AddTask(
-        [dbId]() {
+        [dbId, generation]() {
+            if (Cancelled(generation)) {
+                return false;
+            }
             std::shared_ptr<DbTraceDataBase> database = GetTraceDatabase(dbId);
-            if (!database) {
+            if (!database || Cancelled(generation)) {
                 return false;
             }
             database->InitMetaDataInfo();
@@ -187,9 +208,12 @@ void FullDbParser::BuildProfilingInitTask(
         },
         TraceIdManager::GetTraceId()));
     futures->emplace_back(pool->AddTask(
-        [dbId]() {
+        [dbId, generation]() {
+            if (Cancelled(generation)) {
+                return false;
+            }
             std::shared_ptr<DbTraceDataBase> database = GetTraceDatabase(dbId);
-            return database != nullptr &&
+            return database != nullptr && !Cancelled(generation) &&
                 Timeline::OperatorDepthPersistenceService::CalculateAndPersistDbDepth(*database, dbId);
         },
         TraceIdManager::GetTraceId()));
@@ -197,7 +221,8 @@ void FullDbParser::BuildProfilingInitTask(
 
 void FullDbParser::EndParseTask(const std::vector<std::string> &rankIds, const std::string &filePath,
     const std::shared_ptr<std::vector<std::future<bool>>> &futures,
-    std::chrono::time_point<std::chrono::high_resolution_clock> start, const std::string &embeddedPlatformRankId) {
+    std::chrono::time_point<std::chrono::high_resolution_clock> start, const std::string &embeddedPlatformRankId,
+    uint64_t generation) {
     bool initSuccess = true;
     for (auto &future : *futures) {
         try {
@@ -215,55 +240,56 @@ void FullDbParser::EndParseTask(const std::vector<std::string> &rankIds, const s
     std::string dbId = (rankIds.size() > 0 && Global::BaselineManager::Instance().IsBaselineRankId(rankIds[0]))
         ? rankIds[0]
         : filePath;
-    if (!initSuccess) {
-        for (const auto &rankId : rankIds) {
-            Timeline::ParserStatusManager::Instance().SetParserStatus(rankId, Timeline::ParserStatus::TERMINATE);
-            ParserCallBack(rankId, filePath, false, "Failed to initialize Full DB metadata or persist operator depth.");
-        }
-        if (!embeddedPlatformRankId.empty()) {
-            Timeline::ParserStatusManager::Instance().SetParserStatus(
-                embeddedPlatformRankId, Timeline::ParserStatus::TERMINATE);
-            ParserCallBack(embeddedPlatformRankId, filePath, false,
-                "Failed to initialize Full DB metadata or persist operator depth.");
-        }
+    if (Cancelled(generation)) {
         return;
     }
-
+    if (!initSuccess) {
+        Publish(rankIds, embeddedPlatformRankId, filePath, generation,
+            "Failed to initialize Full DB metadata or persist operator depth.");
+        return;
+    }
     auto end = std::chrono::high_resolution_clock::now();
     ServerLog::Info("Parse completed.",
         " Cost time(ms): ", std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count());
-    bool versionSuccess = true;
     for (const auto &rankId : rankIds) {
+        if (Cancelled(generation)) {
+            return;
+        }
         auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rankId);
-        if (db == nullptr || !db->SetDataBaseVersion()) {
+        if (!db || !db->IsOpen() || (db->IsDatabaseVersionChange() && !Timeline::DbSidecar::DerivedWrite(*db, [&]() {
+                return db->SetDataBaseVersion();
+            }))) {
             ServerLog::Error("Failed to mark Full DB parse version complete. rankId: ", rankId);
-            versionSuccess = false;
-            break;
+            Publish(rankIds, embeddedPlatformRankId, filePath, generation,
+                "Failed to mark Full DB parse version complete.");
+            return;
         }
     }
-    if (!versionSuccess) {
-        for (const auto &rankId : rankIds) {
-            Timeline::ParserStatusManager::Instance().SetParserStatus(rankId, Timeline::ParserStatus::TERMINATE);
-            ParserCallBack(rankId, filePath, false, "Failed to mark Full DB parse version complete.");
-        }
-        if (!embeddedPlatformRankId.empty()) {
-            Timeline::ParserStatusManager::Instance().SetParserStatus(
-                embeddedPlatformRankId, Timeline::ParserStatus::TERMINATE);
-            ParserCallBack(embeddedPlatformRankId, filePath, false, "Failed to mark Full DB parse version complete.");
-        }
-        return;
+    Publish(rankIds, embeddedPlatformRankId, filePath, generation);
+    if (!Cancelled(generation)) {
+        ParseUnitManager::Instance().ExecuteUnitList(
+            {dbId, true, [generation] { return Cancelled(generation); }}, DB_STATUS_LIST);
     }
-    for (const auto &rankId : rankIds) {
-        Timeline::ParserStatusManager::Instance().SetParserStatus(rankId, Timeline::ParserStatus::FINISH_ALL);
-        ParserCallBack(rankId, filePath, true);
-    }
-    if (!embeddedPlatformRankId.empty()) {
+}
+
+void FullDbParser::Publish(const std::vector<std::string> &ranks, const std::string &platform, const std::string &path,
+    uint64_t generation, const std::string &error) {
+    const auto notify = [&](const std::string &rank) {
+        if (Cancelled(generation)) {
+            return;
+        }
         Timeline::ParserStatusManager::Instance().SetParserStatus(
-            embeddedPlatformRankId, Timeline::ParserStatus::FINISH_ALL);
-        ParserCallBack(embeddedPlatformRankId, filePath, true);
+            rank, error.empty() ? Timeline::ParserStatus::FINISH_ALL : Timeline::ParserStatus::TERMINATE);
+        if (!Cancelled(generation)) {
+            ParserCallBack(rank, path, error.empty(), error);
+        }
+    };
+    for (const auto &rank : ranks) {
+        notify(rank);
     }
-    // 保证下面任务的执行在发送了parse/success之后
-    ParseUnitManager::Instance().ExecuteUnitList({dbId}, DB_STATUS_LIST);
+    if (!platform.empty()) {
+        notify(platform);
+    }
 }
 
 void FullDbParser::ParserCallBack(
@@ -274,8 +300,11 @@ void FullDbParser::ParserCallBack(
     }
 }
 
-void FullDbParser::InitSummary(const std::vector<std::string> &rankIds, const std::string &path) {
+void FullDbParser::InitSummary(const std::vector<std::string> &rankIds, const std::string &path, uint64_t generation) {
     for (const std::string &id : rankIds) {
+        if (Cancelled(generation)) {
+            return;
+        }
         bool result = false;
         auto summeryDatabase = std::dynamic_pointer_cast<FullDb::DbSummaryDataBase, Summary::VirtualSummaryDataBase>(
             Timeline::DataBaseManager::Instance().CreateSummaryDatabase(id, path));
@@ -284,26 +313,27 @@ void FullDbParser::InitSummary(const std::vector<std::string> &rankIds, const st
         } else {
             ServerLog::Error("Failed to connect or open SummeryDatabase.");
         }
-        if (!Global::BaselineManager::Instance().IsBaselineRankId(id)) {
+        if (!Cancelled(generation) && !Global::BaselineManager::Instance().IsBaselineRankId(id)) {
             FullDb::DbSummaryDataBase::ParserEnd(id, path, result, "");
         }
     }
     ServerLog::Info("Init Summary finish");
 }
 
-void FullDbParser::InitMemory(const std::vector<std::string> &rankIds, const std::string &path) {
+void FullDbParser::InitMemory(const std::vector<std::string> &rankIds, const std::string &path, uint64_t generation) {
     for (const std::string &id : rankIds) {
+        if (Cancelled(generation)) {
+            return;
+        }
         bool result = false;
         auto memoryDatabase = std::dynamic_pointer_cast<FullDb::DbMemoryDataBase, Memory::VirtualMemoryDataBase>(
             Timeline::DataBaseManager::Instance().CreateMemoryDataBase(id, path));
-        if (memoryDatabase->IsOpen() || memoryDatabase->OpenDb(path, false)) {
-            FullDb::DbMemoryDataBase::ParserEnd(id, true, path);
-            result = true;
-        } else {
-            FullDb::DbMemoryDataBase::ParserEnd(id, false, path);
-            ServerLog::Error("Failed to connect or open memoryDatabase.");
+        result = memoryDatabase && (memoryDatabase->IsOpen() || memoryDatabase->OpenDb(path, false));
+        if (Cancelled(generation)) {
+            return;
         }
-        if (!Global::BaselineManager::Instance().IsBaselineRankId(id)) {
+        FullDb::DbMemoryDataBase::ParserEnd(id, result, path);
+        if (!Cancelled(generation) && !Global::BaselineManager::Instance().IsBaselineRankId(id)) {
             FullDb::DbMemoryDataBase::ParseCallBack(id, path, result, "");
         }
     }

@@ -30,11 +30,12 @@
 #include "MetaDataCacheManager.h"
 #include "CounterEventHelper.h"
 #include "RepositoryFactory.h"
+#include "ImportArtifactStore.h"
+#include "OperatorDepthPersistenceService.h"
 
 // clang-format off
 namespace Dic::Module::FullDb {
 using namespace Server;
-std::map<std::string, std::map<std::string, std::string>> DbTraceDataBase::stringsCache = {};
 
 DbTraceDataBase::DbTraceDataBase(std::recursive_mutex &sqlMutex) : VirtualTraceDatabase(sqlMutex) {
     if (sliceAnalyzerPtr == nullptr) {
@@ -53,6 +54,11 @@ DbTraceDataBase::~DbTraceDataBase() {
     updateTaskDepthStmt = nullptr;
     sliceAnalyzerPtr = nullptr;
     flowAnalyzerPtr = nullptr;
+    try {
+        Timeline::DbSidecar::BeforeClose(*this);
+    } catch (const std::exception &) {
+        ServerLog::Warn("Cannot finalize the optional Timeline cache.");
+    }
 }
 
 bool DbTraceDataBase::IsThreadingAnalysisDatabase() {
@@ -125,7 +131,11 @@ std::map<std::string, std::string> DbTraceDataBase::QueryAllModelIdOfAscendHardw
         TABLE_MSTX_EVENTS +
         ")"
         " group by main.streamId;";
-    const auto stmt = CreatPreparedStatement(sql);
+    std::unique_lock<std::recursive_mutex> lock(mutex);
+    auto stmt = !isExistMstx && Timeline::ImportArtifactStore::HasTaskLanes(*this, true) ? CreatPreparedStatement(
+        "SELECT streamId AS tid, modelId FROM " + Timeline::DbSidecar::Prefix(*this) +
+        "INSIGHT_IMPORT_RESULT_TASK_LANES GROUP BY streamId") : nullptr;
+    if (!stmt) { stmt = Timeline::ImportArtifactStore::Prepare(*this, "task_model_ids", sql); }
     if (stmt == nullptr) {
         ServerLog::Error("Query all model id of ascend hardware thread failed!.");
         return res;
@@ -302,7 +312,7 @@ bool DbTraceDataBase::QueryThreadingAnalysisMetadata(
         "('llc hit', 'llc hits', 'llc cache hit', 'llc cache hits', "
         "'llc miss', 'llc misses', 'llc cache miss', 'llc cache misses')) AS hasLlc "
         "FROM " + tables.process + " p JOIN " + tables.thread + " t ON t.process_id = p.id ORDER BY p.id, t.id";
-    auto stmt = CreatPreparedStatement(sql);
+    auto stmt = Timeline::ImportArtifactStore::Prepare(*this, "threading_metadata", sql);
     if (stmt == nullptr) {
         return false;
     }
@@ -399,16 +409,16 @@ bool DbTraceDataBase::GenerateOverlapAnalysisMetadata(
     const std::string &fileId, std::vector<std::unique_ptr<Protocol::UnitTrack>> &metaData) {
     auto metaType = ENUM_TO_STR(PROCESS_TYPE::OVERLAP_ANALYSIS).value_or("");
     auto overlap_analysis = GenerateBaseUnitTrack("process", fileId, metaType, "Overlap Analysis", metaType);
-    if (stringsCache.find(path) == stringsCache.end()) {
-        stringsCache[path] = {}; // 初始化空的映射
-    }
+    std::unique_lock cacheLock(stringsMutex);
+    auto &cache = stringsCache[path];
+    if (!cache) { cache = std::make_shared<StringCache>(); }
     for (size_t index = 0; index < OVERLAP_TYPES.size(); index++) {
         auto thread = GenerateBaseUnitTrack("thread", fileId, overlap_analysis->metaData.processId, "", metaType);
         thread->metaData.threadId = std::to_string(index);
         thread->metaData.threadName = OVERLAP_TYPES[index];
         thread->metaData.maxDepth = 1;
         overlap_analysis->children.emplace_back(std::move(thread));
-        stringsCache.at(path).emplace(metaType + std::to_string(index), OVERLAP_TYPES[index]);
+        cache->values.emplace(metaType + std::to_string(index), OVERLAP_TYPES[index]);
     }
     metaData.emplace_back(std::move(overlap_analysis));
     return true;
@@ -426,7 +436,7 @@ bool DbTraceDataBase::QueryExtremumTimestamp(uint64_t &min, uint64_t &max) {
                 ? "SELECT MIN(startTimeNs) AS minTs,MAX(endTimeNs) AS maxTs FROM " + TABLE_SESSION_TIME_INFO +
                     " WHERE startTimeNs>=0 AND endTimeNs>=0"
                 : CheckTableExist(TABLE_API) ? "SELECT MIN(startNs) AS minTs,MAX(endNs) AS maxTs FROM " + TABLE_API : "";
-            auto statement = sql.empty() ? nullptr : CreatPreparedStatement(sql);
+            auto statement = sql.empty() ? nullptr : Timeline::ImportArtifactStore::Prepare(*this, "time_range", sql);
             auto result = statement == nullptr ? nullptr : statement->ExecuteQuery();
             if (result != nullptr && result->Next() && sqlite3_column_type(statement->stmt, 0) == SQLITE_INTEGER &&
                 sqlite3_column_type(statement->stmt, 1) == SQLITE_INTEGER &&
@@ -447,7 +457,7 @@ bool DbTraceDataBase::QueryExtremumTimestamp(uint64_t &min, uint64_t &max) {
     if (!tables.IsValid()) {
         return false;
     }
-    auto stmt = CreatPreparedStatement(
+    auto stmt = Timeline::ImportArtifactStore::Prepare(*this, "threading_time_range",
         "SELECT MIN(start_ts) AS minTs, MAX(end_ts) AS maxTs FROM " + tables.process);
     if (stmt == nullptr) {
         return false;
@@ -1256,23 +1266,22 @@ void DbTraceDataBase::UpdateStartTime(const std::string &fileId) {
     if (!CheckTableExist(TABLE_SESSION_TIME_INFO) && !CheckTableExist(TABLE_API)) {
         return;
     }
-    sqlite3_stmt *stmt = nullptr;
     std::string sql;
     if (CheckTableExist(TABLE_API) && !CheckTableExist(TABLE_SESSION_TIME_INFO)) {
         sql = "SELECT min(startNs) as startTimeNs, max(endNs) as endTimeNs FROM " + TABLE_API;
     } else {
         sql = "SELECT startTimeNs, endTimeNs FROM " + TABLE_SESSION_TIME_INFO;
     }
-    int result = sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr);
-    if (result != SQLITE_OK) {
-        Server::ServerLog::Error("Failed to Update Start Time. Msg: ", sqlite3_errmsg(db), " ", result);
-        sqlite3_finalize(stmt);
+    auto stmt = Timeline::ImportArtifactStore::Prepare(*this, "session_time", sql);
+    auto result = stmt == nullptr ? nullptr : stmt->ExecuteQuery();
+    if (result == nullptr) {
+        Server::ServerLog::Error("Failed to Update Start Time. Msg: ", sqlite3_errmsg(db));
         return;
     }
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
+    while (result->Next()) {
         int col = resultStartIndex;
-        int64_t startTime = sqlite3_column_int64(stmt, col++);
-        int64_t endTime = sqlite3_column_int64(stmt, col++);
+        int64_t startTime = result->GetInt64(col++);
+        int64_t endTime = result->GetInt64(col++);
         if (startTime < 0 || endTime < 0) {
             continue;
         }
@@ -1282,7 +1291,6 @@ void DbTraceDataBase::UpdateStartTime(const std::string &fileId) {
         TraceTime::Instance().UpdateCardTimeDuration(QueryHostInfo() + "Host", startTime, endTime);
     }
     Server::ServerLog::Info("Update start and end time. ");
-    sqlite3_finalize(stmt);
 }
 
 std::vector<OVERLAP_INFO> DbTraceDataBase::BuildOverlapInfoList(
@@ -1601,7 +1609,8 @@ void DbTraceDataBase::QueryTaskTimeInfo(
     }
 }
 
-bool DbTraceDataBase::UpdateWaitTime() {
+bool DbTraceDataBase::UpdateWaitTime(std::function<bool()> cancelled) {
+    if (cancelled && cancelled()) { return false; }
     // 排序游标使用独立读连接，避免批次间其他事务提交后，旧读快照无法升级为写事务。
     std::unique_lock<std::recursive_mutex> exclusive(mutex, std::defer_lock);
     std::unique_ptr<sqlite3, decltype(&sqlite3_close_v2)> reader(nullptr, sqlite3_close_v2);
@@ -1615,6 +1624,12 @@ bool DbTraceDataBase::UpdateWaitTime() {
             int rc = sqlite3_open_v2(filename, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nullptr);
             reader.reset(handle);
             if (rc == SQLITE_OK) {
+                // 仅给独立读连接设置取消回调，避免覆盖池化连接的回调。
+                if (cancelled) {
+                    sqlite3_progress_handler(handle, 4096, [](void *context) -> int {
+                        return (*static_cast<const std::function<bool()> *>(context))() ? 1 : 0;
+                    }, &cancelled);
+                }
                 auto query = std::make_unique<SqlitePreparedStatement>(reader.get());
                 if (query->Prepare(FULL_DB_UPDATE_TIME)) {
                     stmt = std::move(query);
@@ -1641,40 +1656,39 @@ bool DbTraceDataBase::UpdateWaitTime() {
     std::map<int64_t, int64_t> prevTime;
     std::vector<WAIT_TIME> batch;
     batch.reserve(cacheSize);
+    auto flush = [&]() {
+        return UpdateTaskInfoWaitTime(updateComputeStmt, updateCommunicationStmt, batch, cancelled);
+    };
     while (resultSet->Next()) {
-        std::string type = resultSet->GetString("type");
-        int64_t startNs = resultSet->GetInt64("startNs");
-        int64_t endNs = resultSet->GetInt64("endNs");
-        int64_t deviceId = resultSet->GetInt32("deviceId");
-        if (prevTime.find(deviceId) == prevTime.end()) {
-            prevTime[deviceId] = startNs;
-        }
-        int64_t waitNs = startNs > prevTime[deviceId] ? startNs - prevTime[deviceId] : 0;
-        prevTime[deviceId] = endNs;
-        WAIT_TIME task;
-        task.id = resultSet->GetInt64("id");
-        task.waitTime = waitNs;
-        task.type = type;
-        batch.push_back(std::move(task));
+        // 两段查询的列顺序均为设备、开始时间、结束时间、类型和行号。
+        const auto startNs = resultSet->GetInt64(1);
+        auto &previous = prevTime.try_emplace(resultSet->GetInt32(0), startNs).first->second;
+        const auto waitNs = startNs > previous ? startNs - previous : 0;
+        previous = resultSet->GetInt64(2);
+        batch.push_back({waitNs, resultSet->GetInt64(4), resultSet->GetString(3)});
         if (batch.size() == cacheSize) {
-            if (!UpdateTaskInfoWaitTime(updateComputeStmt, updateCommunicationStmt, batch)) {
+            if (!flush()) {
                 return false;
             }
             batch.clear();
         }
     }
-    return resultSet->GetErrorCode() == SQLITE_DONE &&
-        (batch.empty() || UpdateTaskInfoWaitTime(updateComputeStmt, updateCommunicationStmt, batch));
+    return resultSet->GetErrorCode() == SQLITE_DONE && !(cancelled && cancelled()) && (batch.empty() || flush());
 }
 
 bool DbTraceDataBase::UpdateTaskInfoWaitTime(std::unique_ptr<SqlitePreparedStatement> &updateComputeStmt,
-    std::unique_ptr<SqlitePreparedStatement> &updateCommunicationStmt, const std::vector<WAIT_TIME> &batch) {
+    std::unique_ptr<SqlitePreparedStatement> &updateCommunicationStmt, const std::vector<WAIT_TIME> &batch,
+    const std::function<bool()> &cancelled) {
     std::lock_guard<std::recursive_mutex> lockGuard(mutex);
     if (!StartTransaction()) {
         ServerLog::Error("Failed to start Transaction.");
         return false;
     }
     for (const auto &item : batch) {
+        if (cancelled && cancelled()) {
+            RollbackTransaction();
+            return false;
+        }
         std::unique_ptr<SqlitePreparedStatement> &refStmt =
             item.type == "compute" ? updateComputeStmt : updateCommunicationStmt;
         refStmt->Reset();
@@ -1684,6 +1698,10 @@ bool DbTraceDataBase::UpdateTaskInfoWaitTime(std::unique_ptr<SqlitePreparedState
             RollbackTransaction();
             return false;
         }
+    }
+    if (cancelled && cancelled()) {
+        RollbackTransaction();
+        return false;
     }
     if (!EndTransaction()) {
         ServerLog::Error("Failed to end update task info wait time.");
@@ -1921,7 +1939,7 @@ std::string DbTraceDataBase::GetHostPath(const std::string &filePath) {
 }
 
 bool DbTraceDataBase::InitConnectionCats() {
-    if (!ExecSql(DbSqlDefs::GetConnectionCatSql())) {
+    if (!Timeline::ImportArtifactStore::CreateConnectionCategories(*this)) {
         return false;
     }
     // 与其他类别一样在解析时生成；旧解析状态失效后只重建 Graph，不删除其他类别。
@@ -1960,17 +1978,28 @@ bool DbTraceDataBase::InitHostToDeviceGraphConnectionCats(bool refresh) {
 }
 
 std::string DbTraceDataBase::GetStringCacheValue(const std::string &path, const std::string &key) {
-    if (stringsCache.count(path) == 0 || stringsCache.at(path).count(key) == 0) {
-        return key;
-    }
-    return stringsCache.at(path)[key];
+    std::shared_lock lock(stringsMutex);
+    const auto cache = stringsCache.find(path);
+    if (cache == stringsCache.end()) { return key; }
+    const auto &values = cache->second->values;
+    const auto value = values.find(key);
+    return value == values.end() ? key : value->second;
 }
 
-void DbTraceDataBase::ClearStringsCache() { stringsCache = {}; }
+void DbTraceDataBase::ClearStringsCache() {
+    std::unique_lock lock(stringsMutex);
+    stringsCache.clear();
+}
 
 void DbTraceDataBase::InitStringsCache() {
-    if (!stringsCache[path].empty()) {
-        return;
+    std::lock_guard<std::recursive_mutex> dbLock(mutex);
+    std::shared_ptr<StringCache> cache;
+    {
+        std::unique_lock lock(stringsMutex);
+        auto &entry = stringsCache[path];
+        if (!entry) { entry = std::make_shared<StringCache>(); }
+        if (entry->loaded) { return; }
+        cache = entry;
     }
     auto sql = "select id, value from STRING_IDS";
     auto stmt = CreatPreparedStatement(sql);
@@ -1983,9 +2012,16 @@ void DbTraceDataBase::InitStringsCache() {
         ServerLog::Error("Init strings cache. Failed to get result set.", stmt->GetErrorMessage());
         return;
     }
-    while (result->Next()) {
-        stringsCache[path].emplace(result->GetString("id"), result->GetString("value"));
-    }
+    // 读完再发布，避免其他卡等待扫描或读到不完整的字典。
+    std::map<std::string, std::string> values;
+    while (result->Next()) { values.emplace(result->GetString(0), result->GetString(1)); }
+    if (result->GetErrorCode() != SQLITE_DONE) { return; }
+    std::unique_lock lock(stringsMutex);
+    const auto current = stringsCache.find(path);
+    if (current == stringsCache.end() || current->second != cache || cache->loaded) { return; }
+    values.merge(cache->values);
+    cache->values.swap(values);
+    cache->loaded = true;
 }
 
 void DbTraceDataBase::InitMetaDataInfo() {
@@ -2007,23 +2043,40 @@ void DbTraceDataBase::CreateTemporaryTable() {
 }
 
 void DbTraceDataBase::AddHelperColumnsAndSetStatus() {
-    auto isVersionChange = IsDatabaseVersionChange();
     std::lock_guard<std::recursive_mutex> lock(mutex);
+    const bool isVersionChange = IsDatabaseVersionChange();
+    if (isVersionChange && isExistTask && isExistComputeTask && isExistCommOp && !isExistPytorch && !isExistCANN &&
+        !isExistDpu && Timeline::ImportArtifactStore::CanReuseMonitorImport(*this) &&
+        CheckColumnExist(TABLE_TASK, "depth") && (!isExistMstx || CheckColumnExist(TABLE_MSTX_EVENTS, "depth")) &&
+        CheckColumnExist(TABLE_COMPUTE_TASK_INFO, "gridDim") && CheckColumnExist(TABLE_COMPUTE_TASK_INFO, "blockDim") &&
+        CheckColumnExist(TABLE_COMMUNICATION_OP, "opConnectionId")) {
+        return;
+    }
     bool addedDepthColumn = false;
-    auto ensureDepthColumn = [this, &addedDepthColumn](bool tableExists, const std::string &tableName) {
-        if (tableExists && !CheckColumnExist(tableName, std::string(PytorchApiColumn::DEPTH))) {
-            addedDepthColumn = ExecSql("alter table " + tableName + " add depth integer;") || addedDepthColumn;
+    auto ensureDepthColumn = [&](bool exists, const std::string &table, bool reset = true) {
+        if (!exists) { return; }
+        if (!CheckColumnExist(table, std::string(PytorchApiColumn::DEPTH))) {
+            // 新增可空列默认读为 NULL，无需重写已有记录。
+            addedDepthColumn = ExecSql("ALTER TABLE " + table + " ADD depth INTEGER") || addedDepthColumn;
+        } else if (isVersionChange && reset) {
+            // 重建覆盖两个 PyTorch 分区以及无 MSTX 时的全部 TASK。
+            if ((table == TABLE_API || (table == TABLE_TASK && !isExistMstx)) &&
+                Timeline::OperatorDepthPersistenceService::CanOverwriteDepth(*this, table)) { return; }
+            ExecSql("UPDATE " + table + " SET depth = NULL");
         }
     };
     ensureDepthColumn(isExistTask, TABLE_TASK);
     ensureDepthColumn(isExistMstx, TABLE_MSTX_EVENTS);
     ensureDepthColumn(isExistPytorch, TABLE_API);
-    ensureDepthColumn(isExistCANN, TABLE_CANN_API);
+    ensureDepthColumn(isExistCANN, TABLE_CANN_API, false);
     ensureDepthColumn(isExistDpu, TABLE_DPU_TASK);
-    if (addedDepthColumn) {
-        UpdateValueIntoStatusInfoTable(OPERATOR_DEPTH, NOT_FINISH_STATUS);
-    }
     if (!isVersionChange) {
+        if (addedDepthColumn) {
+            UpdateValueIntoStatusInfoTable(OPERATOR_DEPTH, NOT_FINISH_STATUS);
+        } else if (Timeline::DbSidecar::Applies(*this)) {
+            // 先校验深度，避免 UpdateStartTime 用旧结果重建缓存。
+            Timeline::ImportArtifactStore::InvalidateDepthIfChanged(*this);
+        }
         return;
     }
 
@@ -2051,27 +2104,13 @@ void DbTraceDataBase::AddHelperColumnsAndSetStatus() {
         }
     }
 
-    if (isExistTask) {
-        ExecSql("update " + TABLE_TASK + " set depth = NULL;");
-    }
     // 只要TASK表或者COMMUNICATION_OP表存在，展示覆盖分析，TASK表反映计算信息，COMMUNICATION_OP表反映通信信息
     // FEAT: 上游已提供 OVERLAP_ANALYSIS 表时跳过建表，避免重复创建
     if ((isExistTask || isExistCommOp) && !isUpstreamOverlapAnalysis) {
         ExecSql(" create table if not exists OVERLAP_ANALYSIS (id INTEGER PRIMARY KEY AUTOINCREMENT,"
                 " deviceId integer, startNs integer, endNs integer, type integer);");
     }
-    if (isExistMstx) {
-        ExecSql("update " + TABLE_MSTX_EVENTS + " set depth = null");
-    }
-    if (isExistPytorch) {
-        ExecSql("update " + TABLE_API + " set depth = NULL");
-    }
-    if (isExistDpu) {
-        ExecSql("update " + TABLE_DPU_TASK + " set depth = NULL");
-    }
-    AddColumns2Table(isExistPytorch, TABLE_API, std::string(PytorchApiColumn::DEPTH), "integer");
     AddColumns2Table(isExistPytorch, TABLE_API, "type", "integer");
-    AddColumns2Table(isExistCANN, TABLE_CANN_API, std::string(PytorchApiColumn::DEPTH), "integer");
     AddColumns2Table(isExistComputeTask, TABLE_COMPUTE_TASK_INFO, "waitNs", "INTEGER");
     AddColumns2Table(isExistComputeTask, TABLE_COMPUTE_TASK_INFO, "gridDim", "INTEGER");
     AddColumns2Table(isExistComputeTask, TABLE_COMPUTE_TASK_INFO, "blockDim", "INTEGER");
@@ -2181,14 +2220,21 @@ bool DbTraceDataBase::QueryHostMetadata(
     PROCESS_TYPE types[] = {PROCESS_TYPE::CANN_API, PROCESS_TYPE::API, PROCESS_TYPE::OSRT_API, PROCESS_TYPE::MS_TX,
         PROCESS_TYPE::PYTHON_GC};
     std::map<std::string, std::vector<MetaDataDto>> threadMap;
+    const auto hostLanes = Timeline::DbSidecar::Prefix(*this) + "INSIGHT_IMPORT_RESULT_HOST_LANES";
     for (const auto &type : types) {
         auto typeName = ENUM_TO_STR(type).value_or("");
-        std::string sql;
+        std::unique_lock<std::recursive_mutex> lock(mutex);
+        std::string sql, summary;
         switch (type) {
         case PROCESS_TYPE::CANN_API:
+            summary = "SELECT e.name,a.globalTid,a.type,MAX(a.maxDepth) AS maxDepth "
+                "FROM " + hostLanes + " a JOIN ENUM_API_TYPE e ON a.type=e.id WHERE a.kind=0 "
+                "GROUP BY a.type,a.globalTid ORDER BY a.globalTid,a.type DESC";
             sql = QUERY_HOST_METADATA_CANN_SQL;
             break;
         case PROCESS_TYPE::API:
+            summary = "SELECT 'PyTorch' AS name,globalTid,'pytorch' AS type,maxDepth "
+                "FROM " + hostLanes + " WHERE kind=1 ORDER BY globalTid";
             sql = QUERY_HOST_METADATA_PYTORCH_SQL;
             break;
         case PROCESS_TYPE::OSRT_API:
@@ -2203,9 +2249,16 @@ bool DbTraceDataBase::QueryHostMetadata(
         default:
             return false;
         }
-        auto stmt = CreatPreparedStatement();
+        auto stmt = !summary.empty() && Timeline::ImportArtifactStore::HasHostLanes(*this) ?
+            CreatPreparedStatement(summary) : nullptr;
+        if (!stmt) {
+            stmt = Timeline::ImportArtifactStore::Prepare(*this, typeName, sql);
+        }
         try {
-            auto resultSet = TraceDatabaseHelper::ExecuteQuery(stmt, sql);
+            auto resultSet = stmt == nullptr ? nullptr : stmt->ExecuteQuery();
+            if (resultSet == nullptr) {
+                throw DatabaseException("Failed to load host metadata artifact.");
+            }
             while (resultSet->Next()) {
                 MetaDataDto metadata;
                 metadata.pid = resultSet->GetString("globalTid");
@@ -2220,7 +2273,13 @@ bool DbTraceDataBase::QueryHostMetadata(
         }
     }
     if (isExistPytorch || CheckTableExist(TABLE_API)) {
-        auto stmt = CreatPreparedStatement("SELECT DISTINCT globalTid FROM PYTORCH_API WHERE type = 50003");
+        std::unique_lock<std::recursive_mutex> lock(mutex);
+        auto stmt = Timeline::ImportArtifactStore::HasHostLanes(*this) ?
+            CreatPreparedStatement("SELECT globalTid FROM " + hostLanes + " WHERE kind=2") : nullptr;
+        if (!stmt) {
+            stmt = Timeline::ImportArtifactStore::Prepare(*this, "python_stack_threads",
+                "SELECT DISTINCT globalTid FROM PYTORCH_API WHERE type = 50003");
+        }
         auto resultSet = stmt == nullptr ? nullptr : stmt->ExecuteQuery();
         while (resultSet != nullptr && resultSet->Next()) {
             threadMap.try_emplace(resultSet->GetString("globalTid"));
@@ -2239,7 +2298,12 @@ void DbTraceDataBase::AddPythonStackMetadata(const std::string &fileId,
     }
     std::string sql = "SELECT globalTid, COALESCE(MAX(depth) + 1, 0) AS maxDepth FROM PYTORCH_API "
                       "WHERE type = 50003 GROUP BY globalTid";
-    auto stmt = CreatPreparedStatement(sql);
+    std::unique_lock<std::recursive_mutex> lock(mutex);
+    auto stmt = Timeline::ImportArtifactStore::HasHostLanes(*this) ?
+        CreatPreparedStatement("SELECT globalTid,maxDepth FROM " + Timeline::DbSidecar::Prefix(*this) +
+            "INSIGHT_IMPORT_RESULT_HOST_LANES WHERE kind=2 ORDER BY globalTid")
+        : nullptr;
+    if (!stmt) { stmt = Timeline::ImportArtifactStore::Prepare(*this, "python_stack_depth", sql); }
     if (stmt == nullptr) {
         return;
     }
@@ -2487,7 +2551,25 @@ bool DbTraceDataBase::QueryAscendHardwareOperatorMetadata(
         "GROUP BY table1.streamId, table2.domainId, table3.value "
         "ORDER BY table1.streamId ASC, table2.domainId ASC NULLS LAST;";
 
-    auto stmt = CreatPreparedStatement(sql);
+    // 缺少 MSTX 时使用空临时表，两次左连接只能得到空域信息。
+    std::unique_lock<std::recursive_mutex> lock(mutex);
+    auto stmt = !isExistMstx && Timeline::ImportArtifactStore::HasTaskLanes(*this, false) ?
+        CreatPreparedStatement("SELECT streamId AS tid, NULL AS did, NULL AS dname, maxDepth "
+            "FROM " + Timeline::DbSidecar::Prefix(*this) +
+            "INSIGHT_IMPORT_RESULT_TASK_LANES WHERE deviceId=? ORDER BY streamId") : nullptr;
+    if (!stmt && !isExistMstx) {
+        auto check = CreatPreparedStatement("SELECT NOT EXISTS(SELECT 1 FROM MSTX_EVENTS)");
+        auto empty = check ? check->ExecuteQuery() : nullptr;
+        if (empty && empty->Next() && empty->GetInt32(0) == 1) {
+            sql = "SELECT streamId AS tid, NULL AS did, NULL AS dname, COALESCE(MAX(depth)+1,0) AS maxDepth "
+                  "FROM TASK WHERE deviceId=? GROUP BY streamId ORDER BY streamId ASC";
+        }
+    }
+    if (stmt) {
+        stmt->BindParams(GetDeviceId(fileId));
+    } else {
+        stmt = Timeline::ImportArtifactStore::Prepare(*this, "task_metadata", sql, {GetDeviceId(fileId)});
+    }
     if (stmt == nullptr) {
         ServerLog::Error("Failed to prepare sql for query Ascend Hardware operator metadata.");
         return false;
@@ -2495,7 +2577,7 @@ bool DbTraceDataBase::QueryAscendHardwareOperatorMetadata(
     std::string metaType = ENUM_TO_STR(type).value_or("");
     std::string processName = metaType;
     auto process = GenerateBaseUnitTrack("process", fileId, metaType, processName, metaType);
-    auto resultSet = stmt->ExecuteQuery(GetDeviceId(fileId));
+    auto resultSet = stmt->ExecuteQuery();
     if (resultSet == nullptr) {
         ServerLog::Error("Failed to execute query Ascend Hardware operator metadata.");
         return false;
@@ -2530,13 +2612,14 @@ bool DbTraceDataBase::QueryAscendHardwareOperatorMetadata(
 
 bool DbTraceDataBase::QueryCcuOperatorMetadata(
     const std::string &fileId, std::vector<std::unique_ptr<Protocol::UnitTrack>> &metaData) {
-    auto stmt = CreatPreparedStatement("SELECT COUNT(1) AS count FROM " + TABLE_CCU + " WHERE deviceId = ?");
+    auto stmt = Timeline::ImportArtifactStore::Prepare(*this, "ccu_metadata",
+        "SELECT COUNT(1) AS count FROM " + TABLE_CCU + " WHERE deviceId = ?", {GetDeviceId(fileId)});
     if (stmt == nullptr) {
         ServerLog::Error("Failed to prepare sql for query CCU operator metadata.");
         return false;
     }
     std::string deviceId = GetDeviceId(fileId);
-    auto resultSet = stmt->ExecuteQuery(deviceId);
+    auto resultSet = stmt->ExecuteQuery();
     if (resultSet == nullptr) {
         ServerLog::Error("Failed to execute query CCU operator metadata.");
         return false;
@@ -2558,7 +2641,7 @@ bool DbTraceDataBase::QueryCcuOperatorMetadata(
 
 bool DbTraceDataBase::QueryDpuOperatorMetadata(
     const std::string &fileId, std::vector<std::unique_ptr<Protocol::UnitTrack>> &metaData) {
-    auto stmt = CreatPreparedStatement(
+    auto stmt = Timeline::ImportArtifactStore::Prepare(*this, "dpu_metadata",
         "SELECT globalTid, dpuDeviceId, streamId, COALESCE(MAX(depth) + 1, 0) AS maxDepth FROM " + TABLE_DPU_TASK +
         " WHERE globalTid IS NOT NULL AND dpuDeviceId IS NOT NULL AND streamId IS NOT NULL"
         " GROUP BY globalTid, dpuDeviceId, streamId"
@@ -2668,13 +2751,16 @@ bool DbTraceDataBase::QueryHCCLOperatorMetadata(
     const std::string &fileId, std::vector<std::unique_ptr<Protocol::UnitTrack>> &metaData) {
     PROCESS_TYPE type = PROCESS_TYPE::HCCL;
     std::string sql = GetHcclOperatorMetaData(fileId);
-    auto stmt = CreatPreparedStatement();
+    auto stmt = Timeline::ImportArtifactStore::Prepare(*this, "hccl_metadata", sql, {GetDeviceId(fileId)});
     auto metaType = ENUM_TO_STR(type).value_or("");
     // 临时增加对 HCCL 的特殊处理，之后将 PROCESS_TYPE::HCCL 换成 Communication
     auto processName = "Communication";
     auto process = GenerateBaseUnitTrack("process", fileId, metaType, processName, metaType);
     try {
-        auto resultSet = TraceDatabaseHelper::ExecuteQuery(stmt, sql, GetDeviceId(fileId));
+        auto resultSet = stmt == nullptr ? nullptr : stmt->ExecuteQuery();
+        if (resultSet == nullptr) {
+            throw DatabaseException("Failed to load communication metadata artifact.");
+        }
         while (resultSet->Next()) {
             auto thread = GenerateBaseUnitTrack("thread", fileId, process->metaData.processId, "", metaType);
             std::string threadId = resultSet->GetString("tid");
@@ -2702,7 +2788,12 @@ void DbTraceDataBase::UpdataCommucationThreadName(
                 std::string threadId = item->metaData.threadId;
                 // 此时 threadId 是 groupName + "group", 形如 "409group"
                 std::string groupName = threadId.substr(0, threadId.size() - suffix.size());
-                item->metaData.threadName = "Group " + stringsCache.at(path)[groupName] + " Communication";
+                std::shared_lock lock(stringsMutex);
+                const auto cache = stringsCache.find(path);
+                if (cache == stringsCache.end()) { continue; }
+                const auto &values = cache->second->values;
+                const auto group = values.find(groupName);
+                item->metaData.threadName = "Group " + (group == values.end() ? std::string{} : group->second) + " Communication";
             }
         }
     }
@@ -2752,19 +2843,13 @@ bool DbTraceDataBase::QueryCounterMetadata(
             continue;
         }
         auto counter = GenerateBaseUnitTrack("label", fileId, processName, processName, metaType);
-        auto stmt = CreatPreparedStatement(sql);
+        const size_t parameterCount = static_cast<size_t>(std::count(sql.begin(), sql.end(), '?'));
+        auto stmt = Timeline::ImportArtifactStore::Prepare(*this, "counter_" + metaType, sql,
+            std::vector<std::string>(parameterCount, GetDeviceId(fileId)));
         if (stmt == nullptr) {
             ServerLog::Error("Query counter metadata failed!.");
             appendNpuMetrics();
             return false;
-        }
-        uint64_t countOfQuestionMark = 0;
-        auto tempCount = std::count(sql.begin(), sql.end(), '?');
-        if (tempCount > 0) {
-            countOfQuestionMark = static_cast<uint64_t>(tempCount);
-        }
-        for (uint64_t i = 0; i < countOfQuestionMark; ++i) {
-            stmt->BindParams(GetDeviceId(fileId));
         }
         auto resultSet = stmt->ExecuteQuery();
         if (resultSet == nullptr) {
@@ -2997,7 +3082,7 @@ std::vector<Protocol::SimpleSlice> DbTraceDataBase::QueryThreadByPid(const Metad
     return completeSlice;
 }
 
-void DbTraceDataBase::Reset() { stringsCache.clear(); }
+void DbTraceDataBase::Reset() { ClearStringsCache(); }
 
 bool DbTraceDataBase::FillDictMap(LightSliceCache& cache, const Protocol::SearchAllSliceParams& params, std::unordered_set<int32_t>& matchedIds)
 {

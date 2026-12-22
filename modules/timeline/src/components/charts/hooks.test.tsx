@@ -62,6 +62,32 @@ RenderHookResult<StatusData[], unknown> & {
 };
 
 describe('useData', () => {
+    it('reloads the current summary when another rank clears the cache at the same duration', async () => {
+        jest.useFakeTimers();
+        try {
+            const cache = new SimpleCache();
+            const session = Object.assign(createSession(), { simpleCache: cache, isFullDb: true, isParserLoading: true });
+            const unit = Object.assign(createUnit(), { name: 'Process' as const });
+            const pending: Array<(rows: StatusData[]) => void> = [];
+            const mapFunc = jest.fn(() => new Promise<StatusData[]>(resolve => pending.push(resolve)));
+            const hook = renderHook(() => useData<'status'>({
+                session, unit, metadata: unit.metadata, width: 100, mapFunc, refetchOnDomainChange: false,
+            }));
+            cache.clear();
+            hook.rerender();
+            act(() => { jest.advanceTimersByTime(200); });
+            expect(mapFunc).toHaveBeenCalledTimes(1);
+            cache.clear();
+            session.isParserLoading = false;
+            hook.rerender();
+            await act(async () => { pending[1]([{ name: 'new' } as StatusData]); });
+            await act(async () => { pending[0]([]); });
+            expect(hook.result.current[0].name).toBe('new');
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
     it('skips hidden previews and rejects a late summary after re-expansion', async () => {
         const session = createSession();
         const unit = createUnit();

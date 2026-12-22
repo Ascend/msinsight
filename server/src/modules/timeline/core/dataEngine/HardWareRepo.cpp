@@ -22,6 +22,7 @@
 #include "DataBaseManager.h"
 #include "NumberUtil.h"
 #include "HardWareRepo.h"
+#include "ImportArtifactStore.h"
 #include "LaneBlocks.h"
 namespace Dic::Module::Timeline {
 void HardWareRepo::QuerySimpleSliceWithOutNameByTrackId(
@@ -38,6 +39,7 @@ void HardWareRepo::QuerySimpleSliceWithOutNameByTrackId(
         ServerLog::Warn("hardWare open database is failed");
         return;
     }
+    ImportArtifactStore::EnsureMonitorTaskIndex(*database);
     if (trackInfo.threadId.find('_') == std::string::npos &&
         LaneBlocks::Read(*database, "T:" + trackInfo.deviceId + ":" + trackInfo.threadId, sliceQuery, sliceVec)) {
         return;

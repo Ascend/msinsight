@@ -457,6 +457,36 @@ TEST_F(ParserFactoryTest, GetImportTypeDbTest) {
 #endif
 }
 
+TEST_F(ParserFactoryTest, ClusterDatabaseDoesNotHideTextRanks) {
+    const auto root = CreateStableTempDirectoryWithFiles({});
+    ASSERT_FALSE(root.empty());
+    const auto cluster = FileUtil::SplicePath(root, "cluster_analysis_output");
+    const auto rank = FileUtil::SplicePath(root, "rank_2_ascend_pt", "ASCEND_PROFILER_OUTPUT");
+    ASSERT_TRUE(std::filesystem::create_directories(cluster));
+    ASSERT_TRUE(std::filesystem::create_directories(rank));
+    const auto db = FileUtil::SplicePath(cluster, "cluster_analysis.db");
+    ASSERT_TRUE(std::ofstream(db).is_open());
+    EXPECT_EQ(ParserFactory::GetImportType(root).second, ParserType::DB);
+    std::ofstream(FileUtil::SplicePath(rank, "trace_view.json")) << "[]";
+    EXPECT_EQ(ParserFactory::GetImportType(root).second, ParserType::JSON);
+    EXPECT_EQ(ParserFactory::GetImportType(db).second, ParserType::DB);
+    ASSERT_TRUE(std::ofstream(FileUtil::SplicePath(rank, "ascend_pytorch_profiler_2.db")).is_open());
+    EXPECT_EQ(ParserFactory::GetImportType(root).second, ParserType::DB);
+}
+
+TEST_F(ParserFactoryTest, NativeSidecarIsNotAnImportSource) {
+    const std::string cache = "ascend_pytorch_profiler_0_mindstudio_insight_cache.db";
+    const auto root = CreateStableTempDirectoryWithFiles({cache});
+    ASSERT_FALSE(root.empty());
+    EXPECT_EQ(ParserFactory::GetImportType(FileUtil::SplicePath(root, cache)).second, ParserType::OTHER);
+    EXPECT_FALSE(ProjectParserFtrace::IsFtraceDbFile("ftrace_data_mindstudio_insight_cache.db"));
+    EXPECT_NE(ParserFactory::GetImportType(root).second, ParserType::DB);
+    std::ofstream(FileUtil::SplicePath(root, "trace_view.json")) << "[]";
+    EXPECT_EQ(ParserFactory::GetImportType(root).second, ParserType::JSON);
+    ASSERT_TRUE(std::ofstream(FileUtil::SplicePath(root, "ascend_pytorch_profiler_0.db")).is_open());
+    EXPECT_EQ(ParserFactory::GetImportType(root).second, ParserType::DB);
+}
+
 TEST_F(ParserFactoryTest, GetImportTypeDbClusterTest) {
 #ifdef __linux__
     std::string currPath = Dic::FileUtil::GetCurrPath();

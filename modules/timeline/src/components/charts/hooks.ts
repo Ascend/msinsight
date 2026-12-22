@@ -109,7 +109,8 @@ export const useData = <T extends ArrayChartType>({
     const textTrace = unit.name === 'Thread' && hasTextTraceSource(metadata);
     const dbThread = unit.name === 'Thread' && session.isFullDb && !textTrace && isNativeLane((metadata ?? {}) as ThreadTraceRequest);
     const native = dbThread && session.phase === 'download' && !session.isParserLoading && !session.isPending;
-    const guarded = textTrace || dbThread;
+    // A later rank can invalidate a pending summary without changing the viewport or duration.
+    const guarded = textTrace || dbThread || !refetchOnDomainChange;
     const revision = (): string | number | undefined => textTrace
         ? session.simpleCache?.getThreadTraceRevision?.(metadata) ?? session.simpleCache?.threadTraceRevision
         : session.simpleCache?.threadTraceRevision;
@@ -160,6 +161,11 @@ export const useData = <T extends ArrayChartType>({
         };
         const last = previous.current;
         previous.current = { unit, start: dataDomainStart, end: dataDomainEnd };
+        if (!refetchOnDomainChange && session.isFullDb && session.isParserLoading) {
+            // Coalesce invalidations during a burst of rank registrations.
+            const pending = setTimeout(() => { void load(); }, 180);
+            return () => { active = false; clearTimeout(pending); };
+        }
         // 首次挂载立即加载，连续拖动时合并请求并限制最长推迟时间。
         if (native && offlineViewport && refetchOnDomainChange && last?.unit === unit &&
             (last.start !== dataDomainStart || last.end !== dataDomainEnd)) {

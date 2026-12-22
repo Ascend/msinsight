@@ -25,6 +25,75 @@ const response = (id = 'slice', count = 1): ThreadTraceResponse => ({
 });
 
 describe('session thread trace cache', () => {
+    it.each([
+        [undefined, 1],
+        [{ jsHeapSizeLimit: 512 * 1024 * 1024, usedJSHeapSize: 500 * 1024 * 1024 }, 2],
+        [{ jsHeapSizeLimit: 512 * 1024 * 1024, usedJSHeapSize: 100 * 1024 * 1024 }, 1],
+        [{ jsHeapSizeLimit: NaN, usedJSHeapSize: 0 }, 1],
+    ])('uses optional heap telemetry without requiring it on other browsers (%o)', async (memory, calls) => {
+        const descriptor = Object.getOwnPropertyDescriptor(performance, 'memory');
+        Object.defineProperty(performance, 'memory', { configurable: true, value: memory });
+        try {
+            const cache = new ThreadTraceCache();
+            const load = jest.fn().mockResolvedValue(response());
+            await cache.fetch('lane', load);
+            await cache.fetch('lane', load);
+            expect(load).toHaveBeenCalledTimes(calls);
+        } finally {
+            if (descriptor !== undefined) {
+                Object.defineProperty(performance, 'memory', descriptor);
+            } else {
+                Reflect.deleteProperty(performance, 'memory');
+            }
+        }
+    });
+
+    it('releases retained results under pressure without invalidating live responses or blocking queries', async () => {
+        let budget = 4096;
+        const cache = new ThreadTraceCache({ entries: 4, slices: 10, estimatedBytes: 4096 }, () => budget);
+        const load = jest.fn().mockResolvedValue(response());
+        const active = await cache.fetch('lane', load);
+        await cache.fetch('lane', load);
+        expect(load).toHaveBeenCalledTimes(1);
+        budget = 0;
+        expect(await cache.fetch('lane', load)).toBe(active);
+        expect(await cache.fetch('lane', load)).toBe(active);
+        expect(load).toHaveBeenCalledTimes(3);
+        expect(active?.data[0][0].depth).toBe(0);
+        budget = 4096;
+        await cache.fetch('lane', load);
+        await cache.fetch('lane', load);
+        expect(load).toHaveBeenCalledTimes(4);
+    });
+
+    it('checks admission again when an in-flight response completes under pressure', async () => {
+        let budget = 4096;
+        const cache = new ThreadTraceCache(undefined, () => budget);
+        let finish!: (data: ThreadTraceResponse) => void;
+        const pending = cache.fetch('lane', () => new Promise(resolve => { finish = resolve; }));
+        await Promise.resolve();
+        budget = 0;
+        finish(response('completed'));
+        expect((await pending)?.data[0][0].id).toBe('completed');
+        const load = jest.fn().mockResolvedValue(response('fresh'));
+        expect((await cache.fetch('lane', load))?.data[0][0].id).toBe('fresh');
+        expect(load).toHaveBeenCalledTimes(1);
+    });
+
+    it('shrinks the existing LRU instead of adding a second retained copy', async () => {
+        let budget = 4096;
+        const cache = new ThreadTraceCache(undefined, () => budget);
+        const load = jest.fn().mockResolvedValue(response());
+        await cache.fetch('a', load);
+        await cache.fetch('b', load);
+        await cache.fetch('a', load);
+        budget = 700;
+        await cache.fetch('a', load);
+        expect(load).toHaveBeenCalledTimes(2);
+        await cache.fetch('b', load);
+        expect(load).toHaveBeenCalledTimes(3);
+    });
+
     it.each([response(), { data: [], maxDepth: 0, currentMaxDepth: 0 }])('shares in-flight work and retains complete or empty responses (%o)', async data => {
         const cache = new ThreadTraceCache();
         const load = jest.fn().mockResolvedValue(data);

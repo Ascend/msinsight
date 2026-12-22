@@ -26,9 +26,44 @@
 #include "TrackInfoManager.h"
 #include "FullDbEnumUtil.h"
 #include "TextTraceDatabase.h"
+#include "FileUtil.h"
+#include <type_traits>
+#include "ImportArtifactStore.h"
+#include "TextModelIdSummary.h"
 
 // clang-format off
 namespace {
+// 按完整表结构判断兼容性，不依赖构建时间戳或单一表名。
+bool MatchesTextTable(Dic::Module::Database &database, const std::string &table,
+    const std::string &required, const std::string &optional = "") {
+    auto statement = database.CreatPreparedStatement(
+        "SELECT type FROM sqlite_master WHERE name=?");
+    if (statement == nullptr) {
+        return false;
+    }
+    statement->BindParams(table);
+    auto rows = statement->ExecuteQuery();
+    if (rows == nullptr || !rows->Next() || rows->GetString(0) != "table") {
+        return false;
+    }
+    rows.reset();
+    statement = database.CreatPreparedStatement("PRAGMA table_xinfo('" + table + "')");
+    rows = statement == nullptr ? nullptr : statement->ExecuteQuery();
+    if (rows == nullptr) {
+        return false;
+    }
+    std::string actual;
+    while (rows->Next()) {
+        if (rows->GetInt32("notnull") != 0 || rows->GetInt32("hidden") != 0) {
+            return false;
+        }
+        actual += rows->GetString("name") + ":" + rows->GetString("type") + ":" +
+            std::to_string(rows->GetInt32("pk")) + ";";
+    }
+    return rows->GetErrorCode() == SQLITE_DONE &&
+        (actual == required || (!optional.empty() && actual == required + optional));
+}
+
     Trace::Slice ConvertSliceDtoToTraceSlice(const SliceDto& dto) {
         Trace::Slice slice;
         slice.ts = dto.timestamp;          // timestamp → ts
@@ -90,10 +125,115 @@ TextTraceDatabase::~TextTraceDatabase() {
 }
 
 bool TextTraceDatabase::OpenDb(const std::string &dbPath, bool clearAllTable) {
-    if (!Database::OpenDb(dbPath, clearAllTable)) {
+    // 清空操作不可逆，即使显式重建也要先校验旧库结构。
+    if (!Database::OpenDb(dbPath, false)) {
         return false;
     }
-    return SetConfig() && EnsureSliceGroupIdColumn() && CheckAndResetDatabaseOnVersionChange();
+    const bool success = RunExclusive([&]() {
+        auto statement = CreatPreparedStatement(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='view' AND "
+            "name COLLATE NOCASE IN ('slice','thread','process','flow','counter','status_info')");
+        auto rows = statement == nullptr ? nullptr : statement->ExecuteQuery();
+        if (rows == nullptr || !rows->Next() || rows->GetInt32(0) != 0) {
+            ServerLog::Error("Unsupported Text database view layout; existing data has not been cleared: ", dbPath);
+            return false;
+        }
+        rows.reset();
+        statement = CreatPreparedStatement(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%'");
+        rows = statement == nullptr ? nullptr : statement->ExecuteQuery();
+        if (rows == nullptr || !rows->Next()) {
+            return false;
+        }
+        const bool empty = rows->GetInt32(0) == 0;
+        rows.reset();
+        statement.reset();
+        const bool versionChanged = IsDatabaseVersionChange();
+        const auto name = FileUtil::GetFileName(dbPath);
+        const bool service = !clearAllTable && (name == "ms_service_parsed.db" || name == "profiler.db");
+        if (!empty && (versionChanged || clearAllTable) && !HasCompatibleTextSchema() &&
+            !(service && CreatPreparedStatement("SELECT s.timestamp,s.end_time,s.cat,s.depth,t.tid,t.pid,c.timestamp "
+                "FROM slice s JOIN thread t ON s.track_id=t.track_id CROSS JOIN counter c"))) {
+            ServerLog::Error("Unsupported Text database schema; existing data and version have been preserved: ", dbPath);
+            return false;
+        }
+        // 启用 WAL 前设置页面大小；已有文件即使没有表也可能已分配页面。
+        if (empty) {
+            auto pages = CreatPreparedStatement("PRAGMA main.page_count");
+            auto count = pages ? pages->ExecuteQuery() : nullptr;
+            if (!count || !count->Next()) { return false; }
+            const bool fresh = count->GetInt64(0) == 0;
+            count.reset();
+            pages.reset();
+            if (fresh && !ExecSql("PRAGMA main.page_size=16384")) { return false; }
+        }
+        if (!SetConfig()) {
+            return false;
+        }
+        const bool missingGroup = CheckTableExist(sliceTable) && !CheckColumnExist(sliceTable, "group_id");
+        const bool missingParent = CheckTableExist(processTable) && !CheckColumnExist(processTable, "parentPid");
+        if (!clearAllTable && !versionChanged && !missingGroup && !missingParent) {
+            return true;
+        }
+        // 仅在事务中迁移已识别的旧宽表，不按构建版本重置已有库。
+        if (!ExecSql("PRAGMA synchronous=FULL") || !StartImmediateTransaction()) {
+            return false;
+        }
+        bool migrated = (!clearAllTable || DropAllTable()) && EnsureSliceGroupIdColumn();
+        if (migrated && CheckTableExist(processTable) && !CheckColumnExist(processTable, "parentPid")) {
+            migrated = ExecSql("ALTER TABLE process ADD COLUMN parentPid TEXT DEFAULT '0';");
+        }
+        migrated = migrated && (!versionChanged || SetDataBaseVersion()) && EndTransaction();
+        if (!migrated) {
+            RollbackTransaction();
+        }
+        return ExecSql("PRAGMA synchronous=OFF") && migrated;
+    });
+    if (!success) {
+        CloseDb();
+    }
+    return success;
+}
+
+bool TextTraceDatabase::HasCompatibleTextSchema() {
+    if (CheckTableExist("status_info") &&
+        !MatchesTextTable(*this, "status_info", "id:INTEGER:1;key:TEXT:0;value:TEXT:0;")) {
+        return false;
+    }
+    if (!CheckTableExist("slice")) {
+        // A stopped import may contain only status and independently imported CSV data.
+        static const std::map<std::string, std::string> auxiliary = {
+            {"kernel_detail", "step_id,task_id,accelerator_core,start_time,duration,output_formats"},
+            {"operator", "name,allocationTime,releaseTime,streamPtr,deviceId"},
+            {"record", "component,total_allocated,total_reserve,total_active,deviceId,timestamp"},
+            {"memory_record", "component,total_allocated,total_reserve,total_active,deviceId,timestamp"},
+            {"static_op", "opName,modelName,graphId,nodeIndexStart,nodeIndexEnd"},
+            {"module", "component,timestamp,total_reserved,deviceId"}};
+        auto stmt = CreatPreparedStatement("SELECT name,type FROM sqlite_master WHERE type IN ('table','view') "
+            "AND name NOT GLOB 'sqlite_*'");
+        auto tables = stmt ? stmt->ExecuteQuery() : nullptr;
+        if (!tables || !tables->Next()) { return false; }
+        do {
+            if (tables->GetString(1) != "table") { return false; }
+            const auto table = tables->GetString(0);
+            if (table == "status_info") { continue; }
+            auto it = auxiliary.find(table);
+            if (it == auxiliary.end() || !CreatPreparedStatement("SELECT " + it->second + " FROM " + table)) {
+                return false;
+            }
+        } while (tables->Next());
+        return tables->GetErrorCode() == SQLITE_DONE;
+    }
+    return MatchesTextTable(*this, "slice", "id:INTEGER:1;timestamp:INTEGER:0;duration:INTEGER:0;name:TEXT:0;"
+        "depth:INTEGER:0;track_id:INTEGER:0;cat:TEXT:0;args:TEXT:0;cname:TEXT:0;end_time:INTEGER:0;flag_id:TEXT:0;",
+        "group_id:TEXT:0;") &&
+        MatchesTextTable(*this, "thread", "track_id:INTEGER:1;tid:TEXT:0;pid:TEXT:0;thread_name:TEXT:0;"
+            "thread_sort_index:INTEGER:0;") &&
+        MatchesTextTable(*this, "process", "pid:TEXT:1;process_name:TEXT:0;label:TEXT:0;process_sort_index:INTEGER:0;",
+            "parentPid:TEXT:0;") &&
+        (!CheckTableExist("flow") || MatchesTextTable(*this, "flow", "id:INTEGER:1;flow_id:TEXT:0;name:TEXT:0;cat:TEXT:0;track_id:INTEGER:0;"
+            "timestamp:INTEGER:0;type:TEXT:0;")) &&
+        MatchesTextTable(*this, "counter", "id:INTEGER:1;name:TEXT:0;pid:TEXT:0;timestamp:INTEGER:0;cat:TEXT:0;args:TEXT:0;");
 }
 
 bool TextTraceDatabase::InitStmt() {
@@ -144,6 +284,7 @@ bool TextTraceDatabase::InitProcessThreadStmt() {
 }
 
 void TextTraceDatabase::ReleaseStmt() {
+    ClearNativeImportStatementCache();
     if (!initStmt) {
         return;
     }
@@ -161,6 +302,26 @@ void TextTraceDatabase::ReleaseStmt() {
     simulationInsertProcessNameStmt = nullptr;
 }
 
+bool TextTraceDatabase::RunWithNativeImportStatementCache(const std::function<bool()> &work,
+    NativeStatementCacheStatistics &statistics, size_t budget) {
+    return RunExclusive([&]() {
+        if (nativeImportStatements != nullptr) { return false; }
+        NativeImportStatementCache cache(budget);
+        struct Scope {
+            NativeImportStatementCache *&slot;
+            NativeImportStatementCache &cache;
+            NativeStatementCacheStatistics &statistics;
+            ~Scope() { cache.Clear(); statistics = cache.Statistics(); slot = nullptr; }
+        } scope{nativeImportStatements, cache, statistics};
+        nativeImportStatements = &cache;
+        return work();
+    });
+}
+
+void TextTraceDatabase::ClearNativeImportStatementCache() {
+    if (nativeImportStatements) { nativeImportStatements->Clear(); }
+}
+
 bool TextTraceDatabase::SetConfig() {
     // PRAGMA case_sensitive_like=1; 设置数据库大小写敏感。 不会写入数据库的配置，不会造成死锁
     return Database::SetConfig() && ExecSql("PRAGMA case_sensitive_like=1;");
@@ -176,10 +337,17 @@ bool TextTraceDatabase::CreateTable() {
     return ExecSql(sql);
 }
 
-bool TextTraceDatabase::DropTable() const {
-    std::vector<std::string> tables = {sliceTable, threadTable, processTable, flowTable, counterTable};
+bool TextTraceDatabase::DropTable() {
     std::unique_lock<std::recursive_mutex> lock(mutex);
-    return DropSomeTables(tables);
+    if (!UpdateParseStatus(NOT_FINISH_STATUS) || !ImportArtifactStore::Reset(*this) ||
+        !DropSomeTables({sliceTable, threadTable, processTable, flowTable, counterTable,
+            "trace_task_summary", "trace_irq_detail"})) {
+        return false;
+    }
+    for (const auto &unit : FTRACE_STATUS_LIST) {
+        if (!UpdateValueIntoStatusInfoTable(unit, NOT_FINISH_STATUS)) { return false; }
+    }
+    return UpdateValueIntoStatusInfoTable(OPERATOR_DEPTH, NOT_FINISH_STATUS);
 }
 
 bool TextTraceDatabase::EnsureSliceGroupIdColumn()
@@ -195,72 +363,172 @@ bool TextTraceDatabase::EnsureSliceGroupIdColumn()
     return true;
 }
 
-bool TextTraceDatabase::CreateIndex()
+bool TextTraceDatabase::CreateIndex(bool allowMissingFlow)
 {
     auto start = std::chrono::system_clock::now();
     if (!isOpen) {
         ServerLog::Error("Failed to creat index. Database is not open.");
         return false;
     }
-    std::string sql = CREATE_INDEX_SQL;
     std::unique_lock<std::recursive_mutex> lock(mutex);
+    const auto &sql = allowMissingFlow && !CheckTableExist(flowTable) ? CREATE_SLICE_INDEX_SQL : CREATE_INDEX_SQL;
     const bool success = ExecSql(sql);
     auto dur = std::chrono::duration<double, std::milli>(std::chrono::system_clock::now() - start);
     ServerLog::Info("Creating index end. time:", dur.count());
     return success;
 }
 
+bool TextTraceDatabase::CreateNativeImportIndexes() {
+    return RunExclusive([&]() {
+        auto policy = CreatPreparedStatement("PRAGMA cache_size");
+        auto rows = policy ? policy->ExecuteQuery() : nullptr;
+        if (!rows || !rows->Next()) { return false; }
+        const int64_t previous = rows->GetInt64(0);
+        rows.reset(); policy.reset();
+        constexpr int64_t budgetKiB = 64 * 1024;
+        // 不缩小调用方已有的缓存预算。
+        bool enlarge = previous <= 0 && previous > -budgetKiB;
+        if (previous > 0) {
+            auto page = CreatPreparedStatement("PRAGMA page_size");
+            auto size = page ? page->ExecuteQuery() : nullptr;
+            if (!size || !size->Next()) { return false; }
+            const int64_t pageSize = size->GetInt64(0);
+            if (pageSize <= 0) { return false; }
+            enlarge = previous < budgetKiB * 1024 / pageSize;
+        }
+        if (!enlarge) { return CreateIndex(); }
+        // 仅在已验证的 64 MiB 预算下启用，避免放大排序内存。
+        // 模型选择依赖单线程排序，需先恢复原配置。
+        struct SorterWorkers {
+            sqlite3 *connection;
+            int previous;
+            ~SorterWorkers() {
+                if (previous == 0) { sqlite3_limit(connection, SQLITE_LIMIT_WORKER_THREADS, previous); }
+            }
+        } workers{db, sqlite3_limit(db, SQLITE_LIMIT_WORKER_THREADS, -1)};
+        if (workers.previous == 0) { sqlite3_limit(db, SQLITE_LIMIT_WORKER_THREADS, 2); }
+        const auto restoreSql = "PRAGMA cache_size=" + std::to_string(previous);
+        if (!ExecSql("PRAGMA cache_size=-65536")) { return false; }
+        bool indexed = false;
+        try {
+            indexed = CreateIndex();
+        } catch (...) {
+            // 事务回滚不会恢复 PRAGMA 设置，需单独还原。
+            ExecSql(restoreSql);
+            throw;
+        }
+        const bool restored = ExecSql(restoreSql);
+        ServerLog::Info("Native JSON index cache scope. previous:", previous,
+            ", during:-65536, restored:", restored, ", indexed:", indexed);
+        return indexed && restored;
+    });
+}
+
 bool TextTraceDatabase::InsertSlice(const Trace::Slice &event) {
     sliceCache.emplace_back(event);
     if (sliceCache.size() == CACHE_SIZE) {
-        InsertSliceList(sliceCache);
+        if (!InsertSliceList(sliceCache)) {
+            return false;
+        }
         sliceCache.clear();
     }
     return true;
 }
 
 bool TextTraceDatabase::InsertSliceList(const std::vector<Trace::Slice> &eventList) {
-    std::unique_ptr<SqlitePreparedStatement> stmt = nullptr;
-    std::unique_ptr<SqlitePreparedStatement> &refStmt = (eventList.size() == CACHE_SIZE) ? insertSliceStmt : stmt;
-    if (refStmt == nullptr) {
-        refStmt = GetSliceStmt(eventList.size()); // 数据长度不是预设的长度则新建一个对象
-    } else {
-        refStmt->Reset(); // 数据长度是预设长度，需要Reset后再使用
+    return InsertSliceRows(eventList);
+}
+
+bool TextTraceDatabase::InsertNativeSlices(const std::vector<std::reference_wrapper<const Trace::Slice>> &events) {
+    return InsertSliceRows(events);
+}
+
+template<class T, class Insert>
+static bool InsertFactRanges(const std::vector<T> &events, bool split, Insert insert) {
+    if (events.empty()) { return true; }
+    if (!split || events.size() == CACHE_SIZE) { return insert(events.data(), events.size()); }
+    // 复用有限的 SQL 规格，避免为每种尾批长度编译语句。
+    // 借用原始事件，保持行序和批次边界。
+    for (size_t offset = 0; offset < events.size();) {
+        const size_t remaining = events.size() - offset;
+        size_t count = 1;
+        while (count < 512 && count * 2 <= remaining) { count *= 2; }
+        if (!insert(events.data() + offset, count)) { return false; }
+        offset += count;
     }
-    if (refStmt == nullptr) {
+    return true;
+}
+
+template<class T> bool TextTraceDatabase::InsertSliceRows(const std::vector<T> &eventList) {
+    return InsertFactRanges(eventList, nativeImportStatements != nullptr, [&](const T *events, size_t count) {
+        return InsertSliceRange(events, count);
+    });
+}
+
+template<class Prepare>
+static bool PrepareFactStatement(std::unique_ptr<SqlitePreparedStatement> &statement, Prepare prepare) {
+    if (statement) {
+        statement->Reset();
+    } else {
+        statement = prepare();
+    }
+    return statement != nullptr;
+}
+
+static bool ExecuteFactStatement(std::unique_ptr<SqlitePreparedStatement> &statement, bool bound = true) {
+    const bool written = bound && statement->Execute();
+    const bool released = sqlite3_clear_bindings(statement->stmt) == SQLITE_OK;
+    // 清空绑定失败时直接释放，避免持有借用的字符串。
+    if (!released) { statement.reset(); }
+    return written && released;
+}
+
+template<class T> bool TextTraceDatabase::InsertSliceRange(const T *events, size_t count) {
+    // 紧凑语句仅用于借用路径，同样行数的混合批次也要隔离绑定。
+    const bool emptyLabels = nativeImportStatements && std::is_same_v<T, std::reference_wrapper<const Trace::Slice>> &&
+        std::all_of(events, events + count, [](const Trace::Slice &s) {
+            return s.cname.empty() && s.flagId.empty() && s.groupId.empty();
+        });
+    const auto kind = emptyLabels ? NativeInsertKind::SliceEmptyLabels : NativeInsertKind::Slice;
+    const bool fixed = count == CACHE_SIZE && !emptyLabels;
+    std::unique_ptr<SqlitePreparedStatement> stmt = nullptr;
+    NativeStatementMemoryTicket memoryTicket;
+    if (nativeImportStatements && !fixed) {
+        stmt = nativeImportStatements->Take(kind, count, &memoryTicket);
+    }
+    std::unique_ptr<SqlitePreparedStatement> &refStmt = fixed ? insertSliceStmt : stmt;
+    if (!PrepareFactStatement(refStmt, [&]() { return GetSliceStmt(count, emptyLabels); })) {
         ServerLog::Error("Failed to get slice stmt.");
         return false;
     }
-    for (const auto &event : eventList) {
-        // 这里需要极限性能，所以直接调用原生接口
-        sqlite3_bind_int64(refStmt->stmt, refStmt->bindIndex++, event.ts); // 第1个参数
-        sqlite3_bind_int64(refStmt->stmt, refStmt->bindIndex++, event.dur); // 第2个参数
-        sqlite3_bind_text(
-            refStmt->stmt, refStmt->bindIndex++, event.name.c_str(), event.name.size(), SQLITE_STATIC); // 第3个参数
-        sqlite3_bind_int64(refStmt->stmt, refStmt->bindIndex++, static_cast<int64_t>(event.trackId)); // 第4个参数
-        if (event.cat.has_value()) {
-            sqlite3_bind_text(refStmt->stmt, refStmt->bindIndex++, event.cat.value().c_str(), event.cat.value().size(),
-                SQLITE_STATIC); // 第5个参数
-        } else {
-            sqlite3_bind_null(refStmt->stmt, refStmt->bindIndex++); // 第5个参数
-        }
-        if (event.args.has_value()) {
-            sqlite3_bind_text(refStmt->stmt, refStmt->bindIndex++, event.args.value().c_str(),
-                event.args.value().size(), SQLITE_STATIC); // 第6个参数
-        } else {
-            sqlite3_bind_null(refStmt->stmt, refStmt->bindIndex++); // 第6个参数
-        }
-        sqlite3_bind_text(
-            refStmt->stmt, refStmt->bindIndex++, event.cname.c_str(), event.cname.size(), SQLITE_STATIC); // 第7个参数
-        sqlite3_bind_int64(refStmt->stmt, refStmt->bindIndex++, event.end); // 第8个参数
-        sqlite3_bind_text(
-            refStmt->stmt, refStmt->bindIndex++, event.flagId.c_str(), event.flagId.size(), SQLITE_STATIC); // 第9个参数
-        sqlite3_bind_text(refStmt->stmt, refStmt->bindIndex++, event.groupId.c_str(), event.groupId.size(), SQLITE_STATIC); // 第10个参数
-    }
     std::unique_lock<std::recursive_mutex> lock(mutex);
-    if (!refStmt->Execute()) {
-        ServerLog::Error("Insert slice data fail. ", refStmt->GetErrorMessage());
+    const bool bound = [&]() {
+        auto *statement = refStmt->stmt;
+        int index = 1;
+        auto number = [&](int64_t value) { return sqlite3_bind_int64(statement, index++, value) == SQLITE_OK; };
+        // 新语句和清空后的语句均以 NULL 为初值。
+        auto skipNull = [&]() { ++index; return true; };
+        auto text = [&](const std::string &value) {
+            return sqlite3_bind_text64(statement, index++, value.c_str(), value.size(), SQLITE_STATIC, SQLITE_UTF8) == SQLITE_OK;
+        };
+        for (size_t i = 0; i < count; ++i) {
+            const Trace::Slice &event = events[i];
+            if (!number(event.ts) || !number(event.dur) || !text(event.name) ||
+                !number(static_cast<int64_t>(event.trackId)) || !(event.cat ? text(*event.cat) : skipNull()) ||
+                !(event.args ? text(*event.args) : skipNull()) || (!emptyLabels && !text(event.cname)) ||
+                !number(event.end) || (!emptyLabels && (!text(event.flagId) || !text(event.groupId))) ||
+                !(event.depth ? number(*event.depth) : skipNull())) {
+                return false;
+            }
+        }
+        return true;
+    }();
+    if (!ExecuteFactStatement(refStmt, bound)) {
+        ServerLog::Error("Insert slice data fail. ", sqlite3_errmsg(db));
         return false;
+    }
+    if (nativeImportStatements && !fixed) {
+        nativeImportStatements->Put(kind, count, std::move(stmt), memoryTicket);
     }
     return true;
 }
@@ -275,6 +543,10 @@ bool TextTraceDatabase::ReplaceAllSlices(const std::vector<SliceDto> &slices) {
 
     // ===== 2. 全程加锁 + 事务 =====
     std::unique_lock<std::recursive_mutex> lock(mutex); // 与 InsertSliceList 递归锁兼容
+    if (!UpdateValueIntoStatusInfoTable(OPERATOR_DEPTH, NOT_FINISH_STATUS) ||
+        !ExecSql("DROP TABLE IF EXISTS INSIGHT_IMPORT_TEXT_DEPTH; DROP TABLE IF EXISTS INSIGHT_IMPORT_TEXT_TIME")) {
+        return false;
+    }
 
     if (sqlite3_exec(db, "BEGIN", nullptr, nullptr, nullptr) != SQLITE_OK) {
         ServerLog::Error("Begin transaction failed: ", sqlite3_errmsg(db));
@@ -310,12 +582,14 @@ bool TextTraceDatabase::ReplaceAllSlices(const std::vector<SliceDto> &slices) {
     return false;
 }
 
-std::unique_ptr<SqlitePreparedStatement> TextTraceDatabase::GetSliceStmt(uint64_t paramLen) {
+std::unique_ptr<SqlitePreparedStatement> TextTraceDatabase::GetSliceStmt(uint64_t paramLen, bool emptyLabels) {
+    const char *tuple = emptyLabels ? "(?,?,?,?,?,?,'',?,'','',?)" : "(?,?,?,?,?,?,?,?,?,?,?)";
     std::string sql = "INSERT INTO " + sliceTable +
-        " (timestamp, duration, name, track_id, cat, args, cname, end_time, flag_id, group_id) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?)";
-    for (uint64_t i = 0; i < paramLen - 1; ++i) {
-        sql.append(",(?,?,?,?,?,?,?,?,?,?)");
+        " (timestamp, duration, name, track_id, cat, args, cname, end_time, flag_id, group_id, depth) "
+        "VALUES ";
+    for (uint64_t i = 0; i < paramLen; ++i) {
+        if (i) { sql += ','; }
+        sql += tuple;
     }
     return CreatPreparedStatement(sql);
 }
@@ -436,31 +710,61 @@ bool TextTraceDatabase::UpdateThreadSortIndex(const Trace::MetaData &event) {
 bool TextTraceDatabase::InsertFlow(const Trace::Flow &event) {
     flowCache.emplace_back(event);
     if (flowCache.size() == CACHE_SIZE) {
-        InsertFlowList(flowCache);
+        if (!InsertFlowList(flowCache)) {
+            return false;
+        }
         flowCache.clear();
     }
     return true;
 }
 
 bool TextTraceDatabase::InsertFlowList(const std::vector<Trace::Flow> &eventList) {
-    std::unique_ptr<SqlitePreparedStatement> stmt;
-    std::unique_ptr<SqlitePreparedStatement> &refStmt = (eventList.size() == CACHE_SIZE) ? insertFlowStmt : stmt;
-    if (refStmt == nullptr) {
-        refStmt = GetFlowStmt(eventList.size()); // 数据长度不是预设的长度则新建一个对象
-    } else {
-        refStmt->Reset(); // 数据长度是预设长度，需要Reset后再使用
+    // 仅在事务内拆分，确保尾批失败时能整体回滚。
+    // 小批次直接复用语句，避免额外执行开销。
+    constexpr size_t directRows = 16;
+    const bool split = nativeImportStatements && eventList.size() > directRows && eventList.size() != CACHE_SIZE &&
+        sqlite3_get_autocommit(db) == 0;
+    return InsertFactRanges(eventList, split, [&](const Trace::Flow *events, size_t count) {
+        return InsertFlowRange(events, count);
+    });
+}
+
+static bool BindFlowRows(sqlite3_stmt *stmt, const Trace::Flow *events, size_t count) {
+    int index = 1;
+    // 执行完成前由调用方持有字符串，部分绑定失败时也要清空。
+    auto text = [&](const std::string &value) {
+        return sqlite3_bind_text64(stmt, index++, value.c_str(), value.size(), SQLITE_STATIC, SQLITE_UTF8) == SQLITE_OK;
+    };
+    for (size_t i = 0; i < count; ++i) {
+        const auto &event = events[i];
+        const auto track = static_cast<int64_t>(std::min<uint64_t>(event.trackId, INT64_MAX));
+        if (!text(event.flowId) || !text(event.name) || sqlite3_bind_int64(stmt, index++, track) != SQLITE_OK ||
+            sqlite3_bind_int64(stmt, index++, event.ts) != SQLITE_OK ||
+            !(event.cat ? text(*event.cat) : sqlite3_bind_null(stmt, index++) == SQLITE_OK) || !text(event.type)) {
+            return false;
+        }
     }
-    if (refStmt == nullptr) {
+    return true;
+}
+
+bool TextTraceDatabase::InsertFlowRange(const Trace::Flow *events, size_t count) {
+    std::unique_ptr<SqlitePreparedStatement> stmt;
+    NativeStatementMemoryTicket memoryTicket;
+    if (nativeImportStatements && count != CACHE_SIZE) {
+        stmt = nativeImportStatements->Take(NativeInsertKind::Flow, count, &memoryTicket);
+    }
+    auto &refStmt = count == CACHE_SIZE ? insertFlowStmt : stmt;
+    if (!PrepareFactStatement(refStmt, [&]() { return GetFlowStmt(count); })) {
         ServerLog::Error("Failed to get flow stmt.");
         return false;
     }
-    for (const auto &event : eventList) {
-        refStmt->BindParams(event.flowId, event.name, event.trackId, event.ts, event.cat, event.type);
-    }
     std::unique_lock<std::recursive_mutex> lock(mutex);
-    if (!refStmt->Execute()) {
-        ServerLog::Error("Insert flow fail. ", refStmt->GetErrorMessage());
+    if (!ExecuteFactStatement(refStmt, BindFlowRows(refStmt->stmt, events, count))) {
+        ServerLog::Error("Insert flow fail. ", sqlite3_errmsg(db));
         return false;
+    }
+    if (nativeImportStatements && count != CACHE_SIZE) {
+        nativeImportStatements->Put(NativeInsertKind::Flow, count, std::move(stmt), memoryTicket);
     }
     return true;
 }
@@ -477,7 +781,9 @@ std::unique_ptr<SqlitePreparedStatement> TextTraceDatabase::GetFlowStmt(uint64_t
 bool TextTraceDatabase::InsertCounter(const Trace::Counter &event) {
     counterCache.emplace_back(event);
     if (counterCache.size() == CACHE_SIZE) {
-        InsertCounterList(counterCache);
+        if (!InsertCounterList(counterCache)) {
+            return false;
+        }
         counterCache.clear();
     }
     return true;
@@ -485,13 +791,12 @@ bool TextTraceDatabase::InsertCounter(const Trace::Counter &event) {
 
 bool TextTraceDatabase::InsertCounterList(const std::vector<Trace::Counter> &eventList) {
     std::unique_ptr<SqlitePreparedStatement> stmt;
-    std::unique_ptr<SqlitePreparedStatement> &refStmt = (eventList.size() == CACHE_SIZE) ? insertCounterStmt : stmt;
-    if (refStmt == nullptr) {
-        refStmt = GetCounterStmt(eventList.size()); // 数据长度不是预设的长度则新建一个对象
-    } else {
-        refStmt->Reset(); // 数据长度是预设长度，需要Reset后再使用
+    NativeStatementMemoryTicket memoryTicket;
+    if (nativeImportStatements && eventList.size() != CACHE_SIZE) {
+        stmt = nativeImportStatements->Take(NativeInsertKind::Counter, eventList.size(), &memoryTicket);
     }
-    if (refStmt == nullptr) {
+    std::unique_ptr<SqlitePreparedStatement> &refStmt = (eventList.size() == CACHE_SIZE) ? insertCounterStmt : stmt;
+    if (!PrepareFactStatement(refStmt, [&]() { return GetCounterStmt(eventList.size()); })) {
         ServerLog::Error("Failed to get counter stmt.");
         return false;
     }
@@ -499,9 +804,12 @@ bool TextTraceDatabase::InsertCounterList(const std::vector<Trace::Counter> &eve
         refStmt->BindParams(event.name, event.pid, event.ts, event.cat, event.args);
     }
     std::unique_lock<std::recursive_mutex> lock(mutex);
-    if (!refStmt->Execute()) {
+    if (!ExecuteFactStatement(refStmt)) {
         ServerLog::Error("Insert counter data fail. ", sqlite3_errmsg(db));
         return false;
+    }
+    if (nativeImportStatements && eventList.size() != CACHE_SIZE) {
+        nativeImportStatements->Put(NativeInsertKind::Counter, eventList.size(), std::move(stmt), memoryTicket);
     }
     return true;
 }
@@ -847,7 +1155,14 @@ std::vector<SimpleSlice> TextTraceDatabase::QuerySimpleSliceByFlagAndTrackId(
 bool TextTraceDatabase::QueryUnitsMetadata(
     const std::string &fileId, std::vector<std::unique_ptr<Protocol::UnitTrack>> &metaData) {
     std::map<uint64_t, uint32_t> ordinaryDepths;
-    auto ordinaryStmt = CreatPreparedStatement(
+    std::unique_lock<std::recursive_mutex> lock(mutex);
+    const auto depthQuery = [&](const std::string &name, const std::string &summary, const std::string &source) {
+        if (CheckTableExist("INSIGHT_IMPORT_TEXT_DEPTH") && ImportArtifactStore::IsCurrent(*this)) {
+            if (auto stmt = CreatPreparedStatement(summary)) { return stmt; }
+        }
+        return ImportArtifactStore::Prepare(*this, name, source);
+    };
+    auto ordinaryStmt = depthQuery("text_track_depth", "SELECT track_id,maxDepth FROM INSIGHT_IMPORT_TEXT_DEPTH WHERE kind=0",
         "SELECT track_id, COALESCE(MAX(depth) + 1, 0) AS maxDepth FROM slice "
         "WHERE cat IS NULL OR cat != 'python_function' GROUP BY track_id");
     if (ordinaryStmt != nullptr) {
@@ -858,11 +1173,11 @@ bool TextTraceDatabase::QueryUnitsMetadata(
     }
 
     std::map<std::pair<std::string, std::string>, uint32_t> pythonThreadDepths;
-    std::string pythonPidSql =
+    auto pythonStmt = depthQuery("text_python_depth",
+        "SELECT t.pid,t.tid,MAX(s.maxDepth) AS maxDepth FROM INSIGHT_IMPORT_TEXT_DEPTH s "
+        "JOIN thread t ON s.track_id=t.track_id WHERE s.kind=1 GROUP BY t.pid,t.tid",
         "SELECT t.pid, t.tid, COALESCE(MAX(s.depth) + 1, 0) AS maxDepth "
-        "FROM slice s JOIN thread t ON s.track_id = t.track_id WHERE s.cat = 'python_function' "
-        "GROUP BY t.pid, t.tid";
-    auto pythonStmt = CreatPreparedStatement(pythonPidSql);
+        "FROM slice s JOIN thread t ON s.track_id = t.track_id WHERE s.cat = 'python_function' GROUP BY t.pid, t.tid");
     if (pythonStmt != nullptr) {
         auto pythonRs = pythonStmt->ExecuteQuery();
         while (pythonRs != nullptr && pythonRs->Next()) {
@@ -870,6 +1185,7 @@ bool TextTraceDatabase::QueryUnitsMetadata(
                 pythonRs->GetUint32("maxDepth");
         }
     }
+    lock.unlock();
     std::string pythonStackMetaType = ENUM_TO_STR(PROCESS_TYPE::PYTHON_STACK).value_or("");
 
     std::vector<Process> processes = QueryAllProcess();
@@ -1131,10 +1447,10 @@ std::map<std::string, std::vector<Thread>> TextTraceDatabase::QueryAllThreadInfo
 std::map<std::string, std::string> TextTraceDatabase::QueryAllModelIdOfAscendHardwareThreads() {
     std::map<std::string, std::string> res;
     // INSTR: 比 like 语句更快的子字符串搜索方法
-    const std::string sql = "select thread.tid, thread.track_id, slice.args from slice join thread on "
-                            "slice.track_id = thread.track_id where INSTR(LOWER(slice.args), 'model id') > 0 "
-                            "and thread.thread_name like 'Stream%' group by thread.track_id;";
-    const auto stmt = CreatPreparedStatement(sql);
+    if (ImportArtifactStore::ReadTextModelIds(*this, GetValueFromStatusInfoTable(timelineParseStatus), res)) {
+        return res;
+    }
+    const auto stmt = ImportArtifactStore::Prepare(*this, "text_model_ids", TEXT_MODEL_ID_SQL);
     if (stmt == nullptr) {
         ServerLog::Error("Query all model id of ascend hardware thread failed!.");
         return res;
@@ -1168,7 +1484,7 @@ std::map<std::string, std::string> TextTraceDatabase::QueryAllModelIdOfAscendHar
 std::map<std::pair<std::string, std::string>, std::string> TextTraceDatabase::QueryAllCounterInfo() {
     std::map<std::pair<std::string, std::string>, std::string> res;
     std::string sql = "SELECT pid,name, args FROM counter group by pid, name";
-    auto stmt = CreatPreparedStatement(sql);
+    auto stmt = ImportArtifactStore::Prepare(*this, "text_counter_metadata", sql);
     if (stmt == nullptr) {
         ServerLog::Error("Query all counter info failed!.");
         return res;
@@ -1215,8 +1531,10 @@ std::vector<std::string> TextTraceDatabase::GetCounterDataType(const std::string
 }
 
 bool TextTraceDatabase::QueryExtremumTimestamp(uint64_t &min, uint64_t &max) {
-    std::string sql = QUERY_EXETREME_TIME_SQL;
-    auto stmt = CreatPreparedStatement(sql);
+    std::unique_lock<std::recursive_mutex> lock(mutex);
+    auto stmt = CheckTableExist("INSIGHT_IMPORT_TEXT_TIME") && ImportArtifactStore::IsCurrent(*this)
+        ? CreatPreparedStatement("SELECT totalMinTimestamp,totalMaxTimestamp FROM INSIGHT_IMPORT_TEXT_TIME") : nullptr;
+    if (!stmt) { stmt = ImportArtifactStore::Prepare(*this, "text_time_range", QUERY_EXETREME_TIME_SQL); }
     if (stmt == nullptr) {
         ServerLog::Error("Query extremum timestamp failed!.");
         return false;
@@ -1233,37 +1551,59 @@ bool TextTraceDatabase::QueryExtremumTimestamp(uint64_t &min, uint64_t &max) {
     return true;
 }
 
-void TextTraceDatabase::CommitData() {
+void TextTraceDatabase::DiscardPendingImportData() {
+    sliceCache.clear();
+    flowCache.clear();
+    counterCache.clear();
+    simulationThreadInfoCache.clear();
+    simulationProcessInfoCache.clear();
+    ReleaseStmt();
+}
+
+bool TextTraceDatabase::CommitData() {
     if (!sliceCache.empty()) {
-        InsertSliceList(sliceCache);
+        if (!InsertSliceList(sliceCache)) {
+            return false;
+        }
         sliceCache.clear();
     }
     if (!flowCache.empty()) {
-        InsertFlowList(flowCache);
+        if (!InsertFlowList(flowCache)) {
+            return false;
+        }
         flowCache.clear();
     }
     if (!counterCache.empty()) {
-        InsertCounterList(counterCache);
+        if (!InsertCounterList(counterCache)) {
+            return false;
+        }
         counterCache.clear();
     }
     if (!simulationThreadInfoCache.empty()) {
-        InsertSimulationThreadList();
+        if (!InsertSimulationThreadList()) {
+            return false;
+        }
         simulationThreadInfoCache.clear();
     }
     if (!simulationProcessInfoCache.empty()) {
-        InsertSimulationProcessList();
+        if (!InsertSimulationProcessList()) {
+            return false;
+        }
         simulationProcessInfoCache.clear();
     }
     if (!traceTaskSummaryCache.empty()) {
-        if (InsertTraceTaskSummaryList(traceTaskSummaryCache)) {
-            traceTaskSummaryCache.clear();
+        if (!InsertTraceTaskSummaryList(traceTaskSummaryCache)) {
+            return false;
         }
+        traceTaskSummaryCache.clear();
     }
     if (!traceIrqDetailCache.empty()) {
-        if (InsertTraceIrqDetailList(traceIrqDetailCache)) {
-            traceIrqDetailCache.clear();
+        if (!InsertTraceIrqDetailList(traceIrqDetailCache)) {
+            return false;
         }
+        traceIrqDetailCache.clear();
     }
+    return true;
 }
 
 uint32_t TextTraceDatabase::SearchSliceNameCount(const Protocol::SearchCountParams &params) {
@@ -2247,7 +2587,31 @@ bool TextTraceDatabase::QueryAICpuOpCanBeOptimized(const Protocol::KernelDetails
 }
 
 bool TextTraceDatabase::UpdateParseStatus(const std::string &status) {
-    return UpdateValueIntoStatusInfoTable(timelineParseStatus, status);
+    if (status == NOT_FINISH_STATUS) {
+        return UpdateValueIntoStatusInfoTable(timelineParseStatus, status);
+    }
+    return RunExclusive([&]() {
+        auto stmt = CreatPreparedStatement("PRAGMA synchronous");
+        auto rows = stmt == nullptr ? nullptr : stmt->ExecuteQuery();
+        if (rows == nullptr || !rows->Next()) {
+            return false;
+        }
+        const int policy = rows->GetInt32(0);
+        rows.reset();
+        stmt.reset();
+        if (!ExecSql("PRAGMA synchronous=FULL")) {
+            return false;
+        }
+        bool success = StartImmediateTransaction();
+        if (success) {
+            success = UpdateValueIntoStatusInfoTable(timelineParseStatus, status) && EndTransaction();
+            if (!success) {
+                RollbackTransaction();
+            }
+        }
+        const bool restored = ExecSql("PRAGMA synchronous=" + std::to_string(policy));
+        return success && restored;
+    });
 }
 
 bool TextTraceDatabase::HasFinishedParseLastTime(const std::string &statuInfo) {
@@ -2583,8 +2947,7 @@ bool TextTraceDatabase::DeleteEmptyThread() {
                       "    SELECT 1 FROM slice WHERE slice.track_id = thread.track_id"
                       ") AND NOT EXISTS (SELECT 1 FROM counter WHERE counter.name = thread.tid);";
     std::unique_lock<std::recursive_mutex> lock(mutex);
-    ExecSql(sql);
-    return true;
+    return ExecSql(sql);
 }
 
 bool TextTraceDatabase::DeleteEmptyFlow() {
@@ -2597,8 +2960,7 @@ bool TextTraceDatabase::DeleteEmptyFlow() {
                       "    SELECT 1 FROM slice WHERE slice.track_id = flow.track_id"
                       ");";
     std::unique_lock<std::recursive_mutex> lock(mutex);
-    ExecSql(sql);
-    return true;
+    return ExecSql(sql);
 }
 
 std::vector<std::pair<std::string, std::string>> TextTraceDatabase::QueryTableDataNameList() {

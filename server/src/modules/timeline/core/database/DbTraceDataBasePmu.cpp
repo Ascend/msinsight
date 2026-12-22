@@ -12,6 +12,7 @@
 #include "DbTraceDataBase.h"
 #include "PmuCounterRepository.h"
 #include "RankLaneMergeCoordinator.h"
+#include "ImportArtifactStore.h"
 #include <filesystem>
 #include <map>
 
@@ -21,7 +22,7 @@ void DbTraceDataBase::ExtendPmuTimeRange(uint64_t &min, uint64_t &max) {
     if (!repository.DetectCapabilities().available) {
         return;
     }
-    auto statement = CreatPreparedStatement(
+    auto statement = Timeline::ImportArtifactStore::Prepare(*this, "pmu_time_range",
         "SELECT MIN(s.timestamp),MAX(s.timestamp) FROM HOST_PMU_COUNTER_DATA s "
         "JOIN HOST_PMU_COUNTER_INFO c ON c.counterId=s.counterId JOIN HOST_PMU_EVENTS e ON e.eventId=c.eventId "
         "WHERE typeof(s.timestamp)='integer' AND s.timestamp>=0 "

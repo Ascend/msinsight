@@ -89,11 +89,17 @@ class LaneBlocks {
         "PRIMARY KEY(lane,seq)) WITHOUT ROWID";
     static constexpr const char *status = "MSI_LANE_BLOCK_V2";
     static constexpr int64_t minDecimal = 1000000000000000000LL;
-    static bool IsDecimalTime(sqlite3_stmt *stmt, int column, int64_t value) {
+    static bool ParseDecimalTime(sqlite3_stmt *stmt, int column, int64_t &value) {
         const auto *text = reinterpret_cast<const char *>(sqlite3_column_text(stmt, column));
-        uint64_t parsed = 0;
-        return value >= minDecimal && text && sqlite3_column_bytes(stmt, column) == 19 &&
-            std::from_chars(text, text + 19, parsed).ptr == text + 19 && parsed == static_cast<uint64_t>(value);
+        if (!text || sqlite3_column_bytes(stmt, column) != 19) {
+            return false;
+        }
+        const auto result = std::from_chars(text, text + 19, value);
+        return result.ec == std::errc{} && result.ptr == text + 19 && value >= minDecimal;
+    }
+    static bool IsDecimalTime(sqlite3_stmt *stmt, int column, int64_t value) {
+        int64_t parsed = 0;
+        return ParseDecimalTime(stmt, column, parsed) && parsed == value;
     }
     static bool Available(Database &db) {
         auto stmt =
@@ -108,7 +114,12 @@ class LaneBlocks {
         return Available(db) && db.ExecSql("DELETE FROM MSI_LANE_BLOCK");
     }
 
-    static bool Write(Database &db, const std::string &key, const std::vector<SliceDomain> &rows) {
+    template <typename Rows>
+    static bool Write(
+        Database &db, const std::string &key, const Rows &rows, const std::vector<uint64_t> *connectionIds = nullptr) {
+        if (connectionIds && connectionIds->size() != rows.size()) {
+            return false;
+        }
         auto insert = db.CreatPreparedStatement("INSERT INTO MSI_LANE_BLOCK VALUES(?,?,?,?,?,?,?)");
         if (!insert) {
             return false;
@@ -123,7 +134,7 @@ class LaneBlocks {
                 previous = row.timestamp;
                 maxEnd = std::max(maxEnd, row.endTime);
                 Put(text, row.endTime - row.timestamp, ',');
-                Put(text, row.id, ',');
+                Put(text, connectionIds ? (*connectionIds)[i] : row.id, ',');
                 Put(text, row.depth, '\n');
             }
             insert->Reset();

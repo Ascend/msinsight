@@ -15,7 +15,7 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
-import type { ThreadTrace, CounterData, CounterMetaData, CounterRequest, ProcessData, ProcessRequest } from '../entity/data';
+import type { ThreadTrace, CounterData, CounterMetaData, CounterRequest, ProcessData } from '../entity/data';
 import { binarySearchFirstBig, binarySearchLastSmall } from './strategies/utils';
 import { customConsole as console } from '@insight/lib/utils';
 import { observable, runInAction } from 'mobx';
@@ -23,13 +23,9 @@ import { isNativeLane, isTextTrace, ThreadTraceCache, threadTraceRequestKey, typ
 
 type Method = 'unit/threadTraces' | 'unit/counter' | 'unit/threadTracesSummary'; // store methodKey
 type Handler = (params: Record<string, unknown>, metaData?: unknown) => Promise<ThreadTrace[][] | number[][] | ProcessData[] | undefined>;
-const processorMap = new Map<Method, (params: Record<string, unknown>, data: Map<string, unknown>, paramsKey: string) => unknown>();
 const handlerMap = new Map<Method, Handler>();
 handlerMap.set('unit/counter', requestCounterData);
 handlerMap.set('unit/threadTracesSummary', requestProcessData);
-
-processorMap.set('unit/threadTracesSummary', processArr);
-processorMap.set('unit/counter', counterArr);
 
 export class SimpleCache {
     data: Map<string, any>;
@@ -54,22 +50,14 @@ export class SimpleCache {
         })]);
     }
 
-    private readonly methodSemaphores = new Map<Method, MethodSemaphore>();
-
-    private getSemaphore(method: Method): MethodSemaphore | undefined {
-        return this.methodSemaphores.get(method);
-    }
+    private readonly summarySemaphore = new MethodSemaphore(20);
+    private readonly summaryRequests = new Map<string, Promise<void>>();
+    private generation = 0;
 
     constructor() {
         this.data = new Map();
         this.data.set('unit/counter', new Map<string, Record<string, unknown>>());
         this.data.set('unit/threadTracesSummary', new Map<string, Record<string, unknown>>());
-
-        // 只对 summary 限流，限流为20条
-        this.methodSemaphores.set(
-            'unit/threadTracesSummary',
-            new MethodSemaphore(20),
-        );
     }
 
     tryFetchFromCache = async (
@@ -80,44 +68,48 @@ export class SimpleCache {
             return undefined;
         }
 
-        // 已有缓存，直接返回
-        if (methodCache.get(requestKey) !== undefined) {
-            return {
-                data: processorMap.get(method)?.(params, this.data, requestKey),
-            };
-        }
-
-        const semaphore = this.getSemaphore(method);
-
-        if (semaphore) {
-            await semaphore.acquire();
-        }
-
-        try {
-            const result = await handlerMap.get(method)?.(params, metaData);
-            if (result !== undefined && result.length === 0) {
-                methodCache.set(requestKey, undefined);
+        // 进行中和已完成的摘要使用相同的数据源标识。
+        const summary = method === 'unit/threadTracesSummary';
+        const key = summary ? threadTraceRequestKey(params.dataSource, { ...params, requestKey, timePerPx: undefined }) : requestKey;
+        const generation = this.generation;
+        if (methodCache.get(key) === undefined) {
+            const pending = summary ? this.summaryRequests.get(key) : undefined;
+            const request = pending ?? this.load(method, key, params, metaData, generation);
+            if (summary && !pending) { this.summaryRequests.set(key, request); }
+            try {
+                await request;
+            } finally {
+                if (summary && !pending && generation === this.generation) { this.summaryRequests.delete(key); }
             }
-
-            if (result !== undefined && result.length >= 1) {
-                this.timePerPx = params.timePerPx;
-                methodCache.set(requestKey, result);
-            }
-        } catch (e) {
-            console.warn('Failed to try fetch from cache', method, requestKey, e);
-            return undefined;
-        } finally {
-            semaphore?.release();
         }
 
-        if (this.data.get(method).get(requestKey) === undefined) {
+        if (generation !== this.generation) { return undefined; }
+        if (methodCache.get(key) === undefined) {
             console.warn('Failed to try fetch from cache', method, requestKey);
             return undefined;
         }
         return {
-            data: processorMap.get(method)?.(params, this.data, requestKey),
+            data: rangeArr(params, methodCache, key),
         };
     };
+
+    private async load(method: Method, key: string, params: Record<string, unknown> & { timePerPx: number },
+        metaData: unknown, generation: number): Promise<void> {
+        const semaphore = method === 'unit/threadTracesSummary' ? this.summarySemaphore : undefined;
+        if (semaphore) { await semaphore.acquire(); }
+        try {
+            if (generation !== this.generation) { return; }
+            const result = await handlerMap.get(method)?.(params, metaData);
+            if (generation === this.generation && result !== undefined && result.length >= 1) {
+                this.timePerPx = params.timePerPx;
+                this.data.get(method).set(key, result);
+            }
+        } catch (error) {
+            console.warn('Failed to try fetch from cache', method, key, error);
+        } finally {
+            semaphore?.release();
+        }
+    }
 
     fetchRawCounterData = async (
         requestKey: string, params: Record<string, unknown>,
@@ -130,7 +122,7 @@ export class SimpleCache {
             command: 'unit/counter',
             params: { ...params },
         }).then((response) => (response?.data ?? []) as CounterData[]).catch((error) => {
-            this.rawCounterRequests.delete(requestKey);
+            if (this.rawCounterRequests.get(requestKey) === request) { this.rawCounterRequests.delete(requestKey); }
             throw error;
         });
         this.rawCounterRequests.set(requestKey, request);
@@ -160,12 +152,13 @@ export class SimpleCache {
     }
 
     clear(): void {
+        this.generation++;
+        this.summaryRequests.clear();
         this.clearThreadTraces();
         this.data.forEach((value) => {
             value?.clear();
         });
         this.rawCounterRequests.clear();
-        this.methodSemaphores.forEach(s => s.clear());
     }
 }
 
@@ -212,26 +205,12 @@ async function requestCounterData(requestParam: Record<string, unknown>, metadat
     }
 }
 
-function processArr(params: Record<string, unknown>, data: Map<string, unknown>, paramsKey: string): unknown {
-    const requestParams = params as unknown as ProcessRequest;
-    const start = requestParams.startTime;
-    const end = requestParams.endTime;
-
-    const result = (data.get('unit/threadTracesSummary') as Map<string, number[][]>).get(paramsKey);
-    if (result === undefined) {
-        return [[]];
-    }
-    const startIndex = binarySearchLastSmall(result, (arr: number[]) => arr[0], start);
-    const endIndex = binarySearchFirstBig(result, (arr: number[]) => arr[0], end);
-    return result.slice(startIndex === 0 ? startIndex : startIndex - 1, endIndex + 2);
-}
-
-function counterArr(params: Record<string, unknown>, data: Map<string, unknown>, paramsKey: string): unknown {
+function rangeArr(params: Record<string, unknown>, data: Map<string, number[][]>, paramsKey: string): number[][] {
     const requestParams = params as unknown as CounterRequest;
     const start = requestParams.startTime;
     const end = requestParams.endTime;
 
-    const result = (data.get('unit/counter') as Map<string, number[][]>).get(paramsKey);
+    const result = data.get(paramsKey);
     if (result === undefined) {
         return [[]];
     }
@@ -258,20 +237,14 @@ class MethodSemaphore {
         await new Promise<void>(resolve => {
             this.waitQueue.push(resolve);
         });
-
-        this.inFlight++;
     }
 
     release(): void {
-        this.inFlight--;
         const next = this.waitQueue.shift();
         if (next) {
             next();
+        } else {
+            this.inFlight--;
         }
-    }
-
-    clear(): void {
-        this.inFlight = 0;
-        this.waitQueue.length = 0;
     }
 }
