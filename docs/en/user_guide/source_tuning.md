@@ -14,7 +14,7 @@ Data must be transferred in before computation and transferred out after computa
 
 MTE1 unit: L1 --> L0A/L0B
 
-MTE2 unit: GM --> L1, GM --> L0A/L
+MTE2 unit: GM --> L1, GM --> L0A/L0B
 
 MTE3 unit: UB --> GM
 

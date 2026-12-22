@@ -6,9 +6,9 @@ The **Operator** view analyzes the duration of computing and communication opera
 
 ## GUI Description
 
-The **Operator** tab page consists of the parameter configuration area (area 1), duration percentage pie chart (area 2), and duration statistics and details table (area 3), as shown in [**Figure 1** Operator](operator.md#operator).
+The **Operator** tab page consists of the parameter configuration area (area 1), duration percentage pie chart (area 2), and duration statistics and details table (area 3), as shown in [**Figure 1** Operator](operator.md#operator_interface).
 
-**Figure 1** Operator<a id="operator"></a>
+**Figure 1** Operator<a id="operator_interface"></a>
 
 ![Operator](../figures/system_tuning/operator_interface_1.png "Operator")
 
