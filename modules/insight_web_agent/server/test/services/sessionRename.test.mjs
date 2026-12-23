@@ -108,6 +108,20 @@ test("old generated resource previews can be replaced without affecting manual t
     assert.equal(restarted.resolve("agent-a", "manual", title), uri);
 });
 
+test("restart rejects folded preset previews from generated titles but honors identical manual titles", async (t) => {
+    const { filePath } = await fixture(t);
+    const title = "[insight-assistant-preset://project] Private one-shot";
+    await writeFile(filePath, JSON.stringify({ version: 1, titles: [
+        { agentId: "agent-a", sessionId: "auto", title, generated: true },
+        { agentId: "agent-a", sessionId: "manual", title },
+    ] }));
+    const store = await createSessionTitleStore({ filePath, hiddenPromptTexts: ["Private\n  one-shot instructions"] });
+    assert.equal(store.resolve("agent-a", "auto", ""), undefined);
+    assert.equal(store.resolve("agent-a", "manual", ""), title);
+    await store.set("agent-a", "auto", "Question", { generated: true });
+    assert.equal(store.resolve("agent-a", "auto", title), "Question");
+});
+
 test("deleting a session clears its cached title on disk and in memory only after success", async (t) => {
     const { state, store, filePath } = await fixture(t);
     state.agentCapabilities.session.delete = true;

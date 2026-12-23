@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { hasAgentTitle } from "./historyContentFilter.mjs";
+import { agentTitle } from "../acp/sessionAdapter.mjs";
 
 const keyOf = (agentId, sessionId) => JSON.stringify([agentId, sessionId]);
 const validId = (value) => typeof value === "string" && value.trim().length > 0 && value.length <= 2048;
@@ -14,7 +14,7 @@ export const validSessionTitle = (value) => typeof value === "string" && value.t
     && [...value.trim()].length <= 200 && !/[\u0000-\u001f\u007f]/u.test(value);
 
 /** App-owned titles: ACP has no universally available rename operation. */
-export const createSessionTitleStore = async ({ filePath }) => {
+export const createSessionTitleStore = async ({ filePath, hiddenPromptTexts = [] }) => {
     let titles = new Map();
     let loadError;
     let queue = Promise.resolve();
@@ -26,7 +26,7 @@ export const createSessionTitleStore = async ({ filePath }) => {
             const key = keyOf(entry.agentId, entry.sessionId);
             if (titles.has(key)) throw new Error("Duplicate title entry");
             // Let replay replace resource previews cached by older versions.
-            if (entry.generated === true && !hasAgentTitle(entry.title, entry.sessionId)) continue;
+            if (entry.generated === true && !agentTitle(entry.title, entry.sessionId, hiddenPromptTexts)) continue;
             titles.set(key, { agentId: entry.agentId, sessionId: entry.sessionId, title: entry.title.trim(), generated: entry.generated === true });
         }
     } catch (error) {
@@ -73,13 +73,13 @@ export const createSessionTitleStore = async ({ filePath }) => {
             if (entry && !entry.generated) return entry.title;
             // Two-argument lookups check for a manual rename, which locks out agent updates.
             if (fallback === undefined) return undefined;
-            return hasAgentTitle(fallback, sessionId) ? fallback : entry?.title;
+            return agentTitle(fallback, sessionId, hiddenPromptTexts) ?? entry?.title;
         },
         set(agentId, sessionId, value, { generated = false } = {}) {
             return update(agentId, sessionId, current => {
                 if (!validSessionTitle(value)) throw new Error("Invalid session title");
                 // Check inside the write queue so a late first prompt cannot undo a rename.
-                if (generated && current) return current;
+                if (generated && (current || !agentTitle(value, sessionId, hiddenPromptTexts))) return current;
                 return { agentId, sessionId, title: value.trim(), generated };
             });
         },

@@ -15,19 +15,19 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
-import { filterHistoryText, isHiddenResource } from "./historyContentFilter.mjs";
+import { liveContent } from "../acp/sessionAdapter.mjs";
 import { ensureHistoryMessage, findHistoryTool } from "./historyMessageService.mjs";
 
 export const appendChunk = (serviceContext, sessionId, role, type, delta) => {
-    const { eventBus, historyBlockId } = serviceContext;
+    const { eventBus } = serviceContext;
     const message = ensureMessage(serviceContext, sessionId, role);
     if (!message) {
         return;
     }
     const block = message.content.at(-1);
-    if (!block || block.type !== type || (historyBlockId && block.id !== historyBlockId)) {
+    if (!block || block.type !== type) {
         const nextBlock = {
-            id: historyBlockId ?? crypto.randomUUID(),
+            id: crypto.randomUUID(),
             type,
             text: delta,
             ...(serviceContext.state.sessionContexts.get(sessionId).replayingHistory ? {} : { startedAt: Date.now() }),
@@ -119,44 +119,16 @@ const definedToolCallFields = (toolCall) => Object.fromEntries(
 );
 
 export const appendContentBlock = (serviceContext, sessionId, role, block, type = "text") => {
-    if (isHiddenResource(block)) {
-        return;
-    }
-    if (block?.type === "image") {
-        if (typeof block.data !== "string" || !block.data.trim() ||
-            typeof block.mimeType !== "string" || !block.mimeType.startsWith("image/")) return;
+    for (const part of liveContent(role, block, type, serviceContext.hiddenPromptTexts)) {
+        if (part.type !== "image") {
+            appendChunk(serviceContext, sessionId, role, part.type, part.text);
+            continue;
+        }
         const message = ensureMessage(serviceContext, sessionId, role);
         if (!message) return;
-        const image = {
-            id: crypto.randomUUID(),
-            type: "image",
-            name: typeof block.name === "string" ? block.name : "Image",
-            mimeType: block.mimeType,
-            data: block.data,
-        };
-        message.content.push(image);
-        serviceContext.eventBus.broadcast({ type: "message_content_added", sessionId, id: message.id, block: image });
-        return;
+        message.content.push(part);
+        serviceContext.eventBus.broadcast({ type: "message_content_added", sessionId, id: message.id, block: part });
     }
-
-    const source = textFromContentBlock(block);
-    const collectingHistory = serviceContext.state.sessionContexts.get(sessionId)?.collectingHistory;
-    const textual = typeof block === "string" || block?.type === "text";
-    const text = collectingHistory || !textual ? source : filterHistoryText(source, serviceContext.hiddenPromptTexts);
-    if (text) {
-        const historyBlockId = collectingHistory && typeof block?.id === "string" && block.id ? block.id : undefined;
-        appendChunk({ ...serviceContext, historyBlockId }, sessionId, role, type, text);
-    }
-};
-
-const textFromContentBlock = (block) => {
-    if (!block) return "";
-    if (typeof block === "string") return block;
-    if (typeof block.text === "string") return block.text;
-    if (block.type === "text" && typeof block.text === "string") return block.text;
-    if (block.type === "resource_link" && typeof block.uri === "string") return block.uri;
-    if (block.type === "resource" && typeof block.resource?.text === "string") return block.resource.text;
-    return "";
 };
 
 export const setLocalTitle = (state, sessionId, title) => {

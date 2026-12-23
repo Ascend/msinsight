@@ -4,6 +4,7 @@
  * MindStudio is licensed under Mulan PSL v2.
  */
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { filterHistoryMessages, filterHistoryText, hasAgentTitle } from "../../services/historyContentFilter.mjs";
 import { createSessionService } from "../../services/sessionService.mjs";
@@ -33,6 +34,13 @@ test('resource links match their bodies once regardless of ordering, fragment ID
         [presetUri, presetText, projectUri, hiddenText, question],
         [`[${presetUri}]` + presetBlock, `[${projectUri}]` + projectBlock, question],
         [`[@preset](${presetUri})` + presetBlock, `[@project](${projectUri})` + projectBlock, question],
+        [`[@preset](${presetUri})\n${preset}\n`, `[@project](${projectUri})\n{"project":"Private"}\n`, question],
+        [`[${projectUri}]\n`, question, projectBlock],
+        [`[${presetUri}]\n[${projectUri}]\n`, question, projectBlock, presetBlock],
+        [question, `\r\n${projectUri}`, projectBlock],
+        [question, `\n  [${projectUri}]  `, projectBlock],
+        [question, `\n${projectUri}`, projectBlock.trimStart()],
+        [question, `\n[@project](${projectUri})`, projectBlock],
         [presetUri + presetBlock, projectUri + projectBlock, projectUri + projectBlock, question],
     ];
     for (const parts of layouts) {
@@ -45,6 +53,17 @@ test('resource links match their bodies once regardless of ordering, fragment ID
             assert.equal(message.content.map(block => block.text).join(''), question);
             assert.deepEqual(message.content.filter(block => block.type === 'image'), [image]);
         }
+    }
+});
+
+test('a URI mentioned in prose is not a resource link even before a matching body', () => {
+    const body = `<context ref="${projectUri}">{"project":"Private"}</context>`;
+    for (const reference of [projectUri, `[${projectUri}]`, `[project](${projectUri})`]) {
+        const question = `What is ${reference}`;
+        assert.equal(filterHistoryText(question + body), question);
+        const explanation = `${reference} is a URI`;
+        assert.equal(filterHistoryText(explanation), explanation);
+        assert.equal(filterHistoryText(`${explanation}\n${projectUri}\n${body}`), explanation);
     }
 });
 
@@ -73,35 +92,66 @@ test('resource previews, folded titles and truncated agent updates never become 
     }
 });
 
-test('session list, title updates, replay and export share the same resource filtering', async () => {
+test('folded configured presets stay out of agent titles even when truncated', async () => {
+    const file = new URL('../../../prompts/slow-card-analysis-assistant.md', import.meta.url);
+    const prompt = (await readFile(file, 'utf8')).replace(/^---\r?\n[\s\S]*?\r?\n---\s*/, '').trim();
+    for (const header of [presetUri, `[${presetUri}]`, `[@preset](${presetUri})`]) {
+        const folded = `${header} ${prompt}`.replace(/\s+/gu, ' ');
+        for (const preview of [folded.slice(0, 80), `${folded.slice(0, 72)}...`, `${header} ${preset} Question`]) {
+            assert.equal(hasAgentTitle(preview, 's', [prompt, preset]), false);
+        }
+        assert.equal(hasAgentTitle(`${header} is a URI`, 's', [prompt, preset]), true);
+    }
+});
+
+const checkSessionReplay = async (parts, title) => {
     const state = createRuntimeState();
     state.activeAgentName = 'any-agent';
     state.agentCapabilities = { loadSession: true, session: { list: true } };
-    const prompt = createPromptContent('Question', [], { project: 'Private' }, preset);
-    const parts = prompt.map(({ resource, text }) => resource ? resource.uri + wrapped(resource.uri, resource.text) : text);
     const eventBus = { broadcast() {} };
     let chat;
     const sessionService = createSessionService({
-        state, eventBus, config: {}, acpClient: { async request(method, { sessionId }) {
-            if (method === 'session/list') return { sessions: [{ sessionId: 's', title: parts.join('') }] };
+        state, eventBus, config: { slowCardAnalysisPrompt: preset }, acpClient: { async request(method, { sessionId }) {
+            if (method === 'session/list') return { sessions: [{ sessionId: 's', title }] };
             assert.equal(method, 'session/load');
             const emit = update => chat.handleAcpNotification({ method: 'session/update', params: { sessionId, update } });
-            emit({ sessionUpdate: 'session_info_update', title: parts.join(' ').replace(/\s+/g, ' ') });
+            emit({ sessionUpdate: 'session_info_update', title: title.replace(/\s+/g, ' ') });
+            assert.equal(state.localTitles.has(sessionId), false);
             for (const text of parts) {
                 emit({ sessionUpdate: 'user_message_chunk', messageId: 'u', content: { type: 'text', text } });
             }
             return {};
         } },
     });
-    chat = createChatService({ state, eventBus, sessionService });
+    chat = createChatService({ state, eventBus, sessionService, slowCardAnalysisPrompt: preset });
     const [listed] = await sessionService.listSessions();
-    assert.doesNotMatch(listed.title ?? '', /insight-|context|Private/);
+    assert.equal(listed.title, undefined);
     const result = await sessionService.loadSessionById('s');
+    assert.equal(result.ok, true);
     assert.equal(result.messages[0].content[0].text, 'Question');
     assert.equal((await sessionService.listSessions())[0].title, 'Question');
     const exported = await sessionService.exportSessionById('s');
     assert.equal(exported.session.title, 'Question');
     assert.doesNotMatch(exported.markdown, /insight-|<context|Private/);
+    assert.doesNotMatch(exported.filename, /hidden-context|assistant-preset|Private/);
+};
+
+test('session list, title updates, replay and export share the same resource filtering', async () => {
+    const prompt = createPromptContent('Question', [], { project: 'Private' }, preset);
+    const parts = prompt.map(({ resource, text }) => resource ? resource.uri + wrapped(resource.uri, resource.text) : text);
+    await checkSessionReplay(parts, parts.join(''));
+});
+
+test('folded presets and Markdown resources are excluded from session titles and exports', async () => {
+    const parts = [`[@preset](${presetUri})\n${preset}\n`, `[@project](${projectUri})\n{"project":"Private"}\n`, 'Question'];
+    await checkSessionReplay(parts, `[${presetUri}] ${preset}`);
+});
+
+test('links before or after the question never enter the recovered title or export filename', async () => {
+    const body = wrapped(projectUri, '{"project":"Private"}');
+    for (const parts of [[`[${projectUri}]\n`, 'Question', body], ['Question', `\n${projectUri}`, body]]) {
+        await checkSessionReplay(parts, parts.join('').replace(/\s+/gu, ' ').slice(0, 80));
+    }
 });
 
 test('Claude replay pairs leading URIs with trailing resources across fragments and images', () => {
@@ -183,6 +233,7 @@ test("plain URI references later in normal text are not removed", () => {
 test("legacy and unknown unbounded hidden bodies are excluded rather than guessed", () => {
     for (const ref of ["assistant-preset", "system-prompt", "hidden-context"]) {
         assert.equal(filterHistoryText(`[insight-${ref}://project]\nprivate body`), "");
+        assert.equal(filterHistoryText(`[@resource](insight-${ref}://project)\nprivate body`), "");
         assert.equal(filterHistoryText(`<context ref="insight-${ref}://project"/>\nprivate body`), "");
     }
 });

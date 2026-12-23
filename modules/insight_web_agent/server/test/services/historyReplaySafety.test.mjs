@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate as yieldTurn } from "node:timers/promises";
+import { adaptHistory } from "../../acp/sessionAdapter.mjs";
 import { filterHistoryMessages, filterHistoryText } from "../../services/historyContentFilter.mjs";
 import { createChatService } from "../../services/chatService.mjs";
 import { createSessionService } from "../../services/sessionService.mjs";
@@ -36,6 +37,74 @@ const fixture = ({ request = async () => ({}), contextAssembler, preset = "" } =
     const notify = (update) => chat.handleAcpNotification({ method: "session/update", params: { sessionId: "s", update } });
     return { state, events, adapter, sessionService, chat, notify };
 };
+
+const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const attachment = `[@image](data:image/png;base64,${png})`;
+
+test("session/load turns Codex image text into the same user blocks as a structured ACP image", async () => {
+    const preview = `Question${attachment}`.slice(0, 80);
+    const image = { type: "image", mimeType: "image/png", name: "Image", data: png };
+    for (const parts of [[`Question${attachment}`], ["Question", attachment], ["Question", image]]) {
+        const f = fixture({ request: async (method) => {
+            if (method === "session/list") return { sessions: [{ sessionId: "s", title: preview }] };
+            assert.equal(method, "session/load");
+            f.notify({ sessionUpdate: "session_info_update", title: preview });
+            for (const content of parts) f.notify({ sessionUpdate: "user_message_chunk", content });
+            return {};
+        } });
+        f.state.agentCapabilities.session = { list: true };
+        assert.equal((await f.sessionService.listSessions())[0].title, undefined);
+        const result = await f.sessionService.loadSessionById("s");
+        assert.equal(result.title, "Question");
+        assert.deepEqual(result.messages[0].content.map(({ id, ...part }) => part), [{ type: "text", text: "Question" }, image]);
+        assert.equal(f.events.some(event => event.type.startsWith("message_")), false);
+        const exported = await f.sessionService.exportSessionById("s");
+        assert.deepEqual(exported.messages, result.messages);
+        assert.doesNotMatch(exported.markdown + exported.filename, /base64|@image/);
+    }
+});
+
+test("inline images survive all fragment boundaries with distinct block IDs and retain their order", () => {
+    const structured = { id: "middle", type: "image", mimeType: "image/webp", data: "YWJj" };
+    for (let cut = 0; cut <= attachment.length; cut++) {
+        const content = [
+            { id: "left", type: "text", text: `Before${attachment.slice(0, cut)}` },
+            { id: "right", type: "text", text: `${attachment.slice(cut)}After` },
+            structured,
+            { id: "end", type: "text", text: attachment + attachment },
+        ];
+        const before = structuredClone(content);
+        const [message] = adaptHistory([{ role: "user", content }]);
+        assert.deepEqual(message.content.map(block => block.text ?? block.data), ["Before", png, "After", "YWJj", png, png]);
+        assert.deepEqual(message.content[3], structured);
+        assert.equal(new Set(message.content.map(block => block.id)).size, message.content.length);
+        assert.deepEqual(content, before);
+    }
+});
+
+test("hidden data, other roles, Markdown examples and non-embedded links cannot create user attachments", () => {
+    const hidden = '<context ref="insight-hidden-context://project"/>\n' + JSON.stringify({ preview: attachment });
+    const literal = ["[@image](https://example.org/a.png)", "[@image](file:///tmp/image.png)",
+        "[@image](data:text/html;base64,YWJj)", "[@image](data:image/png;base64,invalid!)", `!${attachment}`, `\`${attachment}\``].join(" ");
+    const messages = adaptHistory([
+        { role: "user", content: `${hidden}\n${literal}` },
+        { role: "assistant", content: attachment },
+        { role: "user", content: attachment.slice(0, 21) },
+        { role: "user", content: attachment.slice(21) },
+    ]);
+    assert.deepEqual(messages.map(m => m.content.map(b => b.text)), [[literal], [attachment], [attachment.slice(0, 21)], [attachment.slice(21)]]);
+});
+
+test("a user image without a question receives a safe title and remains previewable", async () => {
+    const f = fixture({ request: async () => {
+        f.notify({ sessionUpdate: "userMessageChunk", content: [{ type: "text", text: attachment }] });
+        return {};
+    } });
+    f.state.sessions = [{ sessionId: "s" }];
+    const result = await f.sessionService.loadSessionById("s");
+    assert.equal(result.title, "Image");
+    assert.equal(result.messages[0].content[0].data, png);
+});
 
 test("long bracketed preset cannot expose subsequent hidden JSON at any block split", () => {
     const preset = "private preset ".repeat(30).trim();

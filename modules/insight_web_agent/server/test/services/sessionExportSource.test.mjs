@@ -54,6 +54,28 @@ const fixture = (options = {}) => {
     return { source, calls, emit, get disconnects() { return disconnects; }, get unsubscribes() { return unsubscribes; }, get adapterOptions() { return adapterOptions; } };
 };
 
+test("detached export reconstructs split image text alongside structured images without crossing messages", async () => {
+    const f = fixture({ request: async (_method, { sessionId }, emit) => {
+        emit(sessionId, { session_update: "user_message_chunk", message_id: "q", content: { id: "first", type: "text", text: "Question[@im" } });
+        emit(sessionId, { sessionUpdate: "userMessageChunk", messageId: "q", content: [
+            { id: "last", type: "text", text: "age](data:image/png;base64,iVBORw0KGgo=)" },
+            { id: "photo", type: "image", mime_type: "image/jpeg", data: "/9j/", name: "photo.jpg" },
+        ] });
+        emit(sessionId, { sessionUpdate: "user_message_chunk", messageId: "next", text: "Next question" });
+        return {};
+    } });
+    const source = await f.source();
+    try {
+        const [first, next] = await source.load("s");
+        assert.deepEqual(first.content.map(b => b.type), ["text", "image", "image"]);
+        assert.deepEqual(first.content.map(b => b.text ?? b.data), ["Question", "iVBORw0KGgo=", "/9j/"]);
+        assert.equal(first.content[2].mimeType, "image/jpeg");
+        assert.equal(next.content[0].text, "Next question");
+    } finally {
+        await source.close();
+    }
+});
+
 test("detached export routes delayed tool updates to the original assistant message", async () => {
     const f = fixture({ request: async (method, params, emit) => {
         assert.equal(method, "session/load");

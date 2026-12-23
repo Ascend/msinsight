@@ -20,7 +20,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { buildSessionExport, resolveExportDirectory } from "./sessionExport.mjs";
-import { isContextTitle } from "./historyContentFilter.mjs";
+import { agentTitle } from "../acp/sessionAdapter.mjs";
 
 export const SESSION_BATCH_EXPORT_FORMAT = "msinsight.agent-sessions.v1";
 const DEFAULT_LIMITS = {
@@ -125,6 +125,7 @@ export const createSessionBatchExportService = ({ listAgents, openSource, resolv
     });
 
     const scan = async (job, agents) => {
+        const hiddenPromptTexts = [config.memoryTuningPrompt, config.slowCardAnalysisPrompt];
         const ownedSources = new Map();
         const candidates = [];
         const seen = new Set();
@@ -192,11 +193,10 @@ export const createSessionBatchExportService = ({ listAgents, openSource, resolv
                             if (createdTimestamp === undefined) { issue(job, agent.name, sessionId, "unknown_created_at", "Session has no valid createdAt timestamp and was excluded"); continue; }
                             if (createdTimestamp < job.createdFrom || createdTimestamp > job.createdTo) continue;
                         }
-                        const fallback = safeString(session.title) || sessionId;
+                        const fallback = agentTitle(session.title, sessionId, hiddenPromptTexts) ?? sessionId;
                         let title;
                         try {
                             title = safeString(resolveTitle(agent.name, sessionId, fallback)) || fallback;
-                            if (isContextTitle(title)) title = sessionId;
                         }
                         catch { issue(job, agent.name, sessionId, "title_resolution_failed", "Session title could not be resolved and was excluded"); continue; }
                         // Filter discovery metadata before loading any conversation history.

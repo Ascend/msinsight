@@ -23,7 +23,7 @@ import { findModelConfig, flattenConfigValues, getEffortConfig, getModelConfig, 
 import { errorCause, errorResult } from "./errorResult.mjs";
 import { buildSessionExport, writeSessionExport } from "./sessionExport.mjs";
 import { validSessionTitle } from "./sessionTitleStore.mjs";
-import { filterHistoryMessages, hasAgentTitle, isContextTitle } from "./historyContentFilter.mjs";
+import { adaptHistory, agentTitle, questionTitle } from "../acp/sessionAdapter.mjs";
 import { setLocalTitle } from "./messageService.mjs";
 
 export const createSessionService = ({ acpClient, config, eventBus, state, sessionManager, capabilitySessionIntegration, permissionService, titleStore, citationService, projectStore, actionStore, analysis, traceArchive }) => {
@@ -32,15 +32,16 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
     const retainedPreviews = new WeakMap();
 
     const getAgentCwd = () => config.cwd;
+    const hiddenPromptTexts = () => [config.memoryTuningPrompt, config.slowCardAnalysisPrompt];
     const sessionTitle = (sessionId, fallback) => {
         const custom = titleStore?.resolve(state.activeAgentName, sessionId);
         if (custom !== undefined) state.customTitles.set(sessionId, custom);
-        return custom ?? state.localTitles.get(sessionId) ?? (hasAgentTitle(fallback, sessionId)
-            ? fallback : titleStore?.resolve(state.activeAgentName, sessionId, fallback ?? ""));
+        return custom ?? state.localTitles.get(sessionId) ?? agentTitle(fallback, sessionId, hiddenPromptTexts())
+            ?? titleStore?.resolve(state.activeAgentName, sessionId, "");
     };
     const cacheQuestionTitle = (sessionId, text) => {
         const title = text?.replace(/\s+/gu, " ").trim().slice(0, 80);
-        if (!title || isContextTitle(title)) return;
+        if (!agentTitle(title, sessionId, hiddenPromptTexts())) return;
         // Persist the first visible question so the next list can render before replay.
         if (titleStore?.set && state.activeAgentName && !state.customTitles.has(sessionId)) {
             void titleStore.set(state.activeAgentName, sessionId, title, { generated: true })
@@ -292,7 +293,7 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
         let response;
         try {
             response = await openExistingSession(targetSessionId);
-            context.messages = filterHistoryMessages(context.messages, [config.memoryTuningPrompt, config.slowCardAnalysisPrompt]);
+            context.messages = adaptHistory(context.messages, hiddenPromptTexts());
             if (analysis) context.messages = analysis.store.hydrateMessages(state.activeAgentName, targetSessionId, context.messages);
             if (citationService) {
                 // Citations are display metadata. A read failure must not bubble into this try,
@@ -335,9 +336,9 @@ export const createSessionService = ({ acpClient, config, eventBus, state, sessi
         let recoveredTitle;
         if (listed && !listed.title && state.activeAgentName === owner && state.sessionContexts.get(targetSessionId) === context) {
             const question = context.messages.find(message => message.role === "user");
-            const text = question?.content.filter(block => block.type === "text").map(block => block.text).join("");
-            if (text && !isContextTitle(text)) {
-                setLocalTitle(state, targetSessionId, text.replace(/\s+/gu, " "));
+            const title = agentTitle(questionTitle(question), targetSessionId, hiddenPromptTexts());
+            if (title) {
+                setLocalTitle(state, targetSessionId, title);
                 recoveredTitle = state.localTitles.get(targetSessionId);
                 cacheQuestionTitle(targetSessionId, recoveredTitle);
             }

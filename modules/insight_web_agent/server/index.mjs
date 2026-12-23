@@ -323,7 +323,10 @@ const sessionManager = createSessionManager({
     permissionService,
     capabilitySessionIntegration,
 });
-const sessionTitleStore = await createSessionTitleStore({ filePath: join(config.rootDir, "session-titles.json") });
+const sessionTitleStore = await createSessionTitleStore({
+    filePath: join(config.rootDir, "session-titles.json"),
+    hiddenPromptTexts: [config.memoryTuningPrompt, config.slowCardAnalysisPrompt],
+});
 // esbuild replaces this comparison with a literal and omits the archive from release bundles.
 let traceArchive;
 let traceObserver;

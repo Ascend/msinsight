@@ -252,6 +252,25 @@ test("resolves host-owned titles by owner before matching and keeps resolved tit
     assert.deepEqual(completed.document.sessions[0].owner, { agentId: "a" });
 });
 
+test("batch search and export preserve manual URI titles while excluding raw agent resource previews", async (t) => {
+    const manual = "insight-hidden-context://project";
+    const prompt = "Private\n  preset instructions";
+    const preview = "[insight-assistant-preset://project] Private preset";
+    const { service, calls } = fixture(t, { a: { sessions: [
+        session("manual", { title: preview }), session("raw", { title: manual }), session("folded", { title: preview }),
+    ] } }, {
+        config: { slowCardAnalysisPrompt: prompt },
+        resolveTitle: (_owner, id, fallback) => id === "manual" ? manual : fallback,
+    });
+    const { jobId } = await service.startQuery({ days: 1, keyword: "insight" });
+    const ready = await waitFor(service, jobId, "ready");
+    assert.deepEqual(ready.items.map(item => item.title), [manual]);
+    assert.deepEqual(calls.filter(([, method]) => method === "load"), [["a", "load", "manual"]]);
+    service.startExport({ jobId });
+    const { document } = await waitFor(service, jobId, "completed");
+    assert.equal(document.sessions[0].session.title, manual);
+});
+
 test("title resolution failures preserve other snapshots and sanitized partial diagnostics", async (t) => {
     const { service, calls } = fixture(t, { a: { sessions: [session("bad"), session("good")] } }, {
         resolveTitle: (_owner, id, fallback) => { if (id === "bad") throw new Error("private title state"); return fallback; },

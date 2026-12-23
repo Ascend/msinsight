@@ -19,15 +19,14 @@ import { getSessionContext } from "../state/runtimeState.mjs";
 import { selectionBlock } from "./selectionTurns.mjs";
 import { setAgentCapabilities } from "./capabilityService.mjs";
 import { appendChunk, appendContentBlock, setAgentActivity, setLocalTitle, upsertToolCall } from "./messageService.mjs";
-import { hasAgentTitle } from "./historyContentFilter.mjs";
+import { collectHistoryContent, readSessionUpdate } from "../acp/sessionAdapter.mjs";
+import { imagePromptTitle } from "../acp/imageContent.mjs";
 import { errorCause, errorResult } from "./errorResult.mjs";
 import { findHistoryTool } from "./historyMessageService.mjs";
-import { randomUUID } from "node:crypto";
 import { boundedDiagnosticText } from "../utils/toolErrorBudget.mjs";
-import { processSummary, toolContentText } from "../utils/toolDisplay.mjs";
-import { formatToolError, isToolDiagnosticId, normalizeToolError } from "../utils/toolError.mjs";
-import { visibleWorkspaceResult } from "./workspaceTurnCorrelation.mjs";
-import { visibleCitationResult } from "./rag/citationCorrelation.mjs";
+import { displayToolCall, readToolUpdate } from "../acp/toolCall.mjs";
+
+export const normalizeToolCall = (update, previous, options) => displayToolCall(readToolUpdate(update), previous, options);
 
 const WORKSPACE_INTERRUPTION_LIMIT = 3;
 
@@ -479,13 +478,9 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
         }
         if (message.method !== "session/update") return;
         const params = message.params ?? {};
-        const sessionId = params.sessionId ?? params.session_id;
-        const update = params.update ?? params.sessionUpdate ?? params.session_update ?? params;
-        const sourceMessageId = update.messageId ?? update.message_id ?? params.messageId ?? params.message_id;
-        const kind = normalizeUpdateKind(update.sessionUpdate ?? update.session_update ?? update.type ?? update.kind);
-        const tool = kind === "tool_call" || kind === "tool_call_update";
-        const source = tool ? update.toolCall ?? update.tool_call ?? update : undefined;
-        const id = tool ? String(source.toolCallId ?? source.tool_call_id ?? source.id ?? "").trim() : "";
+        const event = readSessionUpdate(params, serviceContext.hiddenPromptTexts);
+        const { sessionId, update, messageId: sourceMessageId, kind, tool } = event;
+        const id = tool?.toolCallId;
         const turn = currentTurn(sessionId);
         // Reject before the adapter extends the idle deadline or Trace observes this update.
         if (sessionId && !state.sessionContexts.get(sessionId)?.replayingHistory) {
@@ -495,7 +490,7 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
         }
 
         if (kind === "available_commands_update") {
-            state.availableCommands = normalizeAvailableCommands(update.availableCommands ?? update.available_commands ?? []);
+            state.availableCommands = event.commands;
             sessionService.broadcastState();
             return;
         }
@@ -505,15 +500,12 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
         sessionManager?.handleAgentEvent?.(sessionId, { kind, update, params });
 
         if (kind === "session_info_update") {
-            const title = update.title;
-            if (hasAgentTitle(title, sessionId)) {
-                setLocalTitle(state, params.sessionId, title);
-            }
+            if (event.title) setLocalTitle(state, sessionId, event.title);
             return;
         }
 
         if (kind === "config_option_update") {
-            sessionService.setConfigOptions(update.configOptions ?? update.config_options ?? [], sessionId);
+            sessionService.setConfigOptions(event.configOptions, sessionId);
             return;
         }
 
@@ -539,12 +531,13 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
         };
 
         if (tool) {
+            const { source } = tool;
             if (turn && !sessionContext.replayingHistory && id) turn.toolIds.add(id);
             const owner = sessionContext.collectingHistory ? findHistoryTool(sessionContext.messages, id) : undefined;
             const previous = owner?.block.toolCall ?? sessionContext.messages.at(-1)?.content?.find(
                 (block) => block.type === "tool" && block.toolCall.toolCallId === id,
             )?.toolCall;
-            const toolCall = normalizeToolCall(update, previous, { nativeErrorContract: state.activeAgentName === "msinsight-native" });
+            const toolCall = displayToolCall(tool, previous, { nativeErrorContract: state.activeAgentName === "msinsight-native" });
             if (toolCall) run?.tool(source, toolCall);
             if (toolCall) upsertToolCall(contentContext, sessionId, toolCall);
             if (toolCall) workspaceCorrelation?.consume(sessionId, source, toolCall, previous?.status, currentTurn(sessionId)?.toolCalls);
@@ -560,13 +553,13 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
 
         if (kind === "agent_status_update") {
             if (!sessionContext.collectingHistory) {
-                setAgentActivity(contentContext, sessionId, normalizeAgentActivity(update.activity));
+                setAgentActivity(contentContext, sessionId, event.activity);
             }
             return;
         }
 
         if (kind === "context_usage_update") {
-            const contextUsage = normalizeContextUsage(update.contextUsage);
+            const { contextUsage } = event;
             if (contextUsage) {
                 run?.usage(contextUsage.tokens, contextUsage.budget);
                 sessionContext.contextUsage = contextUsage;
@@ -575,21 +568,13 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
             return;
         }
 
-        const content = extractContent(update);
-        if (!content.length) return;
-
-        if (kind === "user_message_chunk") {
-            for (const block of content) appendContentBlock(contentContext, sessionId, "user", block);
+        if (!event.content?.length) return;
+        if (kind === "agent_message_chunk") run?.output(event.content);
+        if (sessionContext.collectingHistory) {
+            collectHistoryContent(sessionContext.messages, event);
             return;
         }
-
-        if (kind === "agent_thought_chunk") {
-            for (const block of content) appendContentBlock(contentContext, sessionId, "assistant", block, "thinking");
-            return;
-        }
-
-        run?.output(content);
-        for (const block of content) appendContentBlock(contentContext, sessionId, "assistant", block);
+        for (const block of event.content) appendContentBlock(contentContext, sessionId, event.role, block, event.type);
     };
 
     return {
@@ -671,29 +656,6 @@ const wrapContextText = (ref, text) => `<context ref="${ref}"/>\n${text}`;
 
 const pastedImageUri = (name) => `zed:///agent/pasted-image?name=${encodeURIComponent(name || "Image")}`;
 
-const imagePromptTitle = (images) => images.length === 1 ? "Image" : `${images.length} images`;
-
-const extractContent = (update) => {
-    if (Array.isArray(update.content)) return update.content;
-    if (update.content !== undefined) return [update.content];
-    if (update.text !== undefined) return [{ type: "text", text: update.text }];
-    return [];
-};
-
-const normalizeUpdateKind = (kind) => String(kind ?? "")
-    .replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
-    .replace(/^_/, "");
-
-const normalizeAvailableCommands = (commands) => Array.isArray(commands)
-    ? commands
-        .map((command) => ({
-            name: String(command?.name ?? "").trim(),
-            description: String(command?.description ?? "").trim(),
-            input: command?.input,
-        }))
-        .filter((command) => command.name)
-    : [];
-
 const normalizeAvailableSkills = (skills) => Array.isArray(skills)
     ? skills
         .map((skill) => ({
@@ -702,125 +664,3 @@ const normalizeAvailableSkills = (skills) => Array.isArray(skills)
         }))
         .filter((skill) => skill.name)
     : [];
-
-const normalizeAgentActivity = (activity) => {
-    if (activity === "analyzing_tool_results" || activity === "compacting") return activity;
-    if (activity?.type !== "model_retry") return undefined;
-    return {
-        type: "model_retry",
-        reason: activity.reason === "connection" ? "connection" : "rate_limit", retryAt: finiteNumber(activity.retryAt),
-        attempt: finiteNumber(activity.attempt),
-        maxAttempts: finiteNumber(activity.maxAttempts),
-        retryAfterSeconds: finiteNumber(activity.retryAfterSeconds),
-    };
-};
-
-/** 功能：规范化上下文使用率通知，只接受有限非负数值并由 Host 重算百分比。 */
-const CONTEXT_BLOCKED_REASONS = new Set(["no_history", "compaction_input_too_large", "retained_context_too_large"]);
-const normalizeContextUsage = (usage) => {
-    const rawTokens = finiteNumber(usage?.tokens);
-    const rawBudget = finiteNumber(usage?.budget);
-    if (rawTokens === undefined || rawBudget === undefined) return undefined;
-    const tokens = Math.max(0, Math.round(rawTokens));
-    const budget = Math.round(rawBudget);
-    if (budget <= 0) return undefined;
-    const percent = Math.min(100, Math.round(tokens / budget * 100));
-    const blockedReason = CONTEXT_BLOCKED_REASONS.has(usage.blockedReason) ? usage.blockedReason : undefined;
-    const thresholdPercent = Math.min(100, Math.max(1, finiteNumber(usage.thresholdPercent) ?? 80));
-    return { tokens, budget, percent, blockedReason, thresholdPercent };
-};
-
-const nativeErrorText = (value) => {
-    if (typeof value !== "string" || value.length > 3600) return undefined;
-    try {
-        const error = JSON.parse(value);
-        if (!error || typeof error !== "object" || Array.isArray(error)
-            || typeof error.code !== "string" || typeof error.message !== "string"
-            || typeof error.retryable !== "boolean" || !isToolDiagnosticId(error.details?.diagnosticId)) return undefined;
-        // Only the selected built-in runtime owns these execution facts, not arbitrary ACP text.
-        return formatToolError(normalizeToolError(error, {
-            diagnosticId: error.details.diagnosticId, toolName: error.details.tool,
-            source: error.details.source, stage: error.details.stage,
-            outcome: error.details.outcome, retryAdvice: error.details.retryAdvice,
-        }));
-    } catch {
-        return undefined;
-    }
-};
-
-export const normalizeToolCall = (update, previous, { nativeErrorContract = false } = {}) => {
-    const source = update.toolCall ?? update.tool_call ?? update;
-    const toolCallId = String(source.toolCallId ?? source.tool_call_id ?? source.id ?? "").trim();
-    if (!toolCallId) return undefined;
-    const status = source.status === undefined ? previous?.status : normalizeToolStatus(source.status);
-    const progressValue = visibleCitationResult(visibleWorkspaceResult(source.progress ?? source.content ?? source.message));
-    const progress = progressValue === undefined ? undefined : toolContentText(progressValue);
-    const rawOutput = visibleCitationResult(visibleWorkspaceResult(source.output ?? source.rawOutput ?? source.raw_output));
-    const process = rawOutput?.schema === "msinsight.tool-process.v1" ? processSummary(rawOutput.process) : undefined;
-    const nativeOutput = nativeErrorContract && status === "failed" ? nativeErrorText(rawOutput) : undefined;
-    let output = nativeOutput ?? (process && typeof rawOutput.text === "string" ? boundedDiagnosticText(rawOutput.text, 3600)
-        : status === "failed" ? toolContentText(rawOutput?.result?.content ?? rawOutput) ||
-            toolContentText(visibleCitationResult(visibleWorkspaceResult(source.content ?? source.message))) : limitedToolValue(rawOutput));
-    if (status === "failed" && rawOutput && typeof rawOutput === "object" && !Array.isArray(rawOutput)
-        && typeof rawOutput.message === "string") {
-        output = formatToolError(normalizeToolError(rawOutput, {
-            diagnosticId: randomUUID(), source: "external_acp", stage: "execute",
-            outcome: "unknown", retryAdvice: "inspect_before_retry",
-        }));
-    }
-    if (status === "failed" && !output) {
-        const lastProgress = progress || previous?.progress;
-        const diagnosticId = randomUUID();
-        const missingReason = "Runtime did not provide a failure reason."
-            + (lastProgress ? `\nLast progress: ${boundedDiagnosticText(lastProgress, 600)}` : "");
-        output = previous?.status === "failed" && previous.output ? previous.output
-            : nativeErrorContract ? formatToolError(normalizeToolError({ message: missingReason }, {
-                diagnosticId, toolName: optionalToolName(source.name ?? source.title ?? source.toolName ?? source.tool_name) ?? previous?.name,
-                source: "runtime", stage: "stream", outcome: "unknown", retryAdvice: "inspect_before_retry",
-            })) : `Runtime did not provide a failure reason. diagnosticId=${diagnosticId}`
-                + (lastProgress ? `\nLast progress: ${boundedDiagnosticText(lastProgress, 600)}` : "");
-    }
-    return {
-        toolCallId,
-        name: optionalToolName(source.name ?? source.toolName ?? source.tool_name) ?? previous?.name ?? optionalToolName(source.title),
-        status,
-        input: limitedToolValue(source.input ?? source.rawInput ?? source.raw_input),
-        progress: progress ? progress.slice(0, 2000) : undefined,
-        output,
-        process,
-        startedAt: finiteNumber(source.startedAt ?? source.started_at),
-        durationMs: finiteNumber(source.durationMs ?? source.duration_ms),
-    };
-};
-
-const optionalToolName = (name) => {
-    const value = String(name ?? "").trim();
-    return value || undefined;
-};
-
-const finiteNumber = (value) => {
-    const number = Number(value);
-    return Number.isFinite(number) ? number : undefined;
-};
-
-const normalizeToolStatus = (status) => {
-    const value = String(status).toLowerCase();
-    if (["completed", "success", "succeeded", "done"].includes(value)) return "completed";
-    if (["failed", "error", "cancelled", "canceled"].includes(value)) return "failed";
-    return "in_progress";
-};
-
-const limitedToolValue = (value) => {
-    if (value === undefined || value === null) return undefined;
-    const text = textFromToolValue(value);
-    return text.length > 4000 ? `${text.slice(0, 4000)}…` : text;
-};
-
-const textFromToolValue = (value) => {
-    if (typeof value === "string") return value;
-    try {
-        return JSON.stringify(value, null, 2);
-    } catch (_error) {
-        return String(value);
-    }
-};

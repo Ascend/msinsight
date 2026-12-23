@@ -15,17 +15,14 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
-import { randomUUID } from "node:crypto";
+import { adaptHistory, collectHistoryContent, readSessionUpdate } from "../acp/sessionAdapter.mjs";
+import { exportToolCall } from "../acp/toolCall.mjs";
 import { createAcpAdapter } from "../infrastructure/acpAdapter.mjs";
 import { normalizeAgentCapabilities } from "./capabilityService.mjs";
-import { filterHistoryMessages, isHiddenResource } from "./historyContentFilter.mjs";
 import { ensureHistoryMessage, findHistoryTool } from "./historyMessageService.mjs";
 
 const error = (code, message) => Object.assign(new Error(message), { code });
 const hasCapability = (value) => value !== undefined && value !== null && value !== false;
-const normalizeKind = (kind) => String(kind ?? "").replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`).replace(/^_/, "");
-const toText = (value) => value === undefined || value === null ? undefined : typeof value === "string" ? value : JSON.stringify(value);
-const status = (value) => value === undefined ? undefined : ["completed", "success", "succeeded", "done"].includes(String(value).toLowerCase()) ? "completed" : ["failed", "error", "cancelled", "canceled"].includes(String(value).toLowerCase()) ? "failed" : "in_progress";
 
 /** One detached ACP connection per owner, without chat state, MCP, file or permission handlers. */
 export const createSessionExportSource = async ({
@@ -41,12 +38,13 @@ export const createSessionExportSource = async ({
     let collector;
     const unsubscribe = adapter.onMessage((notification) => {
         if (closed || !collector || notification.method !== "session/update") return;
-        const params = notification.params ?? {};
-        if ((params.sessionId ?? params.session_id) !== collector.sessionId) return;
+        const event = readSessionUpdate(notification.params ?? {}, hiddenPromptTexts);
+        if (event.sessionId !== collector.sessionId) return;
         // Bound the full incoming replay (not just recognized/searchable text).
         collector.bytes += Buffer.byteLength(JSON.stringify(notification), "utf8");
         if (collector.bytes > maxHistoryBytes) { collector.overflow = true; return; }
-        collectUpdate(collector, params.update ?? params.sessionUpdate ?? params.session_update ?? params);
+        if (event.tool) collectTool(collector.messages, event);
+        else collectHistoryContent(collector.messages, event, { preserveFields: true });
     });
     const close = () => {
         if (closing) return closing;
@@ -93,12 +91,12 @@ export const createSessionExportSource = async ({
                         const result = await adapter.request("_msinsight/session/export", { sessionId });
                         if (!Array.isArray(result?.messages)) throw error("session_export_history_invalid", "Agent returned malformed read-only history");
                         if (Buffer.byteLength(JSON.stringify(result.messages), "utf8") > maxHistoryBytes) throw error("session_export_history_limit", "Session history size limit reached");
-                        return filterHistoryMessages(structuredClone(result.messages), hiddenPromptTexts);
+                        return adaptHistory(structuredClone(result.messages), hiddenPromptTexts);
                     }
                     // session/resume is not a substitute: it need not replay any history.
                     await adapter.request("session/load", { sessionId, cwd, additionalDirectories: [], mcpServers: [] });
                     if (current.overflow) throw error("session_export_history_limit", "Session history size limit reached");
-                    return filterHistoryMessages(current.messages, hiddenPromptTexts);
+                    return adaptHistory(current.messages, hiddenPromptTexts);
                 } catch (failure) {
                     if (/session.*(?:busy|running prompt)|running prompt/i.test(failure?.message ?? "")) throw error("session_export_busy", "Session has a running prompt");
                     throw failure;
@@ -112,49 +110,12 @@ export const createSessionExportSource = async ({
     }
 };
 
-const collectUpdate = (collector, update) => {
-    const kind = normalizeKind(update.sessionUpdate ?? update.session_update ?? update.type ?? update.kind);
-    if (kind === "tool_call" || kind === "tool_call_update") {
-        const source = update.toolCall ?? update.tool_call ?? update;
-        const toolCallId = String(source.toolCallId ?? source.tool_call_id ?? source.id ?? "").trim();
-        if (!toolCallId) return;
-        const owner = findHistoryTool(collector.messages, toolCallId);
-        const message = owner?.message ?? ensureHistoryMessage(collector.messages, "assistant", update.messageId ?? update.message_id);
-        const block = message.content.find((part) => part.type === "tool" && part.toolCall.toolCallId === toolCallId);
-        const fields = {
-            ...source,
-            toolCallId,
-            name: source.name ?? source.title ?? source.toolName ?? source.tool_name,
-            status: status(source.status),
-            input: toText(source.input ?? source.rawInput ?? source.raw_input),
-            output: toText(source.output ?? source.rawOutput ?? source.raw_output),
-            startedAt: source.startedAt ?? source.started_at,
-            durationMs: source.durationMs ?? source.duration_ms,
-        };
-        const toolCall = { name: "Tool", status: "in_progress", ...(block?.toolCall ?? {}), ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) };
-        if (block) block.toolCall = toolCall;
-        else message.content.push({ id: toolCallId, type: "tool", toolCall });
-        return;
-    }
-    if (!["user_message_chunk", "agent_message_chunk", "agent_thought_chunk"].includes(kind)) return;
-    const role = kind === "user_message_chunk" ? "user" : "assistant";
-    const content = Array.isArray(update.content) ? update.content : update.content === undefined ? [{ type: "text", text: update.text }] : [update.content];
-    for (const value of content) {
-        const block = typeof value === "string" ? { type: "text", text: value } : value;
-        if (!block || typeof block !== "object") continue;
-        // Hidden Host prompts are not conversation history.
-        if (isHiddenResource(block)) {
-            continue;
-        }
-        const message = ensureHistoryMessage(collector.messages, role, update.messageId ?? update.message_id);
-        const type = kind === "agent_thought_chunk" ? "thinking" : block.type;
-        const previous = message.content.at(-1);
-        if (["text", "thinking"].includes(type) && typeof block.text === "string" && previous?.type === type && (!block.id || block.id === previous.id)) {
-            previous.text += block.text;
-        } else {
-            // Keep supported ACP image/resource/audio fields intact rather than truncating
-            // tool output or collapsing non-text blocks into keyword-searchable text.
-            message.content.push({ ...structuredClone(block), id: block.id ?? randomUUID(), type });
-        }
-    }
+const collectTool = (messages, { tool, messageId }) => {
+    const { toolCallId } = tool;
+    if (!toolCallId) return;
+    const owner = findHistoryTool(messages, toolCallId);
+    const message = owner?.message ?? ensureHistoryMessage(messages, "assistant", messageId);
+    const toolCall = exportToolCall(tool, owner?.block.toolCall);
+    if (owner) owner.block.toolCall = toolCall;
+    else message.content.push({ id: toolCallId, type: "tool", toolCall });
 };
