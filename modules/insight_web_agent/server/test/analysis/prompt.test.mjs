@@ -128,6 +128,21 @@ test("Timeline previews count lanes and expose only exact display times and dept
     assert.doesNotMatch(JSON.stringify(inlineRefs), /private|lane-1|task-1|hostOffsetNs|"locators"|"evidence"|"params"|sourceHint/);
 });
 
+test("whole lanes retain full scope but project only bounded display labels into history", () => {
+    const item = live();
+    item.viewKey = "timeline.lane";
+    item.scope = { mode: "range", params: { wholeLane: true, displayStartNs: "0", displayEndNs: "500" },
+        timeRange: { startNs: "100", endNs: "600" } };
+    Object.assign(item.source.targets[0], { rankId: "0", deviceId: "3", sourceHint: "/data/private.db" });
+    item.evidence = { lanes: [1, 2, 3, 4].map(i => ({ laneKey: `Stream ${i}`, targetIndex: 0, pid: "private-pid" })) };
+    const { selections, inlineRefs } = normalizePrompt("", { ...options(), selections: [item] });
+    assert.deepEqual(selections[0].scope, item.scope);
+    assert.equal(inlineRefs[0].count, 4);
+    assert.deepEqual(inlineRefs[0].timeRange, { startNs: "0", endNs: "500" });
+    assert.deepEqual(inlineRefs[0].previewRows, [1, 2, 3].map(i => `Rank 0 · Device 3 · Stream ${i}`));
+    assert.doesNotMatch(JSON.stringify(inlineRefs), /private|sourceHint|Stream 4/);
+});
+
 test("only explicit stack status columns may keep enumerated values", () => {
     const s = live();
     s.rows = {

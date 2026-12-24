@@ -30,6 +30,7 @@ import type { Session } from '../../../entity/session';
 import type { KeyedInsightUnit } from './types';
 import type { InsightUnit } from '../../../entity/insight';
 import { getAutoKey } from '../../../utils/dataAutoKey';
+import { laneHeaders } from '../../../selection/timeline';
 // assets
 import { ReactComponent as Arrow } from '../../../assets/images/insights/PullDownIcon.svg';
 import { ReactComponent as StickyIcon } from '../../../assets/images/sticky_unit_button_icon.svg';
@@ -668,6 +669,9 @@ export const UnitInfo = observer(({ session, unit, laneInfoWidth, hasExpandIcon,
     const isDragging = session.isDragging;
     const [isHovered, setIsHovered] = React.useState(false);
     const isClickDownRef = React.useRef<boolean>(false);
+    const bindHeader = React.useCallback((element: HTMLDivElement | null) => {
+        if (element) laneHeaders.set(element, { session, unit });
+    }, [session, unit]);
     const selectUnit = useSelectUnit(session);
     const expandable = hasExpandIcon && (Boolean(unit.children) || (Boolean(unit.collapsible) && Boolean(unit.collapseAction)));
     const [isLoading, setLoading] = React.useState(false);
@@ -770,7 +774,8 @@ export const UnitInfo = observer(({ session, unit, laneInfoWidth, hasExpandIcon,
             return;
         }
         isClickDownRef.current = false;
-        // 当前泳道已选中，不再对当前泳道选中
+        // As on the chart, right-clicking must preserve the current range and its original lanes.
+        if (session.selectedRangeIsLock || session.selectedRange !== undefined) return;
         if (!isSelected) {
             selectSelf();
             // 显示右键菜单需使用 contentmenu 事件，不在 mouseup 事件中处理
@@ -797,6 +802,7 @@ export const UnitInfo = observer(({ session, unit, laneInfoWidth, hasExpandIcon,
     }, []);
 
     return <UnitInfoContainer
+        ref={bindHeader}
         className={`unit-info ${className ?? ''}`}
         unit={unit}
         laneInfoWidth={laneInfoWidth}

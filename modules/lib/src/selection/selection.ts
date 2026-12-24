@@ -18,6 +18,7 @@ export const MAX_COMPOSITE_LOCATORS = 50;
 export const MAX_STABLE_KEY_LOCATORS = 200;
 
 export type SelectionErrorDetail =
+    | 'unsupportedLane' | 'laneNotReady'
     | 'parsingNotReady' | 'timeRangeInvalid' | 'timeOutOfRange' | 'sliceMissingField' | 'sliceSourceMismatch'
     | 'boxSelectionInvalid' | 'tooManyLanes' | 'tooManyThreads' | 'payloadTooLarge' | 'duplicateSelection';
 

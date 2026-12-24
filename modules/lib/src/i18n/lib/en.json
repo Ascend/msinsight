@@ -2,11 +2,16 @@
     "lib": {
         "selection": {
             "insert": "Add to Insight Chat",
+            "insertRange": "Add current selection to Insight Chat",
+            "fullTime": "Full timeline",
+            "laneCount": "{{count}} lanes",
             "copy": "Copy",
             "append": "Append to input",
             "tooLarge": "The full selection does not fit. Narrow the range or send smaller batches.",
             "tooMany": "Attach up to 12 selections per message.",
             "reasons": {
+                "unsupportedLane": "Some selected lanes are unsupported or missing identifiers. Select only valid thread or counter lanes.",
+                "laneNotReady": "Lane data or the full timeline is not ready. Try again after parsing finishes.",
                 "parsingNotReady": "Timeline base timestamp is not ready yet (data may still be parsing). Try again once parsing finishes.",
                 "timeRangeInvalid": "Selected time range is invalid. Drag to select again.",
                 "timeOutOfRange": "Selection timestamp is out of valid range. Narrow the range or select a single card.",

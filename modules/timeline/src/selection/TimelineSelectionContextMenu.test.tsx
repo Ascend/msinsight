@@ -24,7 +24,7 @@ import type { ChartDesc } from '../entity/insight';
 import { ThreadUnit } from '../insight/units/AscendUnit';
 import { selectRenderedSlice } from '../utils/selectRenderedSlice';
 import { logger } from '../utils/Logger';
-import { captureRange, slice } from './timeline';
+import { captureRange, captureWholeLanes, laneHeaders, slice } from './timeline';
 import { ContextMenu } from '../components/ContextMenu';
 import { useClick } from '../components/charts/hooks';
 import { useSelectUnit } from '../components/ChartContainer/Units/hooks/useSelectUnit';
@@ -71,6 +71,7 @@ beforeEach(() => {
 function fixture(): { session: Session; canvas: HTMLElement } {
     const session = observable({
         projectName: 'test',
+        phase: 'download',
         startTime: '1700000000000000000',
         endTimeAll: 500,
         units: [{ name: 'Card', metadata: card, phase: 'download' }],
@@ -125,7 +126,7 @@ function interactiveLane(session: Session, threadId: string): HTMLCanvasElement 
     };
     const { result } = renderHook(() => useSelectUnit(session));
     render(<div className="laneWrapper" onMouseDown={e => {
-        if (e.button === 0 || !session.selectedRange) result.current(target);
+        if (e.button === 0 || (!session.selectedRange && !session.selectedUnits.includes(target))) result.current(target);
         position(e.clientX);
         mouseDownAction({
             session,
@@ -136,7 +137,10 @@ function interactiveLane(session: Session, threadId: string): HTMLCanvasElement 
             interactorParams: params,
         });
     }} onMouseMove={e => position(e.clientX)} onMouseUp={e => mouseUpAction(params, state, e.nativeEvent)}>
-        <canvas ref={canvas} />
+        <div className="unit">
+            <div className="unit-info" ref={el => { if (el) laneHeaders.set(el, { session, unit: target }); }} />
+            <div className="chart-selected"><canvas ref={canvas} /></div>
+        </div>
     </div>);
     const element = canvas.current as HTMLCanvasElement;
     jest.spyOn(element, 'getContext').mockReturnValue(null);
@@ -364,13 +368,44 @@ test('a canvas without a fresh hit cannot insert the previous slice', () => {
     expect(buttons()).toHaveLength(0);
 });
 
-test('a missed canvas hit cannot insert the previous slice', () => {
+test.each(['Windows', 'Linux/macOS'])('right-clicking empty chart space attaches the selected lane after a stale slice (%s)', order => {
     const { session } = fixture();
     const canvas = interactiveLane(session, '2');
     clickSlice(canvas, 100);
-    clickSlice(canvas, 300, 'Linux/macOS');
-    expect(buttons()).toHaveLength(0);
-    expect(session.contextMenu.isVisible).toBe(true);
+    clickSlice(canvas, 300, order);
+    const item = insert();
+    expect(item.scope.params).toEqual({ wholeLane: true, displayStartNs: '0', displayEndNs: '500' });
+    expect(item.evidence?.lanes?.[0].tid).toBe('2');
+    expect(item.locators).toBeUndefined();
+});
+
+test.each(['Windows', 'Linux/macOS'])('a left click on the chart then right click on empty space retains checked lanes (%s)', order => {
+    const { session } = fixture();
+    const canvas = interactiveLane(session, '2');
+    clickSlice(canvas, 300);
+    clickSlice(canvas, 300, order);
+    fireEvent.click(menuAction('insert') as HTMLElement);
+    expect(emit.mock.calls[0][0][0].viewKey).toBe('timeline.lane');
+    act(() => runInAction(() => { session.selectedUnits.push(unit('Thread', { ...lane, threadId: '9' })); }));
+    clickSlice(canvas, 300, order);
+    fireEvent.click(menuAction('insert') as HTMLElement);
+    const item: UiSelection = emit.mock.calls[1][0][0];
+    expect(item.evidence?.lanes?.map(l => l.tid)).toEqual(['2', '9']);
+    clickSlice(canvas, 100, order);
+    expect(buttons()).toHaveLength(1);
+});
+
+test('right drag or a chart outside the selection cannot attach a whole lane', () => {
+    const { session } = fixture();
+    const canvas = interactiveLane(session, '2');
+    clickSlice(canvas, 300);
+    rightJitter(canvas, 300, 304, 300);
+    fireEvent.contextMenu(canvas, { button: 2, clientX: 300 });
+    expect(menuAction('insert')).toBeUndefined();
+    const other = interactiveLane(session, '9');
+    fireEvent.contextMenu(other);
+    expect(menuAction('insert')).toBeUndefined();
+    expect(emit).not.toHaveBeenCalled();
 });
 
 test.each(['owner', 'draft', 'frame', 'context', 'scope', 'activeKey', 'project', 'generation', 'name', 'time', 'unavailable'])(
@@ -609,6 +644,175 @@ test('a top axis brush without selected lanes inserts only a derived project tim
 function unit(name: string, metadata: object): Session['selectedUnits'][number] {
     return { name, metadata } as Session['selectedUnits'][number];
 }
+
+function laneHeader(session: Session, target = session.selectedUnits[0]): HTMLElement {
+    const view = render(<div className="laneWrapper pinnedScrollArea"><div className="unit-info">
+        <span>Stream 2</span><div className="insight-lane-configbar" />
+    </div></div>);
+    const name = view.getByText('Stream 2');
+    laneHeaders.set(name.parentElement as HTMLElement, { session, unit: target });
+    return name;
+}
+
+function menuAction(key: string): HTMLElement | undefined {
+    return Array.from(document.querySelectorAll<HTMLElement>('.menu-item'))
+        .find(item => item.textContent === i18n.t(`lib:selection.${key}`));
+}
+
+test.each([[false, false], [false, true], [true, true]])('a different header cannot hide or merge the range owners (locked=%s, multi=%s)', (locked, multi) => {
+    const { session } = fixture();
+    if (multi) session.selectedUnits.push(unit('Thread', { ...lane, threadId: '3' }));
+    session.selectedRange = [10, 50];
+    session.selectedRangeIsLock = locked;
+    const name = laneHeader(session);
+    const labels = (): string[] => Array.from(document.querySelectorAll('.menu-item__label'), el => el.textContent ?? '');
+    const hide = i18n.t('timeline:contextMenu.Hide');
+    const merge = i18n.t('timeline:contextMenu.Merge Units');
+    fireEvent.contextMenu(name);
+    expect(labels()).toContain(hide);
+    if (multi) expect(labels()).toContain(merge);
+    const other = unit('Thread', { ...lane, threadId: '9' });
+    laneHeaders.set(name.parentElement as HTMLElement, { session, unit: other });
+    fireEvent.contextMenu(name);
+    expect(labels()).not.toContain(hide);
+    expect(labels()).not.toContain(merge);
+    expect(menuAction('insertRange')).toBeDefined();
+    const item = insert();
+    expect(item.evidence?.lanes?.map(l => l.tid)).toEqual(['9']);
+    expect(session.selectedRange).toEqual([10, 50]);
+    expect(session.selectedUnits).toHaveLength(multi ? 2 : 1);
+});
+
+test.each(['child to parent', 'parent to child', 'different row'])('Windows cancels a cross-element right drag: %s', direction => {
+    const { session, canvas } = fixture();
+    const name = laneHeader(session);
+    const parent = name.parentElement as HTMLElement;
+    const from = direction === 'parent to child' ? parent : name;
+    const to = direction === 'different row' ? canvas : direction === 'parent to child' ? name : parent;
+    fireEvent.mouseDown(from, { button: 2, clientX: 10 });
+    fireEvent.mouseMove(to, { buttons: 2, clientX: 40 });
+    fireEvent.mouseUp(to, { button: 2, clientX: 40 });
+    fireEvent.contextMenu(to, { button: 2, clientX: 40 });
+    expect(session.contextMenu.isVisible).toBe(false);
+    expect(emit).not.toHaveBeenCalled();
+    fireEvent.mouseDown(name, { button: 2 });
+    fireEvent.mouseUp(name, { button: 2 });
+    fireEvent.contextMenu(name, { button: 2 });
+    expect(insert().scope.params?.wholeLane).toBe(true);
+});
+
+test('a cancelled release does not suppress a keyboard menu', () => {
+    const { session } = fixture();
+    const name = laneHeader(session);
+    fireEvent.mouseDown(name, { button: 2 });
+    fireEvent.mouseUp(name.parentElement as HTMLElement, { button: 2 });
+    fireEvent.keyDown(name, { key: 'ContextMenu' });
+    fireEvent.contextMenu(name);
+    expect(insert().scope.params?.wholeLane).toBe(true);
+});
+
+test.each(['Windows', 'Linux/macOS'])('header attaches the whole lane instead of a stale slice (%s)', order => {
+    const { session } = fixture();
+    session.selectedData = { ...data } as Session['selectedData'];
+    session.selectedDataUnit = session.selectedUnits[0];
+    const name = laneHeader(session);
+    fireEvent.mouseDown(name, { button: 2 });
+    if (order === 'Linux/macOS') {
+        fireEvent.contextMenu(name);
+        expect(menuAction('insert')).toBeUndefined();
+    }
+    fireEvent.mouseUp(name, { button: 2 });
+    if (order === 'Windows') fireEvent.contextMenu(name);
+    const item = insert();
+    expect(item.viewKey).toBe('timeline.lane');
+    expect(item.title).toContain(i18n.t('lib:selection.fullTime'));
+    expect(item.title).toContain('Stream 2');
+    expect(item.scope.params).toEqual({ wholeLane: true, displayStartNs: '0', displayEndNs: '500' });
+    expect(item.scope.timeRange).toMatchObject({ startNs: '1700000000000000020', endNs: '1700000000000000520' });
+    expect(session.selectedRange).toBeUndefined();
+});
+
+test.each(['insert', 'insertRange'])('locked box and whole lane have independent scopes: %s', action => {
+    const { session } = fixture();
+    session.selectedRange = [15, 42];
+    session.selectedRangeIsLock = true;
+    Object.assign(session.sliceSelection, { active: true, targetUnit: session.selectedUnits[0], rangeOfLevels: [2, 3] });
+    const other = unit('Thread', { ...lane, threadId: '9' });
+    fireEvent.contextMenu(laneHeader(session, other));
+    expect(menuAction('insert')).toBeDefined();
+    expect(menuAction('insertRange')).toBeDefined();
+    fireEvent.click(menuAction(action) as HTMLElement);
+    const item: UiSelection = emit.mock.calls[0][0][0];
+    expect(item.evidence?.lanes?.[0].tid).toBe(action === 'insert' ? '9' : '2');
+    expect(item.scope.params).toEqual(action === 'insert'
+        ? { wholeLane: true, displayStartNs: '0', displayEndNs: '500' }
+        : { startDepth: 2, endDepth: 3, displayStartNs: '15', displayEndNs: '42' });
+    expect(session.selectedRange).toEqual([15, 42]);
+    expect(session.selectedRangeIsLock).toBe(true);
+});
+
+test('mixed whole lanes retain cross-rank sources, merged threads and counter series through normalization', () => {
+    globalThis.structuredClone ??= value => JSON.parse(JSON.stringify(value));
+    const { normalizeSelection } = jest.requireActual('../../../insight_web_agent/server/services/selectionProjection.mjs');
+    const { session } = fixture();
+    const second = { ...lane, cardId: '1', dbPath: 'second.db' };
+    session.selectedUnits.push(unit('Thread', { ...second, threadSourceList: [second, lane] }),
+        unit('Counter', { ...card, threadName: 'HBM', dataType: ['read', 'write'] }));
+    fireEvent.contextMenu(laneHeader(session, session.selectedUnits[1]));
+    fireEvent.click(menuAction('insert') as HTMLElement);
+    expect(emit).toHaveBeenCalledTimes(1);
+    const items: UiSelection[] = emit.mock.calls[0][0].map((item: UiSelection) => normalizeSelection(JSON.parse(JSON.stringify(item))));
+    expect(items.map(item => item.viewKey)).toEqual(['timeline.lane', 'timeline.counter']);
+    expect(items[0].evidence?.lanes?.map(l => l.targetIndex)).toEqual([0, 1]);
+    expect(items[0].evidence?.lanes?.[1].threads?.map(t => t.targetIndex)).toEqual([1, 0]);
+    expect(items[0].scope.params).toMatchObject({ wholeLane: true, mixedOffsets: true });
+    expect(items[1].scope.params).toMatchObject({ wholeLane: true, viewport: false, series: ['read', 'write'] });
+});
+
+test.each(['owner', 'duration', 'threads', 'offset', 'targets', 'unmounted'])('whole lane refuses stale %s', change => {
+    const { session } = fixture();
+    const metadata = session.selectedUnits[0].metadata as ThreadMetaData;
+    metadata.threadIdList = ['2', '3'];
+    const name = laneHeader(session);
+    fireEvent.contextMenu(name);
+    act(() => runInAction(() => {
+        if (change === 'owner') (getSelectionSession as jest.Mock).mockReturnValue(undefined);
+        if (change === 'duration') session.endTimeAll = 600;
+        if (change === 'threads') metadata.threadIdList?.push('4');
+        if (change === 'offset') session.unitsConfig.offsetConfig.timestampOffset['0__device'] = 30;
+        if (change === 'targets') session.selectedUnits.push(unit('Thread', lane));
+        if (change === 'unmounted') name.parentElement?.remove();
+    }));
+    fireEvent.click(menuAction('insert') as HTMLElement);
+    expect(emit).not.toHaveBeenCalled();
+    expect(message.warning).toHaveBeenCalledWith(i18n.t('lib:selection.changed'));
+});
+
+test('header controls, drags, grouping rows and unavailable chat do not expose whole lanes', () => {
+    const { session } = fixture();
+    const name = laneHeader(session);
+    fireEvent.contextMenu(name.nextElementSibling as Element);
+    expect(menuAction('insert')).toBeUndefined();
+    fireEvent.mouseDown(name, { button: 2, clientX: 1 });
+    fireEvent.mouseUp(name, { button: 2, clientX: 12 });
+    fireEvent.contextMenu(name);
+    expect(menuAction('insert')).toBeUndefined();
+    (getSelectionSession as jest.Mock).mockReturnValueOnce(undefined);
+    fireEvent.contextMenu(name);
+    expect(menuAction('insert')).toBeUndefined();
+    laneHeaders.set(name.parentElement as HTMLElement, { session, unit: unit('Process', lane) });
+    fireEvent.contextMenu(name);
+    expect(menuAction('insert')).toBeUndefined();
+});
+
+test('whole lane batches reject incomplete data, mixed containers and overflow without partial results', () => {
+    const { session } = fixture();
+    const thread = session.selectedUnits[0];
+    expect(() => captureWholeLanes(session, [thread, unit('Card', card)])).toThrow(expect.objectContaining({ detail: 'unsupportedLane' }));
+    expect(() => captureWholeLanes(session, Array(65).fill(thread))).toThrow(expect.objectContaining({ detail: 'tooManyLanes' }));
+    session.endTimeAll = undefined;
+    expect(() => captureWholeLanes(session, [thread])).toThrow(expect.objectContaining({ detail: 'laneNotReady' }));
+});
 
 test.each([{ metaType: 'CANN_API' }, { cardId: '1' }])('mixed clock or offset brush inserts relative time with per-card shifts (%j)', other => {
     const { session, canvas } = fixture();

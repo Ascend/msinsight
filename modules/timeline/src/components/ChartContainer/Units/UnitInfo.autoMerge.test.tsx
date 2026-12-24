@@ -25,6 +25,12 @@ import { chart, unit, UnitHeight, type InsightUnit } from '../../../entity/insig
 import type { ThreadMetaData } from '../../../entity/data';
 import { mergeUnitsWhenLoadProject } from '../../../actions/actionMergeUnits';
 import { UnitInfo } from './UnitInfo';
+import { UnitObserver } from './Units';
+import { laneHeaders } from '../../../selection/timeline';
+
+jest.mock('../../charts', () => ({ Chart: () => null }));
+jest.mock('../../charts/ChartInteractor/draw', () => ({ checkIsSliceMode: () => false, PAGE_PADDING: 0 }));
+jest.mock('../../charts/ChartInteractor/actions', () => ({ MouseButton: { LEFT: 0, RIGHT: 2 } }));
 
 jest.mock('../../../insight/units/AscendUnit', () => ({
     CardUnit: jest.fn(),
@@ -96,6 +102,35 @@ const renderUnit = (session: Session, lane: InsightUnit): ReturnType<typeof rend
     <UnitInfo session={session} unit={lane} laneInfoWidth={300} hasExpandIcon={false} hasPinButton={false}
         isPinned={false} height={24} className="" isSelected={false} onMouseDown={jest.fn()} />,
 );
+
+test('right-clicking a checked chart preserves the other lanes and resolves its header', () => {
+    const { session, sources } = createScenario(false);
+    session.selectedUnits = [...sources];
+    const view = render(<UnitObserver unit={sources[0]} session={session} isVisible={false} laneInfoWidth={300}
+        hasPinButton={false} hasExpandIcon={false} isPinned={false} isSonPinned={false} />);
+    const chart = view.container.querySelector('.unit > .chart-selected') as HTMLElement;
+    fireEvent.mouseDown(chart, { button: 2 });
+    expect(session.selectedUnits).toHaveLength(2);
+    const header = chart.parentElement?.querySelector('.unit-info') as HTMLElement;
+    expect(laneHeaders.get(header)?.unit).toBe(sources[0]);
+});
+
+test('the merged header identifies its own lane and keeps the current box on another lane', () => {
+    const { session, parent, sources } = createScenario(true);
+    const merged = parent.children?.[0] as InsightUnit;
+    session.selectedUnits = [sources[1]];
+    session.selectedRange = [10, 50];
+    session.sliceSelection.active = true;
+    session.sliceSelection.targetUnit = sources[1];
+    const view = renderUnit(session, merged);
+    const header = view.container.querySelector('.unit-info') as HTMLElement;
+    expect(laneHeaders.get(header)?.unit).toBe(merged);
+    fireEvent.mouseDown(header, { button: 2 });
+    fireEvent.mouseUp(header, { button: 2 });
+    expect(session.selectedRange).toEqual([10, 50]);
+    expect(session.selectedUnits[0]).toBe(sources[1]);
+    expect(session.sliceSelection.targetUnit).toBe(sources[1]);
+});
 
 describe('automatic merge buttons while another card is parsing', () => {
     let warning: jest.SpyInstance;

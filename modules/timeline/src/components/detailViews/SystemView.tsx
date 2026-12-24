@@ -113,6 +113,7 @@ const AsideSelectList = styled.div`
         display: flex;
         align-items: center;
         cursor: pointer;
+        user-select: text;
         color: ${(props): string => props.theme.textColorSecondary};
         + .aside-select-item {
             margin-top: 8px;
@@ -368,12 +369,19 @@ export const RankFilter = observer((props: {
  */
 const LANGUAGE_ZH = 'zhCN';
 
-const SelectList = observer((props: { session: Session; viewOption: number; selectKey: number; setKey: (v: number) => void; card: SelectedCardInfo}) => {
+export const SelectList = observer((props: { session: Session; viewOption: number; selectKey: number; setKey: (v: number) => void; card: SelectedCardInfo}) => {
     const [selectedKey, setSelectedKey] = useState(0);
     const [systemViewItems, setSystemViewItems] = useState<SystemViewItem[]>([]);
     const { t } = useTranslation('timeline', { keyPrefix: 'systemView' });
     const rankCardSignature = JSON.stringify(Array.from(props.session.rankCardInfoMap.values()));
-    const handleClick = (key: number): void => {
+    const handleClick = (event: React.MouseEvent<HTMLDivElement>, key: number): void => {
+        const selection = event.currentTarget.ownerDocument.getSelection();
+        if (selection && !selection.isCollapsed) {
+            for (let i = 0; i < selection.rangeCount; i++) {
+                const range = selection.getRangeAt(i);
+                if (!range.collapsed && range.intersectsNode(event.currentTarget)) return;
+            }
+        }
         props.setKey(key);
         setSelectedKey(key);
     };
@@ -451,7 +459,7 @@ const SelectList = observer((props: { session: Session; viewOption: number; sele
         return (<div
             className={`aside-select-item ${selectedKey === item.originIndex ? 'selected' : ''}`}
             key={item.originIndex}
-            onClick={(): void => handleClick(item.originIndex)}
+            onClick={(event): void => handleClick(event, item.originIndex)}
         >
             {isDynamicItem
                 ? <Tooltip title={item.description}>

@@ -9,6 +9,7 @@
  * MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
  * See the Mulan PSL v2 for more details.
  */
+import i18n from 'i18next';
 import {
     viewLabel, buildSelection, getSelectionContext, getSelectionSession, multiSelectionSource, selectionSource, selectionTitle,
     SelectionError, type SelectionErrorDetail, type SelectionLocator, type SelectionSource, type SelectionTarget, type UiSelection, type SelectionScope,
@@ -19,6 +20,10 @@ import { getCardSideOffset, getOffsetSide, getTimeOffset } from '../insight/unit
 
 interface Card { cardId: string; dbPath?: string }
 type Lane = Card & Partial<ThreadMetaData & CounterMetaData>;
+type Unit = Session['selectedUnits'][number];
+
+// Pinned rows and the main list may show the same lane. Resolve the actual row, even when the selection is locked.
+export const laneHeaders = new WeakMap<Element, { session: Session; unit: Unit }>();
 
 function valid(condition: unknown, detail: SelectionErrorDetail): asserts condition {
     if (!condition) throw new SelectionError('invalid', detail);
@@ -306,7 +311,7 @@ export function captureRange(session: Session): UiSelection[] {
     const end = Math.ceil(range[1]);
     if (box.active) {
         valid(!box.selecting && box.targetUnit?.name === 'Thread' && box.targetUnit.metadata?.cardId, 'boxSelectionInvalid');
-        return [laneRange(session, [box.targetUnit.metadata as Lane], 'timeline.lane', start, end)];
+        return [laneRange(session, [box.targetUnit.metadata as Lane], 'timeline.lane', start, end, 'box')];
     }
 
     const cards: Lane[] = [];
@@ -346,7 +351,69 @@ export function captureRange(session: Session): UiSelection[] {
     return items;
 }
 
-function laneRange(session: Session, metadata: Lane[], viewKey: string, start: number, end: number): UiSelection {
+function wholeLaneKind(unit: Unit): 'lane' | 'counter' | undefined {
+    const m = unit.metadata as Lane;
+    if (!m?.cardId) return;
+    if (['Counter', 'LLC Cache', 'Thread State'].includes(unit.name)) {
+        return [m.dataType?.length, m.threadName].some(Boolean) ? 'counter' : undefined;
+    }
+    if (unit.name !== 'Thread') return;
+    if (m.threadSourceList?.length) return 'lane';
+    if (lanePid(m) && [m.threadId, m.threadIdList?.length].some(Boolean)) return 'lane';
+}
+
+function wholeLaneGuard(session: Session, unit: Unit): () => boolean {
+    const sameLane = laneGuard(unit);
+    const m = unit.metadata as Lane;
+    const shifts = (id: string): number[] => [getCardSideOffset(session, id, 'host'), getCardSideOffset(session, id, 'device')];
+    const identity = (): string => JSON.stringify([
+        unit.name, m.threadName, m.pid, m.threadIdList, m.dataType, shifts(m.cardId),
+        m.threadSourceList?.map(t => [t.cardId, t.dbPath, t.processId, t.threadId, t.metaType, shifts(t.cardId)]),
+    ]);
+    const original = identity();
+    return () => sameLane() && original === identity();
+}
+
+export function wholeLaneCapture(session: Session, header: Element, sameContext: (() => boolean) | undefined): (() => UiSelection[]) | undefined {
+    const row = laneHeaders.get(header);
+    if (!sameContext || row?.session !== session || !wholeLaneKind(row.unit)) return;
+    const selected = session.selectedUnits.includes(row.unit);
+    const units = selected ? [...session.selectedUnits] : [row.unit];
+    const end = session.endTimeAll;
+    const guards = units.length > 64 ? [] : units.map(unit => wholeLaneKind(unit) && wholeLaneGuard(session, unit));
+    return () => {
+        const current = session.selectedUnits;
+        if (!sameContext() || !header.isConnected || laneHeaders.get(header)?.unit !== row.unit || session.endTimeAll !== end ||
+            selected !== current.includes(row.unit) || (selected && (units.length !== current.length || units.some((u, i) => u !== current[i]))) ||
+            guards.some(matches => matches?.() === false)) {
+            throw new SelectionError('changed');
+        }
+        return captureWholeLanes(session, units);
+    };
+}
+
+export function captureWholeLanes(session: Session, units: Unit[]): UiSelection[] {
+    const end = session.endTimeAll;
+    valid(session.phase === 'download' && isInt64(session.startTime) && end !== undefined && Number.isFinite(end) && end > 0, 'laneNotReady');
+    valid(units.length, 'unsupportedLane');
+    if (units.length > 64) throw new SelectionError('tooLarge', 'tooManyLanes');
+    const lanes: Lane[] = [];
+    const counters: Lane[] = [];
+    for (const unit of units) {
+        const kind = wholeLaneKind(unit);
+        valid(kind, 'unsupportedLane');
+        valid(!unit.isParseLoading && !unit.isWaitingParseSuccessEvent, 'laneNotReady');
+        (kind === 'counter' ? counters : lanes).push(unit.metadata as Lane);
+    }
+    const items: UiSelection[] = [];
+    if (lanes.length) items.push(laneRange(session, lanes, 'timeline.lane', 0, Math.ceil(end), 'wholeLane'));
+    if (counters.length) items.push(laneRange(session, counters, 'timeline.counter', 0, Math.ceil(end), 'wholeLane'));
+    valid(items.every(item => item.source.parseState !== 'pending' && item.source.parseState !== 'failed'), 'laneNotReady');
+    return items;
+}
+
+function laneRange(session: Session, metadata: Lane[], viewKey: string, start: number, end: number,
+    kind: 'range' | 'box' | 'wholeLane' = 'range'): UiSelection {
     if (metadata.length > 64) throw new SelectionError('tooLarge', 'tooManyLanes');
     const cards: Card[] = [];
     const index = (card: Card): number => {
@@ -386,7 +453,8 @@ function laneRange(session: Session, metadata: Lane[], viewKey: string, start: n
     const timing = rangeClock(session, metadata);
     const shift = timing?.shift ?? 0;
     const params: NonNullable<SelectionScope['params']> = { displayStartNs: ns(start), displayEndNs: ns(end) };
-    if (session.sliceSelection.active) {
+    if (kind === 'wholeLane') params.wholeLane = true;
+    if (kind === 'box') {
         const [low, high] = session.sliceSelection.rangeOfLevels;
         valid(low >= 0 && Number.isFinite(high) && Math.ceil(low) <= Math.floor(high), 'boxSelectionInvalid');
         params.startDepth = Math.ceil(low);
@@ -401,6 +469,11 @@ function laneRange(session: Session, metadata: Lane[], viewKey: string, start: n
         params.mixedOffsets = true;
         params.cardOffsets = cards.map((card, targetIndex) => JSON.stringify({ targetIndex, ...offsets(session, card.cardId) }));
     }
+    const title = kind === 'wholeLane'
+        ? [viewLabel(viewKey), i18n.t('lib:selection.fullTime'),
+            cards.length === 1 && rank(cards[0].cardId) ? `Rank ${cards[0].cardId}` : undefined,
+            lanes.length === 1 ? lanes[0].laneKey : i18n.t('lib:selection.laneCount', { count: lanes.length })].filter(Boolean)
+        : [viewLabel(viewKey), ...lanes.map(l => l.laneKey)];
     return buildSelection({
         module: 'timeline',
         viewKey,
@@ -419,6 +492,6 @@ function laneRange(session: Session, metadata: Lane[], viewKey: string, start: n
         note: timing ? undefined : '选区跨多卡偏移或混合 Host/Device 时钟，timeRange 为相对时间，查物理库时请按各卡偏移换算。',
         evidence: { lanes },
         variant: physicalVariant(source, viewKey),
-        title: [viewLabel(viewKey), ...lanes.map(l => l.laneKey)].join(' · '),
+        title: title.join(' · '),
     });
 }

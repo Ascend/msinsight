@@ -9,6 +9,7 @@
  * MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
  * See the Mulan PSL v2 for more details.
  */
+import { isEqual, sortBy } from 'lodash';
 import { captureBatch, MAX_SELECTIONS, SELECTION_PROTOCOL_VERSION, selectionId, selectionToken, SelectionError, snapshotIfChanged } from '@insight/lib/selection/selection';
 import type { SelectionPreview } from '@insight/lib/selection';
 import type { SelectionAttachment, SelectionContext, SelectionPrompt, UiSelection } from '@insight/lib/selection/types';
@@ -35,13 +36,46 @@ export interface InlineRef extends SelectionPreview {
     count?: number;
 }
 
+function wholeLaneIdentity(item: UiSelection): object | undefined {
+    if (item.scope.params?.wholeLane !== true || item.evidenceState !== 'live') return;
+    // Compare copies only: targetIndex refers to the original, capture-ordered source array.
+    const { targets, ...source } = item.source;
+    const targetKeys = targets.map(target => JSON.stringify(target, Object.keys(target).sort()));
+    const resolve = ({ targetIndex, ...fields }: { targetIndex?: number }): object => ({
+        ...fields, target: targetIndex === undefined ? undefined : targetKeys[targetIndex],
+    });
+    const order = (values: object[]): object[] => sortBy(values, value => JSON.stringify(value));
+    const lanes = (item.evidence?.lanes ?? []).map(({ threads, ...lane }) => ({
+        ...resolve(lane), threads: order((threads ?? []).map(resolve)),
+    }));
+    const { cardOffsets, series, ...params } = item.scope.params;
+    const resolveOffset = (value: unknown): object => {
+        try {
+            const entry = JSON.parse(String(value));
+            if (Number.isInteger(entry?.targetIndex) && targetKeys[entry.targetIndex]) return resolve(entry);
+        } catch { /* Keep unrecognized offsets distinct. */ }
+        return { value };
+    };
+    const offsets = Array.isArray(cardOffsets) ? order(cardOffsets.map(resolveOffset)) : cardOffsets;
+    return {
+        viewKey: item.viewKey,
+        source,
+        targets: sortBy(targetKeys),
+        lanes: order(lanes),
+        scope: { ...item.scope, params, offsets, series: Array.isArray(series) ? sortBy(series) : series },
+    };
+}
+
 export function appendSelections(value: EditorValue, items: UiSelection[], context: SelectionContext): EditorValue {
     if (value.chips.length + items.length > MAX_SELECTIONS) throw new SelectionError('tooMany');
     let text = value.text;
     const chips = [...value.chips];
     if (text && !/\s$/.test(text)) text += ' ';
     for (const selection of captureBatch(items)) {
-        if (chips.some(c => c.selectionId === selection.id)) throw new SelectionError('invalid', 'duplicateSelection');
+        const identity = wholeLaneIdentity(selection);
+        if (chips.some(c => c.selectionId === selection.id || (identity !== undefined && isEqual(identity, wholeLaneIdentity(c.selection))))) {
+            throw new SelectionError('invalid', 'duplicateSelection');
+        }
         const token = selectionToken(selection);
         const start = text.length;
         text += token;

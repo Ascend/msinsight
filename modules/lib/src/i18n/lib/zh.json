@@ -2,11 +2,16 @@
     "lib": {
         "selection": {
             "insert": "置入智能对话",
+            "insertRange": "置入智能对话（当前选区）",
+            "fullTime": "全时段",
+            "laneCount": "{{count}} 条泳道",
             "copy": "复制",
             "append": "追加到输入框",
             "tooLarge": "无法完整保留选区，请缩小范围或分批置入。",
             "tooMany": "每条消息最多置入 12 个选区。",
             "reasons": {
+                "unsupportedLane": "所选泳道中包含不支持的类型或缺少定位信息，请仅选择有效的线程或指标泳道。",
+                "laneNotReady": "泳道数据或完整采集时间尚未就绪，请等待解析完成后重试。",
                 "parsingNotReady": "时间线基准时间尚未就绪（数据可能仍在解析中），请等待解析完成后重试。",
                 "timeRangeInvalid": "选中的时间范围无效，请重新拖选。",
                 "timeOutOfRange": "选区时间戳超出有效范围（如跨天或异常基准时间），请缩小范围或单卡选择。",

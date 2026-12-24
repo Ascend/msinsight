@@ -1103,6 +1103,75 @@ function expectMatchingHistory(draft: HTMLElement, ref: InlineRef): void {
     expect(document.querySelector('.selection-chip-remove')).toBeNull();
 }
 
+test('whole lanes deduplicate fresh captures but keep different sources, partial ranges and snapshots', () => {
+    const item = { ...selection('A'), viewKey: 'timeline.lane', evidence: { lanes: [{ laneKey: 'Stream 2', targetIndex: 0 }] } };
+    item.scope = { mode: 'range', params: { wholeLane: true }, timeRange: { startNs: '0', endNs: '500' } };
+    const draft = appendSelections({ text: '', chips: [] }, [item], context);
+    const again = { ...item, id: 'recaptured' };
+    expect(() => appendSelections(draft, [again], context)).toThrow(expect.objectContaining({ detail: 'duplicateSelection' }));
+    const next = appendSelections(draft, [
+        { ...again, source: selection('B').source },
+        { ...item, id: 'partial', scope: { ...item.scope, params: {} } },
+        { ...item, id: 'snapshot', evidenceState: 'snapshot' },
+    ], context);
+    expect(next.chips).toHaveLength(4);
+});
+
+test('rechecking lanes in reverse order cannot add the same selection twice', () => {
+    const a = { laneKey: 'Stream 1', tid: '1', targetIndex: 0 };
+    const b = { laneKey: 'Stream 2', tid: '2', targetIndex: 0 };
+    const item: UiSelection = {
+        ...selection('A'),
+        viewKey: 'timeline.lane',
+        evidence: { lanes: [a, b] },
+        scope: { mode: 'range', params: { wholeLane: true }, timeRange: { startNs: '0', endNs: '500' } },
+    };
+    const draft = appendSelections({ text: '', chips: [] }, [item], context);
+    const reversed = { ...item, id: 'second', evidence: { lanes: [b, a] } };
+    expect(() => appendSelections(draft, [reversed], context)).toThrow(expect.objectContaining({ detail: 'duplicateSelection' }));
+    expect(draft.chips[0].selection.evidence?.lanes).toEqual([a, b]);
+    expect(reversed.evidence.lanes).toEqual([b, a]);
+});
+
+test.each(['timeline.lane', 'timeline.counter'])('whole %s identity binds lanes, merged threads and offsets to their sources', viewKey => {
+    function makeItem(reverse: boolean, change?: 'lane' | 'thread'): UiSelection {
+        const item = selection(reverse ? 'reverse' : 'first');
+        item.viewKey = viewKey;
+        const targets = ['0', '1'].map(rankId => ({ ...item.source.targets[0], projectKey: 'A', rankId }));
+        item.source.targets = reverse ? targets.reverse() : targets;
+        const a = reverse ? 1 : 0;
+        const b = 1 - a;
+        const threads = [{ pid: 'p', tid: '1', targetIndex: a }, { pid: 'p', tid: '2', targetIndex: change === 'thread' ? a : b }];
+        const lanes = [{ laneKey: 'merged', targetIndex: a, threads: reverse ? threads.reverse() : threads },
+            { laneKey: 'Stream 2', targetIndex: change === 'lane' ? a : b }];
+        item.evidence = { lanes: reverse ? lanes.reverse() : lanes };
+        const cardOffsets = targets.map(({ rankId }, targetIndex) => JSON.stringify({ targetIndex, deviceOffsetNs: rankId, hostOffsetNs: '0' }));
+        item.scope = { mode: 'range', clock: 'relative', params: { wholeLane: true, mixedOffsets: true, cardOffsets } };
+        if (viewKey === 'timeline.counter' && item.scope.params) item.scope.params.series = reverse ? ['write', 'read'] : ['read', 'write'];
+        return item;
+    }
+    const first = makeItem(false);
+    const draft = appendSelections({ text: '', chips: [] }, [first], context);
+    const reversed = makeItem(true);
+    expect(() => appendSelections(draft, [reversed], context)).toThrow(expect.objectContaining({ detail: 'duplicateSelection' }));
+    const wrongOffset = makeItem(true);
+    wrongOffset.scope.params = first.scope.params;
+    for (const different of [wrongOffset, makeItem(true, 'lane'), makeItem(true, 'thread')]) {
+        expect(appendSelections(draft, [different], context).chips).toHaveLength(2);
+    }
+});
+
+test('whole lane hover exposes bounded lane labels without physical source paths', () => {
+    const item = { ...selection('A'), viewKey: 'timeline.lane', title: 'Lane · Full timeline · 4 lanes' };
+    item.scope = { mode: 'range', params: { wholeLane: true }, timeRange: { startNs: '0', endNs: '500' } };
+    Object.assign(item.source.targets[0], { rankId: '0', deviceId: '3', sourceHint: '/data/private.db' });
+    item.evidence = { lanes: [1, 2, 3, 4].map(i => ({ laneKey: `Stream ${i}`, targetIndex: 0 })) };
+    const card = hoverDraft(item);
+    expect(card).toHaveTextContent('Rank 0 · Device 3 · Stream 1');
+    expect(card).not.toHaveTextContent(/private|Stream 4/);
+    expect(card.querySelectorAll('.preview-row')).toHaveLength(3);
+});
+
 test('slice cards show display time without a count', () => {
     const item = selection('A');
     item.locators = [{ displayStartNs: '12345000', durationNs: '1893000' }];

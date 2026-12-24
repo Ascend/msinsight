@@ -239,6 +239,7 @@ export default [
         kind: 'derived', verification: 'real_db', variants: lane,
         links: ['timeline.slice', 'timeline.counter', 'timeline.sliceList'],
         limits: [
+            'scope.params.wholeLane=true 表示整个采集时段、所有层级。按来源和泳道分别查询后再比较，不按视口截取，不重复累加重叠时段。',
             'pid/tid、rankId、laneKey 均为不透明字符串，如 Ascend Hardware、PLATFORM_METRICS 和 HBM 0 read/Bandwidth。',
             mixedOffsetsHint,
             '按 evidence.lanes.threads 和 targetIndex 展开；设备流只覆盖硬件层，主机按 globalTid，折叠泳道不是单线程。',
@@ -250,6 +251,7 @@ export default [
         links: ['timeline.lane'],
         limits: [
             '按图例切换 LLC(llcId,mode,hitRate,throughput)、DDR(read,write)、AICORE_FREQ(freq)、QOS(eventName,bandwidth)、ACC_PMU(accId,readBwLevel,writeBwLevel) 或 NPU_MEM(hbm,ddr)，先探表。',
+            'scope.params.wholeLane=true 时按来源和指标系列查询整个采集时段的原始点，不以当前视口或显示峰值代替。',
             '区间抽样、降采样峰和原始点分开，TEXT 从 args 取系列。',
             mixedOffsetsHint,
         ],

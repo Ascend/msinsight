@@ -62,6 +62,13 @@ exports.inlinePreview = item => {
     if (text) {
         const safeText = label(text);
         preview.previewText = clip(item.viewKey === 'ui.term' ? safeText.trim() : safeText);
+    } else if (scope.params?.wholeLane === true && ['timeline.lane', 'timeline.counter'].includes(item.viewKey) && evidence?.lanes?.length) {
+        preview.previewRows = evidence.lanes.slice(0, 3).map(lane => {
+            const target = item.source.targets[lane.targetIndex];
+            const rank = /^\d+$/.test(target?.rankId) ? `Rank ${target.rankId}` : '';
+            const device = /^\d+$/.test(target?.deviceId) ? `Device ${target.deviceId}` : '';
+            return clip(label([rank, device, lane.metaType, lane.laneKey].filter(Boolean).join(' · ')));
+        });
     } else if (rows?.values.length) {
         const columns = rows.columns.slice(0, 3);
         preview.previewRows = rows.values.slice(0, 3).map(row => {

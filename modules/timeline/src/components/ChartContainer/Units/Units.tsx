@@ -268,6 +268,10 @@ export const UnitObserver = observer((
                 if (e.button !== MouseButton.LEFT && session.selectedRange !== undefined) {
                     return;
                 }
+                // Right-clicking a selected chart must keep the other checked lanes.
+                if (e.button === MouseButton.RIGHT && isSelected && session.selectedUnits.length > 1) {
+                    return;
+                }
                 if (session.sliceSelection.active) {
                     session.resetOfSliceSelection();
                     if (unit.name === 'Thread') {

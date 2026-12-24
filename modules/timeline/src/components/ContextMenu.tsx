@@ -27,7 +27,7 @@ import type { Session } from '../entity/session';
 import { EyeCloseOtuLine, InsightBotLogo } from '@insight/lib/icon';
 import { message } from '@insight/lib/components';
 import { emitSelectionItems, SelectionError, selectionErrorI18nKey } from '@insight/lib/selection';
-import { timelineCapture, timelineContextGuard } from '../selection/timeline';
+import { laneHeaders, timelineCapture, timelineContextGuard, wholeLaneCapture } from '../selection/timeline';
 import { logger } from '../utils/Logger';
 import type { ChartInteractorHandles, InteractorMouseState } from './charts/ChartInteractor/ChartInteractor';
 import { unit } from '../entity/insight';
@@ -266,15 +266,7 @@ function getSubMenuStyle(element: HTMLElement): { top?: string; bottom?: string;
 }
 
 export const CONTEXT_MENU_SEPARATOR = 'separator';
-const contextMenuItems: ContextMenuItem[] = [
-    // 特定操作
-    actionFindInCommunication,
-    actionGenerateCurve,
-    actionGenerateBubbleCurve,
-    actionSetCardAlias,
-    actionParseCardsOfRelatedGroup,
-    actionJumpToModelStream,
-    CONTEXT_MENU_SEPARATOR,
+const rangeMenuItems: ContextMenuItem[] = [
     // 时间范围分析
     actionTimeRangeAnalysis,
     actionTimeRangeAnalysisAndZoomIn,
@@ -288,6 +280,18 @@ const contextMenuItems: ContextMenuItem[] = [
     actionUnLockSelection,
     actionUndoZoom,
     actionResetZoom,
+];
+
+const contextMenuItems: ContextMenuItem[] = [
+    // 特定操作
+    actionFindInCommunication,
+    actionGenerateCurve,
+    actionGenerateBubbleCurve,
+    actionSetCardAlias,
+    actionParseCardsOfRelatedGroup,
+    actionJumpToModelStream,
+    CONTEXT_MENU_SEPARATOR,
+    ...rangeMenuItems,
     CONTEXT_MENU_SEPARATOR,
     // 泳道置顶
     actionUnpinAll,
@@ -399,8 +403,14 @@ const getMenuItems = (props: MenuItemsProps, t: TFunction, menuItems: ContextMen
     </>;
 };
 
+interface CaptureAction {
+    label: string;
+    read: NonNullable<ReturnType<typeof timelineCapture>>;
+}
+
 interface RightPress {
     target: EventTarget;
+    previous: Session['selectedData'];
     clientX: number;
     clientY: number;
     moved: boolean;
@@ -416,8 +426,9 @@ const Menu = (props: Props): JSX.Element => {
     const { session } = props;
     const menuRef = useRef<HTMLDivElement>(null);
     const rightDown = useRef<RightPress>();
-    const rightUp = useRef<Pick<RightPress, 'target' | 'moved'>>();
-    const [capture, setCapture] = useState<ReturnType<typeof timelineCapture>>();
+    const rightUp = useRef<RightPress | 'cancelled'>();
+    const [menuUnit, setMenuUnit] = useState<Session['selectedUnits'][number]>();
+    const [captures, setCaptures] = useState<CaptureAction[]>([]);
     const [position, setPosition] = useState<Position>({ left: '0px', top: '0px' });
     const xPos = useRef(0); const yPos = useRef(0);
     const { t } = useTranslation();
@@ -478,7 +489,9 @@ const Menu = (props: Props): JSX.Element => {
         const { target, clientX, clientY } = event;
         const inside = target instanceof Node && menuRef.current?.contains(target);
         cancelPress();
-        if (!inside && target && event.button === 2) rightDown.current = { target, clientX, clientY, moved: false };
+        if (!inside && target && event.button === 2) {
+            rightDown.current = { target, clientX, clientY, moved: false, previous: session.selectedData };
+        }
         // The chart checks isVisible during this same mousedown, before blur.
         if (!inside && session.contextMenu.isVisible) closeMenu(session);
     };
@@ -494,12 +507,17 @@ const Menu = (props: Props): JSX.Element => {
         if (event.button !== 2) return;
         const press = rightDown.current;
         cancelPress();
-        if (!press || press.target !== event.target) return;
+        if (!press) return;
+        if (press.target !== event.target) {
+            // Windows still dispatches contextmenu on the release element after a drag.
+            if (!press.open) rightUp.current = 'cancelled';
+            return;
+        }
         const outside = moved(press, event);
         press.moved ||= outside;
         if (!press.open) {
             // Windows sends contextmenu after mouseup. A return to the origin does not reset useClick's mouseMoved.
-            rightUp.current = { target: press.target, moved: press.moved };
+            rightUp.current = press;
         } else if (!outside) {
             press.open();
         }
@@ -509,41 +527,70 @@ const Menu = (props: Props): JSX.Element => {
         const { target, clientX, clientY } = event;
         const release = rightUp.current;
         rightUp.current = undefined;
+        if (release === 'cancelled' || (release?.moved && release.target !== target)) return;
         if (!(target instanceof Element) || target.closest('input,textarea,[contenteditable]:not([contenteditable=false])')) return;
         const lane = target.closest('.laneWrapper');
         if (!lane && !(session.selectedRange && target.closest('.timeStamp canvas'))) return;
-        const show = (read: ReturnType<typeof timelineCapture>): void => {
-            if (!read && (!lane || !session.selectedUnits.length)) return;
-            setCapture(() => read);
+        const header = target.closest('.unit-info');
+        const row = header ?? target.closest('.unit > .chart, .unit > .chart-selected')?.parentElement?.querySelector('.unit-info');
+        const show = (read: ReturnType<typeof timelineCapture>, whole?: ReturnType<typeof wholeLaneCapture>): void => {
+            if (!read && !whole && (!lane || !session.selectedUnits.length)) return;
+            const actions: CaptureAction[] = [];
+            if (whole) actions.push({ read: whole, label: 'lib:selection.insert' });
+            if (read) actions.push({ read, label: header ? 'lib:selection.insertRange' : 'lib:selection.insert' });
+            setMenuUnit(row ? laneHeaders.get(row)?.unit : undefined);
+            setCaptures(actions);
             xPos.current = clientX; yPos.current = clientY;
             setPosition({ left: `${clientX + 1}px`, top: `${clientY}px` });
             openMenu(session);
         };
         const range = session.selectedRange !== undefined || session.sliceSelection.active;
         const press = rightDown.current;
+        if (header) {
+            // UnitInfo selects on mouseup. Never reuse a previous canvas hit for a header click.
+            if (target.closest('.insight-lane-configbar, button, [role=button], a') !== null || release?.moved === true) return;
+            const sameContext = timelineContextGuard(session);
+            const openHeader = (): void => {
+                if (press?.moved === true || (sameContext && !sameContext())) return;
+                const selected = range && sameContext && session.selectedRange ? timelineCapture(session, sameContext) : undefined;
+                show(selected, wholeLaneCapture(session, header, sameContext));
+            };
+            if (!press) openHeader();
+            else if (press.target === target && !press.open) press.open = openHeader;
+            return;
+        }
+        const showPoint = (click: RightPress | undefined, sameContext: ReturnType<typeof timelineContextGuard>): void => {
+            if (!sameContext || click?.moved === true) return show(undefined);
+            // A repeat slice hit creates a new object. An unchanged object belongs to the previous click.
+            const hit = session.selectedData !== undefined && session.selectedData !== click?.previous;
+            if (row) {
+                const owner = laneHeaders.get(row);
+                if (owner?.session !== session || !session.selectedUnits.includes(owner.unit)) return show(undefined);
+                if (!hit) return show(undefined, wholeLaneCapture(session, row, sameContext));
+                if (session.selectedDataUnit !== owner.unit) return show(undefined);
+            }
+            show(hit ? timelineCapture(session, sameContext) : undefined);
+        };
         if (!press) {
-            const missed = release?.target === target && release.moved && !range;
-            show(missed ? undefined : timelineCapture(session));
+            if (range) show(timelineCapture(session));
+            else showPoint(release?.target === target ? release : undefined, timelineContextGuard(session));
             return;
         }
         if (press.target !== target || press.open) return;
         // Linux/macOS: freeze the owner and any existing range now, but let the canvas hit-test the slice first.
         const sameContext = timelineContextGuard(session);
         const readRange = range && sameContext ? timelineCapture(session, sameContext) : undefined;
-        const previous = session.selectedData;
         press.open = () => {
             if (sameContext && !sameContext()) return;
-            // Even a repeat hit creates a new selectedData. An unchanged object belongs to the previous click.
-            const missed = press.moved || (target instanceof HTMLCanvasElement && session.selectedData === previous);
-            show(range || missed || !sameContext ? readRange : timelineCapture(session, sameContext));
+            if (range) show(readRange);
+            else showPoint(press, sameContext);
         };
     };
 
-    const insert = (): void => {
+    const insert = (capture: CaptureAction): void => {
         closeMenu(session);
-        if (!capture) return;
         try {
-            emitSelectionItems(capture());
+            emitSelectionItems(capture.read());
         } catch (error) {
             const selectionError = error instanceof SelectionError ? error : undefined;
             logger('TimelineSelection', `reason=${selectionError?.reason ?? 'invalid'} detail=${selectionError?.detail ?? '-'} error=${String(error)}`, 'warn');
@@ -565,21 +612,23 @@ const Menu = (props: Props): JSX.Element => {
         });
     };
 
+    // Range selection keeps its original lanes. Never apply lane actions to them from another row's menu.
+    const items = menuUnit && !session.selectedUnits.includes(menuUnit) ? rangeMenuItems : contextMenuItems;
     return (
         session.contextMenu.isVisible
             ? <MenuContainer ref={menuRef} style={{ ...position }} tabIndex={-1} onScroll={handleMenuScroll} onBlur={(): void => {
                 closeMenu(session);
             }} >
-                {capture && <>
-                    <MenuItem className="menu-item" onMouseDown={e => e.preventDefault()} onClick={insert}>
+                {captures.map(action => (
+                    <MenuItem key={action.label} className="menu-item" onMouseDown={e => e.preventDefault()} onClick={() => insert(action)}>
                         <div className="menu-item__label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                             <img src={InsightBotLogo} width={16} height={16} alt="" />
-                            {t('lib:selection.insert')}
+                            {t(action.label)}
                         </div>
                     </MenuItem>
-                    {session.selectedUnits.length > 0 && <Separator />}
-                </>}
-                {getMenuItems(props, t, contextMenuItems)}
+                ))}
+                {captures.length > 0 && session.selectedUnits.length > 0 && <Separator />}
+                {getMenuItems(props, t, items)}
             </MenuContainer>
             : <></>
     );
