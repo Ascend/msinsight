@@ -65,6 +65,8 @@ Agent 应通过 `help` 发现并确认 `Timeline.selectSlice` 的参数，将算
 ```
 
 命令优先选中当前可见画布中的匹配算子，复用点击行为加载详情和连线，不改变缩放、滚动位置，也不打开搜索框。没有可见匹配时，才打开搜索框并填入条件，复用现有搜索、首项定位及分页行为。
+
+用户单击 Insight Bot 交互按钮触发 `Timeline.selectSlice` 时，框架收到 `status: selected` 后，若当前页仍是 Timeline 且焦点仍在 Bot 窗口，就将键盘焦点交给 Timeline iframe。Agent 自动执行命令时不会转移焦点。
 默认不区分大小写、非精确匹配，与搜索框一致；需要精确匹配时：
 
 ```json

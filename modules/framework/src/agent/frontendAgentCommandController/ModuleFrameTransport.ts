@@ -72,6 +72,11 @@ export class ModuleFrameTransport {
         this.connect();
     }
 
+    focus(): void {
+        // Focusing the iframe element can leave it active in the parent after the next Bot click.
+        this.options.frame.contentWindow?.focus();
+    }
+
     observe(requestId: string, deadline: number): Promise<ObservationData> {
         return this.request<ObservationData>({
             event: MODULE_AGENT_OBSERVE,

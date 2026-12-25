@@ -68,7 +68,16 @@ export class FrontendAgentCommandController {
         }
         const transport = new AgentFrameTransport({
             frame,
-            execute: message => this.execute(message),
+            execute: async message => {
+                const outcome = await this.execute(message);
+                // Selecting via postMessage does not move keyboard focus across frames.
+                if (message.initiator === 'user' && message.command === 'Timeline.selectSlice' &&
+                    (outcome.result as JsonObject | null)?.status === 'selected' &&
+                    this.activeModule === 'Timeline' && document.activeElement === frame) {
+                    this.moduleTransports.get('Timeline')?.focus();
+                }
+                return outcome;
+            },
             cancel: targetRequestId => this.cancel(targetRequestId),
             onReload: () => this.abortRunning(connectionLost('The Agent iframe was reloaded.')),
         });
