@@ -650,7 +650,8 @@ On the **Timeline** tab page, you can search for operators and APIs by name.
 
     > [!NOTE]
     >
-    > CPU, Memory, and Network usage data, that is, numeric events, are displayed in bar charts on the timeline and cannot be previewed, as shown by 3 in [**Figure 7** Timeline preview](#timeline-preview).
+    > - CPU, Memory, and Network usage data, that is, numeric events, are displayed in bar charts on the timeline and cannot be previewed, as shown by 3 in [**Figure 7** Timeline preview](#timeline-preview).
+    > - Click ![](../figures/system_tuning/expand_all_lanes_1.png) on the toolbar above the units to expand all units, or click ![](../figures/system_tuning/collapse_all_lanes_1.png) to collapse all units.
 
 **Displaying Data in the Cluster Scenario**
 

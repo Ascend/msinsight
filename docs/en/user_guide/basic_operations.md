@@ -35,18 +35,15 @@ MindStudio Insight supports three data import modes. This section describes how 
 
 - Method 1: Selecting a profile data path
     1. Open MindStudio Insight and click **Import Data** in the upper left corner of the page.
-    2. In the dialog box that is displayed, select a profile data file or directory and click **OK**, as shown in [Figure 1 Selecting a path](#selecting-a-path).
-
-        Figure 1 Selecting a path <a id="selecting-a-path"> </a>
-        ![](./figures/basic_operations/select_path_1.png "Selecting a path")
+    2. In the dialog box that is displayed, select a profile data file or directory and click **OK**, as shown in [Figure 1 DATA Import](#data-import).
 
 - Method 2: Entering the profile data path
     1. Open MindStudio Insight and click **Import Data** in the upper left corner of the page.
     2. In the dialog box that is displayed, enter the correct path of the profile data to be imported in the text box and press **Enter** to locate the directory automatically in the lower part.
-    3. Click **OK** to import the data, as shown in [Figure 2 Entering the correct path](#entering-the-correct-path).
+    3. Click **Confirm** to import the data, as shown in [Figure 1 DATA Import](#data-import).
 
-        Figure 2 Entering the correct path <a id="entering-the-correct-path"> </a>
-        ![](./figures/basic_operations/enter_correct_path_1.png "Entering the correct path")
+        Figure 1 DATA Import <a id="data-import"> </a>
+        ![](./figures/basic_operations/data_import.png "DATA Import")
 
 - Method 3: Dragging a performance file to the MindStudio Insight GUI
 
@@ -54,6 +51,7 @@ MindStudio Insight supports three data import modes. This section describes how 
 
 > [!NOTE]
 >
+> - You can sort the local directory files in "Ascending" or "Descending" order by selecting "Name" or "Date" from the upper-right corner of the Data Import tab.
 > - Only local drive data can be imported. If the network drive is used, map the network drive to the local PC and then import the data to the corresponding directory. For details about how to map the network drive to the local PC, see [Data Cannot Be Loaded When a Network Drive Directory Is Dragged to MindStudio Insight](../support/faq.md#faq-network-disk-import).
 > - If dragging a file into MindStudio Insight on a Windows system is not allowed, refer to [File Drag and Drop in MindStudio Insight Is Disabled](../support/faq.md#faq-drag-file-disabled) for resolution.
 

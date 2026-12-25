@@ -35,18 +35,15 @@ MindStudio Insight工具支持三种数据导入方式，本节主要介绍数�
 
 - 方式一：选择性能数据路径
     1. 打开MindStudio Insight工具，单击界面左上方“导入数据”。
-    2. 在弹窗中选择性能数据文件或目录，然后单击“确认”进行导入，如[**图 1**  选择路径](#选择路径)所示。
-
-        **图 1**  选择路径<a id="选择路径"> </a>
-        ![](./figures/basic_operations/select_path_1.png "选择路径")
+    2. 在弹窗中选择性能数据文件或目录，然后单击“确认”进行导入，如[**图 1**  数据导入](#数据导入)所示。
 
 - 方式二：输入性能数据路径
     1. 打开MindStudio Insight工具，单击界面左上方“导入数据”。
     2. 在弹窗中的输入框直接输入需要导入的性能数据所在正确路径，然后按键盘上的“ENTER”键，在下方自动定位至该目录。
-    3. 单击“确认”进行导入，如[**图 2**  输入正确路径](#输入正确路径)所示。
+    3. 单击“确认”进行导入，如[**图 1**  数据导入](#数据导入)所示。
 
-        **图 2**  输入正确路径<a id="输入正确路径"> </a>
-        ![](./figures/basic_operations/enter_correct_path_1.png "输入正确路径")
+        **图 1**  数据导入<a id="数据导入"> </a>
+        ![](./figures/basic_operations/data_import.png "数据导入")
 
 - 方式三：拖拽性能文件至MindStudio Insight工具界面
 
@@ -54,6 +51,7 @@ MindStudio Insight工具支持三种数据导入方式，本节主要介绍数�
 
 > [!NOTE]
 >
+> - 可通过导入数据页签右上角选择“名称”或者“日期”对本地目录文件进行“升序”或“降序”排列。
 > - 仅支持本地磁盘数据导入，如果是网络磁盘，则需要先将网络磁盘映射至本地，再导入对应目录，网络磁盘映射至本地的操作请参见[MindStudio Insight工具拖入网络磁盘目录无法加载数据](../support/faq.md#faq-network-disk-import)。
 > - 如果Windows系统上的MindStudio Insight工具在拖入文件时，显示禁用，请参见[MindStudio Insight工具拖入文件显示禁用](../support/faq.md#faq-drag-file-disabled)解决。
 
