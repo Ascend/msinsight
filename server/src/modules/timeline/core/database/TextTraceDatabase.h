@@ -22,6 +22,8 @@
 #include <unordered_map>
 #include "ClusterDef.h"
 #include "VirtualTraceDatabase.h"
+#include "NativeImportStatementCache.h"
+#include <functional>
 #include "SearchSliceCacheManager.h"
 #include "SliceAnalyzer.h"
 #include "FlowAnalyzer.h"
@@ -41,11 +43,14 @@ class TextTraceDatabase : public VirtualTraceDatabase {
     bool OpenDb(const std::string &dbPath, bool clearAllTable) override;
 
     bool CreateTable();
-    bool CreateIndex();
+    bool CreateIndex(bool allowMissingFlow = false);
+    // 首次导入建索引期间临时调整缓存，结束后恢复，保留索引顺序和事务边界。
+    bool CreateNativeImportIndexes();
     bool DeleteEmptyThread();
     bool DeleteEmptyFlow();
-    bool DropTable() const;
+    bool DropTable();
     bool EnsureSliceGroupIdColumn();
+    bool HasCompatibleTextSchema();
     bool InitStmt();
     void ReleaseStmt();
     bool InsertSlice(const Trace::Slice &event);
@@ -61,10 +66,13 @@ class TextTraceDatabase : public VirtualTraceDatabase {
     bool InsertFlow(const Trace::Flow &event);
     bool InsertCounter(const Trace::Counter &event);
     bool InsertSliceList(const std::vector<Trace::Slice> &eventList);
+    bool InsertNativeSlices(const std::vector<std::reference_wrapper<const Trace::Slice>> &events);
     virtual bool ReplaceAllSlices(const std::vector<SliceDto> &slices);
     virtual bool InsertFlowList(const std::vector<Trace::Flow> &eventList);
     bool InsertCounterList(const std::vector<Trace::Counter> &eventList);
-    void CommitData();
+    bool CommitData();
+    // 事务回滚后清除暂存的元数据，防止析构时再次写入。
+    void DiscardPendingImportData();
     std::vector<uint64_t> QueryAllTrackIdsByPid(std::string pid);
     std::vector<std::pair<std::string, std::string>> QueryTableDataNameList();
 
@@ -163,6 +171,10 @@ class TextTraceDatabase : public VirtualTraceDatabase {
         std::vector<Protocol::KernelBaseInfo> &data, uint64_t minTimestamp, uint64_t threshold) override;
     bool UpdateParseStatus(const std::string &status);
     bool HasFinishedParseLastTime(const std::string &statuInfo);
+    // 仅限单写线程，事务由调用方管理。
+    bool RunWithNativeImportStatementCache(const std::function<bool()> &work,
+        NativeStatementCacheStatistics &statistics, size_t budget = NativeImportStatementCache::DEFAULT_BUDGET);
+    void ClearNativeImportStatementCache();
 
     bool QueryEventsViewData(
         const Protocol::EventsViewParams &params, Protocol::EventsViewBody &body, uint64_t minTimestamp) override;
@@ -216,6 +228,7 @@ class TextTraceDatabase : public VirtualTraceDatabase {
     const uint32_t tolerance = 500; // 匹配算子时的范围为±500
     const std::string cardAliasName = "RANK_LABEL";
     bool initStmt = false;
+    NativeImportStatementCache *nativeImportStatements = nullptr; // 借用调用方栈对象
     std::unique_ptr<SqlitePreparedStatement> insertSliceStmt = nullptr;
     std::unique_ptr<SqlitePreparedStatement> updateProcessNameStmt = nullptr;
     std::unique_ptr<SqlitePreparedStatement> updateProcessLabelStmt = nullptr;
@@ -244,7 +257,10 @@ class TextTraceDatabase : public VirtualTraceDatabase {
     bool SetConfig() override;
     bool InitSliceFlowCounterStmt();
     bool InitProcessThreadStmt();
-    std::unique_ptr<SqlitePreparedStatement> GetSliceStmt(uint64_t paramLen);
+    std::unique_ptr<SqlitePreparedStatement> GetSliceStmt(uint64_t paramLen, bool emptyLabels = false);
+    template <class T> bool InsertSliceRows(const std::vector<T> &eventList);
+    template <class T> bool InsertSliceRange(const T *events, size_t count);
+    bool InsertFlowRange(const Trace::Flow *events, size_t count);
     std::unique_ptr<SqlitePreparedStatement> GetFlowStmt(uint64_t paramLen);
     std::unique_ptr<SqlitePreparedStatement> GetCounterStmt(uint64_t paramLen);
     std::vector<std::string> GetCounterDataType(const std::string &args);

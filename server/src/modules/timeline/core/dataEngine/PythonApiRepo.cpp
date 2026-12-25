@@ -19,6 +19,7 @@
 #include "TableDefs.h"
 #include "TrackInfoManager.h"
 #include "PythonApiRepo.h"
+#include "LaneBlocks.h"
 #include "TimeRangeUtils.h"
 namespace Dic::Module::Timeline {
 void PythonApiRepo::QuerySimpleSliceWithOutNameByTrackId(
@@ -34,6 +35,9 @@ void PythonApiRepo::QuerySimpleSliceWithOutNameByTrackId(
                                               : DataBaseManager::Instance().GetTraceDatabaseByFileId(sliceQuery.dbPath);
     if (database == nullptr) {
         ServerLog::Warn("python api open database is failed");
+        return;
+    }
+    if (LaneBlocks::Read(*database, "P:" + trackInfo.processId, sliceQuery, sliceVec)) {
         return;
     }
     std::string sql = "SELECT ROWID as id, startNs, endNs, depth from " + TABLE_API +
@@ -109,6 +113,9 @@ bool PythonApiRepo::QuerySliceByCatAndTimeRange(const SliceQuery &sliceQuery, st
     if (database == nullptr) {
         ServerLog::Warn("python api open database is failed");
         return false;
+    }
+    if (LaneBlocks::Read(*database, "K:" + trackInfo.processId, sliceQuery, sliceVec)) {
+        return true;
     }
     std::string sql = "SELECT api.ROWID as id, api.startNs, api.endNs, api.depth from " + TABLE_API +
         " api "

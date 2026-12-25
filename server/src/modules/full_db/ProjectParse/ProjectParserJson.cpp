@@ -38,6 +38,7 @@
 #include "TrackInfoManager.h"
 #include "JsonFileProcess.h"
 #include "ProjectParserPytorchTrace.h"
+#include "ValidateUtil.h"
 
 namespace Dic::Module {
 using namespace Timeline;
@@ -256,6 +257,45 @@ std::vector<std::string> ProjectParserJson::GetJsonFileUnderFolder(const std::st
     return jsonFiles;
 }
 
+void ProjectParserJson::PrepareKernelReuse(Database &database, const std::string &folder) {
+    constexpr auto status = "Kernel files parsing status";
+    if (!database.CheckTableExist(TABLE_KERNEL) || !database.CheckTableExist("status_info") ||
+        !database.CheckValueFromStatusInfoTable(status, FINISH_STATUS)) {
+        return;
+    }
+    const bool legacyDevice =
+        !database.CheckColumnExist(TABLE_KERNEL, "deviceId") && database.CheckColumnExist(TABLE_KERNEL, "rank_id");
+    const bool legacyBlock =
+        !database.CheckColumnExist(TABLE_KERNEL, "block_num") && database.CheckColumnExist(TABLE_KERNEL, "block_dim");
+    if (!legacyDevice && !legacyBlock) {
+        return;
+    }
+    // A historical rank_id need not be a device ID. Only rebuild from a usable source CSV.
+    const auto files = Summary::KernelParse::GetKernelFiles({folder});
+    if (files.empty() || !ValidateUtil::CheckCsvFileList(files)) {
+        return;
+    }
+    for (const auto &path : files) {
+        auto file = OpenReadFileSafely(path);
+        std::string line;
+        if (!std::getline(file, line)) {
+            return;
+        }
+        auto columns = StringUtil::StringSplit(line);
+        std::sort(columns.begin(), columns.end());
+        if (std::none_of(Summary::VALID_HEADERS.begin(), Summary::VALID_HEADERS.end(),
+                [&](const auto &required) {
+                    return std::includes(columns.begin(), columns.end(), required.begin(), required.end());
+                }) ||
+            !std::getline(file, line) || StringUtil::StringSplit(line).size() != columns.size()) {
+            return;
+        }
+    }
+    if (!database.UpdateValueIntoStatusInfoTable(status, NOT_FINISH_STATUS)) {
+        ServerLog::Warn("Failed to invalidate legacy kernel import status.");
+    }
+}
+
 void ProjectParserJson::ParserJsonData(const std::map<std::string, RankEntry> &rankListMap,
     const std::vector<Global::ProjectExplorerInfo> &projectInfos, bool isShowCluster) {
     std::vector<std::string> fileList;
@@ -265,7 +305,17 @@ void ProjectParserJson::ParserJsonData(const std::map<std::string, RankEntry> &r
     // 对metadata数据进行解析
     ParserMetaData(projectInfos);
     bool isParseJson = rankListMap.size() < PENDIND_CRITICAL_VALUE;
+    std::set<std::string> checked;
     for (const auto &rankEntry : rankListMap) {
+        // Check the shared parse database once before any worker can consume its old FINISH flag.
+        const auto &entry = rankEntry.second;
+        if (FileUtil::GetFileName(entry.fileId) == DATABASE_FILE_NAME && checked.insert(entry.fileId).second &&
+            FileUtil::IsRegularFile(entry.fileId)) {
+            auto database = DataBaseManager::Instance().GetTraceDatabaseByFileId(entry.fileId);
+            if (database) {
+                PrepareKernelReuse(*database, entry.parseFolder);
+            }
+        }
         if (!Summary::KernelParse::Instance().Parse(rankEntry.second)) {
             ServerLog::Warn("Failed to parse kernel files.");
         }

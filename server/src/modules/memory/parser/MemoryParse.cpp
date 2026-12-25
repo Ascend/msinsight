@@ -32,6 +32,21 @@ namespace Module {
 namespace Memory {
 using namespace Dic::Server;
 using namespace Dic::Module::Timeline;
+namespace {
+// Optional memory tables return zero for empty results or unavailable timestamps.
+void PublishMemoryStart(const std::string &rankId, std::initializer_list<uint64_t> timestamps) {
+    uint64_t earliest = UINT64_MAX;
+    for (const auto timestamp : timestamps) {
+        if (timestamp > 0) {
+            earliest = std::min(earliest, timestamp);
+        }
+    }
+    if (earliest != UINT64_MAX) {
+        TraceTime::Instance().UpdateCardMinTimestamp(rankId, earliest);
+    }
+}
+}
+
 MemoryParse &MemoryParse::Instance() {
     static MemoryParse instance;
     return instance;
@@ -101,8 +116,7 @@ bool MemoryParse::OperatorParse(const std::string &filePath, const std::string &
     auto end = std::chrono::high_resolution_clock::now();
     ServerLog::Info("End parsing Operator Memory: ", filePath,
         ", cost time: ", std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count());
-    uint64_t minStartTime = memoryDatabase->QueryMinOperatorAllocationTime();
-    Timeline::TraceTime::Instance().UpdateCardMinTimestamp(rankId, minStartTime);
+    PublishMemoryStart(rankId, {memoryDatabase->QueryMinOperatorAllocationTime()});
     return true;
 }
 
@@ -312,8 +326,7 @@ bool MemoryParse::RecordToParse(const std::string &filePath, const std::string &
     auto end = std::chrono::high_resolution_clock::now();
     ServerLog::Info("End parsing Memory Record: ", filePath,
         ", cost time:", std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count());
-    uint64_t minTimestamp = database->QueryMinRecordTimestamp();
-    Timeline::TraceTime::Instance().UpdateCardMinTimestamp(fileId, minTimestamp);
+    PublishMemoryStart(fileId, {database->QueryMinRecordTimestamp()});
     return true;
 }
 
@@ -364,8 +377,7 @@ bool MemoryParse::StaticOpParse(const std::string &filePath, const std::string &
     auto end = std::chrono::high_resolution_clock::now();
     ServerLog::Info("End parsing Static Op Mem: ", filePath,
         ", cost time:", std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count());
-    uint64_t minTimestamp = database->QueryMinRecordTimestamp();
-    Timeline::TraceTime::Instance().UpdateCardMinTimestamp(fileId, minTimestamp);
+    PublishMemoryStart(fileId, {database->QueryMinRecordTimestamp()});
     return true;
 }
 
@@ -420,7 +432,7 @@ bool MemoryParse::ComponentParse(const std::string &filePath, const std::string 
     ServerLog::Info("End parsing Npu Module Mem: ", filePath, ", cost time: ",
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::high_resolution_clock::now() - start)
             .count());
-    Timeline::TraceTime::Instance().UpdateCardMinTimestamp(fileId, memoryDatabase->QueryMinComponentTimestamp());
+    PublishMemoryStart(fileId, {memoryDatabase->QueryMinComponentTimestamp()});
     return true;
 }
 
@@ -648,10 +660,9 @@ bool MemoryParse::InitParser(const MemoryFilePairs &filePair, const std::string 
     }
 
     if (db->HasFinishedParseLastTime()) {
+        PublishMemoryStart(fileId,
+            {db->QueryMinRecordTimestamp(), db->QueryMinOperatorAllocationTime(), db->QueryMinComponentTimestamp()});
         Timeline::ParserStatusManager::Instance().SetFinishStatus(MEMORY_PREFIX + fileId);
-        uint64_t minTimestamp = std::min(db->QueryMinRecordTimestamp(), db->QueryMinOperatorAllocationTime());
-        minTimestamp = std::min(minTimestamp, db->QueryMinComponentTimestamp());
-        Timeline::TraceTime::Instance().UpdateCardMinTimestamp(fileId, minTimestamp);
         ParseEndCallBack(fileId, dbPath, true, "");
         return true;
     }

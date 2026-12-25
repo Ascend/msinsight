@@ -74,9 +74,11 @@ const std::string CREATE_TABLE_SQL = "CREATE TABLE " + SLICE_TABLE +
     " track_id INTEGER, timestamp INTEGER, type TEXT);" + "CREATE TABLE " + COUNTER_TABLE +
     " (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, pid TEXT," + "timestamp INTEGER, cat TEXT, args TEXT);";
 
-const std::string CREATE_INDEX_SQL = "CREATE INDEX IF NOT EXISTS " + TRACKID_TIME_INDEX + " ON " + SLICE_TABLE +
+const std::string CREATE_SLICE_INDEX_SQL = "CREATE INDEX IF NOT EXISTS " + TRACKID_TIME_INDEX + " ON " + SLICE_TABLE +
     " (timestamp, end_time, track_id);" + "CREATE INDEX IF NOT EXISTS " + TRACKID_CAT_INDEX + " ON " + SLICE_TABLE +
-    " (track_id, cat);" + "CREATE INDEX IF NOT EXISTS " + FLOW_INDEX + " ON " + FLOW_TABLE + " (cat, type);";
+    " (track_id, cat);";
+const std::string CREATE_INDEX_SQL = CREATE_SLICE_INDEX_SQL +
+    "CREATE INDEX IF NOT EXISTS " + FLOW_INDEX + " ON " + FLOW_TABLE + " (cat, type);";
 const std::string QUERY_FLOW_BY_FLOWID_SQL = "SELECT name, cat, flow_id as flowId, timestamp, type, track_id as trackId"
     " FROM " + FLOW_TABLE + " WHERE flow_id = ?";
 const std::string QUERY_ALL_THREAD_SQL = "SELECT track_id as trackId, tid, pid FROM " + THREAD_TABLE + " ;";
@@ -115,10 +117,10 @@ public:
     static std::string GetInsertSliceSql()
     {
         std::string sql = "INSERT INTO slice "
-            " (timestamp, duration, name, track_id, cat, args, cname, end_time, flag_id, group_id) VALUES"
-            " (?,?,?,?,?,?,?,?,?,?)";
+            " (timestamp, duration, name, track_id, cat, args, cname, end_time, flag_id, group_id, depth) VALUES"
+            " (?,?,?,?,?,?,?,?,?,?,?)";
         for (int i = 0; i < CACHE_SIZE - 1; ++i) {
-            sql.append(",(?,?,?,?,?,?,?,?,?,?)");
+            sql.append(",(?,?,?,?,?,?,?,?,?,?,?)");
         }
         return sql;
     }
@@ -142,7 +144,7 @@ public:
     static std::string GetSummarySliceSql(uint64_t size)
     {
         std::string sql = "SELECT timestamp , end_time FROM " + SLICE_TABLE + " WHERE track_id in ( ? ";
-        for (uint64_t i = 0; i < size; ++i) {
+        for (uint64_t i = 1; i < size; ++i) {
             sql += ", ? ";
         }
         sql += ") ORDER BY timestamp";

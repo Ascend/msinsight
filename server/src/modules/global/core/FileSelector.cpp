@@ -17,6 +17,8 @@
  */
 #include "pch.h"
 #include "FileSelector.h"
+#include "ImportArtifactStore.h"
+#include "StringUtil.h"
 
 namespace Dic {
 namespace Module {
@@ -121,6 +123,9 @@ void FileSelector::GetFoldersAndFiles(const std::string &path,
         childrenFolders.emplace_back(std::move(folderPtr));
     }
     for (const auto &file : files) {
+        if (StringUtil::EndWith(StringUtil::ToLower(file), Timeline::DbSidecar::SUFFIX)) {
+            continue;
+        }
         std::string tmpPath = FileUtil::SplicePath(path, file);
         auto filePtr = std::make_unique<Protocol::File>(file, tmpPath);
         filePtr->mtime = GetLastWriteTimeMs(tmpPath);

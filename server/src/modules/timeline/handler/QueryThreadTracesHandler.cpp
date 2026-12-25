@@ -63,6 +63,8 @@ bool QueryThreadTracesHandler::HandleRequest(std::unique_ptr<Protocol::Request> 
         SendResponse(std::move(responsePtr), false);
         return false;
     }
+    // 后续查询会自行借用连接，排序和绘制期间不额外占用校验连接。
+    database.reset();
     if (renderEngine == nullptr) {
         ServerLog::Error("Query thread traces Failed to render.");
         SetTimelineError(ErrorCode::QUERY_THREAD_TRACES_FAILED);

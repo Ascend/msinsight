@@ -22,8 +22,12 @@
 #include <unordered_map>
 #include <mutex>
 #include <memory>
+#include <thread>
 namespace Dic {
 namespace Module {
+namespace Timeline {
+struct EventDecoder;
+}
 
 class JsonParseMemPool {
   public:
@@ -37,13 +41,23 @@ class JsonParseMemPool {
         memPoolMap.clear();
     }
 
-    std::shared_ptr<rapidjson::MemoryPoolAllocator<>> GetMemBuff(std::thread::id threadId) {
-        constexpr size_t memoryPoolSize = 5 * 1024 * 1024;
+    struct Worker {
+        std::shared_ptr<rapidjson::MemoryPoolAllocator<>> memory =
+            std::make_shared<rapidjson::MemoryPoolAllocator<>>(5 * 1024 * 1024);
+        std::shared_ptr<Timeline::EventDecoder> decoder;
+    };
+
+    std::shared_ptr<Worker> GetWorker(std::thread::id threadId) {
         std::unique_lock lock(mutex);
-        if (memPoolMap.find(threadId) == memPoolMap.end()) {
-            memPoolMap[threadId] = std::make_shared<rapidjson::MemoryPoolAllocator<>>(memoryPoolSize);
+        auto &worker = memPoolMap[threadId];
+        if (!worker) {
+            worker = std::make_shared<Worker>();
         }
-        return memPoolMap[threadId];
+        return worker;
+    }
+
+    std::shared_ptr<rapidjson::MemoryPoolAllocator<>> GetMemBuff(std::thread::id threadId) {
+        return GetWorker(threadId)->memory;
     }
 
     void ReleaseMemBuff(const std::shared_ptr<rapidjson::MemoryPoolAllocator<>> &allocator) {
@@ -55,7 +69,7 @@ class JsonParseMemPool {
     JsonParseMemPool() = default;
     ~JsonParseMemPool() = default;
     std::mutex mutex;
-    std::unordered_map<std::thread::id, std::shared_ptr<rapidjson::MemoryPoolAllocator<>>> memPoolMap;
+    std::unordered_map<std::thread::id, std::shared_ptr<Worker>> memPoolMap;
 };
 
 } // Module

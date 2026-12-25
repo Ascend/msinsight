@@ -154,6 +154,8 @@ export const parseSuccessHandler: NotificationHandler = (data): void => {
         const session = sessionStore.activeSession;
         // 如果没有活跃的会话，直接返回
         if (!session) { return; }
+        // Reparse/append may change payloads even when request parameters are unchanged.
+        session.simpleCache?.clearThreadTraces?.();
         // 第一次 parse/success 返回时，更新 isRL 字段
         session.rankCardInfoMap.size === 0 && connector.send({ event: 'updateSession', body: { isRL: data.isRl } });
         const isFtrace = unitData.isFtrace === true;
@@ -337,6 +339,7 @@ const resetImportedDataTypeState = (session: Session, result: ImportResult, isNe
 
 const initUnitInfo = (session: Session | undefined, result: ImportResult, dataSource: DataSource, isNeedResetRankId: boolean): void => {
     if (!session) { return; }
+    session.simpleCache?.clearThreadTraces?.();
     if (result.reset as boolean) { resetPage({ dataSource }); }
     resetImportedDataTypeState(session, result, isNeedResetRankId);
     // Cached units can be reused below, but their old registrations do not
@@ -495,6 +498,7 @@ export const parseUnitCompletedHandler: NotificationHandler = action((data: Reco
             });
             break;
         case 'OVERLAP_ANALYSIS':
+            session.simpleCache?.clearThreadTraces?.(dbId);
             session.asyncDataLoadingList[dbId].OVERLAP_ANALYSIS = true;
             // The same source can complete again while its previous completion flag is still true.
             session.asyncDataLoadingList[dbId].OVERLAP_ANALYSIS_VERSION =
@@ -573,6 +577,7 @@ export const baselineAddHandler: NotificationHandler = async (data): Promise<voi
         const { sessionStore } = store;
         const session = sessionStore.activeSession;
         runInAction(() => {
+            session?.simpleCache?.clearThreadTraces?.();
             createBaselineCard(session, baseLineInfo, dataSource);
         });
     } catch (error) {
@@ -780,6 +785,7 @@ const remoteDeleteRequest = async (session: Session, dataSource: DataSource, rem
     }, [[] as string[], [] as string[]]);
     const result = await window.request(dataSource, { command: 'remote/delete', params: { rankId: removeCardIds, dbPaths: removeCardDbPaths } });
     if (result?.startTimeUpdated as boolean) {
+        session.simpleCache?.clearThreadTraces?.();
         session.remoteAttrs.set(dataSource.remote, { maxTimeStamp: result.maxTimeStamp });
 
         let remoteMaxTimeStamps = 0;
@@ -1151,11 +1157,19 @@ export const allSuccessHandler: NotificationHandler = async (data): Promise<void
             }
             let nextOffsets = { ...session.unitsConfig.offsetConfig.timestampOffset };
             session.units.forEach((unit) => {
-                const cardId = (unit.metadata as CardMetaData).cardId;
-                unit.alignStartTimestamp = offsetMap.get(cardId);
-                if (unit.alignStartTimestamp !== undefined) {
-                    nextOffsets = initializeCardOffsets(nextOffsets, cardId, unit.alignStartTimestamp);
+                const { cardId, isFullDb, isFtrace } = unit.metadata as CardMetaData;
+                const offset = offsetMap.get(cardId);
+                if (offset === undefined) { return; }
+                const previous = unit.alignStartTimestamp;
+                // An early JSON rank can publish before all overlapping time ranges have been merged.
+                if (data.isAllPageParsed && isFullDb === false && !isFtrace && previous !== undefined && previous !== offset) {
+                    for (const side of ['host', 'device']) {
+                        const key = `${cardId}__${side}`;
+                        if (nextOffsets[key] === previous) { nextOffsets[key] = offset; }
+                    }
                 }
+                unit.alignStartTimestamp = offset;
+                nextOffsets = initializeCardOffsets(nextOffsets, cardId, offset);
             });
             session.replaceTimestampOffsets(nextOffsets);
         });

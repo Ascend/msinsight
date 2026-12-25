@@ -113,6 +113,57 @@ class EventParserMock : public EventParser {
     }
 };
 
+TEST_F(EventParserTest, NativeFragmentKeepsNumberBoundariesAndOwnsEscapedText) {
+    const std::string json = R"([{"ph":"X","name":"a\u0020b","ts":1718180920003154.317,"dur":2.5,)"
+                             R"("pid":123,"tid":456,"args":{"n":1.23e-4,"k":"a\nb"}}])";
+    ParserStatusManager::Instance().SetParserStatus(fileId, ParserStatus::RUNNING);
+    EXPECT_CALL(*mockFileReader, ReadJsonArray(filePath, startPosition, endPosition)).WillOnce(Return(json));
+    EventParserMock parser(filePath, fileId, nullptr);
+    parser.SetFileReaderAndDatabase(std::move(mockFileReader));
+    NativeImportBatch delivered;
+    parser.SetNativeImportSink([&](NativeImportBatch &&batch) {
+        delivered = std::move(batch);
+        return true;
+    });
+    ASSERT_TRUE(parser.Parse(startPosition, endPosition));
+    ASSERT_EQ(delivered.events.size(), 1u);
+    const auto &slice = std::get<Trace::Slice>(delivered.events.front());
+    EXPECT_EQ(slice.pid, "123");
+    EXPECT_EQ(slice.tid, "456");
+    EXPECT_EQ(slice.name, "a b");
+    EXPECT_EQ(slice.ts, 1718180920003154317LL);
+    EXPECT_EQ(slice.dur, 2500);
+    EXPECT_EQ(slice.args, R"({"n":"1.23e-4","k":"a\nb"})");
+}
+
+TEST_F(EventParserTest, NativeImportRejectsSimulationPhasesWithoutDatabase) {
+    for (const auto *phase : {"SX", "SB", "SE", "Ss", "St"}) {
+        SCOPED_TRACE(phase);
+        const std::string json = R"([{"ph":"X","pid":1,"tid":2,"ts":1,"dur":2,"name":"ordinary"},{"ph":")" +
+            std::string(phase) + R"(","pid":"process","tid":"thread","ts":2,"dur":1,"name":"SET_FLAG","id":1}])";
+        auto reader = std::make_unique<MockFileReader>();
+        EXPECT_CALL(*reader, ReadJsonArray(filePath, startPosition, endPosition)).WillOnce(Return(json));
+        EventParserMock parser(filePath, fileId, nullptr);
+        parser.SetFileReaderAndDatabase(std::move(reader));
+        size_t deliveries = 0;
+        parser.SetNativeImportSink([&](NativeImportBatch &&) {
+            ++deliveries;
+            return true;
+        });
+        ParserStatusManager::Instance().SetParserStatus(fileId, ParserStatus::RUNNING);
+
+        EXPECT_FALSE(parser.Parse(startPosition, endPosition));
+        EXPECT_NE(parser.GetError().find("Simulation events"), std::string::npos);
+        EXPECT_EQ(deliveries, 0u);
+    }
+}
+
+TEST_F(EventParserTest, ParseWithoutDatabaseOrNativeSinkReturnsError) {
+    EventParser parser(filePath, fileId, nullptr);
+    EXPECT_FALSE(parser.Parse(startPosition, endPosition));
+    EXPECT_FALSE(parser.GetError().empty());
+}
+
 /**
  * 测试解析type为X的json
  */

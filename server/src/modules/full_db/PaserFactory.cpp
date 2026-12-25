@@ -26,6 +26,8 @@
 #include "ProjectParserMemSnapshot.h"
 #include "ParserIE.h"
 #include "DataBaseManager.h"
+#include "DbTraceDataBase.h"
+#include "ImportArtifactStore.h"
 #include "ClusterFileParser.h"
 #include "TraceTime.h"
 #include "MemoryParse.h"
@@ -86,6 +88,9 @@ std::pair<std::string, ParserType> ParserFactory::GetImportType(const std::strin
     // 判别顺序是优先判别只支持单个文件导入的memscope(leaks)/pickle bin ipynb npumonitor aclGraph_debug文件，然后判别服务化调优数据，最后判别系统调优数据
     // 判别系统调优数据时，优先db，然后text，都没有再寻找npumonitor数据
     const std::string filename = FileUtil::GetFileName(path);
+    if (StringUtil::EndWith(StringUtil::ToLower(filename), Timeline::DbSidecar::SUFFIX)) {
+        return std::make_pair(path, ParserType::OTHER);
+    }
     std::string error;
     if (!ProjectParserTriton().GetParseFileByImportFile(path, error).empty()) {
         return std::make_pair(path, ParserType::TRITON_MEMORY);
@@ -112,12 +117,20 @@ std::pair<std::string, ParserType> ParserFactory::GetImportType(const std::strin
     if (!FileUtil::IsFolder(path) && ProjectParserPytorchTrace::IsPytorchTraceFile(path)) {
         return std::make_pair(path, ParserType::PYTORCH_TRACE_JSON);
     }
-    if ((!FileUtil::IsFolder(path) && std::regex_match(filename, std::regex(DB_REG))) ||
-        FileUtil::FindIfDbTypeByRegex(path, std::regex(traceViewReg), std::regex(DB_REG))) {
+    // A cluster report can accompany TEXT ranks. Prefer a real rank DB, then TEXT, then the report alone.
+    const bool hasClusterReport = FileUtil::IsFolder(path) &&
+        FileUtil::IsRegularFile(FileUtil::SplicePath(path, CLUSTER_ANALYSIS_OUTPUT, "cluster_analysis.db"));
+    static const std::regex rankDb("(?!" + clusterDBReg + ")" + DB_REG);
+    static const std::regex anyDb(DB_REG);
+    if ((!FileUtil::IsFolder(path) && std::regex_match(filename, anyDb)) ||
+        FileUtil::FindIfDbTypeByRegex(path, std::regex(traceViewReg), hasClusterReport ? rankDb : anyDb)) {
         return std::make_pair(path, ParserType::DB);
     }
     if (ProjectParserDb::IsThreadingAnalysisDbFile(path)) {
         return std::make_pair(path, ParserType::DB);
+    }
+    if (hasClusterReport) {
+        return std::make_pair(path, ProjectParserJson::ExistJsonFormatFile(path) ? ParserType::JSON : ParserType::DB);
     }
     if (ProjectParserJson::ExistJsonFormatFile(path) || ClusterFileParser::CheckIsCluster(path)) {
         return std::make_pair(path, ParserType::JSON);
@@ -178,6 +191,8 @@ std::shared_ptr<ProjectParserBase> ParserFactory::GetProjectParser(ParserType al
 
 void ParserFactory::Reset() {
     std::lock_guard<std::mutex> lock(mutex);
+    // JSON 解析器会先停止共享连接池，先取消 DB 后台任务以便及时归还连接。
+    FullDb::FullDbParser::CancelBackground();
     ParserStatusManager::Instance().SetAllTerminateStatus();
     ParserStatusManager::Instance().NotifyStartParse();
     std::shared_ptr<IE::ServitizationOpenApi> openApi = std::make_shared<IE::ServitizationOpenApi>();
@@ -736,6 +751,9 @@ void ProjectParserBase::ParsePostProcess(const std::vector<std::shared_ptr<Parse
 
     // 发送解析成功消息
     SendAllParseSuccess();
+    if (ParserStatusManager::Instance().IsResetting()) {
+        return;
+    }
     // 数据统计内容
     auto event = std::make_unique<ParseHeatmapCompletedEvent>();
     if (!clusterInfos.empty()) {
@@ -762,14 +780,17 @@ void ProjectParserBase::SendAllParseSuccess() {
         ServerLog::Info("NotFinishTask is: ", notFinishTask);
 #endif
         sleepTime = std::min(sleepTime * 2, maxSleepTimeMs);
-        std::this_thread::sleep_for(std::chrono::milliseconds(sleepTime));
+        if (ParserStatusManager::Instance().WaitForReset(std::chrono::milliseconds(sleepTime))) {
+            return;
+        }
     }
     SendAllParseSuccessIfReady();
 }
 
 void ProjectParserBase::SendAllParseSuccessIfReady() {
     std::string notFinishTask;
-    if (!ParserStatusManager::Instance().IsAllFinished(notFinishTask)) {
+    auto &status = ParserStatusManager::Instance();
+    if (!status.IsAllFinished(notFinishTask) || status.IsResetting()) {
         return;
     }
     ServerLog::Info("Send all parse finished");

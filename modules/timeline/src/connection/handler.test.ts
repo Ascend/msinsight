@@ -1,14 +1,17 @@
 /*
+ * -------------------------------------------------------------------------
+ * This file is part of the MindStudio project.
  * Copyright (c) 2026 Huawei Technologies Co.,Ltd.
  * MindStudio is licensed under Mulan PSL v2.
  */
 
-import { importRemoteHandler } from './handler';
+import { allSuccessHandler, importRemoteHandler, parseUnitCompletedHandler, removeSingleRemoteHandler } from './handler';
 import connector from './index';
 import { store } from '../store';
 import { CardUnit } from '../insight/units/AscendUnit';
 import type { Session } from '../entity/session';
 import type { CardRankInfo } from '../api/interface';
+import { SimpleCache } from '../cache/simplecache';
 
 jest.mock('../store', () => ({ store: { sessionStore: { activeSession: undefined } } }));
 jest.mock('./index', () => ({ __esModule: true, default: { send: jest.fn() } }));
@@ -53,11 +56,82 @@ const makeSession = (): Session => ({
     units: [{ metadata: { cardId: 'cached-rank', dbPath: 'cached-rank.db' }, phase: 'download', children: [] }],
     rankCardInfoMap: new Map([['previous-rank', cardInfo('previous-rank')]]),
     threadsToFetch: new Set(),
+    sliceMarks: [],
     mergedThreadData: { clear: jest.fn() },
     resetKernelMfuState: jest.fn(),
     updateUnitsForMultiDevice: jest.fn(),
     timelineMaker: { refreshTrigger: 0 },
+    simpleCache: new SimpleCache(),
+    asyncDataLoadingList: {},
 } as unknown as Session);
+
+it('reconciles provisional JSON offsets after all ranks finish without replacing a manual alignment', async () => {
+    const session = makeSession();
+    const offsets = { '1__host': 2215430, '1__device': 400, '2__device': 123 };
+    Object.assign(session, {
+        units: [
+            { metadata: { cardId: '1', isFullDb: false }, alignStartTimestamp: 2215430 },
+            { metadata: { cardId: '2', isFullDb: true }, alignStartTimestamp: 123 },
+        ],
+        unitsConfig: { offsetConfig: { timestampOffset: offsets } },
+        replaceTimestampOffsets: jest.fn(),
+    });
+    Object.defineProperty(store.sessionStore, 'activeSession', { value: session, writable: true, configurable: true });
+    await allSuccessHandler({
+        isAllPageParsed: true,
+        minTime: '1736408883573887920',
+        cardOffsets: [{ cardId: '1', offset: 0 }, { cardId: '2', offset: 0 }],
+    });
+    expect(session.replaceTimestampOffsets).toHaveBeenCalledWith({ '1__host': 0, '1__device': 400, '2__host': 0, '2__device': 123 });
+    expect(session.units[0].alignStartTimestamp).toBe(0);
+});
+
+it.each(['cached', 'empty', 'pending', 'native', 'unchanged'])('handles origin changes after deleting a source: %s', async mode => {
+    const session = makeSession();
+    const removedSource = { ...dataSource, dataPath: ['removed'] };
+    session.units = ['removed', 'kept'].map(cardId => ({
+        metadata: { cardId, dbPath: `${cardId}.db`, dataSource: { ...dataSource, dataPath: [cardId] } },
+        children: [],
+    })) as unknown as Session['units'];
+    session.selectedUnits = [];
+    session.eventUnits = [];
+    session.pinnedUnits = [];
+    session.remoteAttrs = new Map([['local', { maxTimeStamp: 1000 }]]);
+    session.mergedThreadData.removeThreadGroupsByCardIds = jest.fn();
+    session.deleteRankCardInfoMapItemByDbPath = jest.fn();
+    Object.defineProperty(store.sessionStore, 'activeSession', { value: session, writable: true, configurable: true });
+    const old = { data: mode === 'empty' ? [] : [[{ id: 'slice', startTime: 150 }]], maxDepth: 1, currentMaxDepth: 1 };
+    const fresh = { data: [[{ id: 'slice', startTime: 50 }]], maxDepth: 1, currentMaxDepth: 1 };
+    let finish!: (value: unknown) => void;
+    let deleted = false;
+    window.request = jest.fn(async (_source, { command }) => {
+        if (command === 'remote/delete') {
+            deleted = true;
+            return { startTimeUpdated: mode !== 'unchanged', maxTimeStamp: 900 };
+        }
+        if (deleted) { return fresh; }
+        return mode === 'pending' ? new Promise(resolve => { finish = resolve; }) : old;
+    }) as typeof window.request;
+    const params = { metaType: mode === 'native' ? 'PYTORCH_API' : 'TEXT', cardId: 'kept', threadId: '2' };
+    const initial = session.simpleCache.fetchThreadTraces(dataSource, params);
+    await Promise.resolve();
+    if (mode !== 'pending') { await initial; }
+    const revision = session.simpleCache.threadTraceRevision;
+    await removeSingleRemoteHandler({ dataSource: removedSource, singleDataPath: 'removed' });
+    expect(session.units).toHaveLength(1);
+    expect(session.units[0].metadata).toMatchObject({ cardId: 'kept' });
+    expect(session.simpleCache.threadTraceRevision).toBe(revision + (mode === 'unchanged' ? 0 : 1));
+    if (mode !== 'unchanged') { expect(session.endTimeAll).toBe(900); }
+    const current = session.simpleCache.fetchThreadTraces(dataSource, params);
+    if (mode === 'pending') {
+        finish(old);
+        await initial;
+    }
+    expect(await current).toEqual(mode === 'unchanged' ? old : fresh);
+    expect(await session.simpleCache.fetchThreadTraces(dataSource, params)).toEqual(mode === 'unchanged' ? old : fresh);
+    const calls = (window.request as jest.Mock).mock.calls.filter(call => call[1].command === 'unit/threadTraces');
+    expect(calls).toHaveLength(mode === 'unchanged' ? 1 : mode === 'native' ? 3 : 2);
+});
 
 beforeEach(() => {
     (CardUnit as jest.Mock).mockImplementation(metadata => ({ metadata, phase: 'configuring', children: [] }));
@@ -68,6 +142,7 @@ it('clears previous project registrations even when every incoming card reuses a
     Object.defineProperty(store.sessionStore, 'activeSession', { value: session, writable: true, configurable: true });
     const cached = session.units[0];
     const clear = jest.spyOn(session.rankCardInfoMap, 'clear');
+    const traceClear = jest.spyOn(session.simpleCache, 'clearThreadTraces');
     await importRemoteHandler(importNotification(['cached-rank'], true));
 
     expect(session.projectName).toBe('next-project');
@@ -75,6 +150,7 @@ it('clears previous project registrations even when every incoming card reuses a
     expect(cached.phase).toBe('download');
     expect(CardUnit).not.toHaveBeenCalled();
     expect(clear).toHaveBeenCalledTimes(1);
+    expect(traceClear).toHaveBeenCalledTimes(1);
     expect(session.rankCardInfoMap.size).toBe(0);
     expect(connector.send).toHaveBeenCalledWith(expect.objectContaining({ event: 'updateCategory' }));
 });
@@ -97,11 +173,65 @@ it('preserves registered primary and baseline cards when appending within the sa
     Object.defineProperty(store.sessionStore, 'activeSession', { value: session, writable: true, configurable: true });
     session.rankCardInfoMap.set('baseline-rank', cardInfo('baseline-rank'));
     const clear = jest.spyOn(session.rankCardInfoMap, 'clear');
+    const traceClear = jest.spyOn(session.simpleCache, 'clearThreadTraces');
     await importRemoteHandler(importNotification(['additional-rank'], false));
 
     expect(clear).not.toHaveBeenCalled();
+    expect(traceClear).toHaveBeenCalledTimes(1);
     expect(session.rankCardInfoMap.has('previous-rank')).toBe(true);
     expect(session.rankCardInfoMap.has('baseline-rank')).toBe(true);
     expect(CardUnit).toHaveBeenCalledTimes(1);
     expect(session.mergedThreadData.clear).not.toHaveBeenCalled();
+});
+
+it('invalidates previously cached overlap data without changing completion notifications', async () => {
+    const session = makeSession();
+    Object.defineProperty(store.sessionStore, 'activeSession', { value: session, writable: true, configurable: true });
+    const request = jest.fn().mockResolvedValueOnce({ data: [], maxDepth: 0, currentMaxDepth: 0 })
+        .mockResolvedValue({ data: [], maxDepth: 2, currentMaxDepth: 0 });
+    window.request = request;
+    const params = { dbPath: 'a.db', metaType: 'TEXT' };
+    await session.simpleCache.fetchThreadTraces(dataSource, params);
+    await session.simpleCache.fetchThreadTraces(dataSource, params);
+    expect(request).toHaveBeenCalledTimes(1);
+    parseUnitCompletedHandler({ dbId: 'a.db', unitName: 'OVERLAP_ANALYSIS' });
+    expect(session.asyncDataLoadingList['a.db'].OVERLAP_ANALYSIS).toBe(true);
+    expect(session.asyncDataLoadingList['a.db'].OVERLAP_ANALYSIS_VERSION).toBe(1);
+    expect((await session.simpleCache.fetchThreadTraces(dataSource, params))?.maxDepth).toBe(2);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(connector.send).toHaveBeenCalledWith(expect.objectContaining({ event: 'updateAnalysisData' }));
+});
+
+it('invalidates only matching TEXT source entries and rejects late cache writes', async () => {
+    const session = makeSession();
+    Object.defineProperty(store.sessionStore, 'activeSession', { value: session, writable: true, configurable: true });
+    const cache = session.simpleCache;
+    const a = { dbPath: 'a.db', metaType: 'TEXT' };
+    const b = { dbPath: 'b.db', metaType: 'TEXT' };
+    const native = { dbPath: 'a.db', metaType: 'PYTORCH_API' };
+    const old = { data: [], maxDepth: 1, currentMaxDepth: 0 };
+    const fresh = { data: [], maxDepth: 2, currentMaxDepth: 0 };
+    let finish!: (value: typeof old) => void;
+    window.request = jest.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValue(old);
+    const pending = cache.fetchThreadTraces(dataSource, a);
+    await Promise.resolve();
+    await cache.fetchThreadTraces(dataSource, b);
+    await cache.fetchThreadTraces(dataSource, native, true);
+    const bRevision = cache.getThreadTraceRevision(b);
+    const nativeRevision = cache.getThreadTraceRevision(native);
+    const aRevision = cache.getThreadTraceRevision(a);
+    const merged = { metaType: 'TEXT', threadSourceList: [b, { ...a, metaType: undefined }] };
+    const mergedRevision = cache.getThreadTraceRevision(merged);
+    parseUnitCompletedHandler({ dbId: 'a.db', unitName: 'OVERLAP_ANALYSIS' });
+    expect(cache.getThreadTraceRevision(merged)).not.toBe(mergedRevision);
+    expect(cache.getThreadTraceRevision(a)).not.toBe(aRevision);
+    expect(cache.getThreadTraceRevision(b)).toBe(bRevision);
+    expect(cache.getThreadTraceRevision(native)).toBe(nativeRevision);
+    finish(old);
+    await pending;
+    (window.request as jest.Mock).mockResolvedValue(fresh);
+    expect(await cache.fetchThreadTraces(dataSource, b)).toEqual(old);
+    expect(await cache.fetchThreadTraces(dataSource, native, true)).toEqual(old);
+    expect(await cache.fetchThreadTraces(dataSource, a)).toEqual(fresh);
+    expect(window.request).toHaveBeenCalledTimes(4);
 });

@@ -226,6 +226,50 @@ TEST_F(MemoryParserTest, ParseTaskCompletesAndReusesFinishedDatabase) {
     std::filesystem::remove_all(folder);
 }
 
+TEST_F(MemoryParserTest, ReopeningOptionalMemoryTablesPreservesTimelineOrigin) {
+    const auto folder = std::filesystem::path(::testing::TempDir()) /
+        ("memory_origin_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    ASSERT_TRUE(std::filesystem::create_directory(folder));
+    const auto csv = (folder / "memory_record.csv").string();
+    std::ofstream(csv) << "Component,Timestamp(us),Total Allocated(MB),Total Reserved(MB),Device Type\n"
+                          "APP,100,1,2,NPU:0\n";
+    const std::string rank = "reopen-origin";
+    const auto file = FileUtil::GetDbPath(csv, rank);
+    auto &manager = DataBaseManager::Instance();
+    auto &time = TraceTime::Instance();
+    manager.SetDataType(DataType::TEXT, file);
+    MemoryFilePairs files;
+    files.recordFiles.insert(csv);
+    const auto parse = [&]() {
+        time.Reset();
+        time.UpdateTime(200000, 300000);
+        time.UpdateCardTimeDuration("other", 200000, 300000);
+        ParserStatusManager::Instance().SetParserStatus(MEMORY_PREFIX + rank, ParserStatus::INIT);
+        std::string message;
+        return MemoryParse::InitParser(files, rank, message);
+    };
+    ASSERT_TRUE(parse());
+    EXPECT_EQ(time.GetStartTime(), 100000U);
+    ASSERT_TRUE(parse());
+    EXPECT_EQ(time.GetStartTime(), 100000U);
+    EXPECT_EQ(time.GetOffsetByFileId("other"), 100000U);
+    auto db = manager.GetMemoryDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    ASSERT_TRUE(db->ExecSql("DROP TABLE module; ALTER TABLE operator RENAME COLUMN allocationTime TO allocation_time;"
+                            "INSERT INTO operator(allocation_time) VALUES(90000)"));
+    ASSERT_TRUE(parse());
+    EXPECT_EQ(time.GetStartTime(), 90000U);
+    ASSERT_TRUE(db->ExecSql("DELETE FROM operator; DELETE FROM record"));
+    ASSERT_TRUE(parse());
+    EXPECT_EQ(time.GetStartTime(), 200000U);
+    EXPECT_EQ(time.GetOffsetByFileId("other"), 0U);
+    db.reset();
+    MemoryParse::Instance().Reset();
+    ParserStatusManager::Instance().ClearAllParserStatus();
+    time.Reset();
+    std::filesystem::remove_all(folder);
+}
+
 TEST_F(MemoryParserTest, ConcurrentDeviceRanksReuseOneParsedDatabase) {
     const auto folder = std::filesystem::path(::testing::TempDir()) / "memory_shared_device_parse";
     std::filesystem::create_directories(folder);

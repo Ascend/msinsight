@@ -38,6 +38,29 @@ class ParserStatusManagerTest : public ::testing::Test {
         manager.NotifyStartParse();
     }
 };
+TEST_F(ParserStatusManagerTest, DecoderHandleStopsOnTerminationClearAndSameIdRestart) {
+    EXPECT_FALSE(manager.GetStatusHandle("rank"));
+    manager.SetParserStatus("rank", ParserStatus::RUNNING);
+    const auto first = manager.GetStatusHandle("rank");
+    ASSERT_TRUE(first);
+    auto stop = std::async(std::launch::async, [&]() { manager.SetTerminateStatus("rank"); });
+    stop.get();
+    EXPECT_EQ(first->load(), ParserStatus::TERMINATE);
+    manager.SetParserStatus("rank", ParserStatus::INIT);
+    ASSERT_TRUE(manager.SetRunningStatus("rank"));
+    EXPECT_NE(first->load(), ParserStatus::RUNNING);
+    const auto second = manager.GetStatusHandle("rank");
+    ASSERT_TRUE(second);
+    EXPECT_EQ(second->load(), ParserStatus::RUNNING);
+    manager.ClearParserStatus("rank");
+    manager.SetParserStatus("rank", ParserStatus::RUNNING);
+    EXPECT_NE(second->load(), ParserStatus::RUNNING);
+    const auto third = manager.GetStatusHandle("rank");
+    ASSERT_TRUE(third);
+    manager.ClearAllParserStatus();
+    EXPECT_NE(third->load(), ParserStatus::RUNNING);
+}
+
 TEST_F(ParserStatusManagerTest, FileTransitionsRejectMissingAndInvalidPredecessors) {
     EXPECT_EQ(manager.GetParserStatus("file"), ParserStatus::UN_KNOW);
     EXPECT_FALSE(manager.SetRunningStatus("file"));
@@ -65,6 +88,24 @@ TEST_F(ParserStatusManagerTest, TerminationPreservesCompletedTasksAndCanFinishTe
     EXPECT_EQ(manager.GetParserStatus("running"), ParserStatus::FINISH);
     EXPECT_EQ(manager.GetParserStatus("initial"), ParserStatus::TERMINATE);
 }
+TEST_F(ParserStatusManagerTest, ResetCancelsUnfinishedClusterStagesUntilStateIsCleared) {
+    ASSERT_TRUE(manager.SetClusterParseStatus("queued", ParserStatus::INIT));
+    ASSERT_TRUE(manager.SetClusterParseStatus("active", ParserStatus::INIT));
+    ASSERT_TRUE(manager.SetClusterParseStatus("active", ParserStatus::RUNNING));
+    manager.SetAllTerminateStatus();
+    EXPECT_TRUE(manager.IsClusterParserFinalState("queued"));
+    EXPECT_TRUE(manager.IsClusterParserFinalState("active"));
+    EXPECT_FALSE(manager.SetClusterParseStatus("queued", ParserStatus::RUNNING));
+    EXPECT_FALSE(manager.SetClusterParseStatus("active", ParserStatus::FINISH));
+    EXPECT_TRUE(manager.IsResetting());
+    manager.ClearAllParserStatus();
+    EXPECT_FALSE(manager.IsResetting());
+    EXPECT_TRUE(manager.SetClusterParseStatus("active", ParserStatus::INIT));
+    std::string unfinished;
+    EXPECT_FALSE(manager.IsAllFinished(unfinished));
+    EXPECT_EQ(unfinished, "active");
+}
+
 TEST_F(ParserStatusManagerTest, ClusterLifecycleRejectsInvalidAndRepeatedTransitions) {
     EXPECT_TRUE(manager.IsClusterParserFinalState("cluster"));
     EXPECT_FALSE(manager.SetClusterParseStatus("cluster", ParserStatus::RUNNING));
@@ -78,6 +119,33 @@ TEST_F(ParserStatusManagerTest, ClusterLifecycleRejectsInvalidAndRepeatedTransit
     EXPECT_TRUE(manager.SetClusterParseStatus("cluster", ParserStatus::FINISH_ALL));
     EXPECT_FALSE(manager.SetClusterParseStatus("cluster", ParserStatus::TERMINATE));
     EXPECT_TRUE(manager.IsClusterParserFinalState("cluster"));
+}
+
+TEST_F(ParserStatusManagerTest, ClusterTransitionsPreserveEveryAllowedPredecessor) {
+    const std::vector<ParserStatus> states = {ParserStatus::INIT, ParserStatus::RUNNING, ParserStatus::FINISH,
+        ParserStatus::FINISH_ALL, ParserStatus::TERMINATE};
+    for (int previous = -1; previous < static_cast<int>(states.size()); ++previous) {
+        for (const auto next : {ParserStatus::UN_KNOW, ParserStatus::INIT, ParserStatus::RUNNING, ParserStatus::FINISH,
+                 ParserStatus::FINISH_ALL, ParserStatus::TERMINATE}) {
+            manager.ClearAllParserStatus();
+            if (previous >= 0) {
+                ASSERT_TRUE(manager.SetClusterParseStatus("cluster", ParserStatus::INIT));
+                if (previous > 0) {
+                    ASSERT_TRUE(manager.SetClusterParseStatus("cluster", states[previous]));
+                }
+            }
+            const bool allowed = previous < 0   ? next == ParserStatus::INIT
+                : next == ParserStatus::RUNNING ? states[previous] == ParserStatus::INIT
+                                                : (next == ParserStatus::FINISH || next == ParserStatus::FINISH_ALL ||
+                                                      next == ParserStatus::TERMINATE) &&
+                    (states[previous] == ParserStatus::INIT || states[previous] == ParserStatus::RUNNING);
+            EXPECT_EQ(manager.SetClusterParseStatus("cluster", next), allowed);
+            const auto final = allowed ? next : previous < 0 ? ParserStatus::UN_KNOW : states[previous];
+            EXPECT_EQ(manager.IsClusterParserFinalState("cluster"),
+                final == ParserStatus::UN_KNOW || final == ParserStatus::FINISH || final == ParserStatus::FINISH_ALL ||
+                    final == ParserStatus::TERMINATE);
+        }
+    }
 }
 TEST_F(ParserStatusManagerTest, ClusterEraseOnlyRemovesMatchingKeysAndAllowsReinitialize) {
     manager.SetClusterParseStatus("rankA/one", ParserStatus::INIT);
@@ -108,6 +176,33 @@ TEST_F(ParserStatusManagerTest, PendingPathsBlockCompletionAndTransitionsClearTh
     manager.SetClusterParseStatus("cluster", ParserStatus::FINISH);
     EXPECT_TRUE(manager.IsAllFinished(unfinished));
 }
+TEST_F(ParserStatusManagerTest, FailedRankCanBeDeletedButCancellationStillWaitsForWorkerOnRetry) {
+    const std::string file = "rank";
+    manager.SetParserStatus(file, ParserStatus::RUNNING);
+    ASSERT_TRUE(manager.CompleteParse(file, false));
+    EXPECT_EQ(manager.SetTerminateStatus(file), ParserStatus::TERMINATE);
+    EXPECT_FALSE(manager.IsKernelAndMemoryFinished(file));
+    auto wait = [&] { manager.WaitAllFinished({file}); };
+    auto failed = std::async(std::launch::async, wait);
+    if (failed.wait_for(std::chrono::seconds(2)) != std::future_status::ready) {
+        manager.ClearAllParserStatus();
+        FAIL() << "Delete waited for a worker that already exited";
+    }
+    failed.get();
+    manager.SetParserStatus(file, ParserStatus::INIT);
+    ASSERT_TRUE(manager.SetRunningStatus(file));
+    EXPECT_EQ(manager.SetTerminateStatus(file), ParserStatus::RUNNING);
+    auto cancelled = std::async(std::launch::async, wait);
+    EXPECT_EQ(cancelled.wait_for(std::chrono::milliseconds(20)), std::future_status::timeout);
+    EXPECT_TRUE(manager.CompleteParse(file, false));
+    EXPECT_EQ(manager.GetParserStatus(file), ParserStatus::FINISH);
+    if (cancelled.wait_for(std::chrono::seconds(2)) != std::future_status::ready) {
+        manager.ClearAllParserStatus();
+        FAIL() << "Delete was not released after cancellation";
+    }
+    cancelled.get();
+}
+
 TEST_F(ParserStatusManagerTest, WaitAllFinishedIncludesKernelAndMemoryBeforeReturning) {
     const std::string file = "rank";
     manager.SetParserStatus(file, ParserStatus::FINISH);

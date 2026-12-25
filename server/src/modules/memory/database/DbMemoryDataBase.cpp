@@ -16,6 +16,7 @@
  * -------------------------------------------------------------------------
  */
 #include "pch.h"
+#include <mutex>
 #include "WsSender.h"
 #include "TraceTime.h"
 #include "TableDefs.h"
@@ -30,6 +31,8 @@ namespace FullDb {
 using namespace Dic::Server;
 using namespace Dic::Module::Timeline;
 
+// 不同 DB 的解析线程共享 ranks，单个 DB 的连接锁无法保护它。
+static std::mutex memoryRanksMutex;
 std::map<std::string, Protocol::MemorySuccess> FullDb::DbMemoryDataBase::ranks = {};
 
 bool DbMemoryDataBase::OpenDb(const std::string &dbPath, bool clearAllTable) {
@@ -278,28 +281,29 @@ void DbMemoryDataBase::ParserEnd(std::string rankId, bool result, std::string fi
     }
 
     Server::ServerLog::Info("[Memory]Parser ends, Rank ID: ", rankId);
-    if (ranks.count(rankId) == 0) {
-        Protocol::MemorySuccess success;
+    const auto rankInfos = TrackInfoManager::Instance().GetRankListByFileId(fileId, rankId);
+    std::lock_guard<std::mutex> lock(memoryRanksMutex);
+    auto [it, inserted] = ranks.try_emplace(rankId);
+    auto &success = it->second;
+    if (inserted) {
         success.rankId = rankId;
-        success.parseSuccess = true;
-        success.hasFile = true;
-        success.fileId = fileId;
-        auto rankInfos = TrackInfoManager::Instance().GetRankListByFileId(fileId, rankId);
+        success.fileId = std::move(fileId);
         if (!rankInfos.empty()) {
-            success.rankInfo = rankInfos[0];
+            success.rankInfo = rankInfos.front();
         }
-        ranks.emplace(rankId, success);
-    } else {
-        ranks[rankId].parseSuccess = true;
-        ranks[rankId].hasFile = true;
     }
+    success.parseSuccess = true;
+    success.hasFile = true;
 }
 
 // 输入rankId为空时，会清空历史结果
 void DbMemoryDataBase::ParseCallBack(
     const std::string &rankId, const std::string &fileId, bool result, const std::string &msg) {
     if (rankId.empty()) {
-        ranks.clear();
+        {
+            std::lock_guard<std::mutex> lock(memoryRanksMutex);
+            ranks.clear();
+        }
         auto event = std::make_unique<Protocol::ModuleResetEvent>();
         event->moduleName = Protocol::MODULE_MEMORY;
         event->result = true;
@@ -311,18 +315,25 @@ void DbMemoryDataBase::ParseCallBack(
         event->result = result;
         event->isCluster = true;
         event->fileId = fileId;
-        std::vector<Protocol::MemorySuccess> memoryResult;
-        memoryResult.push_back(ranks[rankId]);
-        event->memoryResult = memoryResult;
+        {
+            std::lock_guard<std::mutex> lock(memoryRanksMutex);
+            event->memoryResult.push_back(ranks[rankId]);
+        }
         SendEvent(std::move(event));
     }
 }
 
-std::map<std::string, Protocol::MemorySuccess> DbMemoryDataBase::GetRanks() { return ranks; }
+std::map<std::string, Protocol::MemorySuccess> DbMemoryDataBase::GetRanks() {
+    std::lock_guard<std::mutex> lock(memoryRanksMutex);
+    return ranks;
+}
 
 void DbMemoryDataBase::Reset() {
     ServerLog::Info("Memory reset. Wait task completed.");
-    ranks.clear();
+    {
+        std::lock_guard<std::mutex> lock(memoryRanksMutex);
+        ranks.clear();
+    }
     ServerLog::Info("Memory task completed.");
     auto databaseList = Timeline::DataBaseManager::Instance().GetAllMemoryDatabase();
     for (auto &db : databaseList) {

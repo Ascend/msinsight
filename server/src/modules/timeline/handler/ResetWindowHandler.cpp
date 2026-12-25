@@ -39,6 +39,8 @@ bool ResetWindowHandler::HandleRequest(std::unique_ptr<Protocol::Request> reques
     std::unique_ptr<ResetWindowResponse> responsePtr = std::make_unique<ResetWindowResponse>();
     ResetWindowResponse &response = *responsePtr.get();
     SetBaseResponse(request, response);
+    // 源文件解析器会先于 DB 解析器释放共享连接。
+    FullDb::FullDbParser::CancelBackground();
     ParserStatusManager::Instance().SetAllTerminateStatus();
     ParserStatusManager::Instance().NotifyStartParse();
     std::shared_ptr<IE::ServitizationOpenApi> openApi = std::make_shared<IE::ServitizationOpenApi>();

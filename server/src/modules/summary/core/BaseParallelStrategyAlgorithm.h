@@ -173,7 +173,8 @@ class BaseParallelStrategyAlgorithm {
 
     // slow rank advice by CommInfo under rank
     std::vector<AdviceInfoForSlowRank> slowRankAdvice;
-    bool commMatchSuccess;
+    // 性能数据为空时不会计算慢卡建议，查询不能把未计算视为匹配成功。
+    bool commMatchSuccess = false;
 
     using CommInfoHandler = std::function<std::unordered_map<std::string, std::vector<CommInfoUnderRank>>(
         const std::unordered_map<std::string, std::vector<CommInfoUnderRank>> &)>;

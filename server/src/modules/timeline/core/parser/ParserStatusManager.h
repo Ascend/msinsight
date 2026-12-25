@@ -19,6 +19,7 @@
 #ifndef PROFILER_SERVER_PARSER_STATUS_MANAGER_H
 #define PROFILER_SERVER_PARSER_STATUS_MANAGER_H
 
+#include <chrono>
 #include <map>
 #include <memory>
 #include <shared_mutex>
@@ -52,11 +53,15 @@ class ParserStatusManager {
     void ClearParserStatus(const std::string &fileId);
     void ClearAllParserStatus();
     ParserStatus GetParserStatus(const std::string &fileId);
+    std::shared_ptr<const std::atomic<ParserStatus>> GetStatusHandle(const std::string &fileId);
     void EraseClusterParserStatusByKeyWord(const std::string &keyWord);
     bool IsClusterParserFinalState(const std::string &uniqueKey);
     bool SetRunningStatus(const std::string &fileId);
     bool SetFinishStatus(const std::string &fileId);
+    bool CompleteParse(const std::string &fileId, bool success);
     void SetAllTerminateStatus();
+    bool WaitForReset(std::chrono::milliseconds timeout);
+    bool IsResetting();
     // return old status
     ParserStatus SetTerminateStatus(const std::string &fileId);
     bool SetClusterParseStatus(const std::string &uniqueKey, ParserStatus parserStatus);
@@ -78,19 +83,19 @@ class ParserStatusManager {
   private:
     ParserStatusManager() = default;
     ~ParserStatusManager() = default;
-
-    static bool SetStatusToInit(const std::string &uniqueKey, std::map<std::string, ParserStatus> &statusMap);
-    static bool SetStatusToRunning(const std::string &uniqueKey, std::map<std::string, ParserStatus> &statusMap);
-    static bool SetStatusToFinalState(
-        const std::string &uniqueKey, ParserStatus parserStatus, std::map<std::string, ParserStatus> &statusMap);
+    bool IsFinishedLocked(const std::string &fileId, bool allowFailure = false) const;
+    bool IsKernelAndMemoryFinishedLocked(const std::string &fileId, bool allowFailure = false) const;
 
     std::shared_mutex mutex;
-    std::map<std::string, ParserStatus> statusMap;
+    struct RankState {
+        std::shared_ptr<std::atomic<ParserStatus>> status;
+        bool failed = false; // Worker exited with an error, not a pending cancellation.
+    };
+    std::map<std::string, RankState> statusMap;
     std::map<std::string, std::pair<ProjectTypeEnum, std::vector<std::string>>> pendingRankAndFilePathMap;
     std::map<std::string, ParserStatus> clusterStatusMap;
     std::condition_variable_any parseCv;
-    const std::vector<ParserStatus> finalStateList = {
-        ParserStatus::FINISH, ParserStatus::FINISH_ALL, ParserStatus::TERMINATE};
+    bool resetting = false;
     std::condition_variable importResCv;
     std::mutex importMutex;
     std::atomic<bool> importRes{true}; // 默认为true， UT中无需设置

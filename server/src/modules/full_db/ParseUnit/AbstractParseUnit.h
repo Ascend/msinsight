@@ -18,6 +18,7 @@
 
 #ifndef PROFILER_SERVER_ABSTRACTPARSEUNIT_H
 #define PROFILER_SERVER_ABSTRACTPARSEUNIT_H
+#include <functional>
 #include <string>
 
 #include "DbTraceDataBase.h"
@@ -29,6 +30,8 @@ struct ParseUnitParams {
     std::string dbId;
     // Derived databases run statistics before their public resource is published.
     bool notify = true;
+    std::function<bool()> cancelled;
+    bool IsCancelled() const { return cancelled && cancelled(); }
 };
 
 // 非模板的基类接口，用于注册和管理

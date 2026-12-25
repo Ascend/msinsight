@@ -16,7 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import type React from 'react';
-import { type RefObject, useEffect, useMemo, useState } from 'react';
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChartData, ChartType, MapFunc } from '../../entity/chart';
 import type { Session } from '../../entity/session';
 import { logger } from '../../utils/Logger';
@@ -26,6 +26,7 @@ import { useTheme } from '@emotion/react';
 import { getTimeOffset } from '../../insight/units/utils';
 import type { ThreadTraceRequest } from '../../entity/data';
 import { getUnitUniqueId } from '../../utils';
+import { hasTextTraceSource, isNativeLane } from '../../cache/threadTraceCache';
 
 export interface Pos {
     x: number;
@@ -46,6 +47,7 @@ interface UseDataParams<T extends ChartType> {
     processor?: DataProcessor<T>;
     // Full-trace datasets can be redrawn for a new domain without being fetched again.
     refetchOnDomainChange?: boolean;
+    enabled?: boolean;
 }
 
 let timer: NodeJS.Timeout | null = null;
@@ -94,7 +96,7 @@ function onAutoFetchLines(session: Session, unit: InsightUnit): void {
 export const useData = <T extends ChartType>(params: UseDataParams<T>): ChartData<T> => useDataState(params).data;
 
 export const useDataState = <T extends ChartType>({
-    session, mapFunc, unit, metadata, width, processor, refetchOnDomainChange = true,
+    session, mapFunc, unit, metadata, width, processor, refetchOnDomainChange = true, enabled = true,
 }: UseDataParams<T>): { data: ChartData<T>; ready: boolean } => {
     const { domainStart, domainEnd } = session.domainRange;
     const { endTimeAll } = session;
@@ -103,26 +105,76 @@ export const useDataState = <T extends ChartType>({
     const [state, setState] = useState<{ data: ChartData<T>; revision?: object }>({ data: [] });
     const theme = useTheme();
     const timestampOffset = getTimeOffset(session, metadata as ThreadTraceRequest);
+    const textTrace = unit.name === 'Thread' && hasTextTraceSource(metadata);
+    const dbThread = unit.name === 'Thread' && session.isFullDb && !textTrace && isNativeLane((metadata ?? {}) as ThreadTraceRequest);
+    const native = dbThread && session.phase === 'download' && !session.isParserLoading && !session.isPending;
+    // A later rank can invalidate a pending summary without changing the viewport or duration.
+    const guarded = textTrace || dbThread || !refetchOnDomainChange;
+    const readRevision = (): string | number | undefined => textTrace
+        ? session.simpleCache?.getThreadTraceRevision?.(metadata) ?? session.simpleCache?.threadTraceRevision
+        : session.simpleCache?.threadTraceRevision;
+    const traceRevision = guarded ? readRevision() : undefined;
+    const burst = useRef<number>();
+    const previous = useRef<{ unit: InsightUnit; start: number; end: number }>();
     const revision = useMemo(() => ({}), [session, unit, metadata, session.phase, session.isNsMode, refetchOnDomainChange, dataDomainStart, dataDomainEnd, endTimeAll, width,
-        timestampOffset, session.unitsConfig.filterConfig.pythonFunction, session.autoAdjustUnitHeight, session.areFlagEventsHidden, session.alignRender]);
+        timestampOffset, session.unitsConfig.filterConfig.pythonFunction, session.autoAdjustUnitHeight, session.areFlagEventsHidden, session.alignRender, enabled, native, guarded, textTrace, traceRevision]);
     useEffect(() => {
         let active = true;
-        if (width === 0) {
-            setState({ data: [] });
+        if (!enabled) {
+            setState(current => current.revision === undefined && current.data.length === 0 ? current : { data: [] });
+            runInAction(() => { unit.phase = 'download'; });
             return;
         }
-        mapFunc(session, metadata, unit, theme).then(data => {
-            if (!active) return;
-            // 展开泳道时须泳道的所有子项的算子查询结束才触发session.shouldRefetchLines变更。（场景：先按类型连线，再展开从未展开过的泳道）
-            onAutoFetchLines(session, unit);
-            // the data should be sorted by startTime(min -> max).
-            setState({ data: processor?.(data, width, dataDomainStart, dataDomainEnd) ?? data, revision });
-        }).catch(() => {
-            logger('hooks useData', 'mapFunc occurred an exception.');
-        }).finally(() => {
-            if (active) runInAction(() => { unit.phase = 'download'; });
-        });
-        // A late response from an old viewport must not become the selectable rendered data.
+        const offlineViewport = session.phase === 'download' && !session.isParserLoading && !session.isPending && unit.phase === 'download';
+        const isCurrent = (): boolean => {
+            if (!guarded) { return active; }
+            if (!active) { return false; }
+            if (readRevision() !== traceRevision) { return false; }
+            if (!refetchOnDomainChange || !offlineViewport) { return true; }
+            const range = session.domainRange;
+            return range.domainStart === domainStart && range.domainEnd === domainEnd;
+        };
+        if (width === 0) {
+            setState({ data: [] });
+            if (guarded) {
+                runInAction(() => { unit.phase = 'download'; unit.isTraceLoading = false; });
+            }
+            return;
+        }
+        const load = async (): Promise<void> => {
+            if (guarded && !isCurrent()) { return; }
+            burst.current = undefined;
+            try {
+                const data = await (guarded ? mapFunc(session, metadata, unit, theme, { isCurrent }) : mapFunc(session, metadata, unit, theme));
+                // 卸载、切换数据源或同宽视窗变化后，旧响应不能覆盖当前结果。
+                if (!isCurrent()) { return; }
+                // 展开泳道时须泳道的所有子项的算子查询结束才触发session.shouldRefetchLines变更。（场景：先按类型连线，再展开从未展开过的泳道）
+                onAutoFetchLines(session, unit);
+                if (!isCurrent()) { return; }
+                // 绘制数据按开始时间升序排列。
+                setState({ data: processor?.(data, width, dataDomainStart, dataDomainEnd) ?? data, revision });
+            } catch {
+                logger('hooks useData', 'mapFunc occurred an exception.');
+            } finally {
+                if (isCurrent()) { runInAction(() => { unit.phase = 'download'; }); }
+            }
+        };
+        const last = previous.current;
+        previous.current = { unit, start: dataDomainStart, end: dataDomainEnd };
+        if (!refetchOnDomainChange && session.isFullDb && session.isParserLoading) {
+            // Coalesce invalidations during a burst of rank registrations.
+            const pending = setTimeout(() => { void load(); }, 180);
+            return () => { active = false; clearTimeout(pending); };
+        }
+        // 首次挂载立即加载，连续拖动时合并请求并限制最长推迟时间。
+        if (native && offlineViewport && refetchOnDomainChange && last?.unit === unit &&
+            (last.start !== dataDomainStart || last.end !== dataDomainEnd)) {
+            burst.current ??= Date.now();
+            const delay = Math.min(60, Math.max(0, 180 - (Date.now() - burst.current)));
+            const pending = setTimeout(() => { void load(); }, delay);
+            return () => { active = false; clearTimeout(pending); };
+        }
+        void load();
         return () => { active = false; };
     }, [revision]);
     return { data: state.data, ready: state.revision === revision && width > 0 };

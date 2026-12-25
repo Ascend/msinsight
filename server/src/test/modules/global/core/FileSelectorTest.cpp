@@ -494,6 +494,26 @@ TEST_F(FileSelectorTest, TestMixedCaseNameSortIgnoreCase) {
     RemoveTempRoot(root, {upper, lower});
 }
 
+TEST_F(FileSelectorTest, HidesImportCacheButKeepsSourceAndSimilarNames) {
+    const auto root = MakeTempRoot("msinsight_fs_cache");
+    const auto source = Dic::FileUtil::SplicePath(root, "rank.db");
+    const auto cache = Dic::FileUtil::SplicePath(root, "rank_mindstudio_insight_cache.db");
+    const auto other = Dic::FileUtil::SplicePath(root, "rank_mindstudio_insight_cache.db.bak");
+    WriteFile(source, "source");
+    WriteFile(cache, "cache");
+    WriteFile(other, "backup");
+
+    std::vector<std::unique_ptr<Folder>> folders;
+    std::vector<std::unique_ptr<File>> files;
+    bool exist = true;
+    FileSelector::GetFoldersAndFiles(root, folders, files, exist);
+    RemoveTempRoot(root, {source, cache, other});
+    ASSERT_TRUE(exist);
+    ASSERT_EQ(files.size(), 2U);
+    EXPECT_EQ(files[0]->name, "rank.db");
+    EXPECT_EQ(files[1]->name, "rank_mindstudio_insight_cache.db.bak");
+}
+
 TEST_F(FileSelectorTest, TestEmptyDirectory) {
     const std::string root = MakeTempRoot("msinsight_fs_empty");
     std::vector<std::unique_ptr<Folder>> folders;

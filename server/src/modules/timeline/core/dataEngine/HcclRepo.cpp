@@ -20,7 +20,40 @@
 #include "TrackInfoManager.h"
 #include "MetaDataCacheManager.h"
 #include "HcclRepo.h"
+#include <typeinfo>
 namespace Dic::Module::Timeline {
+namespace {
+bool ReadPlaneSlices(const TrackInfo &track, const SliceQuery &query, const std::string &group,
+    const std::string &plane, std::vector<SliceDomain> &rows) {
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(track.cardId);
+    if (!db) {
+        return false;
+    }
+    // 半连接保留每条 TASK，避免重复通信明细放大结果。空值和负 ID 按 GetUint64 规则归零。
+    auto stmt = db->CreatPreparedStatement(
+        "SELECT ROWID,startNs,endNs FROM TASK WHERE globalTaskId IN "
+        "(SELECT MAX(0,IFNULL(CAST(globalTaskId AS INTEGER),0)) FROM COMMUNICATION_TASK_INFO "
+        "WHERE groupName=? AND planeId=?) AND deviceId=? AND startNs<=? AND endNs>? ORDER BY ROWID");
+    if (!stmt) {
+        return false;
+    }
+    auto result = stmt->ExecuteQuery(
+        group, plane, track.deviceId, query.endTime + query.minTimestamp, query.startTime + query.minTimestamp);
+    if (!result) {
+        return false;
+    }
+    const auto originalSize = rows.size();
+    const auto &fields = *result;
+    while (result->Next()) {
+        rows.push_back({fields.GetUint64(0), fields.GetUint64(1), fields.GetUint64(2)});
+    }
+    if (result->GetErrorCode() != SQLITE_DONE) {
+        rows.resize(originalSize);
+        return false;
+    }
+    return true;
+}
+}
 bool HcclRepo::IsTimestampInTask(const TaskPO &task, uint64_t timestamp) {
     return timestamp >= task.timestamp && timestamp <= task.endTime;
 }
@@ -113,6 +146,11 @@ void HcclRepo::QuerySimpleSliceFromPlaneTrack(
     if (pos != std::string::npos && trackInfo.threadId.size() > pos) {
         threadId = trackInfo.threadId.substr(pos + 1);
         groupName = trackInfo.threadId.substr(0, pos);
+    }
+    if (typeid(*taskTable) == typeid(TaskTable) &&
+        typeid(*commucationTaskInfoTable) == typeid(CommucationTaskInfoTable) &&
+        ReadPlaneSlices(trackInfo, sliceQuery, groupName, threadId, sliceVec)) {
+        return;
     }
     // 简单切片只需要确认 globalTaskId 属于当前 plane，不需要精确匹配某条通信详情。
     // 该逻辑依赖业务约束：同一 globalTaskId 的重复调用必须属于相同的 groupName/planeId，不能跨 plane。

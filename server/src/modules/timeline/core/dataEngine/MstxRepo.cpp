@@ -20,6 +20,7 @@
 #include "TrackInfoManager.h"
 #include "DataBaseManager.h"
 #include "MstxRepo.h"
+#include "LaneBlocks.h"
 namespace Dic::Module::Timeline {
 void MstxRepo::QuerySimpleSliceWithOutNameByTrackId(const SliceQuery &sliceQuery, std::vector<SliceDomain> &sliceVec) {
     TrackInfo trackInfo;
@@ -32,6 +33,9 @@ void MstxRepo::QuerySimpleSliceWithOutNameByTrackId(const SliceQuery &sliceQuery
                                               : DataBaseManager::Instance().GetTraceDatabaseByFileId(sliceQuery.dbPath);
     if (database == nullptr) {
         ServerLog::Warn("mstx open database is failed");
+        return;
+    }
+    if (LaneBlocks::Read(*database, "M:" + trackInfo.processId + ":" + trackInfo.threadId, sliceQuery, sliceVec)) {
         return;
     }
     std::string sql = "SELECT ROWID as id, startNs, endNs, depth from " + TABLE_MSTX_EVENTS +

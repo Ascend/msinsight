@@ -439,6 +439,28 @@ CommInfoMap PrepareCommDataForTestCalAdviceInfoByCommInfo(const std::string &pgN
     return commInTpDimension;
 }
 
+TEST_F(MegatronParallelStrategyAlgorithmTest, SlowRankAdviceIsUnavailableBeforeCalculationAndAfterReset) {
+    MegatronParallelStrategyAlgorithm algorithm;
+    bool matched = true;
+    EXPECT_TRUE(algorithm.GetTopNAdviceInfo(matched).empty());
+    EXPECT_FALSE(matched);
+
+    ParallelStrategyConfig config;
+    config.dpSize = 8;
+    config.ppSize = 1;
+    config.tpSize = 1;
+    std::string error;
+    ASSERT_TRUE(algorithm.UpdateParallelDimension(DIMENSIONS_TP, config, error));
+    auto communication = PrepareCommDataForTestCalAdviceInfoByCommInfo("dp");
+    ASSERT_TRUE(algorithm.CalAdviceInfoByCommInfo(communication));
+    ASSERT_EQ(algorithm.GetTopNAdviceInfo(matched).size(), 1U);
+    ASSERT_TRUE(matched);
+
+    algorithm.ClearStrategyConfigCache();
+    EXPECT_TRUE(algorithm.GetTopNAdviceInfo(matched).empty());
+    EXPECT_FALSE(matched);
+}
+
 TEST_F(MegatronParallelStrategyAlgorithmTest, CalAdviceInfoByCommInfo_ShouldReturnTrue_TestWithDP8) {
     MegatronParallelStrategyAlgorithm algorithm;
     std::string dimension = DIMENSIONS_TP;

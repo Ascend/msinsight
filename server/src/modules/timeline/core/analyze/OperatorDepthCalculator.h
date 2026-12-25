@@ -20,14 +20,25 @@
 #define PROFILER_SERVER_OPERATORDEPTHCALCULATOR_H
 
 #include <cstdint>
+#include <deque>
 #include <vector>
 
 #include "DomainObject.h"
 
 namespace Dic::Module::Timeline {
+// 按泳道存储紧凑记录，无需保存分组字符串。
+struct LaneInterval {
+    uint64_t timestamp, endTime;
+    uint32_t id, depth;
+    bool operator<(const LaneInterval &other) const {
+        return timestamp < other.timestamp || (timestamp == other.timestamp && id < other.id);
+    }
+};
+
 class OperatorDepthCalculator {
   public:
     static uint32_t AssignDepths(std::vector<SliceDomain> &slices);
+    static uint32_t AssignDepths(std::deque<LaneInterval> &ordered);
 };
 }
 

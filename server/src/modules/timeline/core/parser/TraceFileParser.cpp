@@ -29,7 +29,10 @@
 #include "TraceFileParser.h"
 #include "CommonDefs.h"
 #include "OperatorDepthPersistenceService.h"
+#include "ImportSourceFingerprint.h"
+#include "ImportArtifactStore.h"
 #include <algorithm>
+#include <stdexcept>
 
 #include "ParseUnitManager.h"
 
@@ -38,6 +41,14 @@ namespace Dic {
 namespace Module {
 namespace Timeline {
 using namespace Dic::Server;
+namespace {
+struct FinishRank {
+    const std::string &rank;
+    bool success = false;
+    ~FinishRank() { ParserStatusManager::Instance().CompleteParse(rank, success); }
+};
+}
+
 bool TraceFileParser::Parse(const std::vector<std::string> &filePathArr,
                             const std::string &rankId,
                             const std::string &selectedFolder,
@@ -59,12 +70,13 @@ void TraceFileParser::PreParseTask(const std::vector<std::string> &filePathArr,
 {
     ParserStatusManager::Instance().WaitStartParse();
     if (!InitParser(filePathArr, rankId, fileId)) {
-        auto msg = "Failed to open db. Please delete dbFile and try again or see logs in " +
+        auto msg = "Failed to initialize timeline database. Keep the existing database and see logs in " +
                    ServerLog::GetCurrentLogPath();
 #if defined(__linux__) || defined(__APPLE__)
         msg += FILE_DESCRIPTOR_RUN_OUT_MESSAGE;
 #endif
-        ParseEndCallBack(rankId, "", false, msg);
+        ParseEndCallBack(rankId, fileId, false, msg);
+        ParserStatusManager::Instance().CompleteParse(rankId, false);
     }
 }
 
@@ -84,6 +96,9 @@ bool TraceFileParser::InitParser(const std::vector<std::string> &filePathArr,
     if (!CheckInitParser(rankId)) {
         return false;
     }
+    if (filePathArr.empty()) {
+        return false;
+    }
     auto db = DataBaseManager::Instance().GetTraceDatabaseByFileId(fileId);
     if (db == nullptr) {
         ServerLog::Error("Failed to get connection. rankId:", rankId, ", fileId:", fileId,
@@ -95,31 +110,36 @@ bool TraceFileParser::InitParser(const std::vector<std::string> &filePathArr,
         ServerLog::Error("Failed to open trace database. rankId:", rankId, ", fileId:", fileId);
         return false;
     }
-    std::string statusInfo = ComputeStatusInfoFromPathArr(filePathArr);
-    if ((database->HasFinishedParseLastTime(statusInfo) &&
-        !Global::BaselineManager::Instance().IsBaselineRankId(rankId)) ||
-        StringUtil::EndWith(filePathArr[0], "profiler.db") ||
-        StringUtil::EndWith(filePathArr[0], "ms_service_parsed.db") ||
-        RegexUtil::RegexMatch(FileUtil::GetFileName(filePathArr[0]), ftraceDbReg).has_value()) {
+    const auto name = FileUtil::GetFileName(filePathArr.front());
+    const bool external = name == "profiler.db" || name == "ms_service_parsed.db" ||
+        RegexUtil::RegexMatch(name, ftraceDbReg).has_value();
+    std::string statusInfo = external ? "" : ComputeStatusInfoFromPathArr(filePathArr);
+    const bool finished = !statusInfo.empty() && database->HasFinishedParseLastTime(statusInfo);
+    if (external || (finished && !Global::BaselineManager::Instance().IsBaselineRankId(rankId))) {
+        if (!database->CreateIndex(external)) {
+            return false;
+        }
+        if (!PersistOperatorDepth(database, rankId)) {
+            ServerLog::Error("Failed to persist operator depth for existing Text database. rankId:", rankId);
+            ParseEndCallBack(rankId, fileId, false, "Failed to calculate and persist operator depth.");
+            ParserStatusManager::Instance().CompleteParse(rankId, false);
+            return true;
+        }
         uint64_t min = UINT64_MAX;
         uint64_t max = 0;
         if (!database->QueryExtremumTimestamp(min, max)) {
             return false;
         }
-        database->CreateIndex();
-        if (!PersistOperatorDepth(database, rankId)) {
-            ServerLog::Error("Failed to persist operator depth for existing Text database. rankId:", rankId);
-            ParseEndCallBack(rankId, fileId, false, "Failed to calculate and persist operator depth.");
-            ParserStatusManager::Instance().SetTerminateStatus(rankId);
-            return true;
-        }
+        FinishRank finish{rankId};
         auto threadMap = database->QueryAllThreadMap();
-        database->ExecSql("ALTER TABLE process ADD COLUMN parentPid TEXT DEFAULT '0';");
+        auto &status = ParserStatusManager::Instance();
+        if (status.GetParserStatus(rankId) != ParserStatus::RUNNING) { return true; }
         TrackInfoManager::Instance().UpdateTrackIdMap(rankId, threadMap);
         Timeline::TraceTime::Instance().UpdateTime(min, 0);
         Timeline::TraceTime::Instance().UpdateCardTimeDuration(rankId, min, max);
-        ParserStatusManager::Instance().SetFinishStatus(rankId);
+        finish.success = true;
         ParseEndCallBack(rankId, fileId, true, "");
+        if (status.GetParserStatus(rankId) != ParserStatus::RUNNING) { return true; }
         NotifyParseCompletionUnits(database, rankId, fileId);
         // FIX: 修复单 JSON 单 DeviceId 文件导入时，无法从文件路径知道 rankId deviceId 映射的问题，再次更新 rankIdToDeviceIdMap
         if (DataBaseManager::Instance().GetDeviceIdFromRankId(rankId).empty()) {
@@ -127,135 +147,193 @@ bool TraceFileParser::InitParser(const std::vector<std::string> &filePathArr,
         }
         return true;
     }
-    if (!database->DropTable() || !database->CreateTable() || !database->UpdateParseStatus(NOT_FINISH_STATUS)) {
+    if (statusInfo.empty() || !database->DropTable() || !database->CreateTable()) {
         ServerLog::Error("Failed to init trace database. rankId:", rankId, ", fileId:", fileId);
         return false;
     }
-    InitFileProcess(filePathArr, rankId);
+    auto pipeline = std::make_shared<NativeTextImportPipeline>(database, rankId, [rankId]() {
+        return ParserStatusManager::Instance().GetParserStatus(rankId) != ParserStatus::RUNNING;
+    });
+    // 由任务持有流水线，重置时即使收尾任务被移出队列，也能在连接池停止前归还连接。
+    InitFileProcess(filePathArr, rankId, {std::move(pipeline), std::move(statusInfo)});
     return true;
 }
 
 std::string TraceFileParser::ComputeStatusInfoFromPathArr(const std::vector<std::string> &filePathArr)
 {
-    std::vector<std::string> tempPathArr(filePathArr);
-    std::sort(tempPathArr.begin(), tempPathArr.end());
-    std::string statusInfo = StringUtil::join(tempPathArr, ",");
-    return statusInfo;
+    return ComputeImportSourceFingerprint(filePathArr);
 }
 
-void TraceFileParser::InitFileProcess(const std::vector<std::string> &filePathArr, const std::string &rankId)
+void TraceFileParser::InitFileProcess(const std::vector<std::string> &filePathArr, const std::string &rankId,
+                                      ImportBuild build)
 {
     auto start = std::chrono::high_resolution_clock::now();
     std::shared_ptr<std::vector<std::future<void>>> futures = std::make_shared<std::vector<std::future<void>>>();
-    for (const auto &filePath : filePathArr) {
-        ServerLog::Info("Start parse. rank id:", rankId, ". path:", filePath);
+    auto orderedPaths = filePathArr;
+    std::sort(orderedPaths.begin(), orderedPaths.end());
+    std::vector<std::vector<std::pair<int64_t, int64_t>>> partitions;
+    uint64_t totalSize = 0;
+    for (const auto &filePath : orderedPaths) {
         auto splitFile = SplitFile(filePath);
-        SetFileProgress(rankId, std::make_unique<FileProgress>(0, FileUtil::GetFileSize(filePath.c_str())));
         if (splitFile.empty()) {
-            ServerLog::Error("Failed to split file. filePath: %", filePath);
             ParseEndCallBack(rankId, "", false, "Failed to split file: " + filePath);
-            continue;
+            ParserStatusManager::Instance().CompleteParse(rankId, false);
+            return;
         }
-
-        for (const auto &pos : splitFile) {
-            auto task = [this, filePath = std::string(filePath), rankId = std::string(rankId), pos]()
+        totalSize += FileUtil::GetFileSize(filePath.c_str());
+        partitions.emplace_back(std::move(splitFile));
+    }
+    const auto progress = std::make_shared<FileProgress>(0, totalSize);
+    size_t fragmentCount = 0;
+    for (const auto &partition : partitions) { fragmentCount += partition.size(); }
+    if (!build.pipeline->ConfigureFragments(fragmentCount)) {
+        ParseEndCallBack(rankId, "", false, "Failed to initialize native timeline writer.");
+        ParserStatusManager::Instance().CompleteParse(rankId, false);
+        return;
+    }
+    size_t fragment = 0;
+    for (size_t source = 0; source < orderedPaths.size(); ++source) {
+        const auto &filePath = orderedPaths[source];
+        ServerLog::Info("Start parse. rank id:", rankId, ". path:", filePath);
+        for (const auto &pos : partitions[source]) {
+            auto task = [this, filePath, rankId, pos, fragment, pipeline = build.pipeline, progress]()
             {
-                ParseTask(filePath, rankId, pos); // 安全调用成员函数
+                ParseTask(filePath, rankId, pos, fragment, pipeline, *progress);
             };
             auto future = threadPool_->AddTask(std::move(task), TraceIdManager::GetTraceId());
             futures->emplace_back(std::move(future));
+            ++fragment;
         }
     }
-    auto endTask = [this, rankId = std::string(rankId), filePathArr/* 按值捕获 */, futures, start]()
+    auto endTask = [this, rankId, filePathArr, futures, start, build = std::move(build)]()
     {
-        EndParseTask(rankId, filePathArr, futures, start); // 安全调用成员函数
+        EndParseTask(rankId, filePathArr, futures, start, build);
     };
     threadPool_->AddTask(endTask, TraceIdManager::GetTraceId());
 }
 
-void TraceFileParser::ParseTask(const std::string &filePath, const std::string &rankId, std::pair<int64_t, int64_t> pos)
+void TraceFileParser::ParseTask(const std::string &filePath, const std::string &rankId,
+    std::pair<int64_t, int64_t> pos, size_t fragment, const std::shared_ptr<NativeTextImportPipeline> &pipeline,
+    FileProgress &progress)
 {
+    struct FragmentCompletion {
+        NativeTextImportPipeline &pipeline;
+        size_t fragment;
+        bool success = false;
+        ~FragmentCompletion() { pipeline.EndFragment(fragment, success); }
+    } completion{*pipeline, fragment};
     if (ParserStatusManager::Instance().GetParserStatus(rankId) != ParserStatus::RUNNING) {
         ServerLog::Info("Parse task skip this file. ID:", rankId);
         return;
     }
-    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rankId);
-    if (db == nullptr) {
-        ServerLog::Warn("Failed to get connection when parse timeline json. rankId:", rankId,
-            ", filePath:", filePath, ", start:", pos.first, ", end:", pos.second);
+    if (!pipeline->WaitForDecoderWindow(fragment)) {
         return;
     }
-    std::shared_ptr<TextTraceDatabase> databasePtr =
-            std::dynamic_pointer_cast<TextTraceDatabase, VirtualTraceDatabase>(db);
-    if (databasePtr == nullptr) {
-        ServerLog::Warn("Failed to get text connection when parse timeline json. rankId:", rankId,
-            ", filePath:", filePath, ", start:", pos.first, ", end:", pos.second);
-        return;
-    }
-    EventParser eventParser(filePath, rankId, databasePtr);
+    EventParser eventParser(filePath, rankId, nullptr);
+    bool rejected = false;
+    eventParser.SetNativeImportSink([&](NativeImportBatch &&batch) {
+        rejected = !pipeline->Submit(fragment, std::move(batch));
+        return !rejected;
+    });
     if (!eventParser.Parse(pos.first, pos.second)) {
-        if (ParserStatusManager::Instance().SetTerminateStatus(rankId) == ParserStatus::RUNNING) {
-            // 只发送一次解析失败事件
-            ParseEndCallBack(rankId, "", false, eventParser.GetError());
-        }
+        // A stopped writer rejects other fragments too. Keep the originating decoder's error.
+        if (rejected) { return; }
+        throw std::runtime_error(eventParser.GetError());
     }
-    // 发送单卡解析进度事件。测试和离线解析可能没有注册进度回调。
-    if (pos.second > pos.first) {
-        AddParsedSizeAndNotify(rankId, static_cast<uint64_t>(pos.second - pos.first));
+    completion.success = true;
+    if (pos.second <= pos.first) { return; }
+    decltype(parseProgressCallback) notify;
+    uint64_t parsedSize;
+    int percentage;
+    {
+        std::lock_guard<std::mutex> lock(callbackMutex);
+        progress.AddToParsedSize(static_cast<uint64_t>(pos.second - pos.first));
+        parsedSize = progress.GetParsedSize();
+        percentage = progress.GetProgressPercentage();
+        notify = parseProgressCallback;
+    }
+    if (notify) {
+        notify(rankId, parsedSize, progress.GetTotalSize(), percentage);
     }
 }
 
 void TraceFileParser::EndParseTask(const std::string &rankId, const std::vector<std::string> &filePathArr,
                                    std::shared_ptr<std::vector<std::future<void>>> futures,
-                                   std::chrono::time_point<std::chrono::high_resolution_clock> start)
+                                   std::chrono::time_point<std::chrono::high_resolution_clock> start,
+                                   const ImportBuild &build)
 {
-    if (ParserStatusManager::Instance().GetParserStatus(rankId) != ParserStatus::RUNNING) {
-        ParserStatusManager::Instance().SetFinishStatus(rankId);
-        ServerLog::Info("End parse task skip this file. ID:", rankId);
-        return;
-    }
     ServerLog::Info("Wait parse completed. ID:", rankId);
-    for (const auto &future : *futures) {
-        future.wait();
+    std::string failure;
+    for (auto &future : *futures) {
+        try {
+            future.get();
+        } catch (const std::exception &error) {
+            if (failure.empty()) { failure = error.what(); }
+        } catch (...) {
+            if (failure.empty()) { failure = "Unknown failure while parsing timeline fragment."; }
+        }
     }
-    auto end = std::chrono::high_resolution_clock::now();
-    ServerLog::Info("Parse completed. ID:", rankId,
-                    " Cost time(ms): ", std::chrono::duration_cast<std::chrono::milliseconds>(end - start).count());
-    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rankId);
-    if (db == nullptr) {
-        ServerLog::Error("Failed to get connection in end parse task. rankId:", rankId,
-            ", file count:", filePathArr.size());
-        ParserStatusManager::Instance().SetFinishStatus(rankId);
+    auto &status = ParserStatusManager::Instance();
+    const auto running = [&]() { return status.GetParserStatus(rankId) == ParserStatus::RUNNING; };
+    if (!running() || !failure.empty()) {
+        build.pipeline->Abort();
+    }
+    // Finish joins the writer before a cancelled rank can be released by remote/delete.
+    const bool committed = build.pipeline->Finish([&]() {
+        return running() && !build.fingerprint.empty() && build.fingerprint == ComputeStatusInfoFromPathArr(filePathArr);
+    }, build.fingerprint);
+    FinishRank finish{rankId};
+    if (!running()) { return; }
+    if (!committed || !failure.empty()) {
+        ParseEndCallBack(rankId, "", false,
+            failure.empty() ? "Failed to build timeline artifact or input changed during import." : failure);
         return;
     }
-    auto database = std::dynamic_pointer_cast<TextTraceDatabase, VirtualTraceDatabase>(db);
-    if (database == nullptr) {
-        ServerLog::Error("Failed to convert virtual trace database to json trace database in end parse task. rankId:",
-            rankId, ", file count:", filePathArr.size());
+    ServerLog::Info("Native import completed. ID:", rankId, " cost(ms): ",
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::high_resolution_clock::now() - start).count());
+    const auto &statistics = build.pipeline->GetStatistics();
+    ServerLog::Info("Native JSON facts committed. slices:", statistics.slices,
+        ", changedDepths:", statistics.changedDepths, ", numericRuns:", statistics.numericRuns,
+        ", firstInsertCompletedFragments:", statistics.firstInsertCompletedFragments,
+        ", fragments:", statistics.fragments, ", peakQueuedBytes:", statistics.peakQueuedBytes,
+        ", groupedCompatibilityPath:", statistics.groupedCompatibilityPath);
+    ServerLog::Info("Native JSON construction wall timings (overlapping, not T_usable). rankId:", rankId,
+        ", factStreamWallMs:", statistics.factStreamWallMs, ", writerWorkMs:", statistics.writerWorkMs,
+        ", depthPrepareMs:", statistics.depthPrepareMs, ", depthApplyMs:", statistics.depthApplyMs,
+        ", finalizeMs:", statistics.finalizeMs, ", FULLCommitMs:", statistics.fullCommitMs,
+        ", nativeWriterWallMs:", statistics.nativeWriterWallMs,
+        ", firstBatchInsertCompleteMs:", statistics.firstBatchInsertCompleteMs);
+    auto database = std::dynamic_pointer_cast<TextTraceDatabase>(
+        DataBaseManager::Instance().GetTraceDatabaseByRankId(rankId));
+    if (!database) {
+        ParseEndCallBack(rankId, "", false, "Failed to get timeline database.");
         return;
     }
-    database->CommitData();
-    database->CreateIndex();
-    database->DeleteEmptyThread();
-    database->DeleteEmptyFlow();
+    // 索引和空行清理完成后再发布。
     if (!PostParse(database, rankId)) {
         ParseEndCallBack(rankId, database->GetDbPath(), false, "Failed to post-process timeline data.");
-        ParserStatusManager::Instance().SetTerminateStatus(rankId);
         return;
     }
+    if (!running()) { return; }
     if (!PersistOperatorDepth(database, rankId)) {
         ServerLog::Error("Failed to persist operator depth after Text parse. rankId:", rankId);
         ParseEndCallBack(
             rankId, database->GetDbPath(), false, "Failed to calculate and persist operator depth.");
-        ParserStatusManager::Instance().SetTerminateStatus(rankId);
         return;
     }
     std::string statusInfo = ComputeStatusInfoFromPathArr(filePathArr);
-    database->UpdateParseStatus(statusInfo);
+    if (!running() || statusInfo.empty() ||
+        (!build.fingerprint.empty() && statusInfo != build.fingerprint) ||
+        !database->UpdateParseStatus(statusInfo)) {
+        ParseEndCallBack(rankId, database->GetDbPath(), false, "Failed to publish timeline artifact.");
+        return;
+    }
     std::string fileId = DataBaseManager::Instance().GetFileIdByRankId(rankId);
     ServerLog::Info("Update depth completed. ID:", rankId);
+    if (!running()) { return; }
     NotifyParseCompletionUnits(database, rankId, fileId);
-    ParserStatusManager::Instance().SetFinishStatus(rankId);
+    if (!running()) { return; }
+    finish.success = true;
     ParseEndCallBack(rankId, database->GetDbPath(), true, "");
 }
 

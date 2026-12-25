@@ -133,9 +133,11 @@ export const StatusChart = observer(({
     const canvas = useRef<HTMLCanvasElement>(null);
     const { action: drawExt = (): void => { }, triggers = [] } = decorator?.(session, metadata) ?? {};
 
+    const hidden = shouldHidePreview(unit);
+    const skipSummary = hidden && session.isFullDb && (unit.name === 'Process' || unit.name === 'Label');
     // Summary data covers the whole trace; zoom only needs to redraw it with the new domain.
     const dataState = useData({
-        session, mapFunc, unit, metadata, width, processor: zipStatusData, refetchOnDomainChange: false,
+        session, mapFunc, unit, metadata, width, processor: zipStatusData, refetchOnDomainChange: false, enabled: !skipSummary,
     });
     const rangeAndDomain = useRangeAndDomain(session, width, margin);
 
@@ -173,14 +175,14 @@ export const StatusChart = observer(({
         ctx?.setTransform(1, 0, 0, 1, 0, 0);
         ctx?.scale(devicePixelRatio, devicePixelRatio);
         ctx?.clearRect(0, 0, width, height);
-        if (shouldHidePreview(unit)) { return; }
+        if (hidden) { return; }
         draw({ ctx, data: dataState, xScale, yScale, theme, startY });
         drawExt({
             context: ctx,
             draw: (data, scaleX, scaleY) => draw({ ctx, data, xScale: scaleX, yScale: scaleY, theme, startY }),
             findAll: (condition) => dataState.filter(condition),
         }, xScale, yScale, theme);
-    }, [dataState, rangeAndDomain, ...triggers, theme, unit.isExpanded]);
+    }, [dataState, rangeAndDomain, ...triggers, theme, hidden, unit.isExpanded]);
 
     const tooltipProp: TooltipProps<StatusData, StatusData[]> = {
         data: hoveredData,
@@ -194,7 +196,7 @@ export const StatusChart = observer(({
 
     return <CanvasContainer ref={canvasContainer} className={'canvasContainer'} width={width} height={height}>
         <SkeletonWrapper>
-            <Skeleton loading={unit.isSummaryLoading} active paragraph={false}>
+            <Skeleton loading={!skipSummary && unit.isSummaryLoading} active paragraph={false}>
                 <TooltipComponent {...tooltipProp} />
                 <Canvas className={'drawCanvas'} ref={canvas} width={width * devicePixelRatio} height={height * devicePixelRatio} />
             </Skeleton>

@@ -73,6 +73,8 @@ class ProjectParserJson : public ProjectParserBase {
     static std::string GetDeviceIdFromPath(const std::string &parseFolder);
 
   protected:
+    static void PrepareKernelReuse(Database &database, const std::string &folder);
+
     bool CheckParseFileInfoSize(
         const std::shared_ptr<Global::ParseFileInfo> &parseFileInfo, std::vector<std::string> &jsonFiles) const;
 

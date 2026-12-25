@@ -19,6 +19,7 @@
 #ifndef PROFILER_SERVER_EVENT_DEF_H
 #define PROFILER_SERVER_EVENT_DEF_H
 
+#include <cstdint>
 #include <string>
 #include <optional>
 #include <map>
@@ -28,6 +29,12 @@ namespace Module {
 namespace Timeline {
 namespace Trace {
 struct Event {
+    // 虚析构会抑制隐式移动；保留旧缓存的复制能力，容器扩容时优先移动。
+    Event() = default;
+    Event(const Event &) = default;
+    Event &operator=(const Event &) = default;
+    Event(Event &&) noexcept = default;
+    Event &operator=(Event &&) noexcept = default;
     virtual ~Event() = default;
     std::string type;
 };
@@ -47,6 +54,7 @@ struct Slice : public Event {
     std::optional<std::string> args;
     std::string flagId;
     std::string groupId;
+    std::optional<uint32_t> depth;
 };
 
 struct MetaDataArgs {

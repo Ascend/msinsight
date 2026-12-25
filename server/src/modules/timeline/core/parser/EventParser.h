@@ -27,6 +27,7 @@
 #include "TextTraceDatabase.h"
 #include "IFileReader.h"
 #include "EventDef.h"
+#include "NativeImportBatch.h"
 
 namespace Dic {
 namespace Module {
@@ -39,6 +40,10 @@ class EventParser {
     bool Parse(int64_t startPosition, int64_t endPosition);
     std::string GetError() const;
     void SetSimulationStatus(const bool &isSimulation);
+    using SliceSink = std::function<bool(const std::vector<Trace::Slice> &)>;
+    void SetImportSinks(SliceSink slices, std::function<void(int64_t)> counters);
+    using NativeSink = std::function<bool(NativeImportBatch &&)>;
+    void SetNativeImportSink(NativeSink sink);
 
   protected:
     std::unique_ptr<IFileReader> fileReader = nullptr;
@@ -50,6 +55,30 @@ class EventParser {
     int parseCount = 0;
     int ignoreCount = 0;
     bool m_isSimulation = false;
+    SliceSink sliceSink;
+    std::function<void(int64_t)> counterSink;
+    std::vector<Trace::Slice> pendingSlices;
+    size_t pendingBytes = 0;
+    bool sinkFailed = false;
+    NativeSink nativeSink;
+    NativeImportBatch nativeBatch;
+    bool FlushNativeBatch();
+    template <typename T> void EmitNative(T &event) {
+        const size_t bytes = sizeof(NativeImportEvent) + NativeEventStringBytes(event);
+        if (!nativeBatch.events.empty() &&
+            (bytes > NativeImportBatch::BYTES || nativeBatch.Bytes() > NativeImportBatch::BYTES - bytes)) {
+            FlushNativeBatch();
+        }
+        if (sinkFailed) {
+            return;
+        }
+        nativeBatch.Append(std::move(event));
+        if (nativeBatch.events.size() >= NativeImportBatch::ROWS || nativeBatch.Bytes() >= NativeImportBatch::BYTES) {
+            FlushNativeBatch();
+        }
+    }
+    void EmitSlice(const Trace::Slice &slice);
+    bool FlushSlices();
     std::shared_ptr<TextTraceDatabase> database;
     std::map<std::string, std::function<void(Trace::Event *)>> eventHandleMap;
 
@@ -57,6 +86,7 @@ class EventParser {
     void InitEventHandle();
     void MetaDataHandle(Trace::Event *eventPtr);
     void CompleteEventsHandle(Trace::Event *eventPtr);
+    bool RequireSimulationDatabase();
     void SimulationBeginEventHandle(Trace::Event *eventPtr);
     void SimulationEndEventHandle(Trace::Event *eventPtr);
     void SimulationEventHandle(Trace::Event *eventPtr);

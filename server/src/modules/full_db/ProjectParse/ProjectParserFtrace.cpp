@@ -29,6 +29,7 @@
 #include "CommonDefs.h"
 #include "Database.h"
 #include "JsonFileParserManager.h"
+#include "ImportArtifactStore.h"
 
 namespace Dic::Module {
 using namespace Timeline;
@@ -163,6 +164,9 @@ std::vector<std::string> ProjectParserFtrace::GetParseFileByImportFile(
     }
 
     auto traceFiles = FileUtil::FindFilesWithFilter(importFile, std::regex(ftraceDbReg));
+    traceFiles.erase(std::remove_if(traceFiles.begin(), traceFiles.end(),
+                         [](const std::string &path) { return !IsFtraceDbFile(FileUtil::GetFileName(path)); }),
+        traceFiles.end());
     if (traceFiles.empty()) {
         error = "No ftrace db files found";
         ServerLog::Info(error);
@@ -173,7 +177,8 @@ std::vector<std::string> ProjectParserFtrace::GetParseFileByImportFile(
 }
 
 bool ProjectParserFtrace::IsFtraceDbFile(const std::string &filename) {
-    return RegexUtil::RegexMatch(filename, ftraceDbReg).has_value();
+    return !StringUtil::EndWith(StringUtil::ToLower(filename), DbSidecar::SUFFIX) &&
+        RegexUtil::RegexMatch(filename, ftraceDbReg).has_value();
 }
 
 void ProjectParserFtrace::BuildProjectExploreInfo(

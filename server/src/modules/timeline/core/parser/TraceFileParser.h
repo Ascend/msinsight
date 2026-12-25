@@ -28,6 +28,7 @@
 #include "ThreadPool.h"
 #include "JsonFileProcess.h"
 #include "TextTraceDatabase.h"
+#include "NativeTextImportPipeline.h"
 
 namespace Dic {
 namespace Module {
@@ -60,9 +61,6 @@ class TraceFileParser : public FileParser, protected JsonFileProcess {
     virtual void NotifyParseCompletionUnits(
         std::shared_ptr<TextTraceDatabase> db, const std::string &rankId, const std::string &fileId);
 
-    void EndParseTask(const std::string &rankId, const std::vector<std::string> &filePathArr,
-        std::shared_ptr<std::vector<std::future<void>>> futures,
-        std::chrono::time_point<std::chrono::high_resolution_clock> start);
     bool InitParser(const std::vector<std::string> &filePathArr, const std::string &rankId, const std::string &fileId);
 
     /**
@@ -77,12 +75,20 @@ class TraceFileParser : public FileParser, protected JsonFileProcess {
     static bool CheckInitParser(const std::string &fileId);
     void PreParseTask(
         const std::vector<std::string> &filePathArr, const std::string &rankId, const std::string &fileId);
-    void ParseTask(const std::string &filePath, const std::string &rankId, std::pair<int64_t, int64_t> pos);
+    struct ImportBuild {
+        std::shared_ptr<NativeTextImportPipeline> pipeline;
+        std::string fingerprint;
+    };
     std::mutex trackMutex;
     std::unordered_map<std::string, std::map<std::pair<std::string, std::string>, uint64_t>> trackIdMap;
     uint64_t trackId = 0;
 
-    void InitFileProcess(const std::vector<std::string> &filePathArr, const std::string &rankId);
+    void InitFileProcess(const std::vector<std::string> &filePathArr, const std::string &rankId, ImportBuild build);
+    void ParseTask(const std::string &filePath, const std::string &rankId, std::pair<int64_t, int64_t> pos,
+        size_t fragment, const std::shared_ptr<NativeTextImportPipeline> &pipeline, FileProgress &progress);
+    void EndParseTask(const std::string &rankId, const std::vector<std::string> &filePathArr,
+        std::shared_ptr<std::vector<std::future<void>>> futures,
+        std::chrono::time_point<std::chrono::high_resolution_clock> start, const ImportBuild &build);
 
     static std::string ComputeStatusInfoFromPathArr(const std::vector<std::string> &filePathArr);
 };

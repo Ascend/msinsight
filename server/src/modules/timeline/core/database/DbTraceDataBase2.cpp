@@ -21,6 +21,7 @@
 #include "TraceDatabaseHelper.h"
 #include "CounterEventHelper.h"
 #include "HardWareRepo.h"
+#include "ImportArtifactStore.h"
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
@@ -30,11 +31,13 @@ namespace Dic::Module::FullDb {
 using namespace Server;
 std::vector<std::string> DbTraceDataBase::GetIdListByFuzzNameFromCache(
     const std::string &path, const std::string &fuzzName, const bool caseSensitive) {
-    if (stringsCache.count(path) == 0) {
+    std::shared_lock lock(stringsMutex);
+    const auto cache = stringsCache.find(path);
+    if (cache == stringsCache.end()) {
         return {};
     }
     std::vector<std::string> res;
-    for (const auto &item : stringsCache.at(path)) {
+    for (const auto &item : cache->second->values) {
         if (caseSensitive) {
             if (StringUtil::Contains(item.second, fuzzName)) {
                 res.push_back(item.first);
@@ -254,7 +257,8 @@ void DbTraceDataBase::ProcessHostCounterEventsMetadata(
         std::string metaDataSQL = helper.GenerateHostMetadataSQL(element.first);
         auto counter =
             GenerateBaseUnitTrack("label", fileId, progressName, progressName, ENUM_TO_STR(element.first).value());
-        auto stmt = CreatPreparedStatement(metaDataSQL);
+        auto stmt =
+            Timeline::ImportArtifactStore::Prepare(*this, "counter_" + ENUM_TO_STR(element.first).value(), metaDataSQL);
         if (!stmt) {
             ServerLog::Error(
                 "Failed to query host counter metadata. metaType is %", ENUM_TO_STR(element.first).value());

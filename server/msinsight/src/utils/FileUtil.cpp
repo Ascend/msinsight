@@ -78,6 +78,8 @@ std::wstring FileUtil::ConvertToLongPathW(const std::string &path) {
     std::string longPath = ConvertToLongPath(path);
     return StringUtil::String2WString(longPath);
 }
+#else
+std::string FileUtil::ConvertToLongPath(const std::string &path) { return path; }
 #endif
 
 std::string FileUtil::GetCurrPath() {

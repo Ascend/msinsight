@@ -30,7 +30,7 @@
 
 namespace Dic::Module::Timeline {
 using namespace Dic::Server;
-template <typename T> class DBConnectionPool {
+template <typename T> class DBConnectionPool : public std::enable_shared_from_this<DBConnectionPool<T>> {
   public:
     explicit DBConnectionPool(std::string dbPath, std::function<T *()> call, bool sharedMemory = false);
 
@@ -54,7 +54,8 @@ template <typename T> class DBConnectionPool {
 
   private:
     std::function<T *()> databaseCreateCall;
-    std::mutex mutex;
+    mutable std::mutex mutex;
+    bool opening = false;
     std::condition_variable cv;
     std::string path;
     bool sharedMemory;
@@ -84,37 +85,60 @@ template <typename T> DBConnectionPool<T>::~DBConnectionPool() {
 
 template <typename T> std::shared_ptr<T> DBConnectionPool<T>::GetConnection() {
     std::unique_lock<std::mutex> lock(mutex);
+    cv.wait(lock, [this] { return !valid || !idlePool.empty() || !opening; });
     if (!valid) {
         return nullptr;
+    }
+    if (idlePool.empty() && activePool.size() >= maxActiveConnections) {
+        if (!cv.wait_for(lock, std::chrono::seconds(maxWaitTime), [this] { return !valid || !idlePool.empty(); }) ||
+            !valid) {
+            ServerLog::Warn("No idle trace connection available.");
+            return nullptr;
+        }
     }
     T *conn = nullptr;
     if (!idlePool.empty()) {
         conn = idlePool.front();
         idlePool.pop_front();
-    } else if (activePool.size() < maxActiveConnections) {
-        conn = CreatConnection();
     } else {
-        ServerLog::Info("Wait idle connection.");
-        cv.wait_for(lock, std::chrono::seconds(maxWaitTime));
-        if (valid && !idlePool.empty()) {
-            conn = idlePool.front();
-            idlePool.pop_front();
+        // 预留连接名额，打开数据库期间允许其他线程归还和复用空闲连接。
+        opening = true;
+        lock.unlock();
+        std::unique_ptr<T> created;
+        try {
+            created.reset(CreatConnection());
+        } catch (...) {
+            lock.lock();
+            opening = false;
+            cv.notify_all();
+            throw;
         }
+        lock.lock();
+        opening = false;
+        cv.notify_all();
+        if (!valid || !created) {
+            return nullptr;
+        }
+        activePool.emplace_back(created.get());
+        conn = created.release();
     }
-    if (conn == nullptr) {
-        ServerLog::Error("Get connection failed. path:", path, ", active pool size:", activePool.size(),
-            ", idle pool size:", idlePool.size(), ", max active connections:", maxActiveConnections);
-        return nullptr;
-    }
-    std::shared_ptr<T> connPtr(conn, [this](T *conn) { ReleaseConnection(conn); });
-    return connPtr;
+    lock.unlock();
+    // 查询期间连接池可能从管理器移除，租约需持有连接池直到归还连接。
+    return std::shared_ptr<T>(conn, [this, owner = this->weak_from_this().lock()](T *leased) mutable {
+        ReleaseConnection(leased);
+        owner.reset();
+    });
 }
 
 template <typename T> void DBConnectionPool<T>::SetMaxActiveCount(unsigned int count) {
+    std::lock_guard<std::mutex> lock(mutex);
     maxActiveConnections = std::max(maxActiveConnections, count);
 }
 
-template <typename T> std::string DBConnectionPool<T>::GetDbPath() const { return path; }
+template <typename T> std::string DBConnectionPool<T>::GetDbPath() const {
+    std::lock_guard<std::mutex> lock(mutex);
+    return path;
+}
 
 template <typename T> void DBConnectionPool<T>::Stop() {
     std::unique_lock<std::mutex> lock(mutex);
@@ -122,9 +146,8 @@ template <typename T> void DBConnectionPool<T>::Stop() {
         return;
     }
     valid = false;
-    while (idlePool.size() != activePool.size()) {
-        cv.wait_for(lock, std::chrono::seconds(maxWaitTime));
-    }
+    cv.notify_all();
+    cv.wait(lock, [this] { return !opening && idlePool.size() == activePool.size(); });
     for (auto conn : activePool) {
         delete conn;
     }
@@ -136,15 +159,13 @@ template <typename T> void DBConnectionPool<T>::Stop() {
 template <typename T> T *DBConnectionPool<T>::CreatConnection() {
     int retryCount = 0;
     while (retryCount < maxRetryAttempts) {
-        T *conn = databaseCreateCall();
+        std::unique_ptr<T> conn(databaseCreateCall());
         const bool opened = sharedMemory ? conn->OpenSharedMemoryDb(path) : conn->OpenDb(path, false);
         if (!opened) {
-            delete conn;
             retryCount++;
             continue;
         }
-        activePool.emplace_back(conn);
-        return conn;
+        return conn.release();
     }
     ServerLog::Error("Failed create connect. path:", path, ", retry count:", retryCount);
     return nullptr;

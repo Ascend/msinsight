@@ -48,6 +48,7 @@ import { SelectSimpleTabularDetail } from '../../components/details/SelectSimple
 import { renderRadiusBorder } from '../../components/details/utils';
 import { generateFlowParam, slicesListDetail } from './details';
 import { colorPalette, getTimeOffset } from './utils';
+import { getOffsetSide } from './offset';
 import React, { useEffect, useState, useMemo } from 'react';
 import { observer } from 'mobx-react-lite';
 import _ from 'lodash';
@@ -55,8 +56,10 @@ import { runInAction } from 'mobx';
 import { cardOffsetConfig } from './config/offsetConfig';
 import { isPinned, isSonPinned } from '../../components/ChartContainer/unitPin';
 import type { Theme } from '@emotion/react';
+import { hasTextTraceSource, isNativeLane, isTextTrace } from '../../cache/threadTraceCache';
 import type {
     ChartHandle,
+    ChartRequestContext,
     ChartType,
     Scale,
     StackStatusConfig,
@@ -623,6 +626,9 @@ export const ThreadingLlcCacheUnit = unit<CounterMetaData>({
     renderInfo: () => 'LLC Cache',
 });
 
+// Virtual remounts may overlap with an earlier request for the same unit.
+const latestTraceRequests = new WeakMap<InsightUnit, object>();
+
 export const ThreadUnit = unit<ThreadMetaData>({
     name: 'Thread',
     pinType: 'copied',
@@ -637,32 +643,54 @@ export const ThreadUnit = unit<ThreadMetaData>({
     chart: chart({
         type: 'stackStatus',
         height: UnitHeight.COLL,
-        mapFunc: async (session: Session, metaData: unknown, thisUnit?: InsightUnit) => {
+        mapFunc: async (session: Session, metaData: unknown, thisUnit?: InsightUnit, _theme?: Theme, request?: ChartRequestContext) => {
             if (thisUnit === undefined) { return []; }
             const threadMetaData = metaData as ThreadMetaData;
+            const guarded = hasTextTraceSource(threadMetaData) || request !== undefined;
+            const isCurrent = (): boolean => !guarded || request?.isCurrent() !== false;
+            if (!isCurrent()) { return []; }
             const merged = threadMetaData.threadSourceList !== undefined;
             const sources = (threadMetaData.threadSourceList ?? [threadMetaData]).map(({ cardId, dbPath, processId, threadId, metaType }) => ({
                 cardId, dbPath, processId, threadId, metaType: metaType ?? threadMetaData.metaType,
             }));
-            // Query and lay out each source with the same frozen offset, even across cards.
-            const offsets = sources.map(source => getTimeOffset(session, { ...source, offsetSide: threadMetaData.offsetSide }));
+            // Freeze one window per clock for this render; database and thread identity stay per source.
+            const windows = sources.length > 1 ? new Map<string, { offset: number; params: Record<string, unknown> }>() : undefined;
+            const requestsBySource = sources.map(source => {
+                const side = getOffsetSide(source.metaType, threadMetaData.offsetSide);
+                const key = source.cardId === undefined ? side : `${source.cardId}__${side}`;
+                const existing = windows?.get(key);
+                if (existing) { return existing; }
+                const offset = getTimeOffset(session, { ...source, offsetSide: side });
+                const query = { offset, params: getThreadTracesRequestParams(session, threadMetaData, offset) };
+                windows?.set(key, query);
+                return query;
+            });
+            const token = {};
+            if (guarded) { latestTraceRequests.set(thisUnit, token); }
+            const fetchTraces = (source: DataSource, params: Record<string, unknown>): Promise<any> => {
+                // Parsing/recording results must never become stable cache entries.
+                if ((isTextTrace(params) || (session.isFullDb && isNativeLane(params))) &&
+                    session.phase === 'download' && !session.isParserLoading && !session.isPending &&
+                    thisUnit.phase === 'download' && session.simpleCache?.fetchThreadTraces !== undefined) {
+                    return session.simpleCache.fetchThreadTraces(source, params, session.isFullDb);
+                }
+                return window.request(source, { command: 'unit/threadTraces', params }, { silent: true });
+            };
             try {
                 thisUnit.isTraceLoading = true;
                 const requests: any[] = await Promise.all(sources.map(async (source, index) => {
                     try {
-                        const params = getThreadTracesRequestParams(session, threadMetaData, offsets[index]);
-                        if (merged) Object.assign(params, source, { threadIdList: undefined });
-                        return await window.request(
-                            (merged && source.dbPath ? source.dbPath : threadMetaData.dataSource) as DataSource,
-                            { command: 'unit/threadTraces', params }, { silent: true },
+                        const base = requestsBySource[index].params;
+                        const params = merged ? { ...base, ...source, threadIdList: undefined } : base;
+                        return await fetchTraces(
+                            (merged && source.dbPath ? source.dbPath : threadMetaData.dataSource) as DataSource, params,
                         );
                     } catch (error) {
                         logger('ThreadUnit', `Failed to load merged stream ${source.threadId} from ${source.dbPath}: ${String(error)}`, 'warn');
                         return undefined;
                     }
-                })).finally(() => {
-                    thisUnit.isTraceLoading = false;
-                });
+                })).finally(() => { if (!guarded) { thisUnit.isTraceLoading = false; } });
+                if (!isCurrent()) { return []; }
                 const validRequests = requests.map((request, index) => ({ request, index }))
                     .filter((item): item is { request: any; index: number } => item.request !== undefined);
                 if (validRequests.length === 0) {
@@ -677,24 +705,26 @@ export const ThreadUnit = unit<ThreadMetaData>({
                         ...data,
                         source: sources[index],
                         originalStartTime: data.startTime,
-                        startTime: data.startTime - offsets[index],
+                        startTime: data.startTime - requestsBySource[index].offset,
                     }))));
-                    const sortedData = sourceData.slice().sort((first: any, second: any) => {
+                    const sortedData = sourceData.sort((first: any, second: any) => {
                         if (first.startTime !== second.startTime) { return first.startTime - second.startTime; }
                         return (first.duration ?? 0) - (second.duration ?? 0);
                     });
                     const depthEndTimes: number[] = [];
+                    const rows: Array<typeof sourceData> = [];
                     sortedData.forEach(data => {
                         const endTime = data.startTime + data.duration;
                         let depth = depthEndTimes.findIndex(end => end <= data.startTime);
                         if (depth === -1) { depth = depthEndTimes.length; }
                         depthEndTimes[depth] = endTime;
                         data.depth = depth;
+                        (rows[depth] ??= []).push(data);
                     });
                     currentMaxDepth = depthEndTimes.length;
                     maxDepth = Math.min(MAX_UNIT_DEPTH, Math.max(currentMaxDepth, validRequests.reduce((total, item) => total + (item.request.maxDepth ?? 0), 0)));
                     havePythonFunction = validRequests.some(item => item.request.havePythonFunction);
-                    threadTraceList = depthEndTimes.map((_, depth) => sortedData.filter(data => data.depth === depth));
+                    threadTraceList = rows;
                 }
 
                 // 画布高度渲染上限 50_000 像素左右，超过 MAX_UNIT_DEPTH 层时只绘制前 MAX_UNIT_DEPTH 层，并提示未显示的层数
@@ -712,7 +742,7 @@ export const ThreadUnit = unit<ThreadMetaData>({
                         uintColor = colorPalette[hashToNumber(data.name, colorPalette.length)];
                     }
                     return {
-                        startTime: merged ? data.startTime : data.startTime - offsets[0],
+                        startTime: merged ? data.startTime : data.startTime - requestsBySource[0].offset,
                         originalStartTime: merged ? data.originalStartTime : data.startTime,
                         duration: data.duration,
                         name: data.name,
@@ -731,8 +761,15 @@ export const ThreadUnit = unit<ThreadMetaData>({
                     } as StackStatusData;
                 }));
             } catch (e) {
-                (thisUnit.chart as ChartDesc<'stackStatus'>).hiddenDepth = 0;
+                if (isCurrent()) {
+                    (thisUnit.chart as ChartDesc<'stackStatus'>).hiddenDepth = 0;
+                }
                 return [];
+            } finally {
+                if (guarded && latestTraceRequests.get(thisUnit) === token) {
+                    latestTraceRequests.delete(thisUnit);
+                    thisUnit.isTraceLoading = false;
+                }
             }
         },
         decorator: (session: Session, metaData: unknown) => {
