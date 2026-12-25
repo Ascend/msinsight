@@ -18,7 +18,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import styled from '@emotion/styled';
 import { useTheme } from '@emotion/react';
-import { useTranslation } from 'react-i18next';
+import { Translation, useTranslation } from 'react-i18next';
 import { Button, Dropdown, Tooltip } from '@insight/lib/components';
 import { ResetIcon } from '@insight/lib/icon';
 import { notification } from 'antd';
@@ -87,14 +87,16 @@ export function OperatorTimeline(props: TimelineProps): JSX.Element {
         notification.open({
             key,
             className: 'tail-align-notification',
-            message: t('alignment.tipTitle'),
-            description: t('alignment.tipDescription'),
-            btn: <Button size="small" onClick={() => notification.close(key)}>{t('alignment.dismiss')}</Button>,
+            message: <Translation i18n={i18n} ns="communication">{translate => translate('alignment.tipTitle')}</Translation>,
+            description: <Translation i18n={i18n} ns="communication">{translate => translate('alignment.tipDescription')}</Translation>,
+            btn: <Button size="small" onClick={() => notification.close(key)}>
+                <Translation i18n={i18n} ns="communication">{translate => translate('alignment.dismiss')}</Translation>
+            </Button>,
             duration: 5,
             placement: 'top',
         });
         return () => notification.close(key);
-    }, [highlight, id, t]);
+    }, [highlight, id, i18n]);
     const updatePointer = (event: React.PointerEvent<HTMLDivElement>): void => {
         const rect = event.currentTarget.getBoundingClientRect();
         pointer.current = { x: event.clientX - rect.left, y: event.clientY - rect.top };
