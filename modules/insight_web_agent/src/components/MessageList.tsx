@@ -885,10 +885,14 @@ export const ModelSwitchNotice = ({ notice }: { notice: ConversationNotice }): J
     );
 };
 
-const isHistoryProcess = (message: ChatMessage): boolean => message.role === 'assistant' &&
+// ACP agents can interleave progress text with reasoning and tools in one replay message.
+const processEnd = (content: MessageContentBlock[]): number => content.reduce((end, block, index) =>
+    block.type === 'thinking' || block.type === 'tool' ? index + 1 : end, 0);
+
+const isMergeableHistory = (message: ChatMessage): boolean => message.role === 'assistant' &&
     !message.permission && !message.activity && !message.pending && !message.completionStatus &&
     message.startedAt === undefined && message.durationMs === undefined && message.completedAt === undefined &&
-    message.content.length > 0 && message.content.every(block => block.type === 'thinking' || block.type === 'tool');
+    !message.actionSourceId && !message.citations && message.content.every(block => block.type !== 'image');
 
 type MessageTurn = Array<{ message: ChatMessage; index: number }>;
 
@@ -897,13 +901,15 @@ const groupMessagesIntoTurns = (messages: ChatMessage[], notices: ConversationNo
     let process: ChatMessage | undefined;
     return messages.reduce<MessageTurn[]>((turns, message, index) => {
         if (message.role === 'user' || !turns.length) turns.push([]);
-        if (isHistoryProcess(message) && !boundaries.has(message.id) && !message.actionSourceId && !message.citations) {
+        const end = isMergeableHistory(message) && !boundaries.has(message.id) ? processEnd(message.content) : 0;
+        if (end > 0) {
             if (process) {
                 process.content.push(...message.content);
-                return turns;
+            } else {
+                process = { ...message, content: [...message.content] };
+                turns[turns.length - 1].push({ message: process, index });
             }
-            process = { ...message, content: [...message.content] };
-            turns[turns.length - 1].push({ message: process, index });
+            if (end < message.content.length) process = undefined;
             return turns;
         }
         process = undefined;
@@ -1081,10 +1087,9 @@ const AssistantContent = ({
 }): JSX.Element => {
     const { t } = useTranslation('insightWebAgent');
     const streaming = isStreamingAssistantMessage(messages, index, pendingPrompt);
-    const lastProcessIndex = message.content.reduce((last, block, blockIndex) => block.type === 'thinking' || block.type === 'tool' ? blockIndex : last, -1);
-    // Text followed by more reasoning or tools is progress narration, not the final answer.
-    const timelineEntries = message.content.slice(0, lastProcessIndex + 1);
-    const answerBlocks = message.content.slice(lastProcessIndex + 1);
+    const end = processEnd(message.content);
+    const timelineEntries = message.content.slice(0, end);
+    const answerBlocks = message.content.slice(end);
     // Match citationService's replay binding: include progress text, but not thinking.
     const citations = useMemo(() => citationView(message.content
         .flatMap((block) => block.type === 'text' ? [block.text] : [])

@@ -486,6 +486,28 @@ test('groups consecutive history steps while keeping answers and turns separate'
     expect(messages[1].content).toHaveLength(1);
 });
 
+test('groups replayed progress and tools across assistant messages without folding the answer', () => {
+    const messages: ChatMessage[] = [
+        { id: 'one', role: 'assistant', content: [{ id: 'plan', type: 'thinking', text: 'Plan' }] },
+        { id: 'two', role: 'assistant', content: [
+            { id: 'progress', type: 'text', text: 'Checking ranks' },
+            { id: 'call', type: 'tool', toolCall: { toolCallId: 'call', name: 'Read', status: 'completed' } },
+        ] },
+        { id: 'three', role: 'assistant', content: [
+            { id: 'check', type: 'thinking', text: 'Verify' },
+            { id: 'answer', type: 'text', text: 'Rank 7' },
+        ] },
+        { id: 'four', role: 'assistant', content: [{ id: 'next', type: 'thinking', text: 'Next step' }] },
+    ];
+    render(<MessageList messages={messages} pendingPrompt={false} onPermissionDecision={noopPermissionDecision} />);
+    const timelines = document.querySelectorAll('.thinking-timeline');
+    expect(timelines).toHaveLength(2);
+    expect(timelines[0].querySelectorAll('.timeline-item')).toHaveLength(4);
+    expect(timelines[0]).toHaveTextContent('Checking ranks');
+    expect(screen.getByText('Rank 7').closest('details')).toBeNull();
+    expect(timelines[1]).toHaveTextContent('Next step');
+});
+
 test('failed and malformed action lookups settle all markers and allow retry', async () => {
     const id = `act_${'a'.repeat(32)}`;
     const marker = `<insight-action>${id}</insight-action>`;
