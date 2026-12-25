@@ -255,6 +255,31 @@ TEST_F(TextImportPipelineTest, SourceFingerprintIsBoundedOrderIndependentAndDete
     EXPECT_TRUE(ComputeImportSourceFingerprint({Path("missing.json")}).empty());
 }
 
+#ifdef _WIN32
+TEST_F(TextImportPipelineTest, ExtendedUnicodePathPreservesLegacyFingerprintTime) {
+    const auto source = Path("trace.json");
+    {
+        auto file = FileUtil::OpenWrite(source, std::ios::binary);
+        ASSERT_TRUE(file << "[]");
+    }
+    // Read the old v1 clock value on a short path without the extended prefix rejected by some CRTs.
+    std::error_code error;
+    const auto legacyTime = std::filesystem::last_write_time(std::filesystem::u8path(source), error);
+    ASSERT_FALSE(error);
+    const auto suffix = ":2:" + std::to_string(legacyTime.time_since_epoch().count()) + ":8233854892847246373;";
+    EXPECT_EQ(ComputeImportSourceFingerprint({source}),
+        "trace-source-v1:" + std::to_string(source.size()) + ":" + source + suffix);
+
+    const auto target = (directory / std::filesystem::u8path(std::string(235, 'x') + u8"采集.json")).u8string();
+    const auto extended = FileUtil::ConvertToLongPathW(target);
+    ASSERT_GT(extended.size(), MAX_PATH);
+    ASSERT_TRUE(MoveFileW(FileUtil::ConvertToLongPathW(source).c_str(), extended.c_str()));
+    EXPECT_EQ(ComputeImportSourceFingerprint({target}),
+        "trace-source-v1:" + std::to_string(target.size()) + ":" + target + suffix);
+    EXPECT_TRUE(DeleteFileW(extended.c_str()));
+}
+#endif
+
 namespace {
 class ObservedTraceParser : public TraceFileParser {
   public:
