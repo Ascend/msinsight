@@ -84,7 +84,11 @@ export default defineConfig({
             cookies: [],
             origins: [{
                 origin: baseURL,
-                localStorage: [{ name: 'language', value: JSON.stringify('enUS') }],
+                localStorage: [
+                    { name: 'language', value: JSON.stringify('enUS') },
+                    { name: 'theme', value: JSON.stringify('dark') },
+                    { name: 'insight_bot_panel_open', value: JSON.stringify(false) },
+                ],
             }],
         },
         /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */

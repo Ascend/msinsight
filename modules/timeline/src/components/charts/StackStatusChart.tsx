@@ -276,7 +276,7 @@ interface MouseUpFuncParams {
 }
 const mouseUpFunc = ({ e, datasState, rangeAndDomain, rowHeight, session, unit, metadata, onClick }: MouseUpFuncParams): void => {
     const clickedData = findDataByXY({ x: e.offsetX, y: e.offsetY }, datasState, rangeAndDomain, rowHeight, session.endTimeAll ?? 0);
-    selectRenderedSlice(session, metadata as ThreadMetaData, clickedData, onClick, unit);
+    selectRenderedSlice(session, metadata as ThreadMetaData, clickedData, onClick, unit, 'click');
 };
 
 const mouseMoveUpFunc = ([downX, upX]: number[], datasState: StackStatusData[][], rangeAndDomain: Array<[number, number]>,

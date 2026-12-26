@@ -16,6 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import { customConsole as console } from '../utils/Console';
+import { hasWorkspaceGutter, syncWorkspaceGutter } from '../utils/workspaceGutter';
 import { getWindowMessageRouter, recordWindowMessageDebug } from '../WindowMessageRouter';
 import { connectWorkspaceInputChild, type WorkspaceInputChild } from '../WorkspaceInput';
 
@@ -113,7 +114,7 @@ abstract class BaseConnector {
                 direction: 'outbound',
                 data: body,
                 origin: window.location.origin,
-                target: body.to || targetWindowName(targetWindow),
+                target: body.to?.length ? body.to : targetWindowName(targetWindow),
             });
             targetWindow.postMessage(postBody, this.getTargetOrigin());
         });
@@ -199,6 +200,10 @@ export class ClientConnector extends BaseConnector {
         this._module = module;
         this._level = 'client';
         if (module !== 'insight_web_agent' && window.parent !== window) this.workspaceInput = connectWorkspaceInputChild();
+        if (hasWorkspaceGutter()) {
+            this.addListener('frame/loaded', syncWorkspaceGutter);
+            this.addListener('workspace/gutter', syncWorkspaceGutter);
+        }
     }
 
     dispose(): void {

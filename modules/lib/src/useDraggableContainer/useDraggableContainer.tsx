@@ -36,7 +36,7 @@ export interface ViewProps {
     slot?: JSX.Element;
     id: string;
     padding?: number | string;
-    paddingRight?: number;
+    paddingRight?: React.CSSProperties['paddingRight'];
 }
 
 export enum DragDirection {

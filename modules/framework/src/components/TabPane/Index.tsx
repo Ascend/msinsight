@@ -16,7 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import { MemoryApplicationFrame } from './MemoryApplicationFrame';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { observer } from 'mobx-react';
 import type { Scene, Session } from '@/entity/session';
 import { type MenuProps, message, Menu, Tooltip } from 'antd';
@@ -91,9 +91,6 @@ const Container = styled.div`
         }
         display: flex;
         min-height: 0;
-    }
-    .tab-body.has-right-gutter {
-        padding-right: ${ACP_SESSION_GAP}px;
     }
     .module-frame-area {
         flex: 1 1 auto;
@@ -263,6 +260,7 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
     const [mergedModulesConfig, setMergedModulesConfig] = useState(modulesConfig);
     const iframeLoadHandlersRef = useRef<Map<HTMLIFrameElement, () => void>>(new Map());
     const moduleFramesRef = useRef(new Map<string, HTMLIFrameElement>());
+    const sessionPanelVisibleRef = useRef(showSessionPanel);
     const moduleBridgeCleanupRef = useRef(new Map<string, () => void>());
     const tabBodyRef = useRef<HTMLDivElement>(null);
 
@@ -387,6 +385,17 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
         });
     }, [session.isBinary, session.isCluster, session.hasCachelineRecords, session.isOnlyTraceJson, session.isIE, session.isLeaks, session.isTriton, session.isRL, session.isHybridParse, session.isFullDb, session.hasNumaData]);
 
+    // 展开时由 column-gap 留白，收起时留白回到模块内部。保持 iframe 地址不变，保留选区和筛选状态。
+    useLayoutEffect(() => {
+        if (sessionPanelVisibleRef.current === showSessionPanel) return;
+        sessionPanelVisibleRef.current = showSessionPanel;
+        for (const { name, workspaceGutter } of availableModules) {
+            if (workspaceGutter && moduleFramesRef.current.has(name)) {
+                connector.send({ event: 'workspace/gutter', to: name, body: { externalGutter: showSessionPanel } });
+            }
+        }
+    }, [showSessionPanel, availableModules]);
+
     // 添加监听新的页签加载后发送当前工程
     useEffect(() => {
         const syncModuleFrames = (): void => {
@@ -428,6 +437,7 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
                         ...sendBody,
                         body: {
                             ...sendBody.body,
+                            externalGutter: sessionPanelVisibleRef.current,
                             selectedFileType: currentSession.activeDataSource.selectedFileType,
                             selectedFilePath: currentSession.activeDataSource.selectedFilePath,
                             selectedProjectName: currentSession.activeDataSource.projectName,
@@ -490,7 +500,6 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
             setActiveModule(ON_CHIP_MEMORY_MODULE_NAME);
         }
     }, [isTriton]);
-    const hasRightGutter = !showSessionPanel && availableModules.some(module => module.name === activeModule && module.workspaceGutter);
     return <Container>
         <div className="tab-toolbar">
             <Menu onClick={onClick} selectedKeys={[activeModule]} mode="horizontal" items={items} />
@@ -509,7 +518,7 @@ const Index = observer(({ onCloseSessionPanel, onOpenSessionPanel, session, show
                 setReportRequest(undefined);
                 setActiveModule(reportTabKey(reportRequest.report));
             }} />}
-        <div className={hasRightGutter ? 'tab-body has-right-gutter' : 'tab-body'} ref={tabBodyRef}>
+        <div className="tab-body" ref={tabBodyRef}>
             <div className="module-frame-area">{availableModules.map(moduleConfig => (
                 isMemoryApplication(moduleConfig.name)
                     ? <MemoryApplicationFrame key={moduleConfig.name} application={moduleConfig.name}

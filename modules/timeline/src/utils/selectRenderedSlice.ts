@@ -18,8 +18,10 @@ type RenderedSlice = StackStatusData & Partial<Pick<ThreadMetaData, 'cardId' | '
 export const selectRenderedSlice = (
     session: Session, metadata: ThreadMetaData, slice: RenderedSlice | undefined,
     onClick: ChartClickReaction<'stackStatus'> | undefined, unit: InsightUnit,
+    trigger: 'click' | 'programmatic' = 'programmatic',
 ): void => {
-    if (session.selectedRangeIsLock) return;
+    // 锁定范围后，仅允许手动点击算子查看详情。
+    if (session.selectedRangeIsLock && (trigger !== 'click' || slice === undefined)) return;
     if (slice) slice.showSelectedData = true;
     const owner = unit.metadata as ThreadMetaData;
     const metaType = slice?.metaType ?? metadata.metaType;
@@ -61,6 +63,8 @@ export const selectRenderedSlice = (
             }
             : metadata;
         onClick?.(slice, session, source);
-        session.selectedRangeData = undefined;
+        if (!session.selectedRangeIsLock) {
+            session.selectedRangeData = undefined;
+        }
     });
 };
