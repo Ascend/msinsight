@@ -18,7 +18,7 @@
 import React from 'react';
 import { observer } from 'mobx-react';
 import type { CommunicationApi } from '../api';
-import { Result, Section } from '../components/Section';
+import { RefreshingResult, Section } from '../components/Section';
 import type { Advice } from '../domain/types';
 import { ClusterAdvice } from '../features/advice/ClusterAdvice';
 import { useCommunicationStore } from '../store/context';
@@ -42,6 +42,6 @@ export const AdviceSection = observer(function AdviceSection({ api }: { api: Com
     const showCluster = cluster.loading || !!cluster.error || !!cluster.data?.length;
     if (!showCluster) { return null; }
     return <Section title={t('Advice')} advice>
-        <Result query={cluster}>{data => <ClusterAdvice data={data} />}</Result>
+        <RefreshingResult query={cluster}>{data => <ClusterAdvice key={clusterPath} data={data} />}</RefreshingResult>
     </Section>;
 });

@@ -80,6 +80,16 @@ it('preserves a saved horizontal viewport and forwards zoom changes to the secti
     act(() => callbacks.onZoom([30, 60], true));
     expect(change).toHaveBeenLastCalledWith([30, 60]);
 });
+it('resets both zoom windows only when the operator or scope changes', () => {
+    const view = render(<OperatorTimeline {...defaults} viewportKey="first" />);
+    view.rerender(<OperatorTimeline {...defaults} data={{ ...data }} viewportKey="first" />);
+    expect(controller.chart.dispatchAction).not.toHaveBeenCalled();
+    view.rerender(<OperatorTimeline {...defaults} viewportKey="second" />);
+    expect(controller.chart.dispatchAction).toHaveBeenCalledWith({
+        type: 'dataZoom', batch: [0, 1].map(dataZoomIndex => ({ dataZoomIndex, start: 0, end: 100 })),
+    });
+    expect(controller.dispose).not.toHaveBeenCalled();
+});
 it('keeps a dismissed alignment tip closed on language change until the next highlight', async () => {
     const translations = i18n.cloneInstance({ lng: 'zhCN' }) as React.ComponentProps<typeof I18nextProvider>['i18n'];
     const open = jest.spyOn(notification, 'open');

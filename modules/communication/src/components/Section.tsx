@@ -15,7 +15,7 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
-import React from 'react';
+import React, { useLayoutEffect, useRef } from 'react';
 import styled from '@emotion/styled';
 import { Button, CollapsiblePanel, Empty, Spin } from '@insight/lib/components';
 import { Alert } from 'antd';
@@ -41,7 +41,26 @@ export const Section = React.forwardRef<HTMLElement, SectionProps>(function Sect
             contentStyle={{ padding: advice ? 0 : '0 0 16px' }}>{children}</CollapsiblePanel>
     </Frame>;
 });
-export function Result<T>({ query, empty, children }: { query: Query<T>; empty?: boolean; children: (data: T) => React.ReactNode }): JSX.Element {
+
+/** Keep the last committed view on screen without feeding stale data back into dependent queries. */
+export function Refresh({ loading, children }: { loading: boolean; children: React.ReactNode }): JSX.Element {
+    const previous = useRef<React.ReactNode>();
+    useLayoutEffect(() => {
+        if (!loading) { previous.current = children; }
+    }, [loading, children]);
+    const refreshing = loading && previous.current != null;
+    return <Spin aria-busy={loading} spinning={refreshing} delay={refreshing ? 400 : 0}>
+        <div {...(refreshing ? { inert: '' } : {})}>{refreshing ? previous.current : children}</div>
+    </Spin>;
+}
+
+interface ResultProps<T> { query: Query<T>; empty?: boolean; children: (data: T) => React.ReactNode }
+
+export function RefreshingResult<T>(props: ResultProps<T>): JSX.Element {
+    return <Refresh loading={props.query.loading}><Result {...props} /></Refresh>;
+}
+
+export function Result<T>({ query, empty, children }: ResultProps<T>): JSX.Element {
     const { t } = useTranslation('communication');
     if (query.loading) { return <Status role="status"><Spin tip={t('modern.parsing')} /></Status>; }
     if (query.error) {

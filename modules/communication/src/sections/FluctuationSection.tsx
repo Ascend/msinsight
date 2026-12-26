@@ -20,7 +20,7 @@ import { observer } from 'mobx-react';
 import { Alert } from 'antd';
 import type { CommunicationApi } from '../api';
 import type { Scope } from '../domain/types';
-import { Result, Section } from '../components/Section';
+import { RefreshingResult, Section } from '../components/Section';
 import { BarChart } from '../features/BarChart';
 import type { Highlight } from '../features/operatorTimeline';
 import { SlowRanks } from '../features/slowRanks';
@@ -37,11 +37,11 @@ export const FluctuationSection = observer(function FluctuationSection({ scope, 
     const fluctuation = useQuery(key, true, signal => api.fluctuation(scope, signal));
     const slow = useQuery(key, durationReady, signal => api.slowRanks(scope, signal));
     return <Section title={t('modern.fluctuation')}>
-        <Result query={fluctuation} empty={!fluctuation.data?.items.length}>{data => (
+        <RefreshingResult query={fluctuation} empty={!fluctuation.data?.items.length}>{data => (
             <BarChart data={data} dark={dark} metric={t('modern.elapsedTime')} unit="ms" />
-        )}</Result>
+        )}</RefreshingResult>
         {durationReady
-            ? <Result query={slow}>{data => <SlowRanks data={data} onHighlight={onHighlight} />}</Result>
+            ? <RefreshingResult query={slow}>{data => <SlowRanks key={key} data={data} onHighlight={onHighlight} />}</RefreshingResult>
             : <Alert type="info" message={t('modern.parsing')} />}
     </Section>;
 });

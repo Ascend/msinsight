@@ -15,17 +15,18 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import styled from '@emotion/styled';
 import { observer } from 'mobx-react';
 import { MITooltipHelp } from '@insight/lib/components';
 import type { CommunicationApi } from '../api';
 import { TRANSPORTS, type BarDatum } from '../domain/types';
 import { Selector, options } from '../components/Selector';
-import { Result } from '../components/Section';
+import { RefreshingResult } from '../components/Section';
 import { BarChart } from '../features/BarChart';
 import { useCommunicationStore } from '../store/context';
 import { useQuery } from '../state/useQuery';
+import { useScopedState } from '../state/useScopedState';
 import { useTranslation } from 'react-i18next';
 import { Subtitle, TwoColumnGrid } from '../components/layout';
 
@@ -35,13 +36,15 @@ const HeadingWithFilter = styled.div({
     display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, minHeight: 32,
 });
 
-export const GroupOverview = observer(function GroupOverview({ api, iterationId }: { api: CommunicationApi; iterationId: string }): JSX.Element {
-    const { clusterPath, dark, selectGroupByHash } = useCommunicationStore();
+export const GroupOverview = observer(function GroupOverview({ api, clusterPath, generation, iterationId }: {
+    api: CommunicationApi; clusterPath: string; generation: number; iterationId: string;
+}): JSX.Element {
+    const { dark, selectGroupByHash } = useCommunicationStore();
     const { t } = useTranslation('communication');
-    const [transport, setTransport] = useState('SDMA');
-    const [rangeLimit, setRangeLimit] = useState('20');
-    const range = useQuery(JSON.stringify([clusterPath, iterationId]), true, signal => api.groupRange(clusterPath, iterationId, signal));
-    const bandwidth = useQuery(JSON.stringify([clusterPath, iterationId, transport]), true, signal => api.groupBandwidth(clusterPath, iterationId, transport, signal));
+    const [transport, setTransport] = useScopedState(String(generation), 'SDMA');
+    const [rangeLimit, setRangeLimit] = useScopedState(String(generation), '20');
+    const range = useQuery(JSON.stringify([generation, clusterPath, iterationId]), true, signal => api.groupRange(clusterPath, iterationId, signal));
+    const bandwidth = useQuery(JSON.stringify([generation, clusterPath, iterationId, transport]), true, signal => api.groupBandwidth(clusterPath, iterationId, transport, signal));
     const ranked = useMemo(() => (range.data?.items ?? [])
         .filter((item): item is BarDatum & { value: number } => item.value !== null)
         .sort((a, b) => b.value - a.value), [range.data]);
@@ -57,18 +60,18 @@ export const GroupOverview = observer(function GroupOverview({ api, iterationId 
                 <Selector width={112} label={t('modern.rangeLimit')} value={rangeLimit} onChange={setRangeLimit}
                     options={[...rangeLimits, { value: 'all', label: t('All', { ns: 'translation' }) }]} />
             </HeadingWithFilter>
-            <Result query={range} empty={!visibleRange.items.length}>
+            <RefreshingResult query={range} empty={!visibleRange.items.length}>
                 {() => <BarChart data={visibleRange} dark={dark} metric={t('modern.rangeTime')} unit="ms" onBarClick={selectGroupByHash} />}
-            </Result>
+            </RefreshingResult>
         </div>
         <div>
             <HeadingWithFilter>
                 <ChartHeading>{t('sessionTitle.BandwidthAnalysis')}</ChartHeading>
                 <Selector width={112} label={t('modern.bandwidthType')} value={transport} options={options([...TRANSPORTS])} onChange={setTransport} />
             </HeadingWithFilter>
-            <Result query={bandwidth} empty={!bandwidth.data?.items.length}>
+            <RefreshingResult query={bandwidth} empty={!bandwidth.data?.items.length}>
                 {data => <BarChart data={data} dark={dark} metric={t('searchCriteria.Bandwidth')} unit="GB/s" />}
-            </Result>
+            </RefreshingResult>
         </div>
     </TwoColumnGrid>;
 });

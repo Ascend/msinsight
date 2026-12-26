@@ -69,7 +69,7 @@ const ClusterPage = observer(function ClusterPage({ services }: { services: Serv
                 loading={iterations.loading} onChange={store.selectIteration} />}
         </PageFilterRow>
         <PageContent>{ready
-            ? <Analysis key={generation} services={services} iterations={iterations} iterationId={selectedIteration} />
+            ? <Analysis key={store.project} clusterPath={clusterPath} generation={generation} services={services} iterations={iterations} iterationId={selectedIteration} />
             : <ClusterStatus />}</PageContent>
     </>;
 });

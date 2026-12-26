@@ -81,9 +81,12 @@ export const request: CommunicationRequest = async (command, params, signal) => 
             minTime: 3063000000,
             maxTime: 3265000000,
             data: Array.from({ length: rankCount }, (_, rankId) => {
-                const compare = rankOperators(rankId).filter(op => params.operatorName === TOTAL_OPERATOR || op.name === params.operatorName).map(op => ({
+                const visible = rankOperators(rankId).filter(op => params.operatorName === TOTAL_OPERATOR || op.name === params.operatorName);
+                const target = visible.find(op => op.name === params.targetOperatorName);
+                const offset = target ? target.maxStartTime + target.diffTime - target.startTime : 0;
+                const compare = visible.map(op => ({
                     operatorName: op.name,
-                    startTime: (params.targetOperatorName ? op.maxStartTime + op.diffTime : op.startTime) * 1000,
+                    startTime: (op.startTime + offset) * 1000,
                     duration: op.elapseTime * 1000,
                 }));
                 return { rankId, dbPath: `/fixture/rank-${rankId}.db`, lists: { baseline: [], compare } };

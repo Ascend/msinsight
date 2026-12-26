@@ -42,7 +42,8 @@ node testing/run.cjs --module communication
 - `api/index.ts`：统一封装页面所有接口，每个方法注明用途和关键参数语义。负责参数组装、响应转换与分页处理；四个新统计接口使用 2026-11-19 后端契约，旧接口参数保持原协议。
 - 接口和宿主消息通过 `@insight/lib/utils/validation` 校验响应字段，通过 `@insight/lib/connection` 检查请求取消。迭代和 Rank ID 的兼容转换保留在 `api/index.ts`。
 - `state/useQuery.ts`：键控查询和取消；晚到成功/失败都不能覆盖新筛选结果。
-- `app/App.tsx` 管理顶部集群和迭代筛选。`app/Analysis.tsx` 管理通信域筛选和分析区块；作用域变化卸载域内图表及抽屉，底部专家建议保持挂载并管理集群诊断。
+- `app/App.tsx` 管理顶部集群和迭代筛选。`app/Analysis.tsx` 管理通信域筛选和分析区块。同一工程内切换已解析集群、迭代或通信域时，`state/useScopedState.ts` 负责重置相应的局部筛选、分页和抽屉状态。底部专家建议按集群加载。
+- `components/Section.tsx` 中的 `Refresh` 和 `RefreshingResult` 在首次加载时显示原有占位。刷新时保留上次显示的图表并暂停交互，超过 400 毫秒再显示加载遮罩。新结果返回后原地更新，切换工程或清空数据时释放图表。
 - `sections/`：按完整分析区块管理请求、加载状态和局部筛选。图表数据继续由 useQuery 管理，不进入 MobX；Store 中的宿主列表和通信域描述使用浅引用。通信耗时区块负责尾对齐及 Timeline 定位，矩阵区块管理独立算子条件，统计表区块管理带宽抽屉及主页面交互恢复。
 - `components/Selector.tsx`：基于 lib Select 统一筛选条件的展示。
 - `features/operatorTimeline/`：缩略图的组件、WebGL2 渲染器、数据索引、ECharts dataZoom、tooltip、导航和测试集中维护；默认展示全部 rank，按视口筛选算子，WebGL 不可用时回退 ECharts custom series。
@@ -102,6 +103,8 @@ node testing/run.cjs --module communication
 优先使用 `@insight/lib` 的 Button、Select、Checkbox、InputNumber、Tooltip、Dropdown、CollapsiblePanel、ResizeTable、MIChart，以及 SharedConfigProvider、GlobalStyles 和统一 theme。仅 lib 未提供的 Alert、Drawer、Slider 直接使用 antd，并继承系统样式；不按设计稿另建图表主题。
 
 缩略图默认展示全部卡，保留双轴缩放/平移、焦点范围内的快捷键、Ctrl/Shift 滚轮、尾对齐横向视口、原算子颜色映射和右键跳转。矩阵保留域内空卡坐标、卡内开关、数值区间、固定链路颜色、重复链路明细和缩放标签。通信包保留缺失/空数据区别与 SDMA 子链路层级。
+
+在同一集群内，缩略图记住最近一次成功对齐的算子。切换算子、通信域、迭代、卡排序或从 Timeline 返回时保留该目标。当前数据中没有目标算子时，图表暂不对齐。目标算子再次出现时自动恢复对齐。重新选择对齐算子会替换原目标，点击“恢复默认状态”或切换集群、工程会清除目标。
 
 “算子性能波动分析”下的“专家建议”最多列出 3 张慢卡。新版请求 `communication/duration/slow-rank/list` 时传入 `slowRankOpLimit: 20`，旧版省略该参数时每张卡默认返回 3 个算子。展开慢卡可查看耗时差值为正的算子，按差值降序排列。每张卡的算子子表在前端独立分页，每页 5 条，跨页排名连续，只有一页时隐藏分页栏。点击“在图中高亮”会将缩略图切回全部算子、取消尾部对齐，根据缩略图中最快卡和当前慢卡上对应算子的实际时间范围缩放，确保慢卡上的高亮算子完整可见。找不到最快卡上的对应算子时，按慢卡算子的时间范围缩放。通信矩阵的算子筛选保持不变。
 

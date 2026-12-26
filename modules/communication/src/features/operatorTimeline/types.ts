@@ -29,6 +29,7 @@ export interface TimelineProps {
     onLocate: (row: RankTimeline, op: Operator) => void;
     onAlign: (name: string) => void;
     aligned: string;
+    viewportKey?: string;
     initialRange?: Range;
     onRangeChange?: (range: Range) => void;
 }

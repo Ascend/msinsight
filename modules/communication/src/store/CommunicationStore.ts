@@ -20,6 +20,20 @@ import type { Cluster, Group, HostContext, LocationIntent, Scope } from '../doma
 
 export const initialContext = (): HostContext => ({ project: '', clusterPath: '', clusters: [], generation: 0, unitCount: 0, dark: true, language: 'en', compare: false });
 
+// unit/kernelDetail returns the raw rank set. Match the numeric order and spacing of communication/matrix/group.
+function normalizeLocationStage(stage: string): string {
+    if (!stage.startsWith('(') || !stage.endsWith(')')) { return stage; }
+    const ranks = stage.slice(1, -1).split(',').map(rank => rank.trim()).filter(Boolean);
+    if (ranks.some(rank => !/^\d+$/.test(rank))) { return stage; }
+    return `(${ranks.sort((a, b) => Number(a) - Number(b)).join(', ')})`;
+}
+
+export function matchesLocation(group: Group, intent: LocationIntent): boolean {
+    return intent.groupIdHash
+        ? group.groupIdHash === intent.groupIdHash
+        : group.stage === intent.stage && (intent.pgName === undefined || group.pgName === intent.pgName);
+}
+
 /** One store per page instance. Query results and chart-local state stay outside this store. */
 export class CommunicationStore implements HostContext {
     project = '';
@@ -53,9 +67,10 @@ export class CommunicationStore implements HostContext {
     get durationReady(): boolean { return this.activeCluster?.durationParsed ?? false; }
     get canLocate(): boolean { return this.unitCount > 0; }
 
-    get scope(): Scope | undefined {
+    // Retained charts must reload cancelled requests even when the same cluster is reselected.
+    get scope(): (Scope & { generation: number }) | undefined {
         return this.clusterPath && this.iterationId && this.group
-            ? { clusterPath: this.clusterPath, iterationId: this.iterationId, group: this.group }
+            ? { generation: this.generation, clusterPath: this.clusterPath, iterationId: this.iterationId, group: this.group }
             : undefined;
     }
 
@@ -116,22 +131,27 @@ export class CommunicationStore implements HostContext {
     resolveGroup(generation: number, iterationId: string, groups: Group[]): void {
         if (generation !== this.generation || iterationId !== this.iterationId) { return; }
         const intent = this.locationIntent;
-        const target = intent && groups.find(item => intent.groupIdHash
-            ? item.groupIdHash === intent.groupIdHash
-            : item.stage === intent.stage && (intent.pgName === undefined || item.pgName === intent.pgName));
-        this.group = target ?? groups.find(item => item.key === this.group?.key) ?? groups[0];
+        const current = groups.find(item => item.key === this.group?.key);
+        // Timeline supplies only the ranks, which can be shared by several groups.
+        if (current && intent?.operatorName && matchesLocation(current, intent)) {
+            this.group = current;
+            return;
+        }
+        const target = intent && groups.find(item => matchesLocation(item, intent));
+        this.group = target ?? current ?? groups[0];
     }
 
     /** Retained until a user changes the public filters or the host context is reset. */
-    applyLocation(intent: LocationIntent): void {
-        this.locationIntent = { ...intent };
+    applyLocation(location: LocationIntent): void {
+        const intent = { ...location };
+        if (intent.stage) { intent.stage = normalizeLocationStage(intent.stage); }
+        this.locationIntent = intent;
         if (intent.iterationId && intent.iterationId !== this.iterationId) {
             this.iterationId = intent.iterationId;
             this.group = undefined;
         }
-        if (intent.groupIdHash
-            ? intent.groupIdHash !== this.group?.groupIdHash
-            : intent.stage && (intent.stage !== this.group?.stage || (intent.pgName !== undefined && intent.pgName !== this.group?.pgName))) {
+        const hasGroup = Boolean(intent.groupIdHash) || Boolean(intent.stage);
+        if (this.group && hasGroup && !matchesLocation(this.group, intent)) {
             this.group = undefined;
         }
     }

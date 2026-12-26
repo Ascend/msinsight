@@ -93,6 +93,18 @@ it('resolves external locations after options arrive and lets user selections ov
     expect(store.locationIntent).toBeUndefined();
     expect(store.group).toBeUndefined();
 });
+it.each(['(0, 1)', '(0,1)', '(1,0)'])('keeps the current group when Timeline identifies the shared ranks as %s', stage => {
+    const store = setup();
+    store.selectGroup(groups[1]);
+    store.applyLocation({ iterationId: '1', stage, operatorName: 'op' });
+    expect(store.group).toBe(groups[1]);
+    store.resolveGroup(store.generation, '1', groups);
+    expect(store.group).toBe(groups[1]);
+    store.applyLocation({ iterationId: '1', stage, pgName: 'dp', operatorName: 'op' });
+    expect(store.group).toBeUndefined();
+    store.resolveGroup(store.generation, '1', groups);
+    expect(store.group).toBe(groups[0]);
+});
 it('preserves filters and shallow references during theme, language and parsing updates', () => {
     const store = setup();
     const generation = store.generation;

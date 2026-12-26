@@ -24,8 +24,9 @@ import { ResetIcon } from '@insight/lib/icon';
 import type { ChartsHandle } from '@insight/lib/components/MIChart';
 import type { MatrixEdge } from '../../domain/types';
 import { Chart } from '../../components/Chart';
-import { Result } from '../../components/Section';
+import { RefreshingResult } from '../../components/Section';
 import type { Query } from '../../state/useQuery';
+import { useScopedState } from '../../state/useScopedState';
 import { matrixCells, matrixExtent, matrixRanks, type Metric, type ValueRange } from './data';
 import { matrixHeight, matrixOptions, updateMatrixLabels, resetMatrixZoom } from './options';
 import { FilterLabel, FilterRow } from '../../components/filters';
@@ -38,14 +39,14 @@ const InnerCheckbox = styled(Checkbox)({
 
 const EMPTY_EDGES: MatrixEdge[] = [];
 
-export function Matrix({ query, dark, stage, operatorFilter }: {
-    query: Query<MatrixEdge[]>; dark: boolean; stage: string; operatorFilter: React.ReactNode;
+export function Matrix({ query, dark, stage, scopeKey, operatorFilter }: {
+    query: Query<MatrixEdge[]>; dark: boolean; stage: string; scopeKey: string; operatorFilter: React.ReactNode;
 }): JSX.Element {
     const edges = query.data ?? EMPTY_EDGES;
     const { t } = useTranslation('communication');
     const theme = useTheme();
-    const [metric, setMetric] = useState<Metric>('bandwidth');
-    const [inner, setInner] = useState(false);
+    const [metric, setMetric] = useScopedState<Metric>(scopeKey, 'bandwidth');
+    const [inner, setInner] = useScopedState(scopeKey, false);
     const ranks = useMemo(() => matrixRanks(edges, stage), [edges, stage]);
     const extent = useMemo(() => matrixExtent(matrixCells(edges, ranks, metric, inner)), [edges, ranks, metric, inner]);
     const [range, setRange] = useState<ValueRange>(extent);
@@ -85,7 +86,7 @@ export function Matrix({ query, dark, stage, operatorFilter }: {
                 <Button type="primary" disabled={invalid} onClick={() => setApplied(range)}>{t('Confirm', { ns: 'buttonText' })}</Button>
                 {invalid && <span role="alert">{t('buttonText:limitMinMax')}</span>}</>}
         </FilterRow>
-        <Result query={query} empty={!query.data?.length}>
+        <RefreshingResult query={query} empty={!query.data?.length}>
             {() => <>
                 <ChartToolbar>
                     <ChartHint>{t('modern.matrixNavigation')}</ChartHint>
@@ -98,6 +99,6 @@ export function Matrix({ query, dark, stage, operatorFilter }: {
                     <Chart ref={chart} option={option} dark={dark} height={matrixHeight(ranks.length)} label={t('modern.matrix')} onEvents={events} />
                 </div>
             </>}
-        </Result>
+        </RefreshingResult>
     </>;
 }

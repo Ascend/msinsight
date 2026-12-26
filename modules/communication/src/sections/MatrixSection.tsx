@@ -15,15 +15,16 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
-import React, { useState } from 'react';
+import React from 'react';
 import { observer } from 'mobx-react';
 import { defaultOperator, type CommunicationApi } from '../api';
 import type { Scope } from '../domain/types';
-import { Result, Section } from '../components/Section';
+import { RefreshingResult, Section } from '../components/Section';
 import { Selector, options } from '../components/Selector';
 import { Matrix } from '../features/matrix';
 import { useCommunicationStore } from '../store/context';
 import { useQuery } from '../state/useQuery';
+import { useScopedState } from '../state/useScopedState';
 import { useTranslation } from 'react-i18next';
 
 export const MatrixSection = observer(function MatrixSection({ scope, api }: { scope: Scope; api: CommunicationApi }): JSX.Element {
@@ -31,14 +32,14 @@ export const MatrixSection = observer(function MatrixSection({ scope, api }: { s
     const { t } = useTranslation('communication');
     const key = JSON.stringify(scope);
     const matrixOperators = useQuery(`${key}:matrix-operators`, true, signal => api.operators(scope, true, signal));
-    const [matrixChoice, setMatrixChoice] = useState('');
+    const [matrixChoice, setMatrixChoice] = useScopedState(key, '');
     const matrixOp = matrixOperators.data?.includes(matrixChoice) ? matrixChoice : defaultOperator(matrixOperators.data ?? []);
     const matrix = useQuery(`${key}:${matrixOp}`, !!matrixOp, signal => api.matrix(scope, matrixOp, signal));
     return (
         <Section title={t('modern.matrix')}>
-            <Result query={matrixOperators}>{() => <Matrix stage={scope.group.stage} query={matrix} dark={dark}
+            <RefreshingResult query={matrixOperators}>{() => <Matrix scopeKey={key} stage={scope.group.stage} query={matrix} dark={dark}
                 operatorFilter={<Selector label={t('searchCriteria.OperatorName')} value={matrixOp} options={options(matrixOperators.data ?? [])}
-                    loading={matrixOperators.loading} onChange={setMatrixChoice} />} />}</Result>
+                    loading={matrixOperators.loading} onChange={setMatrixChoice} />} />}</RefreshingResult>
         </Section>
     );
 });

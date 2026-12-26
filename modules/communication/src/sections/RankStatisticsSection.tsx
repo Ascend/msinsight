@@ -23,11 +23,14 @@ import type { TableProps } from 'antd/es/table';
 import type { CommunicationApi } from '../api';
 import type { RankQuery, RankResult, RankSort, RankStatistics, Scope } from '../domain/types';
 import { TRANSPORTS } from '../domain/types';
-import { Result, Section } from '../components/Section';
+import { Refresh, Result, Section } from '../components/Section';
 import { BandwidthDrawer } from '../features/bandwidthDrawer';
 import { useCommunicationStore } from '../store/context';
 import { useQuery } from '../state/useQuery';
+import { useScopedState } from '../state/useScopedState';
 import { useTranslation } from 'react-i18next';
+
+const initialPage: RankQuery = { currentPage: 1, pageSize: 20, orderBy: 'rankId', order: 'ascend' };
 
 export const RankStatisticsSection = observer(function RankStatisticsSection({ scope, api }: {
     scope: Scope; api: CommunicationApi;
@@ -35,8 +38,8 @@ export const RankStatisticsSection = observer(function RankStatisticsSection({ s
     const { dark } = useCommunicationStore();
     const { t } = useTranslation('communication');
     const key = JSON.stringify(scope);
-    const [rankId, setRankId] = useState<string>();
-    const [query, setQuery] = useState<RankQuery>({ currentPage: 1, pageSize: 20, orderBy: 'rankId', order: 'ascend' });
+    const [rankId, setRankId] = useScopedState<string | undefined>(key, undefined);
+    const [query, setQuery] = useScopedState<RankQuery>(key, initialPage);
     const content = useRef<HTMLDivElement>(null);
     const ranks = useQuery(JSON.stringify([key, query]), true, signal => api.ranks(scope, query, signal));
     const [lastPage, setLastPage] = useState<{ scope: string; data: RankResult }>();
@@ -60,10 +63,10 @@ export const RankStatisticsSection = observer(function RankStatisticsSection({ s
         element.setAttribute('inert', ''); element.setAttribute('aria-hidden', 'true');
         return () => { element.removeAttribute('inert'); element.removeAttribute('aria-hidden'); if (focused?.isConnected) { focused.focus({ preventScroll: true }); } };
     }, [rankId]);
-    return <><div ref={content} aria-busy={ranks.loading}>
+    return <><div ref={content}>
         <Section title={t('modern.ranks')}>
             {visibleData && ranks.error && <Result query={ranks}>{() => null}</Result>}
-            <Result query={tableQuery}>{data => <Table rowKey="rankId" size="small" dataSource={data.items} loading={ranks.loading ? { spinning: true, delay: 150 } : false}
+            <Refresh loading={ranks.loading}><Result query={tableQuery}>{data => <Table rowKey="rankId" size="small" dataSource={data.items}
                 pagination={{ current: data.currentPage, pageSize: data.pageSize, total: data.total, showSizeChanger: true, pageSizeOptions: ['10', '20', '50', '100'] }}
                 onChange={onChange} scroll={{ x: 900 }} columns={[
                 // Empty sorter objects enable server sorting and preserve our controlled sortOrder in ResizeTable.
@@ -76,7 +79,7 @@ export const RankStatisticsSection = observer(function RankStatisticsSection({ s
                         sortOrder: query.orderBy === 'bandwidth' && query.bandType === type ? query.order : null,
                     })),
                     { title: t('tableHead.Operation'), render: (_, row) => <Button type="link" onClick={() => setRankId(row.rankId)}>{t('sessionTitle.BandwidthAnalysis')}</Button> },
-                ]} />}</Result></Section>
+                ]} />}</Result></Refresh></Section>
     </div>{rankId !== undefined && <BandwidthDrawer api={api} scope={scope} rankId={rankId}
         dark={dark} onClose={() => setRankId(undefined)} />}</>;
 });

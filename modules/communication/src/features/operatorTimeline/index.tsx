@@ -76,7 +76,15 @@ export function OperatorTimeline(props: TimelineProps): JSX.Element {
             controller.current = undefined;
         };
     }, []);
-    useEffect(() => { controller.current?.update(data, theme); }, [data, theme, i18n.language]);
+    const viewport = useRef(props.viewportKey);
+    useEffect(() => {
+        controller.current?.update(data, theme);
+        if (viewport.current !== props.viewportKey) {
+            viewport.current = props.viewportKey;
+            setMenu(undefined);
+            if (controller.current) { resetCommunicationChartZoom(controller.current.chart); }
+        }
+    }, [data, theme, i18n.language, props.viewportKey]);
     useEffect(() => { controller.current?.setMenuOpen(Boolean(menu)); }, [menu]);
     useEffect(() => {
         if (highlight) { controller.current?.highlight(highlight); } else { controller.current?.clearHighlight(); }

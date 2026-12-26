@@ -19,14 +19,16 @@ import React, { useEffect } from 'react';
 import { observer } from 'mobx-react';
 import { Button, Tooltip } from '@insight/lib/components';
 import { Alert } from 'antd';
-import type { Scope } from '../domain/types';
+import type { Group, LocationIntent, Scope } from '../domain/types';
 import type { Services } from './services';
 import { useCommunicationStore } from '../store/context';
 import { useQuery, type Query } from '../state/useQuery';
+import { useScopedState } from '../state/useScopedState';
 import { useTranslation } from 'react-i18next';
 import { Selector } from '../components/Selector';
-import { Section, Result } from '../components/Section';
+import { Refresh, Section, Result } from '../components/Section';
 import { TimelineSection, type TimelineHandle } from '../sections/TimelineSection';
+import type { Highlight } from '../features/operatorTimeline';
 import { FluctuationSection } from '../sections/FluctuationSection';
 import { MatrixSection } from '../sections/MatrixSection';
 import { RankStatisticsSection } from '../sections/RankStatisticsSection';
@@ -34,24 +36,29 @@ import { AdviceSection } from '../sections/AdviceSection';
 import { GroupOverview } from '../sections/GroupOverview';
 import { ScopeFilterRow } from './styles';
 
-export function Analysis({ services, iterations, iterationId }: {
-    services: Services; iterations: Query<string[]>; iterationId: string;
+export function Analysis({ services, clusterPath, generation, iterations, iterationId }: {
+    services: Services; clusterPath: string; generation: number; iterations: Query<string[]>; iterationId: string;
 }): JSX.Element {
     const { t } = useTranslation('communication');
+    const resolving = iterations.loading || (!iterationId && Boolean(iterations.data?.length));
     return <>
         <Section title={t('modern.groupAnalysis')}>
-            <Result query={iterations} empty={!iterationId}>{() => <GroupOverview api={services.api} iterationId={iterationId} />}</Result>
+            <Refresh loading={resolving}>
+                <Result query={iterations} empty={!iterationId}>{() =>
+                    <GroupOverview api={services.api} clusterPath={clusterPath} generation={generation} iterationId={iterationId} />
+                }</Result>
+            </Refresh>
         </Section>
-        {iterationId && <GroupAnalysis key={iterationId} services={services} />}
+        {(resolving || iterationId) && <GroupAnalysis services={services} iterationId={iterationId} />}
         <AdviceSection api={services.api} />
     </>;
 }
 
-const GroupAnalysis = observer(function GroupAnalysis({ services }: { services: Services }): JSX.Element {
+const GroupAnalysis = observer(function GroupAnalysis({ services, iterationId }: { services: Services; iterationId: string }): JSX.Element {
     const { t } = useTranslation('communication');
     const store = useCommunicationStore();
-    const { clusterPath, generation, iterationId, locationIntent, group, scope } = store;
-    const groups = useQuery(JSON.stringify([clusterPath, iterationId]), true, signal => services.api.groups(clusterPath, iterationId, signal));
+    const { clusterPath, generation, locationIntent, group, scope } = store;
+    const groups = useQuery(JSON.stringify([clusterPath, iterationId]), !!iterationId, signal => services.api.groups(clusterPath, iterationId, signal));
     useEffect(() => {
         if (groups.data) { store.resolveGroup(generation, iterationId, groups.data); }
     }, [store, generation, iterationId, locationIntent, groups.data]);
@@ -67,16 +74,25 @@ const GroupAnalysis = observer(function GroupAnalysis({ services }: { services: 
             if (selected) { store.selectGroup(selected); }
         }} />
     {groups.error && <Alert type="error" message={t('modern.failed')} action={<Button type="primary" onClick={groups.retry}>{t('framework:clusterView.retry')}</Button>} />}</ScopeFilterRow>
-    {scope && <ScopedCharts key={scope.group.key} scope={scope} services={services} />}</>;
+    <Refresh loading={!iterationId || (!scope && (groups.loading || Boolean(groups.data?.length)))}>
+        <ScopedCharts generation={generation} scope={scope} groups={groups.data} services={services} intent={locationIntent} />
+    </Refresh></>;
 });
 
 /** Each section subscribes to its own shared fields within the selected scope. */
-const ScopedCharts = React.memo(function ScopedCharts({ scope, services }: { scope: Scope; services: Services }): JSX.Element {
+const ScopedCharts = React.memo(function ScopedCharts({ generation, scope, groups, services, intent }: {
+    generation: number; scope?: Scope; groups?: Group[]; services: Services; intent?: LocationIntent;
+}): JSX.Element | null {
     const { api } = services;
     const timeline = React.useRef<TimelineHandle>(null);
+    const onHighlight = React.useCallback((target: Highlight) => timeline.current?.highlight(target), []);
+    // Refresh can skip an intermediate cluster, so a round trip can end at the same path.
+    const [alignment, setAlignment] = useScopedState(String(generation), '');
+    if (!scope) { return null; }
     return <div>
-        <TimelineSection ref={timeline} scope={scope} services={services} />
-        <FluctuationSection scope={scope} api={api} onHighlight={target => timeline.current?.highlight(target)} />
+        <TimelineSection ref={timeline} scope={scope} groups={groups} services={services} intent={intent}
+            alignment={alignment} onAlignmentChange={setAlignment} />
+        <FluctuationSection scope={scope} api={api} onHighlight={onHighlight} />
         <MatrixSection scope={scope} api={api} />
         <RankStatisticsSection scope={scope} api={api} />
     </div>;
