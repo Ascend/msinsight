@@ -129,8 +129,8 @@ class KernelParse : public FileParser {
 
     static void PreParseTask(
         const std::vector<std::string> &filePathList, const std::string &rankId, const std::string &fileId);
-    static bool ParseTask(
-        const std::vector<std::string> &filePathList, const std::string &fileId, std::string &message);
+    static bool ParseTask(const std::vector<std::string> &filePathList, const std::string &rankId,
+        const std::string &dbPath, std::string &message);
 
     static bool InitParser(const std::vector<std::string> &filePathList, const std::string &rankId,
         const std::string &fileId, std::string &message);

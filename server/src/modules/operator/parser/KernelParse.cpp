@@ -192,27 +192,27 @@ bool KernelParse::InitParser(const std::vector<std::string> &filePathList, const
             " fileId: " + dbPath;
         return false;
     }
-    if (!ParseTask(filePathList, rankId, message) or !database->UpdateParseStatus(FINISH_STATUS)) {
+    if (!ParseTask(filePathList, rankId, dbPath, message) or !database->UpdateParseStatus(FINISH_STATUS)) {
         return false;
     }
     return true;
 }
 
-bool KernelParse::ParseTask(
-    const std::vector<std::string> &filePathList, const std::string &fileId, std::string &message) {
-    std::string statusId = KERNEL_PREFIX + fileId;
+bool KernelParse::ParseTask(const std::vector<std::string> &filePathList, const std::string &rankId,
+    const std::string &dbPath, std::string &message) {
+    std::string statusId = KERNEL_PREFIX + rankId;
     if (!ValidateUtil::CheckCsvFileList(filePathList)) {
-        message = "Check file Failed: " + fileId;
+        message = "Check file Failed: " + rankId;
         return false;
     }
     std::set<std::string> devices = {};
     for (const auto &filePath : filePathList) {
-        if (!ParseKernelCsv(filePath, fileId, statusId, message, devices)) {
+        if (!ParseKernelCsv(filePath, rankId, statusId, message, devices)) {
             return false;
         }
     }
-    // 判断是否为训练场景
-    PostParseTask(devices, fileId, FileUtil::GetDbPath(filePathList[0], fileId));
+    // 单文件导入使用独立的数据库路径，回调必须与注册 rank 信息时的路径一致。
+    PostParseTask(devices, rankId, dbPath);
     return true;
 }
 

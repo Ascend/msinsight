@@ -116,13 +116,17 @@ struct KernelParseNotifications {
     std::vector<std::string> completed;
 };
 
-void CheckConcurrentDeviceRanksReuseOneParsedDatabase() {
+enum class KernelDbMode { SHARED, SINGLE_FILE };
+
+void CheckKernelParseNotifications(KernelDbMode mode) {
     const auto folder = std::filesystem::path(::testing::TempDir()) /
         ("kernel_shared_device_parse_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     ASSERT_TRUE(std::filesystem::create_directory(folder));
     const auto csvPath = folder / "kernel_details.csv";
-    const auto dbPath = FileUtil::GetDbPath(csvPath.string());
-    constexpr int deviceCount = 4;
+    const bool singleFile = mode == KernelDbMode::SINGLE_FILE;
+    const auto dbPath =
+        singleFile ? FileUtil::GetSingleFileIdWithDb(csvPath.string()) : FileUtil::GetDbPath(csvPath.string());
+    const int deviceCount = singleFile ? 1 : 4;
     {
         std::ofstream csv(csvPath);
         csv << "Device_id,Name,Type,Accelerator Core,Start Time(us),Duration(us),Wait Time(us),Block Dim\n";
@@ -146,6 +150,11 @@ void CheckConcurrentDeviceRanksReuseOneParsedDatabase() {
         };
     parser.SetParseEndCallBack(callback);
     for (int iteration = 0; iteration < 2; ++iteration) {
+        if (singleFile && iteration == 1) {
+            // Close the first connection so the second import reopens the on-disk database.
+            parser.Reset();
+            ASSERT_TRUE(std::filesystem::exists(dbPath));
+        }
         status.ResetParse();
         for (int device = 0; device < deviceCount; ++device) {
             const std::string rank = "kernel_shared_device_" + std::to_string(device);
@@ -188,18 +197,26 @@ void CheckConcurrentDeviceRanksReuseOneParsedDatabase() {
     std::filesystem::remove(dbPath);
     std::filesystem::remove(folder);
 }
-} // namespace
 
-TEST(KernelParseConcurrencyTest, ConcurrentDeviceRanksReuseOneParsedDatabase) {
+void RunKernelParseTest(KernelDbMode mode) {
     // Isolate the singleton's worker threads from the test runner's static teardown.
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     ASSERT_EXIT(
         {
-            CheckConcurrentDeviceRanksReuseOneParsedDatabase();
+            CheckKernelParseNotifications(mode);
             std::fflush(stdout);
             std::_Exit(::testing::Test::HasFailure() ? EXIT_FAILURE : EXIT_SUCCESS);
         },
         ::testing::ExitedWithCode(EXIT_SUCCESS), "");
+}
+} // namespace
+
+TEST(KernelParseConcurrencyTest, ConcurrentDeviceRanksReuseOneParsedDatabase) {
+    RunKernelParseTest(KernelDbMode::SHARED);
+}
+
+TEST(KernelParseConcurrencyTest, SingleFileKeepsDatabasePathOnFirstParseAndReopen) {
+    RunKernelParseTest(KernelDbMode::SINGLE_FILE);
 }
 
 TEST_F(KernelParseTest, GetMsProfKernelFilesSuccess) {
