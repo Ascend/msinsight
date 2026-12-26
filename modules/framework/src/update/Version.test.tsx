@@ -18,6 +18,7 @@
 import React from 'react';
 import * as testing from '@testing-library/react';
 import Version from '../components/ToolBox/Version';
+import { ONBOARDING_OPEN_EVENT } from '../onboarding/events';
 import VersionInfo from '../version_info.json';
 import { RELEASES_PAGE_URL, UPDATE_EVENT, type UpdateState } from './state';
 import { candidate, installMediaQuery, installUpdateHost, renderUpdate, state } from './testing/fixtures';
@@ -31,6 +32,10 @@ jest.mock('@/utils', () => ({
         help_feedback: 'https://example.invalid/issues',
     },
 }));
+jest.mock('@insight/lib/components', () => ({
+    Popover: jest.requireActual('../../../lib/src/components/MIPopover').MIPopover,
+}));
+
 const { act, fireEvent, screen, waitFor, within } = testing;
 let nativeState: UpdateState;
 let postMessage: jest.Mock;
@@ -42,16 +47,52 @@ const publish = (next: UpdateState): void => {
     window.dispatchEvent(new CustomEvent(UPDATE_EVENT, { detail: next }));
 };
 
-test.each([['dark', '#2a2f37', '#3e4551'], ['light', '#EBEFF6', '#DFE5EF']] as const)(
-    'uses the %s theme colors for the portal help menu', async (theme, background, hover) => {
-        renderUpdate(<Version />, { theme });
-        fireEvent.click(screen.getByRole('button', { name: 'Help' }));
-        const menu = await screen.findByRole('menu');
-        const style = getComputedStyle(menu);
-        expect(style.getPropertyValue('--wn-help-bg').trim()).toBe(background);
-        expect(style.getPropertyValue('--wn-help-hover').trim()).toBe(hover);
-    },
-);
+function openHelp(view = <Version />): HTMLElement {
+    renderUpdate(view);
+    const help = screen.getByRole('button', { name: 'Help' });
+    fireEvent.click(help);
+    return help;
+}
+
+test.each([
+    ['dark', 'en', 'What\'s New'],
+    ['light', 'zh', '新版本特性'],
+] as const)('keeps the %s help popover and opens release notes before About (%s)', async (theme, language, entry) => {
+    renderUpdate(<Version />, { theme, language });
+    const help = screen.getByRole('button', { name: language === 'zh' ? '帮助' : 'Help' });
+    expect(within(help).getByTestId('help-icon').parentElement).toHaveClass('size-20');
+    fireEvent.click(help);
+    const menu = await screen.findByRole('menu');
+    expect(menu.closest('.ant-popover')).not.toBeNull();
+    const items = within(menu).getAllByRole('menuitem');
+    expect(items.map(item => item.querySelector('svg')?.getAttribute('data-icon'))).toEqual([
+        'gold', 'file-text', 'question-circle', 'edit', null, 'info-circle',
+    ]);
+    expect(items[4]).toHaveAccessibleName(entry);
+    expect(items[4].querySelector('svg')).not.toBeNull();
+    expect(items[5]).toHaveAccessibleName(language === 'zh' ? /关于/ : /About/);
+    const onOpen = jest.fn();
+    window.addEventListener(ONBOARDING_OPEN_EVENT, onOpen, { once: true });
+    fireEvent.click(items[4]);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(help).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('logs, documentation and feedback keep the help menu open', () => {
+    const help = openHelp();
+    const menu = within(screen.getByRole('menu'));
+    fireEvent.click(menu.getByRole('menuitem', { name: 'Show Log in Explorer' }));
+    expect(postMessage).toHaveBeenCalledWith('showLogInExplorer');
+    expect(help).toHaveAttribute('aria-expanded', 'true');
+    for (const [name, url] of [['Documentation', 'https://example.invalid/docs'], ['Help & Feedback', 'https://example.invalid/issues']]) {
+        const item = menu.getByRole('menuitem', { name });
+        item.focus();
+        fireEvent.click(item);
+        expect(postMessage).toHaveBeenCalledWith(`openUrl|${url}`);
+        expect(help).toHaveAttribute('aria-expanded', 'true');
+        expect(item).toHaveFocus();
+    }
+});
 
 test('the version entry propagates native installation capability to the notice and About', async () => {
     nativeState = state({ installationSupported: false });
@@ -62,6 +103,21 @@ test('the version entry propagates native installation capability to the notice 
     const dialog = await screen.findByRole('dialog', { name: 'About MindStudio Insight' });
     expect(within(dialog).getByRole('button', { name: 'Download' })).toBeDisabled();
     expect(postMessage).not.toHaveBeenCalledWith('updater|start');
+});
+
+test.each(['preparing', 'cancellingInstall', 'error'] as const)('update stage %s closes the help menu when About opens', async stage => {
+    nativeState = state({ stage: 'downloading' });
+    const help = openHelp();
+    const releaseNotes = within(screen.getByRole('menu')).getByTestId('help-whats-new');
+    act(() => {
+        publish(stage === 'error' ? state({ stage, errorStage: 'update', message: 'checksum' }) : state({ stage }));
+    });
+    expect(await screen.findByRole('dialog', { name: 'About MindStudio Insight' })).toBeInTheDocument();
+    expect(help).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(releaseNotes).not.toBeInTheDocument();
+    fireEvent.click(help);
+    expect(help).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('restoring a native preparation snapshot reopens progress without an extra confirmation', async () => {
@@ -130,25 +186,65 @@ test('startup notification is non-modal and dismissing it preserves unread state
     expect(within(screen.getByRole('button', { name: 'Help' })).getByRole('img', { name: 'Unread software update' })).toBeInTheDocument();
 });
 
-test('help menu supports keyboard navigation and skips disabled items', () => {
+test('the log entry stays interactive without desktop IPC', () => {
     Reflect.deleteProperty(window, 'ipc');
-    renderUpdate(<Version />);
-    const help = screen.getByRole('button', { name: 'Help' });
-    fireEvent.click(help);
+    const help = openHelp();
     const menu = screen.getByRole('menu');
     const [shortcuts, logs, documentation, , , about] = within(menu).getAllByRole('menuitem');
 
-    expect(logs).toBeDisabled();
+    expect(logs).toBeEnabled();
+    expect(fireEvent.pointerDown(logs)).toBe(true);
+    expect(fireEvent.pointerDown(menu)).toBe(false);
     expect(shortcuts).toHaveFocus();
     fireEvent.keyDown(shortcuts, { key: 'ArrowDown' });
+    expect(logs).toHaveFocus();
+    fireEvent.click(logs);
+    expect(postMessage).not.toHaveBeenCalledWith('showLogInExplorer');
+    expect(help).toHaveAttribute('aria-expanded', 'true');
+    expect(logs).toHaveFocus();
+    fireEvent.keyDown(logs, { key: 'ArrowDown' });
     expect(documentation).toHaveFocus();
     fireEvent.keyDown(documentation, { key: 'ArrowUp' });
+    expect(logs).toHaveFocus();
+    fireEvent.keyDown(logs, { key: 'ArrowUp' });
     expect(shortcuts).toHaveFocus();
     fireEvent.keyDown(shortcuts, { key: 'ArrowUp' });
     expect(about).toHaveFocus();
     fireEvent.keyDown(about, { key: 'Escape' });
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(help).toHaveFocus();
+    fireEvent.click(help);
+    const items = screen.getAllByRole('menuitem');
+    expect(items[0]).toHaveFocus();
+    fireEvent.keyDown(items[0], { key: 'End' });
+    const last = items[items.length - 1];
+    expect(last).toHaveFocus();
+    fireEvent.keyDown(last, { key: 'Tab' });
+    expect(help).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('Escape closes the help menu after it loses focus to the document', () => {
+    const help = openHelp();
+    const firstItem = screen.getAllByRole('menuitem')[0];
+    expect(firstItem).toHaveFocus();
+    firstItem.blur();
+    expect(document.body).toHaveFocus();
+
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(help).toHaveAttribute('aria-expanded', 'false');
+    expect(help).toHaveFocus();
+
+    help.blur();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(help).not.toHaveFocus();
+});
+
+test('Escape in another control does not move focus back to Help', () => {
+    openHelp(<><Version /><input aria-label="Search" /></>);
+    const search = screen.getByRole('textbox', { name: 'Search' });
+    search.focus();
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(search).toHaveFocus();
 });
 
 test('help and About have unread dots; reading details clears both without downloading', async () => {

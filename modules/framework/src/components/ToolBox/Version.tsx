@@ -15,17 +15,17 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Modal } from 'antd';
 import VersionInfo from '@/version_info.json';
 import { Trans, useTranslation } from 'react-i18next';
 import styled from '@emotion/styled';
-import { useTheme } from '@emotion/react';
+import { HelpIcon } from '@insight/lib/icon';
+import { Popover } from '@insight/lib/components';
+import { GoldOutlined, FileTextOutlined, QuestionCircleOutlined, EditOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import { ShortcutsModal } from '@/components/KbdShortcuts';
 import { openWhatsNew } from '@/onboarding/OnboardingRuntime';
 import { ReleaseIcon } from '@/onboarding/whatsNew/ReleaseIcon';
-import '@/onboarding/whatsNew/whatsNew.css';
 import { HELP_LINKS } from '@/utils';
 import UpdateNotice from '@/update/UpdateNotice';
 import AboutUpdateContent from '@/update/AboutUpdateContent';
@@ -177,20 +177,54 @@ const VersionContainer = styled.ul`
     }
 `;
 
-const helpPaths = {
-    shortcuts: 'M4 6h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM6 10h1m3 0h1m3 0h1m3 0h1M6 14h1m3 0h5m3 0h1',
-    logs: 'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6',
-    help: 'M9.1 9a2.9 2.9 0 1 1 4.5 2.4c-1 .6-1.6 1.1-1.6 2.1m0 3v.2',
-    feedback: 'M4 20h16M5 16l1-4 8-8 4 4-8 8zM12 6l4 4',
-    about: 'M12 11v5m0-8v.2',
-};
+const menuItemProps = { type: 'button', role: 'menuitem', className: 'mi-popover-item', tabIndex: -1 } as const;
 
-function HelpGlyph({ name }: { name: keyof typeof helpPaths }): JSX.Element {
-    return <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-        {(name === 'help' || name === 'about') && <circle cx="12" cy="12" r="9" />}
-        <path d={helpPaths[name]} />
-    </svg>;
-}
+const PopoverItem = styled.button`
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 4px 16px;
+    border: 0;
+    background: transparent;
+    color: ${(p): string => p.theme.textColorPrimary};
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    .anticon, > svg {
+        color: ${(p): string => p.theme.textColorTertiary};
+    }
+
+    > svg {
+        width: 17px;
+        height: 17px;
+        /* Keep the rocket centered in the same 1em column as the Ant icons. */
+        margin-inline: calc((1em - 17px) / 2);
+        stroke-width: 1.6;
+    }
+
+    &:hover {
+        color: #ffffff;
+        background: ${(p): string => p.theme.primaryColorHover};
+        .anticon, > svg {
+            color: #ffffff;
+        }
+    }
+    /* Ant Design resets the outline of [tabindex="-1"] with !important. */
+    &&:focus-visible { outline: 2px solid ${(p): string => p.theme.primaryColor} !important; outline-offset: -2px; }
+`;
+
+const HelpTrigger = styled.button`
+    position: relative;
+    display: inline-flex;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    &:focus-visible { outline: 2px solid ${(p): string => p.theme.primaryColor}; outline-offset: 4px; }
+`;
 
 const UpdateDot = styled.span<{ color?: string }>`
     width: 7px;
@@ -201,23 +235,15 @@ const UpdateDot = styled.span<{ color?: string }>`
     margin-left: auto;
 `;
 
-const HelpMenu = styled.div`
-    --wn-help-bg: ${p => p.theme.contextMenuBgColor};
-    --wn-help-border: ${p => p.theme.borderColorLight};
-    --wn-help-text: ${p => p.theme.textColorPrimary};
-    --wn-help-secondary: ${p => p.theme.textColorSecondary};
-    --wn-help-hover: ${p => p.theme.borderColorLight};
-`;
-
 // 版本信息
 function Version(): JSX.Element {
     const { t } = useTranslation('framework');
     const { t: releaseText } = useTranslation('onboarding');
-    const { mode } = useTheme();
     const [isModalOpen, setIsModalOpen] = useState(false);
-    const [menuPosition, setMenuPosition] = useState<{ top: number; right: number }>();
-    const popoverVisible = menuPosition !== undefined;
+    const [popoverVisible, setPopoverVisible] = useState(false);
+    const [menuElement, setMenuElement] = useState<HTMLDivElement | null>(null);
     const [shortcutsVisible, setShortcutsVisible] = useState(false);
+    const helpDialogOpen = isModalOpen || shortcutsVisible;
     const { state, downloadSpeed, check, start, cancel, refresh, history, openLogs } = useUpdateStatus(version);
     const [selectedHistoryVersion, setSelectedHistoryVersion] = useState<string | null>(null);
     const [seenVersion, setSeenVersion] = useState(() => readReminder('seen'));
@@ -227,7 +253,6 @@ function Version(): JSX.Element {
     const [checkCompletedNotice, setCheckCompletedNotice] = useState(false);
     const [foreground, setForeground] = useState(() => document.visibilityState !== 'hidden');
     const helpRef = useRef<HTMLButtonElement>(null);
-    const menuRef = useRef<HTMLDivElement>(null);
     const prevStageRef = useRef<string>('');
     const dismissedReadyVersionRef = useRef<string | null>(null);
     const candidateVersion = state.candidate?.version ?? null;
@@ -254,19 +279,59 @@ function Version(): JSX.Element {
         }
     }, [state.stage, downloadedVersion]);
 
-    const placeMenu = (): void => {
-        const anchor = helpRef.current?.getBoundingClientRect();
-        if (anchor) setMenuPosition({ top: Math.round(anchor.bottom + 8), right: Math.round(Math.max(8, window.innerWidth - anchor.right)) });
-    };
-    const runHelpAction = (action: () => void): void => {
-        setMenuPosition(undefined);
+    useLayoutEffect(() => {
+        if (!menuElement) return;
+        menuElement.toggleAttribute('inert', !popoverVisible);
+        if (popoverVisible) menuElement.querySelector<HTMLButtonElement>('button:enabled')?.focus({ preventScroll: true });
+    }, [menuElement, popoverVisible]);
+
+    useLayoutEffect(() => {
+        if (helpDialogOpen) setPopoverVisible(false);
+    }, [helpDialogOpen]);
+
+    const runHelpAction = useCallback((action?: () => void): void => {
+        setPopoverVisible(false);
         helpRef.current?.focus();
-        action();
-    };
+        action?.();
+    }, []);
+
+    useEffect(() => {
+        if (!popoverVisible) return;
+        // A click in an iframe never reaches the parent document. Let the browser finish moving focus.
+        let blurTimer: number | undefined;
+        const onWindowBlur = (): void => {
+            window.clearTimeout(blurTimer);
+            blurTimer = window.setTimeout(() => {
+                if (document.activeElement instanceof HTMLIFrameElement) setPopoverVisible(false);
+            }, 0);
+        };
+        const keepMenuFocus = (event: PointerEvent): void => {
+            const target = event.target;
+            if (target instanceof Element && target.closest('.help-popover') && !target.closest('button:enabled')) {
+                event.preventDefault();
+            }
+        };
+        const onEscape = (event: KeyboardEvent): void => {
+            if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+            const active = document.activeElement;
+            if (active === document.body || active === helpRef.current || active?.closest('#help-menu')) {
+                runHelpAction();
+            }
+        };
+        window.addEventListener('blur', onWindowBlur);
+        document.addEventListener('pointerdown', keepMenuFocus, true);
+        document.addEventListener('keydown', onEscape);
+        return () => {
+            window.clearTimeout(blurTimer);
+            window.removeEventListener('blur', onWindowBlur);
+            document.removeEventListener('pointerdown', keepMenuFocus, true);
+            document.removeEventListener('keydown', onEscape);
+        };
+    }, [popoverVisible, runHelpAction]);
 
     const onHelpMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
         if (event.key === 'Tab') {
-            runHelpAction(() => undefined);
+            runHelpAction();
             return;
         }
         if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
@@ -280,29 +345,6 @@ function Version(): JSX.Element {
         else if (event.key === 'ArrowUp') next = current <= 0 ? items.length - 1 : current - 1;
         items[next].focus();
     };
-
-    useLayoutEffect(() => {
-        if (popoverVisible) menuRef.current?.querySelector('button')?.focus({ preventScroll: true });
-    }, [popoverVisible]);
-
-    useEffect(() => {
-        if (!popoverVisible) return;
-        const onPointerDown = (event: PointerEvent): void => {
-            const target = event.target;
-            if (target instanceof Node && !menuRef.current?.contains(target) && !helpRef.current?.contains(target)) setMenuPosition(undefined);
-        };
-        const onEscape = (event: KeyboardEvent): void => {
-            if (event.key === 'Escape') runHelpAction(() => undefined);
-        };
-        window.addEventListener('resize', placeMenu);
-        document.addEventListener('pointerdown', onPointerDown);
-        document.addEventListener('keydown', onEscape);
-        return () => {
-            window.removeEventListener('resize', placeMenu);
-            document.removeEventListener('pointerdown', onPointerDown);
-            document.removeEventListener('keydown', onEscape);
-        };
-    }, [popoverVisible]);
 
     useEffect(() => {
         const update = (): void => { setForeground(document.visibilityState !== 'hidden'); };
@@ -384,7 +426,6 @@ function Version(): JSX.Element {
     }, [state.stage, state.source]);
 
     const showVersion = (): void => {
-        setMenuPosition(undefined);
         setNoticeVersion(null);
         setMinimizedDownload(false);
         setSelectedHistoryVersion(null);
@@ -468,58 +509,64 @@ function Version(): JSX.Element {
     };
 
     const showShortcutsModal = (): void => {
-        setMenuPosition(undefined);
         setShortcutsVisible(true);
-    };
-
-    const showLogInExplorer = (): void => {
-        openLogExplorer();
-    };
-
-    const showDocumentation = (): void => {
-        openExternalUrl(HELP_LINKS.documentation);
-    };
-
-    const showHelpFeedback = (): void => {
-        openExternalUrl(HELP_LINKS.help_feedback);
     };
 
     const handleShortcutsModalClose = (): void => {
         setShortcutsVisible(false);
     };
 
-    return <>
-        <button type="button" className="wn-help-trigger" ref={helpRef} aria-label={t('onlineUpdate.help')}
-            aria-haspopup="menu" aria-expanded={popoverVisible} aria-controls={popoverVisible ? 'wn-help-menu' : undefined}
-            data-testid="help-icon" onClick={() => popoverVisible ? setMenuPosition(undefined) : placeMenu()}>
-            <HelpGlyph name="help" />
-            {!isModalOpen && showUpdateBadge && <UpdateDot role="img" aria-label={badgeLabel} color={badgeColor}
-                style={{ position: 'absolute', right: -3, top: -3 }} />}
-        </button>
-        {popoverVisible && createPortal(<HelpMenu id="wn-help-menu" className="wn-help-menu" role="menu"
-            ref={menuRef} data-theme={mode} style={menuPosition} onKeyDown={onHelpMenuKeyDown}>
-            <button type="button" role="menuitem" tabIndex={-1} onClick={() => runHelpAction(showShortcutsModal)}>
-                <HelpGlyph name="shortcuts" />{t('Keyboard shortcuts')}
-            </button>
-            <button type="button" role="menuitem" tabIndex={-1} disabled={typeof window.ipc?.postMessage !== 'function'}
-                onClick={() => runHelpAction(showLogInExplorer)}>
-                <HelpGlyph name="logs" />{t('Show Log in Explorer')}
-            </button>
-            <button type="button" role="menuitem" tabIndex={-1} onClick={() => runHelpAction(showDocumentation)}>
-                <HelpGlyph name="help" />{t('Documentation')}
-            </button>
-            <button type="button" role="menuitem" tabIndex={-1} onClick={() => runHelpAction(showHelpFeedback)}>
-                <HelpGlyph name="feedback" />{t('Help & Feedback')}
-            </button>
-            <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" data-testid="help-whats-new"
-                onClick={() => runHelpAction(openWhatsNew)}>
+    const helpMenu = (
+        <div id="help-menu" role="menu" ref={setMenuElement} aria-hidden={!popoverVisible} onKeyDown={onHelpMenuKeyDown}>
+            <PopoverItem {...menuItemProps} onClick={() => runHelpAction(showShortcutsModal)}>
+                <GoldOutlined aria-hidden="true" />{t('Keyboard shortcuts')}
+            </PopoverItem>
+            <PopoverItem {...menuItemProps} onClick={openLogExplorer}>
+                <FileTextOutlined aria-hidden="true" />{t('Show Log in Explorer')}
+            </PopoverItem>
+            <PopoverItem {...menuItemProps} onClick={() => openExternalUrl(HELP_LINKS.documentation)}>
+                <QuestionCircleOutlined aria-hidden="true" />{t('Documentation')}
+            </PopoverItem>
+            <PopoverItem {...menuItemProps} onClick={() => openExternalUrl(HELP_LINKS.help_feedback)}>
+                <EditOutlined aria-hidden="true" />{t('Help & Feedback')}
+            </PopoverItem>
+            <PopoverItem {...menuItemProps} aria-haspopup="dialog" data-testid="help-whats-new" onClick={() => runHelpAction(openWhatsNew)}>
                 <ReleaseIcon name="rocket" />{releaseText('whatsNew.entry')}
-            </button>
-            <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" onClick={() => runHelpAction(showVersion)}>
-                <HelpGlyph name="about" />{t('About')}
+            </PopoverItem>
+            <PopoverItem {...menuItemProps} aria-haspopup="dialog" onClick={() => runHelpAction(showVersion)}>
+                <InfoCircleOutlined aria-hidden="true" />{t('About')}
                 {showUpdateBadge && <UpdateDot role="img" aria-label={badgeLabel} color={badgeColor} />}
-            </button>
-        </HelpMenu>, document.body)}
+            </PopoverItem>
+        </div>
+    );
+
+    return <>
+        <Popover
+            content={helpMenu}
+            overlayClassName="help-popover"
+            placement="bottomRight"
+            arrowPointAtCenter
+            // Keep the portal for the exit animation only. A retained empty portal delays focus on reopen.
+            destroyTooltipOnHide={{ keepParent: menuElement !== null && !helpDialogOpen }}
+            overlayStyle={popoverVisible ? undefined : { pointerEvents: 'none' }}
+            open={popoverVisible}
+            trigger="click"
+            onOpenChange={(open) => setPopoverVisible(open && !helpDialogOpen)}
+            getPopupContainer={(): HTMLElement => document.body}
+        >
+            <HelpTrigger id="help-trigger" ref={helpRef} type="button" aria-label={t('onlineUpdate.help')}
+                onKeyDown={(event) => {
+                    // Ant keeps focus on the trigger until the opening animation finishes.
+                    if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.defaultPrevented) return;
+                    if (isModalOpen) closeVersion();
+                    else if (shortcutsVisible) handleShortcutsModalClose();
+                }}
+                aria-haspopup="menu" aria-expanded={popoverVisible} aria-controls={popoverVisible ? 'help-menu' : undefined}>
+                <HelpIcon color="currentColor" className="size-20" data-testid="help-icon" />
+                {!isModalOpen && showUpdateBadge && <UpdateDot role="img" aria-label={badgeLabel} color={badgeColor}
+                    style={{ position: 'absolute', right: -3, top: -3 }} />}
+            </HelpTrigger>
+        </Popover>
         <AboutModal title={`${t('About')} MindStudio Insight`} open={isModalOpen} onCancel={closeVersion} destroyOnClose={true} footer={null}
             closable={state.stage !== 'installing'}
             maskClosable={state.stage !== 'installing'}

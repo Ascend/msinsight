@@ -23,6 +23,8 @@ import { createInstance } from 'i18next';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import en from '../../../../lib/src/i18n/framework/en.json';
 import zh from '../../../../lib/src/i18n/framework/zh.json';
+import enOnboarding from '../../../../lib/src/i18n/onboarding/en.json';
+import zhOnboarding from '../../../../lib/src/i18n/onboarding/zh.json';
 import { dark } from '../../../../lib/src/theme/dark';
 import { light } from '../../../../lib/src/theme/light';
 import type { UpdateCandidate, UpdateState } from '../state';
@@ -52,7 +54,7 @@ export const renderUpdate = (
 ): RenderResult => {
     const i18n = createInstance() as React.ComponentProps<typeof I18nextProvider>['i18n'];
     void i18n.use(initReactI18next).init({
-        resources: { en, zh },
+        resources: { en: { ...en, ...enOnboarding }, zh: { ...zh, ...zhOnboarding } },
         lng: language,
         fallbackLng: 'en',
         initImmediate: false,

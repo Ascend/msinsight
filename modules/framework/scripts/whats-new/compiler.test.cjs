@@ -147,6 +147,17 @@ test('rejects missing media and unsafe paths', (t) => {
     }
 });
 
+test('rejects Webpack loader separators in asset names and directories but allows fullwidth punctuation', () => {
+    const compile = src => compileRelease(release + `          - template: image\n            src: ${src}\n`, {
+        directoryName: 'current', file: 'release.yml', resolveAsset: value => value,
+    });
+    for (const src of ['assets/demo!.png', 'assets/demo!/image.png']) {
+        assert.throws(() => compile(src), /use a relative file path inside assets/);
+    }
+    assert.doesNotThrow(() => compile('assets/demo！.png'));
+    assert.doesNotThrow(() => compile('assets/demo.png'));
+});
+
 test('rejects obsolete fields and templates', (t) => {
     const oldMetadata = withRelease(t, release + 'highlights: []\n');
     const oldTemplate = withRelease(t, release.replace('template: paragraph', 'template: cards'));

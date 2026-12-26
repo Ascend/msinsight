@@ -74,10 +74,10 @@
     --wn-expand-bg: #dceaffc7;
     color-scheme: dark;
 }
-.wn-release, .wn-help-menu { --wn-shell-font: Inter, "Source Han Sans SC", "PingFang SC", "Noto Sans SC", sans-serif; }
-.wn-release *, .wn-help-menu, .wn-help-menu * { box-sizing: border-box; }
-.wn-release :focus-visible, .wn-help-menu :focus-visible { outline: 2px solid var(--wn-blue, #0077ff); outline-offset: -2px; }
-.wn-release button, .wn-help-menu button { font: inherit; color: inherit; cursor: pointer; }
+.wn-release { --wn-shell-font: Inter, "Source Han Sans SC", "PingFang SC", "Noto Sans SC", sans-serif; }
+.wn-release * { box-sizing: border-box; }
+.wn-release :focus-visible { outline: 2px solid var(--wn-blue, #0077ff); outline-offset: -2px; }
+.wn-release button { font: inherit; color: inherit; cursor: pointer; }
 .wn-host, .wn-media-dialog {
     position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
     padding: 0; margin: 0; border: 0; overflow: hidden; background: transparent; color: var(--wn-text);
@@ -213,13 +213,22 @@
     .wn-video:is(:hover, :focus-within) .wn-video-controls { opacity: 1; pointer-events: auto; }
 }
 @container (max-width: 240px) { .wn-video-controls { gap: 4px; } .wn-video-controls span { display: none; } }
-.wn-host[data-docked="true"] { inset: auto auto 12px 12px; z-index: 1200; border-radius: 16px; backdrop-filter: blur(8px);
+/* Keep the thumbnail behind the open Help menu and its dialogs. */
+body:has(#help-trigger[aria-expanded="true"], .ant-modal-wrap .about-header-bar, .ShortcutModal [aria-modal="true"]) .wn-release {
+    position: relative; z-index: 998;
+}
+.wn-host[data-docked="true"] { inset: auto auto 12px 12px; z-index: 1200; border-radius: 16px; }
+.wn-host[data-docking] { overflow: visible; }
+.wn-host[data-docking] :is(.wn-restore, .wn-dock-close) { opacity: 0; pointer-events: none; }
+.wn-host[data-docked="true"]:not([data-docking]) { backdrop-filter: blur(8px);
     box-shadow: 0 5px 24px rgb(0 0 0 / 40%), 0 12px 56px rgb(0 0 0 / 28%); }
-.wn-host[data-docked="true"] .wn-surface { opacity: .8; pointer-events: none; }
+.wn-host[data-docked="true"]:not([data-docking]) .wn-surface { opacity: .8; pointer-events: none; }
 .wn-restore { position: absolute; inset: 0; padding: 0; border: 0; background: transparent; }
 .wn-restore:hover { background: #ffffff14; }
 .wn-release .wn-dock-close {
-    position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 24px; height: 24px;
+    /* Reserve the thumbnail center for restore, even when a notice limits the dock size. */
+    position: absolute; top: 6px; right: clamp(3px, 50% - 30px, 6px); display: grid; place-items: center;
+    width: 24px; max-width: calc(50% - 9px); height: 24px;
     padding: 0; border: 0; border-radius: 6px; background: #ffffffe6; color: #17243a;
 }
 .wn-release .wn-dock-close:hover { background: #fff; color: #1764d8; }
@@ -242,19 +251,3 @@
     .wn-directory { max-height: min(24dvh, 140px); }
     .wn-plate { padding-inline: clamp(12px, 12vw, 80px); }
 }
-.wn-help-menu {
-    position: fixed; z-index: 1100; width: min(240px, calc(100vw - 16px)); margin: 0; padding: 5px;
-    border: 1px solid var(--wn-help-border); border-radius: 8px; background: var(--wn-help-bg); color: var(--wn-help-text);
-    font: 400 14px/1.5 var(--wn-shell-font); box-shadow: 0 8px 22px rgb(0 0 0 / 20%);
-}
-.wn-help-menu::before { content: ""; position: absolute; top: -5px; right: 11px; width: 9px; height: 9px;
-    transform: rotate(45deg); border-top: inherit; border-left: inherit; background: inherit; pointer-events: none; }
-.wn-help-menu button { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; padding: 5px 9px;
-    border: 0; border-radius: 4px; background: transparent; font-size: 13px; text-align: left; }
-.wn-help-menu button:hover:enabled { background: var(--wn-help-hover); }
-.wn-help-menu button:disabled { color: var(--wn-help-secondary); opacity: .65; cursor: default; }
-.wn-help-menu svg { flex: none; width: 17px; height: 17px; color: currentColor; stroke-width: 1.6; }
-.wn-help-trigger { position: relative; display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
-    color: inherit; border: 0; border-radius: 7px; background: transparent; cursor: pointer; }
-.wn-help-trigger:hover, .wn-help-trigger[aria-expanded="true"] { background: color-mix(in srgb, currentColor 8%, transparent); }
-.wn-help-trigger svg { width: 17px; height: 17px; }

@@ -25,7 +25,9 @@ interface UpdateFixtures {
 
 const test = baseTest.extend<UpdateFixtures>({
     updatePage: async ({ page }, use) => {
-        await use(new OnlineUpdatePage(page));
+        const updatePage = new OnlineUpdatePage(page);
+        await updatePage.isolateReleaseNotes(process.env.MSINSIGHT_UPDATE_GUI_BACKEND_PORT);
+        await use(updatePage);
     },
 });
 
@@ -34,6 +36,61 @@ const commands = (page: Page) => page.evaluate(() => window.__onlineUpdateGui.co
 test.describe('Online update GUI (real browser layout, theme/i18n, and smoke journey)', () => {
     test.afterEach(async ({ page }) => {
         await page.unrouteAll({ behavior: 'ignoreErrors' });
+    });
+
+    test('About receives keyboard focus after release notes close over an update error', async ({ page, updatePage }) => {
+        await installUpdateFixture(page, updateSnapshot({ stage: 'downloading' }));
+        await updatePage.goto();
+        await updatePage.openReleaseNotes();
+        await page.evaluate(() => window.__onlineUpdateGui.emit({ stage: 'error', errorStage: 'update', message: 'checksum' }));
+        await expect(page.locator('.ant-modal-wrap')).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(updatePage.about.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(updatePage.about).toBeHidden();
+        await expect(updatePage.help).toBeFocused();
+    });
+
+    test('the release thumbnail stays behind Help when an update notice moves it up', async ({ page, updatePage }) => {
+        await installUpdateFixture(page, updateSnapshot({ stage: 'downloaded' }));
+        await updatePage.goto();
+        await expect(updatePage.notice).toBeVisible();
+        await updatePage.openReleaseNotes();
+        await page.getByRole('button', { name: 'Minimize release notes' }).click();
+        const dock = page.locator('.wn-host[data-docked="true"]');
+        await expect(dock).toHaveCSS('overflow', 'hidden');
+        await page.setViewportSize({ width: 320, height: 416 });
+        await updatePage.help.press('Enter');
+        // Only the icon side of this row overlaps the thumbnail at this size.
+        await page.getByRole('menuitem', { name: 'Keyboard shortcuts' }).locator('svg').click();
+        await expect(updatePage.shortcutsDialog.locator(':focus')).toHaveCount(1);
+        await expect(dock).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(updatePage.shortcutsDialog).toBeHidden();
+        await page.getByRole('button', { name: 'Expand release notes' }).click();
+        await expect(page.locator('.wn-host')).toHaveAttribute('data-docked', 'false');
+    });
+
+    test('the release thumbnail avoids a narrow update notice and returns when dismissed', async ({ page, updatePage }) => {
+        await installUpdateFixture(page, updateSnapshot());
+        await updatePage.goto();
+        await expect(updatePage.notice).toBeVisible();
+        await updatePage.openReleaseNotes();
+        await page.getByRole('button', { name: 'Minimize release notes' }).click();
+        const dock = page.locator('.wn-host[data-docked="true"]');
+        await expect(dock).toHaveCSS('overflow', 'hidden');
+        for (const [width, height] of [[540, 420], [400, 720]]) {
+            await page.setViewportSize({ width, height });
+            await expect.poll(async () => {
+                const box = await dock.boundingBox();
+                const notice = await updatePage.notice.boundingBox();
+                return box && notice && box.y + box.height <= notice.y;
+            }).toBe(true);
+        }
+        await updatePage.notice.getByRole('button', { name: 'Dismiss update notification' }).click();
+        await expect(dock).toHaveCSS('bottom', '12px');
+        await dock.locator('.wn-dock-close').click();
+        await expect(dock).toHaveCount(0);
     });
 
     test('smoke journey: timeline caps at 5 versions with Latest/Current badges, download/minimize/cancel and ready flow', async ({ page, updatePage }) => {

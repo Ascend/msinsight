@@ -91,7 +91,7 @@ function compileRelease(source, { directoryName, file, resolveAsset }) {
         const src = string(value, at);
         const parts = src.split('/');
         if (parts.length < 2 || parts[0] !== 'assets' ||
-            parts.some((part) => !part || part === '.' || part === '..' || /[\\:*?"<>|#%]/.test(part) ||
+            parts.some((part) => !part || part === '.' || part === '..' || /[\\:*?"<>|#%!]/.test(part) ||
                 Array.from(part).some(char => char.charCodeAt(0) < 32))) {
             fail(at, 'use a relative file path inside assets/');
         }

@@ -50,6 +50,7 @@ export class FrameworkPage {
 
     // 版本信息弹窗
     readonly helpInfoDialog: Locator;
+    readonly releaseNotesClose: Locator;
 
     // 快捷键弹窗
     readonly shortcutsDialog: Locator;
@@ -79,7 +80,41 @@ export class FrameworkPage {
         this.projectList = page.getByRole('tree');
         this.shortcutsDialog = page.getByLabel('Keyboard shortcuts');
         this.helpInfoDialog = page.getByLabel('About MindStudio Insight');
+        this.releaseNotesClose = page.getByRole('button', { name: 'Close release notes' });
         this.loadingDialog = page.locator('.el-loading-mask');
+    }
+
+    async openHelpMenu(): Promise<void> {
+        await this.helpInfoBtn.click();
+        // Ant places the popup before starting its zoom. Wait for both steps before aiming at an item.
+        await this.page.locator('.help-popover[class*="ant-popover-placement-"]:not([class*="zoom"]) #help-menu[aria-hidden="false"]')
+            .waitFor({ state: 'visible' });
+    }
+
+    async openReleaseNotes(): Promise<void> {
+        await this.openHelpMenu();
+        await this.page.getByTestId('help-whats-new').click();
+        await this.releaseNotesClose.waitFor({ state: 'visible' });
+    }
+
+    async isolateReleaseNotes(port = '9000'): Promise<void> {
+        // Keep both reads and writes local to the test page, even when the server is shared.
+        await this.page.routeWebSocket(url => url.port === port, socket => {
+            const server = socket.connectToServer();
+            socket.onMessage(message => {
+                if (typeof message === 'string' && message.includes('whatsNew/state/')) {
+                    const { id, command, moduleName } = JSON.parse(message);
+                    if (moduleName === 'global' && (command === 'whatsNew/state/get' || command === 'whatsNew/state/merge')) {
+                        socket.send(JSON.stringify({
+                            type: 'response', requestId: id, command, result: true,
+                            body: { state: 'ready', highestShownVersion: '9999.0.0' },
+                        }));
+                        return;
+                    }
+                }
+                server.send(message);
+            });
+        });
     }
 
     async goto(): Promise<void> {

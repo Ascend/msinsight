@@ -44,6 +44,17 @@ const reducedMotion = (): boolean => window.matchMedia?.('(prefers-reduced-motio
 type GuideDock = Extract<WhatsNewLinkTarget, { kind: 'module' | 'assistant' }> & { label: string };
 type DockState = { kind: 'minimized' } | GuideDock;
 
+// A native dialog can cover an Ant modal regardless of which one opened first.
+function focusHelpModal(): boolean {
+    const modal = Array.from(document.querySelectorAll<HTMLElement>('.ant-modal-wrap')).reverse()
+        .find(wrap => wrap.getClientRects().length && (wrap.matches('.ShortcutModal') || wrap.querySelector('.about-header-bar')));
+    if (!modal) return false;
+    if (!modal.contains(document.activeElement)) {
+        (modal.querySelector<HTMLButtonElement>('.ant-modal-close') ?? modal).focus({ preventScroll: true });
+    }
+    return true;
+}
+
 export function WhatsNewPage({
     content, onClose, onRendered, onSwitchModule, onOpenAssistant, onOpenExternalUrl,
 }: Props): JSX.Element {
@@ -57,7 +68,6 @@ export function WhatsNewPage({
     const reader = useRef<HTMLDivElement>(null);
     const directory = useRef<HTMLElement>(null);
     const anchors = useRef(new Map<string, HTMLElement>());
-    const motion = useRef<Animation[]>([]);
     const groups = content?.groups ?? [];
     const firstGroupId = groups[0]?.id ?? '';
     const [active, setActive] = useState(firstGroupId);
@@ -80,7 +90,7 @@ export function WhatsNewPage({
         setGuide(undefined);
     }, []);
     const [unavailableModule, setUnavailableModule] = useState<string>();
-    const startMotion = useRef<{ box: DOMRect; transform: string }>();
+    const startMotion = useRef<DOMRect>();
     useEffect(() => { if (dialog.current?.open) onRendered?.(); }, [onRendered]);
 
     useLayoutEffect(() => {
@@ -88,44 +98,105 @@ export function WhatsNewPage({
         const frame = surface.current;
         const windowPanel = panel.current;
         if (!host || !frame || !windowPanel) return;
-        if (host.open) host.close();
-        frame.toggleAttribute('inert', !!dock);
-        if (dock) host.show();
-        else host.showModal();
-        const resize = (): void => {
-            motion.current.forEach(animation => animation.cancel());
+        // Keep the moving surface hit-testable while disabling the reader controls.
+        windowPanel.toggleAttribute('inert', !!dock);
+        if (dock) {
+            host.show();
+            focusHelpModal();
+        } else {
+            host.showModal();
+        }
+        let motion: Animation | undefined;
+        const stopMotion = (): void => {
+            if (!motion) return;
+            motion.onfinish = null;
+            motion.cancel();
+            motion = undefined;
+            host.removeAttribute('data-docking');
+        };
+        const animateFrom = (previous: DOMRect, duration = 320): void => {
+            if (reducedMotion() || !frame.animate || !frame.offsetWidth) return;
+            // Move the reader from its previous screen position, keeping the modal backdrop stationary.
+            const { left, top } = host.getBoundingClientRect();
+            const from = `translate(${previous.left - left}px, ${previous.top - top}px) scale(${previous.width / frame.offsetWidth})`;
+            if (dock) host.setAttribute('data-docking', '');
+            motion = frame.animate([{ transform: from }, { transform: frame.style.transform || 'none' }],
+                { duration, easing: 'cubic-bezier(.22,.72,.22,1)' });
+            motion.onfinish = () => {
+                motion = undefined;
+                host.removeAttribute('data-docking');
+            };
+        };
+        const toolbar = dock ? document.getElementById('help-trigger')?.parentElement : null;
+        const getNotice = (): HTMLElement | null => toolbar?.querySelector('.mini-version')?.closest('aside') ?? null;
+        let notice = getNotice();
+        const layoutDock = (): void => {
             if (!dock) return;
             // Crop the live reader rather than recreating it, so scroll and playback survive docking.
-            frame.style.width = `${host.ownerDocument.documentElement.clientWidth}px`;
-            frame.style.height = `${host.ownerDocument.documentElement.clientHeight}px`;
+            const viewport = host.ownerDocument.documentElement;
+            frame.style.width = `${viewport.clientWidth}px`;
+            frame.style.height = `${viewport.clientHeight}px`;
             const width = windowPanel.offsetWidth;
             const height = windowPanel.offsetHeight;
             if (!width || !height) return;
-            const scale = Math.min(216 / width, 144 / height,
-                (host.ownerDocument.documentElement.clientWidth - 24) / windowPanel.offsetWidth);
+            let scale = Math.min(216 / width, 144 / height, (viewport.clientWidth - 24) / width);
+            let bottom = '';
+            if (notice && notice.offsetLeft < 12 + Math.round(width * scale)) {
+                const space = Math.max(48, notice.offsetTop - 24);
+                scale = Math.min(scale, space / height);
+                bottom = `${viewport.clientHeight - space - 12}px`;
+            }
+            // A notice outside the dock's path must leave the running animation untouched.
+            if (motion && host.style.bottom === bottom) return;
+            // Retarget from the visible frame, leaving time to move even for a late notification.
+            const redirect = motion && {
+                from: frame.getBoundingClientRect(),
+                remaining: Number(motion.effect?.getComputedTiming().endTime ?? 0) - Number(motion.currentTime),
+            };
+            stopMotion();
+            host.style.bottom = bottom;
             host.style.width = `${Math.round(width * scale)}px`;
             host.style.height = `${Math.round(height * scale)}px`;
             frame.style.transform = `translate(${-windowPanel.offsetLeft * scale}px, ${-windowPanel.offsetTop * scale}px) scale(${scale})`;
+            if (redirect) animateFrom(redirect.from, Math.max(100, redirect.remaining));
         };
+        const resize = (): void => {
+            stopMotion();
+            layoutDock();
+        };
+        host.style.bottom = '';
         host.style.width = '';
         host.style.height = '';
         frame.style.width = '';
         frame.style.height = '';
         frame.style.transform = '';
-        resize();
+        layoutDock();
         const previous = startMotion.current;
         startMotion.current = undefined;
-        if (previous && !reducedMotion() && host.animate) {
-            const keyframe = ({ left, top, width, height }: DOMRect): Keyframe => ({
-                left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`, right: 'auto', bottom: 'auto',
-            });
-            const timing = { duration: 320, easing: 'cubic-bezier(.22,.72,.22,1)' };
-            motion.current = [host.animate([keyframe(previous.box), keyframe(host.getBoundingClientRect())], timing),
-                frame.animate([{ transform: previous.transform }, { transform: getComputedStyle(frame).transform }], timing)];
-        }
+        if (previous) animateFrom(previous);
         if (!dock) reader.current?.focus({ preventScroll: true });
+        // The notice can arrive, change size or disappear while the reader is docked.
+        const noticeSize = toolbar && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(layoutDock) : undefined;
+        if (notice) noticeSize?.observe(notice);
+        const noticeChanges = toolbar && new MutationObserver(() => {
+            const next = getNotice();
+            if (next === notice) return;
+            noticeSize?.disconnect();
+            notice = next;
+            if (notice) noticeSize?.observe(notice);
+            layoutDock();
+        });
+        if (toolbar) noticeChanges?.observe(toolbar, { childList: true });
         window.addEventListener('resize', resize);
-        return () => window.removeEventListener('resize', resize);
+        return () => {
+            noticeChanges?.disconnect();
+            noticeSize?.disconnect();
+            window.removeEventListener('resize', resize);
+            stopMotion();
+            // Close before React removes the dialog so the browser can restore its opener's focus.
+            if (host.open) host.close();
+            if (!dock) focusHelpModal();
+        };
     }, [dock]);
 
     useEffect(() => {
@@ -148,7 +219,7 @@ export function WhatsNewPage({
             const bounds = target?.getBoundingClientRect();
             setGuide(bounds?.width ? bounds : undefined);
         };
-        target?.focus({ preventScroll: true });
+        if (!focusHelpModal()) target?.focus({ preventScroll: true });
         position();
         window.addEventListener('resize', position);
         window.addEventListener('scroll', position, true);
@@ -197,13 +268,16 @@ export function WhatsNewPage({
     }, [dock, guideDismissed, dismissGuide]);
 
     const snapshot = (): void => {
-        if (dialog.current && surface.current) {
-            startMotion.current = {
-                box: dialog.current.getBoundingClientRect(), transform: getComputedStyle(surface.current).transform,
-            };
-        }
+        startMotion.current = surface.current?.getBoundingClientRect();
     };
-    const restore = (): void => { snapshot(); setDock(undefined); setGuide(undefined); setGuideDismissed(false); };
+    const restore = (): void => {
+        snapshot();
+        // Close while the focused restore button is still mounted, before switching back to modal.
+        dialog.current?.close();
+        setDock(undefined);
+        setGuide(undefined);
+        setGuideDismissed(false);
+    };
     useEffect(() => {
         if (!dock) return;
         window.addEventListener(WHATS_NEW_RESTORE_EVENT, restore);
@@ -308,10 +382,14 @@ export function WhatsNewPage({
     const guideText = guideCopy ? local(guideCopy.text) : defaultGuideText;
     return createPortal(<div className="wn-release" data-theme={mode === 'dark' ? 'dark' : 'light'}>
         <dialog className="wn-host" ref={dialog} data-docked={!!dock} aria-label={t('whatsNew.releaseTitle')}
-            onCancel={(event) => { event.preventDefault(); if (!preview && !dock) onClose(); }}>
-            <div className="wn-surface" ref={surface} onClick={(event) => {
-                if (!dock && event.target === event.currentTarget) onClose();
+            onCancel={(event) => { event.preventDefault(); if (!preview && !dock) onClose(); }}
+            onMouseDown={(event) => {
+                if (event.currentTarget.hasAttribute('data-docking')) event.preventDefault();
+            }}
+            onClick={(event) => {
+                if (!dock && !preview && (event.target === event.currentTarget || event.target === surface.current)) onClose();
             }}>
+            <div className="wn-surface" ref={surface}>
                 <article className="wn-panel" ref={panel} data-previewing={!!preview} aria-labelledby="wn-title">
                     <header>
                         <h1 id="wn-title">{t('whatsNew.releaseTitle')}{content && <span>{content.version}</span>}</h1>
