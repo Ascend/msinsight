@@ -285,8 +285,18 @@ bool TextMemoryDataBase::HasFinishedParseLastTime() {
 }
 
 uint64_t TextMemoryDataBase::QueryMinOperatorAllocationTime() {
-    std::string sql = StringUtil::FormatString("SELECT MIN({}) FROM {} WHERE {} != 0", OpMemoryColumn::ALLOCATION_TIME,
-        operatorTable, OpMemoryColumn::ALLOCATION_TIME);
+    if (!CheckTableExist(operatorTable)) {
+        return 0;
+    }
+    // Older JSON parse databases used snake_case for the allocation timestamp.
+    std::string column(OpMemoryColumn::ALLOCATION_TIME);
+    if (!CheckColumnExist(operatorTable, column)) {
+        if (!CheckColumnExist(operatorTable, "allocation_time")) {
+            return 0;
+        }
+        column = "allocation_time";
+    }
+    std::string sql = StringUtil::FormatString("SELECT MIN({}) FROM {} WHERE {} > 0", column, operatorTable, column);
     sqlite3_stmt *stmt = nullptr;
     int result = sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr);
     if (result != SQLITE_OK) {
@@ -308,7 +318,7 @@ uint64_t TextMemoryDataBase::QueryMinOperatorAllocationTime() {
 }
 
 uint64_t TextMemoryDataBase::QueryMinRecordTimestamp() {
-    std::string sql = "Select MIN(timestamp) FROM " + recordTable + " WHERE timestamp != 0";
+    std::string sql = "Select MIN(timestamp) FROM " + recordTable + " WHERE timestamp > 0";
     sqlite3_stmt *stmt = nullptr;
     int result = sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr);
     if (result != SQLITE_OK) {
@@ -330,7 +340,10 @@ uint64_t TextMemoryDataBase::QueryMinRecordTimestamp() {
 }
 
 uint64_t TextMemoryDataBase::QueryMinComponentTimestamp() {
-    std::string sql = "Select MIN(timestamp) FROM " + componentTable + " WHERE timestamp != 0";
+    if (!CheckTableExist(componentTable)) {
+        return 0;
+    }
+    std::string sql = "Select MIN(timestamp) FROM " + componentTable + " WHERE timestamp > 0";
     sqlite3_stmt *stmt = nullptr;
     int result = sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr);
     if (result != SQLITE_OK) {

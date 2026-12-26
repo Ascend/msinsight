@@ -1169,11 +1169,19 @@ export const allSuccessHandler: NotificationHandler = async (data): Promise<void
             }
             let nextOffsets = { ...session.unitsConfig.offsetConfig.timestampOffset };
             session.units.forEach((unit) => {
-                const cardId = (unit.metadata as CardMetaData).cardId;
-                unit.alignStartTimestamp = offsetMap.get(cardId);
-                if (unit.alignStartTimestamp !== undefined) {
-                    nextOffsets = initializeCardOffsets(nextOffsets, cardId, unit.alignStartTimestamp);
+                const { cardId, isFullDb, isFtrace } = unit.metadata as CardMetaData;
+                const offset = offsetMap.get(cardId);
+                if (offset === undefined) { return; }
+                const previous = unit.alignStartTimestamp;
+                // An early JSON rank can publish before all overlapping time ranges have been merged.
+                if (data.isAllPageParsed && isFullDb === false && !isFtrace && previous !== undefined && previous !== offset) {
+                    for (const side of ['host', 'device']) {
+                        const key = `${cardId}__${side}`;
+                        if (nextOffsets[key] === previous) { nextOffsets[key] = offset; }
+                    }
                 }
+                unit.alignStartTimestamp = offset;
+                nextOffsets = initializeCardOffsets(nextOffsets, cardId, offset);
             });
             session.replaceTimestampOffsets(nextOffsets);
         });

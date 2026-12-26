@@ -32,6 +32,7 @@
 #include "ParserStatusManager.h"
 #include "TrackInfoManager.h"
 #include "TraceFileParser.h"
+#include "ProjectParserJson.h"
 #include "DataBaseManager.h"
 
 using namespace Dic;
@@ -254,6 +255,31 @@ TEST_F(TextImportPipelineTest, SourceFingerprintIsBoundedOrderIndependentAndDete
     EXPECT_TRUE(ComputeImportSourceFingerprint({Path("missing.json")}).empty());
 }
 
+#ifdef _WIN32
+TEST_F(TextImportPipelineTest, ExtendedUnicodePathPreservesLegacyFingerprintTime) {
+    const auto source = Path("trace.json");
+    {
+        auto file = FileUtil::OpenWrite(source, std::ios::binary);
+        ASSERT_TRUE(file << "[]");
+    }
+    // Read the old v1 clock value on a short path without the extended prefix rejected by some CRTs.
+    std::error_code error;
+    const auto legacyTime = std::filesystem::last_write_time(std::filesystem::u8path(source), error);
+    ASSERT_FALSE(error);
+    const auto suffix = ":2:" + std::to_string(legacyTime.time_since_epoch().count()) + ":8233854892847246373;";
+    EXPECT_EQ(ComputeImportSourceFingerprint({source}),
+        "trace-source-v1:" + std::to_string(source.size()) + ":" + source + suffix);
+
+    const auto target = (directory / std::filesystem::u8path(std::string(235, 'x') + u8"采集.json")).u8string();
+    const auto extended = FileUtil::ConvertToLongPathW(target);
+    ASSERT_GT(extended.size(), MAX_PATH);
+    ASSERT_TRUE(MoveFileW(FileUtil::ConvertToLongPathW(source).c_str(), extended.c_str()));
+    EXPECT_EQ(ComputeImportSourceFingerprint({target}),
+        "trace-source-v1:" + std::to_string(target.size()) + ":" + target + suffix);
+    EXPECT_TRUE(DeleteFileW(extended.c_str()));
+}
+#endif
+
 namespace {
 class ObservedTraceParser : public TraceFileParser {
   public:
@@ -345,6 +371,38 @@ TEST_F(TextImportPipelineTest, ExternalDatabaseWithoutFlowReopensButJsonStillReq
     pool->ShutDown();
     ASSERT_TRUE(db.OpenDb(path, false));
     EXPECT_FALSE(db.CreateIndex());
+}
+
+TEST_F(TextImportPipelineTest, LegacyKernelStatusIsInvalidatedOnlyWithSourceAndWithoutResettingSlices) {
+    struct Parser : ProjectParserJson {
+        using ProjectParserJson::PrepareKernelReuse;
+    };
+    PipelineDatabase db(mutex);
+    const auto file = Path("mindstudio_insight_data.db");
+    const std::string key = "Kernel files parsing status";
+    ASSERT_TRUE(db.OpenDb(file, false));
+    ASSERT_TRUE(db.CreateTable());
+    ASSERT_TRUE(db.ExecSql("CREATE TABLE kernel_detail(rank_id TEXT,block_dim INTEGER);"
+                           "INSERT INTO slice(name) VALUES('keep')"));
+    ASSERT_TRUE(db.UpdateValueIntoStatusInfoTable(key, FINISH_STATUS));
+    ASSERT_TRUE(db.UpdateParseStatus("trace-source-v1:test"));
+    db.CloseDb();
+    ASSERT_TRUE(db.OpenDb(file, false));
+    Parser::PrepareKernelReuse(db, directory.string());
+    EXPECT_TRUE(db.CheckValueFromStatusInfoTable(key, FINISH_STATUS));
+    FileUtil::OpenWrite(Path("kernel_details.csv")) << "invalid\n";
+    Parser::PrepareKernelReuse(db, directory.string());
+    EXPECT_TRUE(db.CheckValueFromStatusInfoTable(key, FINISH_STATUS));
+    FileUtil::OpenWrite(Path("kernel_details.csv"))
+        << "Accelerator Core,Block Dim,Duration(us),Name,Start Time(us),Type,Wait Time(us)\n"
+        << "AI_CORE,1,2,MatMul,100,MatMul,0\n";
+    Parser::PrepareKernelReuse(db, directory.string());
+    EXPECT_TRUE(db.CheckValueFromStatusInfoTable(key, NOT_FINISH_STATUS));
+    EXPECT_TRUE(db.HasFinishedParseLastTime("trace-source-v1:test"));
+    auto stmt = db.CreatPreparedStatement("SELECT name FROM slice");
+    auto rows = stmt ? stmt->ExecuteQuery() : nullptr;
+    ASSERT_TRUE(rows && rows->Next());
+    EXPECT_EQ(rows->GetString(0), "keep");
 }
 
 TEST_F(TextImportPipelineTest, InterruptedAndCsvOnlyImportsSurviveVersionChanges) {

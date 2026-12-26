@@ -12,7 +12,7 @@
  * See the Mulan PSL v2 for more details.
  */
 
-import { importRemoteHandler, parseUnitCompletedHandler, removeSingleRemoteHandler } from './handler';
+import { allSuccessHandler, importRemoteHandler, parseUnitCompletedHandler, removeSingleRemoteHandler } from './handler';
 import connector from './index';
 import { store } from '../store';
 import { CardUnit } from '../insight/units/AscendUnit';
@@ -73,6 +73,27 @@ const makeSession = (): Session => ({
     simpleCache: new SimpleCache(),
     asyncDataLoadingList: {},
 } as unknown as Session);
+
+it('reconciles provisional JSON offsets after all ranks finish without replacing a manual alignment', async () => {
+    const session = makeSession();
+    const offsets = { '1__host': 2215430, '1__device': 400, '2__device': 123 };
+    Object.assign(session, {
+        units: [
+            { metadata: { cardId: '1', isFullDb: false }, alignStartTimestamp: 2215430 },
+            { metadata: { cardId: '2', isFullDb: true }, alignStartTimestamp: 123 },
+        ],
+        unitsConfig: { offsetConfig: { timestampOffset: offsets } },
+        replaceTimestampOffsets: jest.fn(),
+    });
+    Object.defineProperty(store.sessionStore, 'activeSession', { value: session, writable: true, configurable: true });
+    await allSuccessHandler({
+        isAllPageParsed: true,
+        minTime: '1736408883573887920',
+        cardOffsets: [{ cardId: '1', offset: 0 }, { cardId: '2', offset: 0 }],
+    });
+    expect(session.replaceTimestampOffsets).toHaveBeenCalledWith({ '1__host': 0, '1__device': 400, '2__host': 0, '2__device': 123 });
+    expect(session.units[0].alignStartTimestamp).toBe(0);
+});
 
 it.each(['cached', 'empty', 'pending', 'native', 'unchanged'])('handles origin changes after deleting a source: %s', async mode => {
     const session = makeSession();
