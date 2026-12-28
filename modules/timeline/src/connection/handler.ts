@@ -1080,11 +1080,14 @@ export const locateUnitHandler: NotificationHandler = (data): void => {
                 session.domainRange = { domainStart: rangeStart, domainEnd: rangeEnd }; // 更新域范围
                 // Navigation already has an exact slice ID; use the click path without a name search or waiting for paint.
                 const chart = unit.chart as ChartDesc<'stackStatus'> | undefined;
+                const name = slice.name ?? '';
+                const colorKey = session.isSimulation ? slice.cname ?? name : name;
                 const selectedSlice: StackStatusData = {
                     ...slice,
+                    name,
                     startTime,
-                    type: slice.name,
-                    color: colorPalette[hashToNumber(session.isSimulation ? slice.cname : slice.name, colorPalette.length)],
+                    type: name,
+                    color: colorPalette[hashToNumber(colorKey, colorPalette.length)],
                     originalStartTime: slice.startTime,
                     cardId: metadata.cardId,
                     dbPath: metadata.dbPath,

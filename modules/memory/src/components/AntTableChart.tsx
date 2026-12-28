@@ -153,7 +153,7 @@ const getTableColumns = function ({ columns, theme, t, isCompare, setExpandedKey
     return dataColumns;
 };
 
-async function redirectToTimeline(record: OperatorDetail, card: CardInfo): Promise<void> {
+const redirectToTimeline = async (record: OperatorDetail, card: CardInfo): Promise<void> => {
     const res = await fetchOperatorPosition({
         id: record.id,
         name: record.name,
@@ -165,10 +165,10 @@ async function redirectToTimeline(record: OperatorDetail, card: CardInfo): Promi
         body: {
             switchTo: 'timeline',
             toModuleEvent: 'locateUnit',
-            params: { ...res, showSelectedData: true },
+            params: { ...res, name: record.name, showSelectedData: true },
         },
     });
-}
+};
 
 // eslint-disable-next-line max-lines-per-function
 export const AntTableChart: React.FC<IProps> = forwardRef((props, ref: React.ForwardedRef<ResizeTableRef>) => {

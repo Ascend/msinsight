@@ -14,6 +14,8 @@ import { getUnitFlows } from '../api/request';
 import { selectRenderedSlice } from '../utils/selectRenderedSlice';
 import { store } from '../store';
 import { locateUnitHandler } from './handler';
+import { colorPalette } from '../insight/units/utils';
+import { hashToNumber } from '../utils/colorUtils';
 
 // Detail panels are unrelated to navigation/flow selection and load browser-only UI dependencies.
 jest.mock('../components/SelectedDataBottomPanel', () => ({ SelectedDataBottomPanel: () => null }));
@@ -75,6 +77,7 @@ test('one exact navigation selects with click semantics and loads connections wi
         id: 'exact-id', name: 'all_reduce', startTime: 1000, timestamp: 1100,
         cardId: '1', dbPath: '/data.db', threadId: 't1', processId: 'p1', showSelectedData: true,
         metaType: 'TEXT', offsetSide: 'host',
+        color: colorPalette[hashToNumber(target.name, colorPalette.length)],
     });
     expect(getUnitFlows).toHaveBeenCalledTimes(1);
     expect(getUnitFlows).toHaveBeenCalledWith(expect.objectContaining({
@@ -137,5 +140,31 @@ test('normal click still uses the same flow callback and original timestamp conv
     selectRenderedSlice(session, metadata, clickedSlice, chart.onClick, lane);
     await flushFlows();
     expect(getUnitFlows).toHaveBeenCalledWith(expect.objectContaining({ id: 'exact-id', startTime: 1100 }));
+    expect(session.singleLinkLine.async).toHaveLength(1);
+});
+
+test.each([
+    { simulation: false, name: undefined, cname: undefined, expectedName: '', colorKey: '' },
+    { simulation: false, name: null, cname: null, expectedName: '', colorKey: '' },
+    { simulation: true, name: 'memory-op', cname: undefined, expectedName: 'memory-op', colorKey: 'memory-op' },
+    { simulation: true, name: undefined, cname: 'simulation-color', expectedName: '', colorKey: 'simulation-color' },
+    { simulation: true, name: 'memory-op', cname: '', expectedName: 'memory-op', colorKey: '' },
+    { simulation: false, name: 'memory-op', cname: 'other-color', expectedName: 'memory-op', colorKey: 'memory-op' },
+])('selects an exact slice and loads details/flows with optional names: %j', async ({ simulation, name, cname, expectedName, colorKey }) => {
+    session.isSimulation = simulation;
+    locateUnitHandler({ ...target, name, cname });
+    const navigation = session.locateUnit;
+    expect(navigation?.target(lane)).toBe(true);
+    expect(() => navigation?.onSuccess(lane)).not.toThrow();
+    await flushFlows();
+    expect(session.selectedDataUnit).toBe(lane);
+    expect(session.selectedData).toMatchObject({
+        id: target.id,
+        name: expectedName,
+        type: expectedName,
+        showSelectedData: true,
+        color: colorPalette[hashToNumber(colorKey, colorPalette.length)],
+    });
+    expect(getUnitFlows).toHaveBeenCalledTimes(1);
     expect(session.singleLinkLine.async).toHaveLength(1);
 });
