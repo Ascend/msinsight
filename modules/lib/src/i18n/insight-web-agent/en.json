@@ -54,6 +54,8 @@
     "modelListTruncated": "Model list limit reached. Add further models with Configure custom model.",
     "modelListFetchFailed": "Could not fetch models. The existing list is unchanged; you can still select a model or configure a custom model.",
     "modelListDraftHint": "Select a model or add a custom model, then save to apply your changes.",
+    "modelListEmptyHint": "Fetch models from the service or configure a custom model before saving.",
+    "selectDefaultModel": "Select a model",
     "configureCustomModel": "Configure custom model",
     "customModelId": "Model ID",
     "customModelIdHint": "Enter the exact model ID supported by the service. It must match the server model name.",

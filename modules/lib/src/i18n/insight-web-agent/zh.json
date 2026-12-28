@@ -54,6 +54,8 @@
     "modelListTruncated": "模型列表已达上限，可通过“配置自定义模型”添加更多模型。",
     "modelListFetchFailed": "获取模型列表失败，原列表保持不变；仍可选择候选模型或配置自定义模型。",
     "modelListDraftHint": "选择模型或添加自定义模型，保存后生效。",
+    "modelListEmptyHint": "请从服务获取模型列表或配置自定义模型后再保存。",
+    "selectDefaultModel": "请选择模型",
     "configureCustomModel": "配置自定义模型",
     "customModelId": "模型 ID",
     "customModelIdHint": "输入服务支持的精确模型 ID，需与服务端名称一致。",

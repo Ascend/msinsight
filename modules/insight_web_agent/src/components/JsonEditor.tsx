@@ -15,8 +15,8 @@
  * See the Mulan PSL v2 for more details.
  * -------------------------------------------------------------------------
  */
-import CodeMirror from '@uiw/react-codemirror';
-import { json } from '@codemirror/lang-json';
+import CodeMirror, * as editor from '@uiw/react-codemirror';
+import { json, jsonLanguage } from '@codemirror/lang-json';
 import styled from '@emotion/styled';
 import { useTheme } from '@emotion/react';
 import React from 'react';
@@ -68,14 +68,44 @@ const EditorContainer = styled.div`
     }
 `;
 
+type FieldResets = (config: Record<string, unknown>) => Record<string, unknown> | undefined;
+
+// Apply dependent edits in the user's transaction so the cursor stays in the field being typed.
+const resetJsonFields = (fieldResets: FieldResets): editor.Extension => editor.EditorState.transactionFilter.of((transaction) => {
+    if (!transaction.docChanged || transaction.annotation(editor.ExternalChange)) return transaction;
+    const text = transaction.newDoc.toString();
+    let config;
+    try {
+        config = JSON.parse(text);
+    } catch {
+        return transaction;
+    }
+    if (!config || typeof config !== 'object' || Array.isArray(config)) return transaction;
+    const resets = fieldResets(config);
+    if (!resets) return transaction;
+    const properties = jsonLanguage.parser.parse(text).topNode.getChild('Object')?.getChildren('Property') ?? [];
+    const changes = [];
+    for (const property of properties) {
+        const key = property.firstChild;
+        const value = property.lastChild;
+        if (!key || !value) continue;
+        const name = JSON.parse(text.slice(key.from, key.to));
+        if (!Object.hasOwn(resets, name)) continue;
+        const insert = JSON.stringify(resets[name]);
+        if (insert !== text.slice(value.from, value.to)) changes.push({ from: value.from, to: value.to, insert });
+    }
+    return changes.length ? [transaction, { changes, sequential: true }] : transaction;
+});
+
 interface JsonEditorProps {
     value: string;
     onChange: (value: string) => void;
+    fieldResets?: FieldResets;
     ariaLabel: string;
     readOnly?: boolean;
 }
 
-export const JsonEditor = ({ value, onChange, ariaLabel, readOnly = false }: JsonEditorProps): JSX.Element => {
+export const JsonEditor = ({ value, onChange, ariaLabel, readOnly = false, fieldResets }: JsonEditorProps): JSX.Element => {
     const theme = useTheme();
     return <EditorContainer>
         <CodeMirror
@@ -88,7 +118,7 @@ export const JsonEditor = ({ value, onChange, ariaLabel, readOnly = false }: Jso
                 highlightActiveLineGutter: true,
                 lineNumbers: true,
             }}
-            extensions={[json()]}
+            extensions={fieldResets ? [json(), resetJsonFields(fieldResets)] : [json()]}
             height="320px"
             onChange={onChange}
             readOnly={readOnly}

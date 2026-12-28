@@ -108,7 +108,9 @@ native agent 使用 Vercel AI SDK 的 `streamText` 完成多步 tool loop，暴�
 
 设置页提供「从服务获取模型列表」按钮，仅在点击时使用当前未保存的 provider/baseUrl/apiKey 请求服务，不逐模型探测、不调用推理。支持 OpenAI/OpenAI-compatible 的 `{baseUrl}/models`、Anthropic `/v1/models`（官方 version/header，最多 5 页）；默认 endpoint 与 provider 对齐，尾部 `/v1` 不重复添加。请求总超时 10 秒、总响应 1 MiB、最多 500 个候选，达到分页上限会提示手填补充。
 
-成功仅填充草稿 `models`，原默认模型若缺失则补回；必须手动保存才生效，不切换正在运行的会话。失败保留原列表，可继续在 JSON 手动填写。新密钥沿用现有 transit seal，密钥占位符由服务端解密持久化 key；仅相同 endpoint 可复用占位凭据，修改 endpoint 后需重新输入密钥。接口复用现有鉴权/origin 保护，返回仅包含候选 id/name 和截断标记，不返回服务错误或凭据。
+在表单或 JSON 中更改 `provider`、`baseUrl` 或 `apiKey` 会立即清空草稿中的模型列表和默认模型。改回原值也不会自动恢复；取消并放弃修改后，重新打开设置可看到上次保存的配置。请先配置连接，再获取模型列表或手动添加自定义模型，选定默认模型后保存。
+
+获取成功后，服务返回的列表替换草稿中的 `models`，仅当列表包含当前默认模型时保留选择。获取失败不改变当前草稿。保存前不会更新持久化配置或切换正在运行的会话。新密钥沿用现有 transit seal，密钥占位符由服务端解密持久化 key；仅相同 endpoint 可复用占位凭据，修改 endpoint 后需重新输入密钥。接口复用现有鉴权/origin 保护，返回仅包含候选 id/name 和截断标记，不返回服务错误或凭据。
 
 Host 仅通过 `MSINSIGHT_NATIVE_CONFIG_PATH` 指向其可写配置（不传递模型或 Tool schema）；Native 启动时读取目录，凭据仍通过原有私有进程环境传递。ACP `session/new` / `session/load` 返回 `id: "model"`、`category: "model"`、`type: "select"`、`currentValue` 和 `options: [{value, name}]`。Composer 复用已有模型选择器，调用：
 

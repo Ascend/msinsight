@@ -81,11 +81,23 @@ jest.mock('../../hooks/useChatState', () => ({
     useChatState: jest.fn(),
 }));
 
-jest.mock('../../components/JsonEditor', () => ({
-    JsonEditor: ({ ariaLabel, onChange, value }: any) => (
-        <textarea aria-label={ariaLabel} onChange={(event) => onChange(event.target.value)} value={value} />
-    ),
-}));
+// Jest 27 resolves this dependency to ESM. The headless editor tests don't move by grapheme.
+jest.mock('@marijn/find-cluster-break', () => ({}), { virtual: true });
+
+jest.mock('@uiw/react-codemirror', () => {
+    const editor = jest.requireActual('@uiw/react-codemirror');
+    return {
+        ...editor,
+        __esModule: true,
+        default: ({ 'aria-label': label, onChange, value, extensions }: any) => (
+            <textarea aria-label={label} value={value} onChange={(event) => {
+                const state = editor.EditorState.create({ doc: value, extensions });
+                const changes = { from: 0, to: state.doc.length, insert: event.target.value };
+                onChange(state.update({ changes }).newDoc.toString());
+            }} />
+        ),
+    };
+});
 
 const mockUseChatState = useChatState as jest.Mock;
 
@@ -556,9 +568,13 @@ test('native fields trim on blur and submit clean values even without a blur eve
     expect(url).toHaveValue('https://example.test/v1');
     fireEvent.change(key, { target: { value: '  updated-key  ' } });
     fireEvent.change(url, { target: { value: ' https://example.test/v2 ' } });
+    fireEvent.click(screen.getByLabelText('Default model'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Configure custom model' }));
+    fireEvent.change(screen.getByLabelText('Model ID'), { target: { value: 'manual' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add and select' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(mockSaveBuiltinAgentConfig).toHaveBeenCalledWith(expect.objectContaining({
-        apiKey: 'updated-key', baseUrl: 'https://example.test/v2',
+        apiKey: 'updated-key', baseUrl: 'https://example.test/v2', model: 'manual', models: [{ id: 'manual', name: 'manual' }],
     })));
 });
 
@@ -599,8 +615,10 @@ test('script mode normalizes model IDs and connection fields without rewriting t
     expect(fetchBuiltinAgentModels).not.toHaveBeenCalled();
     expect(screen.getByText('The API key cannot contain whitespace.')).toBeVisible();
     fireEvent.change(editor, { target: { value: JSON.stringify(config) } });
+    expect(JSON.parse((editor as HTMLTextAreaElement).value)).toMatchObject({ model: '', models: [] });
+    fireEvent.change(editor, { target: { value: JSON.stringify(config) } });
     expect(editor).toHaveValue(JSON.stringify(config));
-    (fetchBuiltinAgentModels as jest.Mock).mockResolvedValueOnce({ models: [{ id: 'other' }], truncated: false });
+    (fetchBuiltinAgentModels as jest.Mock).mockResolvedValueOnce({ models: [{ id: 'my-model', name: 'My Model' }, { id: 'other' }], truncated: false });
     fireEvent.click(fetchModels);
     const expected = { provider: 'openai', model: 'my-model', apiKey: 'secret', baseUrl: 'https://example.test/v1' };
     await waitFor(() => expect(fetchModels).toBeEnabled());
@@ -1391,7 +1409,158 @@ test('settings save and reload keep the messages list untouched', async () => {
 });
 
 
-test('explicit model fetch uses unsaved settings, preserves default and marks the draft dirty without saving', async () => {
+test.each(['Base URL', 'API key', 'API Format'])('changing %s immediately clears only the draft; discard and reopen restore the catalog', async (field) => {
+    const models = [{ id: snapshot.builtinAgent.model, name: 'Original' }, { id: 'other', name: 'Other' }];
+    mockFetchAgentConfig.mockResolvedValue({ ...snapshot, builtinAgent: { ...snapshot.builtinAgent, models, apiKey: '******' } });
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'MS Insight_Native' }));
+    if (field === 'API Format') {
+        fireEvent.click(screen.getByLabelText(field));
+        fireEvent.click(await screen.findByRole('option', { name: 'Anthropic' }));
+    } else {
+        fireEvent.change(screen.getByLabelText(field), { target: { value: field === 'Base URL' ? 'https://new.test/v1' : 'updated-key' } });
+    }
+    expect(screen.getByLabelText('Default model')).toHaveTextContent('Select a model');
+    if (field === 'Base URL') {
+        expect(screen.getByLabelText('API key')).toHaveValue('');
+        fireEvent.change(screen.getByLabelText(field), { target: { value: snapshot.builtinAgent.baseUrl } });
+    }
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.click(screen.getByLabelText('Default model'));
+    expect(await screen.findByRole('button', { name: 'Configure custom model' })).toBeEnabled();
+    expect(screen.queryByRole('option')).not.toBeInTheDocument();
+    expect(fetchBuiltinAgentModels).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Don\'t save' }));
+    expect(mockSaveBuiltinAgentConfig).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Open settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'MS Insight_Native' }));
+    expect(screen.getByLabelText('Base URL')).toHaveValue(snapshot.builtinAgent.baseUrl);
+    expect(screen.getByLabelText('API key')).toHaveValue('******');
+    expect(screen.getByLabelText('API Format')).toHaveTextContent('OpenAI');
+    fireEvent.click(screen.getByLabelText('Default model'));
+    expect(await screen.findByRole('option', { name: 'Original' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('option', { name: 'Other' })).toBeInTheDocument();
+});
+
+test.each([
+    { baseUrl: '', clearKey: true },
+    { baseUrl: 'https://service.test/gateway', clearKey: true },
+    { baseUrl: 'https://service.test/gateway/v1/', clearKey: false },
+])('switching only API format compares the resolved endpoint for "$baseUrl"', async ({ baseUrl, clearKey }) => {
+    mockFetchAgentConfig.mockResolvedValue({ ...snapshot, builtinAgent: { ...snapshot.builtinAgent, baseUrl, apiKey: '******' } });
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'MS Insight_Native' }));
+    fireEvent.click(screen.getByLabelText('API Format'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Anthropic' }));
+    const key = screen.getByLabelText('API key');
+    expect(key).toHaveValue(clearKey ? '' : '******');
+    expect(screen.getByLabelText('Default model')).toHaveTextContent('Select a model');
+    const message = 'Enter an API key for the changed endpoint.';
+    if (clearKey) {
+        expect(screen.getByText(message)).toBeVisible();
+        fireEvent.change(key, { target: { value: '******' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Fetch models from service' }));
+        expect(key).toHaveAccessibleDescription(message);
+        expect(fetchBuiltinAgentModels).not.toHaveBeenCalled();
+        fireEvent.change(key, { target: { value: 'replacement-key' } });
+    }
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+    (fetchBuiltinAgentModels as jest.Mock).mockResolvedValueOnce({ models: [{ id: 'new-model' }], truncated: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Fetch models from service' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Fetch models from service' })).toBeEnabled());
+    expect(fetchBuiltinAgentModels).toHaveBeenCalledWith(expect.objectContaining({
+        provider: 'anthropic',
+        baseUrl,
+        apiKey: clearKey ? 'replacement-key' : '******',
+    }));
+});
+
+test('JSON format changes clear saved placeholders but preserve an explicitly supplied key', async () => {
+    const builtinAgent = { ...snapshot.builtinAgent, baseUrl: 'https://service.test', apiKey: '******' };
+    mockFetchAgentConfig.mockResolvedValue({ ...snapshot, builtinAgent });
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'MS Insight_Native' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Script configuration' }));
+    const editor = await screen.findByRole('textbox', { name: 'Script configuration' }) as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: JSON.stringify({ ...JSON.parse(editor.value), provider: 'anthropic' }) } });
+    expect(JSON.parse(editor.value)).toMatchObject({ apiKey: '', model: '', models: [] });
+    expect(screen.getByText('Enter an API key for the changed endpoint.')).toBeVisible();
+    fireEvent.change(editor, { target: { value: JSON.stringify({ ...JSON.parse(editor.value), provider: 'openai', apiKey: 'replacement-key' }) } });
+    expect(JSON.parse(editor.value).apiKey).toBe('replacement-key');
+});
+
+test('equivalent connection edits keep the model and the saved credential placeholder', async () => {
+    mockFetchAgentConfig.mockResolvedValue({ ...snapshot, builtinAgent: { ...snapshot.builtinAgent, apiKey: '******' } });
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'MS Insight_Native' }));
+    fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: ` ${snapshot.builtinAgent.baseUrl}/ ` } });
+    fireEvent.blur(screen.getByLabelText('Base URL'));
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: ' ****** ' } });
+    fireEvent.blur(screen.getByLabelText('API key'));
+    expect(screen.getByLabelText('Default model')).toHaveTextContent(snapshot.builtinAgent.model);
+    expect(screen.getByLabelText('API key')).toHaveValue('******');
+});
+
+test('editing the connection in JSON clears the catalog through further edits and form switches', async () => {
+    mockFetchAgentConfig.mockResolvedValue({ ...snapshot, builtinAgent: { ...snapshot.builtinAgent, apiKey: '******' } });
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'MS Insight_Native' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Script configuration' }));
+    const editor = await screen.findByRole('textbox', { name: 'Script configuration' }) as HTMLTextAreaElement;
+    const next = { ...JSON.parse(editor.value), baseUrl: 'https://new.test/v1' };
+    fireEvent.change(editor, { target: { value: JSON.stringify(next) } });
+    expect(JSON.parse(editor.value)).toMatchObject({ apiKey: '', model: '', models: [] });
+    fireEvent.change(editor, { target: { value: JSON.stringify({ ...JSON.parse(editor.value), apiKey: 'new-key' }) } });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('tab', { name: 'Form configuration' }));
+    expect(screen.getByLabelText('Default model')).toHaveTextContent('Select a model');
+    expect(screen.getByLabelText('API key')).toHaveValue('new-key');
+    expect(fetchBuiltinAgentModels).not.toHaveBeenCalled();
+});
+
+test('a late response cannot repopulate the cleared draft after the URL changes and reverts', async () => {
+    let finishFetch: (result: unknown) => void = () => {};
+    (fetchBuiltinAgentModels as jest.Mock).mockReturnValueOnce(new Promise((resolve) => { finishFetch = resolve; }));
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'MS Insight_Native' }));
+    fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://first.test/v1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Fetch models from service' }));
+    fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://second.test/v1' } });
+    fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://first.test/v1' } });
+    expect(screen.getByRole('button', { name: 'Fetch models from service' })).toBeEnabled();
+    await act(async () => { finishFetch({ models: [{ id: 'stale' }], truncated: false }); });
+    fireEvent.click(screen.getByLabelText('Default model'));
+    expect(await screen.findByRole('button', { name: 'Configure custom model' })).toBeEnabled();
+    expect(screen.queryByRole('option')).not.toBeInTheDocument();
+});
+
+test('after a failed fetch on a new service only the explicitly saved custom model survives reopening', async () => {
+    (fetchBuiltinAgentModels as jest.Mock).mockRejectedValueOnce(new Error('offline'));
+    await openSettings();
+    fireEvent.click(screen.getByRole('button', { name: 'MS Insight_Native' }));
+    fireEvent.change(screen.getByLabelText('Base URL'), { target: { value: 'https://new.test/v1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Fetch models from service' }));
+    await screen.findByText(/Could not fetch models/);
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.click(screen.getByLabelText('Default model'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Configure custom model' }));
+    fireEvent.change(screen.getByLabelText('Model ID'), { target: { value: 'manual' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add and select' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByLabelText('Base URL')).not.toBeInTheDocument());
+    const saved = await mockSaveBuiltinAgentConfig.mock.results[0].value;
+    mockFetchAgentConfig.mockResolvedValueOnce(saved.snapshot);
+    fireEvent.click(screen.getByRole('button', { name: 'Open settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'MS Insight_Native' }));
+    expect(screen.getByLabelText('Base URL')).toHaveValue('https://new.test/v1');
+    fireEvent.click(screen.getByLabelText('Default model'));
+    expect(await screen.findByRole('option', { name: 'manual' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+});
+
+test('explicit model fetch uses unsaved settings and requires a new selection without saving', async () => {
     await openSettings();
     fireEvent.click(screen.getByRole('button', { name: 'MS Insight_Native' }));
     const fetchButton = await screen.findByRole('button', { name: 'Fetch models from service' });
@@ -1404,8 +1573,9 @@ test('explicit model fetch uses unsaved settings, preserves default and marks th
     fireEvent.click(screen.getByLabelText('Default model'));
     expect(await screen.findByRole('option', { name: 'New Model' })).toBeInTheDocument();
     expect(fetchBuiltinAgentModels).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'unsaved-test-key', baseUrl: 'https://example.test/v1' }));
-    expect(screen.getByLabelText('Default model')).toHaveTextContent(snapshot.builtinAgent.model);
-    expect(screen.getByRole('option', { name: snapshot.builtinAgent.model })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByLabelText('Default model')).toHaveTextContent('Select a model');
+    expect(screen.queryByRole('option', { name: snapshot.builtinAgent.model })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(screen.queryByRole('list')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('option', { name: 'New Model' }));
     expect(screen.getByLabelText('Default model')).toHaveTextContent('New Model');
@@ -1488,7 +1658,7 @@ test('custom model dialog rejects blanks, cancels without changes and deduplicat
     expect(mockSaveBuiltinAgentConfig).not.toHaveBeenCalled();
 });
 
-test('refreshing the catalog retains the custom default and its display name without saving', async () => {
+test('refreshing the catalog drops a custom default missing from the service response', async () => {
     mockFetchAgentConfig.mockResolvedValue({ ...snapshot, activeAgentName: 'msinsight-native', builtinAgent: {
         ...snapshot.builtinAgent, model: 'custom-default', models: [{ id: 'custom-default', name: 'Custom display name' }],
     } });
@@ -1496,10 +1666,11 @@ test('refreshing the catalog retains the custom default and its display name wit
     render(<AgentSettingsDialog open />);
     fireEvent.click(await screen.findByRole('button', { name: 'Fetch models from service' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Fetch models from service' })).toBeEnabled());
-    expect(screen.getByLabelText('Default model')).toHaveTextContent('Custom display name');
+    expect(screen.getByLabelText('Default model')).toHaveTextContent('Select a model');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     fireEvent.click(screen.getByLabelText('Default model'));
-    expect(await screen.findByRole('option', { name: 'Custom display name' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('option', { name: 'Remote' })).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: 'Remote' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Custom display name' })).not.toBeInTheDocument();
     expect(mockSaveBuiltinAgentConfig).not.toHaveBeenCalled();
 });
 
@@ -1543,7 +1714,7 @@ test('failed model fetch preserves the original list and clean state', async () 
 
 test('save failure after fetching leaves unsaved candidates available for retry', async () => {
     (fetchAgentConfig as jest.Mock).mockResolvedValue({ ...snapshot, activeAgentName: 'msinsight-native' });
-    (fetchBuiltinAgentModels as jest.Mock).mockResolvedValue({ models: [{ id: 'new-model', name: 'New Model' }], truncated: false });
+    (fetchBuiltinAgentModels as jest.Mock).mockResolvedValue({ models: [{ id: snapshot.builtinAgent.model }, { id: 'new-model', name: 'New Model' }], truncated: false });
     mockSaveBuiltinAgentConfig.mockRejectedValueOnce(new Error('Save failed'));
     render(<AgentSettingsDialog open />);
     fireEvent.click(await screen.findByRole('button', { name: 'Fetch models from service' }));

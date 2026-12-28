@@ -35,6 +35,7 @@ import { ApiRequestError, fetchAgentConfig, fetchBuiltinAgentModels, isBackendUn
 import { useChatState } from '../hooks/useChatState';
 import { showMessage } from './feedback/showMessage';
 import { isSecretEnvKey, SECRET_PLACEHOLDER } from '../secretFields';
+import { modelListEndpoint } from '../../shared/modelListEndpoint.mjs';
 import type { AgentConfigSaveResult, AgentConfigSnapshot, BuiltinAgentConfig } from '../types';
 import addIcon from '../icons/add.svg';
 import arrowDownIcon from '../icons/arrow-down.svg';
@@ -63,6 +64,31 @@ const trimBuiltinConfig = (config: BuiltinAgentConfig): BuiltinAgentConfig => ({
     baseUrl: config.baseUrl.trim(),
     apiKey: config.apiKey.trim(),
 });
+
+const connectionUrl = (url: string): string => url.trim().replace(/\/+$/, '');
+
+const sameModelEndpoint = (previous: BuiltinAgentConfig, provider: string, baseUrl: string): boolean => {
+    try {
+        return modelListEndpoint(previous.provider.trim(), previous.baseUrl).href === modelListEndpoint(provider.trim(), baseUrl).href;
+    } catch {
+        // A partially typed address cannot establish that a saved credential is safe to reuse.
+        return false;
+    }
+};
+
+type ConnectionFields = Partial<Record<'baseUrl' | 'provider' | 'apiKey', unknown>>;
+
+const connectionReset = (previous: BuiltinAgentConfig, next: ConnectionFields): Partial<BuiltinAgentConfig> | undefined => {
+    if (typeof next.baseUrl !== 'string' || typeof next.provider !== 'string' || typeof next.apiKey !== 'string') return;
+    const serviceChanged = connectionUrl(next.baseUrl) !== connectionUrl(previous.baseUrl) || next.provider.trim() !== previous.provider.trim();
+    if (!serviceChanged && next.apiKey.trim() === previous.apiKey.trim()) return;
+    const clearKey = serviceChanged && next.apiKey.trim() === SECRET_PLACEHOLDER && !sameModelEndpoint(previous, next.provider, next.baseUrl);
+    return {
+        model: '',
+        models: [],
+        ...(clearKey ? { apiKey: '' } : {}),
+    };
+};
 
 const JsonEditor = lazy(async () => {
     const module = await import('./JsonEditor');
@@ -954,6 +980,18 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
         return getExternalScriptConfig({ ...editingAgent, env: Object.fromEntries(envEntries) }, isCreatingAgent);
     };
 
+    const updateBuiltinDraft = (next: BuiltinAgentConfig): void => {
+        if (!snapshot) return;
+        const reset = connectionReset(snapshot.builtinAgent, next);
+        if (reset) {
+            // A response from the previous connection must not repopulate the cleared draft.
+            modelRequestRef.current += 1;
+            setFetchingModels(false);
+            setError(null);
+        }
+        setSnapshot((current) => current && { ...current, builtinAgent: { ...next, ...reset } });
+    };
+
     const applyScriptValue = (value: string): void => {
         if (isReadOnlyAgent) return;
         setScriptValue(value);
@@ -964,22 +1002,20 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
             if (isBuiltinSelected) {
                 if (['provider', 'model', 'baseUrl', 'apiKey'].some((key) => typeof config[key] !== 'string')) throw new Error(t('builtinJsonInvalid'));
                 const compactFields = validateCompactFields(config, t);
-                if (config.models !== undefined && (!Array.isArray(config.models) || !config.models.length || !config.models.every((item) =>
+                if (config.models !== undefined && (!Array.isArray(config.models) || !config.models.every((item) =>
                     item && typeof item === 'object' && typeof item.id === 'string' && item.id.trim()
                     && (item.name === undefined || (typeof item.name === 'string' && item.name.trim()))))) throw new Error(t('builtinJsonInvalid'));
                 const models = config.models as BuiltinAgentConfig['models'];
-                setSnapshot((current) => current ? ({
-                    ...current,
-                    builtinAgent: trimBuiltinConfig({
-                        ...current.builtinAgent,
-                        provider: config.provider as string,
-                        model: config.model as string,
-                        models: models?.map(({ id, name }) => ({ id: id.trim(), ...(name && { name: name.trim() }) })),
-                        baseUrl: config.baseUrl as string,
-                        apiKey: config.apiKey as string,
-                        ...compactFields,
-                    }),
-                }) : current);
+                if (!snapshot) return;
+                updateBuiltinDraft(trimBuiltinConfig({
+                    ...snapshot.builtinAgent,
+                    provider: config.provider as string,
+                    model: config.model as string,
+                    models: models?.map(({ id, name }) => ({ id: id.trim(), ...(name && { name: name.trim() }) })),
+                    baseUrl: config.baseUrl as string,
+                    apiKey: config.apiKey as string,
+                    ...compactFields,
+                }));
             } else {
                 const validEnv = config.env && typeof config.env === 'object' && !Array.isArray(config.env)
                     && Object.values(config.env).every((item) => typeof item === 'string');
@@ -1140,6 +1176,12 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
 
     const fieldErrors: Record<string, string> = {};
     const builtin = snapshot && trimBuiltinConfig(snapshot.builtinAgent);
+    const savedBuiltin = initialSnapshotRef.current?.builtinAgent;
+    const endpointChanged = isBuiltinSelected && builtin && savedBuiltin && !sameModelEndpoint(savedBuiltin, builtin.provider, builtin.baseUrl);
+    const showKeyHint = endpointChanged && savedBuiltin?.apiKey === SECRET_PLACEHOLDER && !builtin?.apiKey;
+    const keyHint = showKeyHint ? <div className="hint" role="status">{apiErrorMessage({ code: 'secret_endpoint_changed' })}</div> : null;
+    const saveDisabled = pendingPrompt || saving || fetchingModels || !hasUnsavedChanges || (isBuiltinSelected && !builtin?.model);
+    const modelHint = !builtinModelOptions.length ? t('modelListEmptyHint') : t('modelListDraftHint');
     if (isBuiltinSelected && builtin) {
         if (!builtin.provider) fieldErrors['builtin-provider'] = t('providerRequired');
         if (!builtin.model) fieldErrors['builtin-model'] = t('modelRequired');
@@ -1149,6 +1191,9 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
         if (!builtin.baseUrl) fieldErrors['builtin-base-url'] = t('baseUrlRequired');
         else if (/\s/.test(builtin.baseUrl)) fieldErrors['builtin-base-url'] = apiErrorMessage({ code: 'base_url_whitespace' });
         if (/\s/.test(builtin.apiKey)) fieldErrors['builtin-api-key'] = apiErrorMessage({ code: 'api_key_whitespace' });
+        if (builtin.apiKey === SECRET_PLACEHOLDER && endpointChanged) {
+            fieldErrors['builtin-api-key'] = apiErrorMessage({ code: 'secret_endpoint_changed' });
+        }
         const threshold = Number(builtin.autoCompactThreshold ?? 80);
         if (!Number.isSafeInteger(threshold) || threshold < 1 || threshold > 100) fieldErrors['builtin-compact-threshold'] = t('autoCompactThresholdInvalid');
     } else if (editingAgent && !isReadOnlyAgent) {
@@ -1238,7 +1283,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
         const id = isKey ? 'builtin-api-key' : 'builtin-base-url';
         const FieldInput = isKey ? PasswordInput : Input;
         const update = (value: string): void => {
-            setSnapshot((current) => current ? { ...current, builtinAgent: { ...current.builtinAgent, [field]: value } } : current);
+            if (snapshot) updateBuiltinDraft({ ...snapshot.builtinAgent, [field]: value });
         };
         return (
             <div className="row">
@@ -1251,6 +1296,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                         value={snapshot?.builtinAgent[field]}
                     />
                     {renderFieldError(id)}
+                    {isKey && keyHint}
                 </div>
             </div>
         );
@@ -1316,13 +1362,9 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
         try {
             const result = await fetchBuiltinAgentModels(requested);
             if (requestId !== modelRequestRef.current) return;
-            const models = [...result.models];
-            const defaultId = requested.model;
-            if (defaultId && !models.some((item) => item.id === defaultId)) {
-                const defaultModel = requested.models?.find((item) => item.id === defaultId);
-                models.unshift({ id: defaultId, name: defaultModel?.name ?? defaultId });
-            }
-            const builtinAgent = { ...requested, models };
+            const models = result.models;
+            const model = models.some((item) => item.id === requested.model) ? requested.model : '';
+            const builtinAgent = { ...requested, model, models };
             // Reject stale results if fields changed while the network request was pending.
             setSnapshot((current) => current && isEqual(current.builtinAgent, snapshot.builtinAgent)
                 ? { ...current, builtinAgent } : current);
@@ -1398,7 +1440,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
     };
 
     const handleSave = async (destination: SettingsNavigation = { type: 'close' }): Promise<void> => {
-        if (savingRef.current || fetchingModels || pendingPrompt || !hasUnsavedChanges) return;
+        if (savingRef.current || saveDisabled) return;
         setPendingNavigation(null);
         setError(null);
         setValidationAttempted(true);
@@ -1551,7 +1593,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                 footer={[
                     <Button key="cancel" onClick={() => setPendingNavigation(null)} size="small">{t('cancel')}</Button>,
                     <Button key="discard" onClick={discardAndNavigate} size="small">{t('discardChanges')}</Button>,
-                    <Button disabled={pendingPrompt || saving} key="save" onClick={() => { void handleSave(pendingNavigation); }} size="small" type="primary">{t('saveChanges')}</Button>,
+                    <Button disabled={saveDisabled} key="save" onClick={() => { void handleSave(pendingNavigation); }} size="small" type="primary">{t('saveChanges')}</Button>,
                 ]}
                 getContainer={false}
                 maskClosable={false}
@@ -1630,7 +1672,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                     <Button disabled={fetchingModels || saving || Boolean(scriptError)} onClick={() => { void handleFetchModels(); }} size="small">
                                         {fetchingModels ? t('fetchingModels') : t('fetchModelsFromService')}
                                     </Button>
-                                    <div className="hint">{t('modelListDraftHint')}</div>
+                                    {keyHint ?? <div className="hint">{modelHint}</div>}
                                 </div> : null}
                                 {configMode === 'form' ? <>
                                 {isCreatingAgent ? (
@@ -1663,7 +1705,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                                 { value: 'anthropic', label: 'Anthropic' },
                                             ]}
                                             value={snapshot.builtinAgent.provider}
-                                            onChange={(provider) => setSnapshot((current) => current ? ({ ...current, builtinAgent: { ...current.builtinAgent, provider } }) : current)}
+                                            onChange={(provider) => updateBuiltinDraft({ ...snapshot.builtinAgent, provider })}
                                         />
                                         {renderFieldError('builtin-provider')}
                                     </div>
@@ -1683,6 +1725,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                             disabled={saving || Boolean(pendingNavigation)}
                                             onBlur={() => setTouchedFields((current) => ({ ...current, 'builtin-model': true }))}
                                             options={builtinModelOptions} value={snapshot.builtinAgent.model}
+                                            placeholder={t('selectDefaultModel')}
                                             search={{ placeholder: t('searchModels'), noResultsText: t('noMatchingModels') }}
                                             topAction={{ label: t('configureCustomModel'), onClick: () => {
                                                 setCustomModelId('');
@@ -1693,7 +1736,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                         />
                                         {renderFieldError('builtin-model')}
                                     </div>
-                                    <div className="hint">{t('modelListDraftHint')}</div>
+                                    <div className="hint">{modelHint}</div>
                                 </div>
                                 <div className="row">
                                     <div className="model-field-header">
@@ -1844,7 +1887,13 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                                             </div>
                                         </div>
                                         <Suspense fallback={<div className="hint">{t('loadingEditor')}</div>}>
-                                            <JsonEditor ariaLabel={t('scriptConfig')} onChange={applyScriptValue} readOnly={saving || fetchingModels || isReadOnlyAgent} value={scriptValue} />
+                                            <JsonEditor
+                                                ariaLabel={t('scriptConfig')}
+                                                onChange={applyScriptValue}
+                                                fieldResets={isBuiltinSelected ? (config) => connectionReset(snapshot.builtinAgent, config) : undefined}
+                                                readOnly={saving || fetchingModels || isReadOnlyAgent}
+                                                value={scriptValue}
+                                            />
                                         </Suspense>
                                     </div>
                                     {scriptHasError && <div className="script-error" id="agent-script-error" role="alert">
@@ -1980,7 +2029,7 @@ export const AgentSettingsDialog = ({ trigger, open: controlledOpen, createOnOpe
                         </label>}
                         <div className="settings-footer-actions">
                             <Button disabled={saving} onClick={() => requestNavigation({ type: 'close' })} size="small" type="default">{t('cancel')}</Button>
-                            <Button disabled={pendingPrompt || saving || fetchingModels || !hasUnsavedChanges} onClick={() => { void handleSave(); }} size="small" type="primary">{saving ? t('saving') : t('save')}</Button>
+                            <Button disabled={saveDisabled} onClick={() => { void handleSave(); }} size="small" type="primary">{saving ? t('saving') : t('save')}</Button>
                         </div>
                     </div> : null}
                 </fieldset>
