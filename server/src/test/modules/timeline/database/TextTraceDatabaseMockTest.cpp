@@ -2026,7 +2026,7 @@ TEST_F(TextTraceDatabaseMockTest, TestQueryUnitsMetadataWithGroupNameValueWhenDb
         "('42506731', 'HCCL', 'NPU', 15);\n"
         "INSERT INTO \"main\".\"process\" (\"pid\", \"process_name\", \"label\", \"process_sort_index\") VALUES "
         "('42506539', 'AI Core Freq', 'NPU', 9);";
-    const std::string groupNameValue = "90.90.97.96%enp194s0f0_60008_8_1735556595505601";
+    const std::string groupNameValue = "192.0.2.3%eth0_50002_8_1700000000000003";
     const std::string threadData =
         "INSERT INTO \"main\".\"thread\" (\"track_id\", \"tid\", \"pid\", \"thread_name\", "
         "\"thread_sort_index\") VALUES (23, '3', '42506507', 'Stream 3', 3);\n"

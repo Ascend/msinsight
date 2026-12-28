@@ -520,7 +520,7 @@ MindStudio打开cluster结果后仅剩communication group 0，原本是4096p卡�
 
 ### 问题描述
 
-通过verl框架后训练Qwen3-32B模型，采集了一个步骤的性能数据(level1)，数据解析后整个文件大概80G左右，导入MindStudio Insight后，没有加载出可视化的性能解析数据，也没有相关报错 @x30025753 (肖遥)
+通过verl框架后训练Qwen3-32B模型，采集了一个步骤的性能数据(level1)，数据解析后整个文件大概80G左右，导入MindStudio Insight后，没有加载出可视化的性能解析数据，也没有相关报错
 
 ![a2-collection-data.png](figures/Import_Issues/large-file-import-1.png)
 

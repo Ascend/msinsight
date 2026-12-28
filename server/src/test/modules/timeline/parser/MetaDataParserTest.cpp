@@ -56,19 +56,19 @@ TEST_F(MetaDataParserTest, TestParserParallelGroupInfoByTextFailWithEmptyText) {
  * 测试解析parallel_group_info数据成功
  */
 TEST_F(MetaDataParserTest, TestParserParallelGroupInfoByTextReturnSuccess) {
-    std::string text = "{\"10.174.216.241%enp189s0f1_55000_0_1738895486152654\": {\"group_name\": \"default_group\", "
+    std::string text = "{\"192.0.2.1%eth0_50000_0_1700000000000001\": {\"group_name\": \"default_group\", "
                        "\"group_rank\": 0, \"global_ranks\": [0, 1, 2, 3, 4, 5, 6, 7]}, "
-                       "\"10.174.216.241%enp189s0f1_55000_0_1738895521183247\": {\"group_name\": \"dp\", "
+                       "\"192.0.2.1%eth0_50000_0_1700000000000005\": {\"group_name\": \"dp\", "
                        "\"group_rank\": 0, \"global_ranks\": [0, 2]}, "
-                       "\"10.174.216.241%enp189s0f1_55000_0_1738895510668950\": {\"group_name\": \"dp_cp\", "
+                       "\"192.0.2.1%eth0_50000_0_1700000000000006\": {\"group_name\": \"dp_cp\", "
                        "\"group_rank\": 0, \"global_ranks\": [0, 2]}, "
-                       "\"10.174.216.241%enp189s0f1_55000_0_1738895521237312\": {\"group_name\": \"cp\", "
+                       "\"192.0.2.1%eth0_50000_0_1700000000000007\": {\"group_name\": \"cp\", "
                        "\"group_rank\": 0, \"global_ranks\": [0]}, "
-                       "\"10.174.216.241%enp189s0f1_55000_0_1738895511513392\": {\"group_name\": \"mp\", "
+                       "\"192.0.2.1%eth0_50000_0_1700000000000008\": {\"group_name\": \"mp\", "
                        "\"group_rank\": 0, \"global_ranks\": [0, 1, 4, 5]}, "
-                       "\"10.174.216.241%enp189s0f1_55000_0_1738895521288624\": {\"group_name\": "
+                       "\"192.0.2.1%eth0_50000_0_1700000000000009\": {\"group_name\": "
                        "\"mp_exp\", \"group_rank\": 0, \"global_ranks\": [0, 1, 4, 5]}, "
-                       "\"10.174.216.241%enp189s0f1_55000_0_1738895506630464\": "
+                       "\"192.0.2.1%eth0_50000_0_1700000000000010\": "
                        "{\"group_name\": \"tp\", \"group_rank\": 0, \"global_ranks\": [0, 1]}}";
     std::vector<ParallelGroupInfo> res = MetaDataParser::ParserParallelGroupInfoByText(text);
     const int seven = 7;

@@ -37,11 +37,8 @@ class PerformanceResult:
 
 
 class EmailSender:
-    def __init__(self, sender, username, passwd, receivers):
-        self.sender = sender
-        self.username = username
-        self.passwd = passwd
-        self.receivers = receivers
+    def __init__(self, config):
+        self.config = config
 
     @staticmethod
     def generate_email_content(test_results):
@@ -53,8 +50,10 @@ class EmailSender:
         count_fail = count_all - count_pass
         pass_rate = 100 if count_all == 0 else round(count_pass * 100 / count_all, 2)
         test_time = datetime.now(tz=timezone.utc).strftime("%Y-%m-%d")
-        subject = f'[MindStudio-Insight][master] 每日性能用例测试报告_{test_time} ' \
-                  f'(Total: {count_all} Fail: {count_fail} Pass: {count_pass})'
+        subject = (
+            f'[MindStudio-Insight][master] 每日性能用例测试报告_{test_time} '
+            f'(Total: {count_all} Fail: {count_fail} Pass: {count_pass})'
+        )
         email = {}
         email.update({'subject': subject})
         if not test_results:
@@ -102,14 +101,14 @@ class EmailSender:
     def send(self, subject, html_content, attachment_path, receivers, cc_list):
         message = MIMEMultipart()
         message['Subject'] = Header(subject, 'utf-8')
-        message['From'] = self.sender
+        message['From'] = self.config.sender
         message['To'] = ', '.join(receivers)
         message['Cc'] = ', '.join(cc_list)
 
         content = MIMEText(html_content, _subtype='html', _charset='utf-8')
         message.attach(content)
 
-        smtp_obj = smtplib.SMTP('smtp.huawei.com')
-        smtp_obj.login(self.username, self.passwd)
-        smtp_obj.sendmail(self.sender, receivers + cc_list, message.as_string())
+        smtp_obj = smtplib.SMTP(self.config.smtp_host)
+        smtp_obj.login(self.config.username, self.config.passwd)
+        smtp_obj.sendmail(self.config.sender, receivers + cc_list, message.as_string())
         smtp_obj.quit()

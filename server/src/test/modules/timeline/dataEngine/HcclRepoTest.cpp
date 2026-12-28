@@ -99,7 +99,7 @@ class HcclRepoTest : public ::testing::Test {
             "INSERT INTO \"main\".\"ENUM_HCCL_TRANSPORT_TYPE\" (\"id\", \"name\") VALUES (2, 'LOCAL');";
         DatabaseTestCaseMockUtil::InsertData(db, transInsert);
         std::string strInsert = "INSERT INTO \"main\".\"STRING_IDS\" (\"id\", \"value\") VALUES (319, 'kkkk'), (379, "
-                                "'172.16.4.45%eth0_64000_0_1739179801171386');";
+                                "'192.0.2.2%eth0_50001_0_1700000000000002');";
         DatabaseTestCaseMockUtil::InsertData(db, strInsert);
         dependency.taskTableMock = std::make_unique<TaskTableMock>();
         dependency.taskTableMock->SetDb(db);
@@ -118,7 +118,7 @@ class HcclRepoTest : public ::testing::Test {
     }
 
     void TestMockGroupInfoCache() const {
-        std::vector<ParallelGroupInfo> infos = {{"172.16.4.45%eth0_64000_0_1739179801171386", "tp", {"0", "5", "6"}}};
+        std::vector<ParallelGroupInfo> infos = {{"192.0.2.2%eth0_50001_0_1700000000000002", "tp", {"0", "5", "6"}}};
         MetaDataCacheManager::Instance().AddParallelGroupInfo(infos);
     }
 };

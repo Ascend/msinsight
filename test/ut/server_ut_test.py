@@ -26,7 +26,8 @@ import platform
 import subprocess
 import sys
 from datetime import datetime, timezone
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from email_sender import read_email_config, EmailSender, ReadEmailConfigException
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
@@ -44,14 +45,16 @@ class Const:
 
 def exec_command(command, path, stage_name):
     logging.basicConfig(level=logging.INFO)
-    process = subprocess.Popen(command, cwd=path, stdout=subprocess.PIPE)
-    for line in iter(process.stdout.readline, b''):
-        logging.info('[%s]%s', stage_name, line.decode('utf-8').strip())
-    try:
-        process.communicate(timeout=600)
-    except ValueError or TimeoutError:
-        logging.error('[%s]Failed to execute %s due to timeout or wrong input.', stage_name, ' '.join(command))
-        return 1
+    with subprocess.Popen(command, cwd=path, stdout=subprocess.PIPE) as process:
+        for line in iter(process.stdout.readline, b''):
+            logging.info('[%s]%s', stage_name, line.decode('utf-8').strip())
+        try:
+            process.communicate(timeout=600)
+        except (ValueError, subprocess.TimeoutExpired):
+            process.kill()
+            process.communicate()
+            logging.error('[%s]Failed to execute %s due to timeout or wrong input.', stage_name, ' '.join(command))
+            return 1
     if process.returncode != 0:
         logging.error('[%s]Failed to execute %s.', stage_name, ' '.join(command))
     return process.returncode
@@ -63,12 +66,12 @@ def send_email(result=False):
         logging.error('Email config file is not existed')
         return 1
     try:
-        sender, username, passwd, receivers = read_email_config(Const.EMAIL_CONFIG_FILE)
-    except ReadEmailConfigException:
-        logging.error('Email config file is not existed')
+        config = read_email_config(Const.EMAIL_CONFIG_FILE)
+    except ReadEmailConfigException as e:
+        logging.error(e.msg or 'Failed to get email config.')
         return 1
 
-    email_sender = EmailSender(sender, username, passwd, receivers)
+    email_sender = EmailSender(config)
     test_time = datetime.now(tz=timezone.utc).strftime("%Y-%m-%d")
     subject = f'[MindStudio-Insight][master]每日DT用例测试报告({platform.system()})_{test_time}_result:{result}'
     if result:
@@ -118,7 +121,7 @@ def main():
         logging.info('Success to run ut test')
 
     # package log file and send email with result
-    ret = send_email(True if ret == 0 else False)
+    ret = send_email(ret == 0)
     if ret != 0:
         logging.error('Failed to send email')
         return 1
@@ -126,6 +129,7 @@ def main():
 
 
 if __name__ == "__main__":
-    logging.basicConfig(filename='server_ut_test.log', filemode='w', level=logging.INFO,
-                        format='%(levelname)s - %(message)s')
+    logging.basicConfig(
+        filename='server_ut_test.log', filemode='w', level=logging.INFO, format='%(levelname)s - %(message)s'
+    )
     sys.exit(main())

@@ -18,11 +18,13 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details.
 -------------------------------------------------------------------------
 """
+
 # # email send
 import configparser
 import logging
 import os
 import smtplib
+from dataclasses import dataclass, field
 from email import encoders
 from email.header import Header
 from email.mime.base import MIMEBase
@@ -36,16 +38,25 @@ class ReadEmailConfigException(Exception):
         super().__init__(self.msg)
 
 
+@dataclass
+class EmailConfig:
+    sender: str
+    username: str
+    passwd: str = field(repr=False)
+    receivers: list
+    smtp_host: str
+
+
 def read_email_config(config_file):
     config = configparser.ConfigParser()
     try:
-        with open(config_file, 'r') as f:
+        with open(config_file, 'r', encoding='utf-8') as f:
             config.read_file(f)
     except FileNotFoundError as e:
         logging.error('The email config file does not exist.')
         raise ReadEmailConfigException from e
     except Exception as e:
-        logging.error(f'Failed to read email config file: %s', e)
+        logging.error('Failed to read email config file: %s', e)
         raise ReadEmailConfigException from e
 
     email_config = 'email_config'
@@ -55,24 +66,24 @@ def read_email_config(config_file):
         sender = config.get(email_config, 'sender')
         receiver = config.get(email_config, 'receiver')
         receivers = receiver.split(',')
+        smtp_host = config.get(email_config, 'smtp_host', fallback='').strip()
     except Exception as e:
         raise ReadEmailConfigException from e
 
-    return sender, username, passwd, receivers
+    if not smtp_host:
+        raise ReadEmailConfigException('Set smtp_host in the [email_config] section of the email config file.')
+    return EmailConfig(sender, username, passwd, receivers, smtp_host)
 
 
 class EmailSender:
-    def __init__(self, sender, username, passwd, receivers):
-        self.sender = sender
-        self.username = username
-        self.passwd = passwd
-        self.receivers = receivers
+    def __init__(self, config):
+        self.config = config
 
     def send(self, subject, html_content, attachment_path):
         message = MIMEMultipart()
         message['Subject'] = Header(subject, 'utf-8')
-        message['From'] = self.sender
-        message['To'] = ', '.join(self.receivers)
+        message['From'] = self.config.sender
+        message['To'] = ', '.join(self.config.receivers)
         message['Cc'] = ''
 
         content = MIMEText(html_content, _subtype='html', _charset='utf-8')
@@ -86,8 +97,8 @@ class EmailSender:
                 part.add_header('Content-Disposition', f'attachment; filename={os.path.basename(attachment_path)}')
                 message.attach(part)
 
-        smtp_obj = smtplib.SMTP('smtp.huawei.com')
+        smtp_obj = smtplib.SMTP(self.config.smtp_host)
         smtp_obj.starttls()
-        smtp_obj.login(self.username, self.passwd)
-        smtp_obj.sendmail(self.sender, self.receivers, message.as_string())
+        smtp_obj.login(self.config.username, self.config.passwd)
+        smtp_obj.sendmail(self.config.sender, self.config.receivers, message.as_string())
         smtp_obj.quit()

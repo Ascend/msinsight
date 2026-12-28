@@ -18,26 +18,20 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details.
 -------------------------------------------------------------------------
 """
+
 # run server performance test script
-import configparser
 import csv
 import logging
 import os
 import platform
-import stat
 import subprocess
 import sys
 
-from email_sender import EmailSender, PerformanceResult
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+from email_sender import ReadEmailConfigException, read_email_config
+from performance.email_sender import EmailSender, PerformanceResult
 
-SCRIPT_PATH = os.path.realpath(__file__)
-PROJECT_PATH = os.path.dirname(os.path.dirname(os.path.dirname(SCRIPT_PATH)))
-
-
-class ReadEmailConfigException(Exception):
-    def __init__(self, msg=''):
-        self.msg = msg
-        super().__init__(self.msg)
+PROJECT_PATH = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
 
 class Const:
@@ -58,37 +52,17 @@ class Const:
 
 def exec_command(cmd, workspace):
     logging.info('Execute %s in the %s', cmd, workspace)
-    proc = subprocess.Popen(cmd, cwd=workspace, stdout=subprocess.PIPE)
-    for line in iter(proc.stdout.readline, b''):
-        logging.info(line.decode('utf-8').strip())
-    proc.communicate(timeout=6000)
-    return proc.returncode
-
-
-def read_email_config():
-    config = configparser.ConfigParser()
-    config_file = os.path.join(os.path.expanduser('~'), '.email_config')
-    try:
-        with open(config_file, 'r') as f:
-            config.read_file(f)
-    except FileNotFoundError as e:
-        logging.error('The email config file does not exist.')
-        raise ReadEmailConfigException from e
-    except Exception as e:
-        logging.error(f'Failed to read email config file: %s', e)
-        raise ReadEmailConfigException from e
-
-    email_config = 'email_config'
-    try:
-        username = config.get(email_config, 'username')
-        passwd = config.get(email_config, 'passwd')
-        sender = config.get(email_config, 'sender')
-        receiver = config.get(email_config, 'receiver')
-        receivers = receiver.split(',')
-    except Exception as e:
-        raise ReadEmailConfigException from e
-
-    return EmailSender(sender, username, passwd, receivers)
+    with subprocess.Popen(cmd, cwd=workspace, stdout=subprocess.PIPE) as proc:
+        for line in iter(proc.stdout.readline, b''):
+            logging.info(line.decode('utf-8').strip())
+        try:
+            proc.communicate(timeout=6000)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            logging.error('Command timed out: %s', cmd)
+            return 1
+        return proc.returncode
 
 
 def send_email():
@@ -111,9 +85,11 @@ def send_email():
         return 1
 
     try:
-        email_sender = read_email_config()
+        config_file = os.path.join(os.path.expanduser('~'), '.email_config')
+        config = read_email_config(config_file)
+        email_sender = EmailSender(config)
         results_list = []
-        with open(result_file, newline='') as csvfile:
+        with open(result_file, newline='', encoding='utf-8') as csvfile:
             reader = csv.reader(csvfile, delimiter=',', quotechar='"')
             header = next(reader)
             if header != Const.RESULT_FILE_HEADER:
@@ -123,10 +99,10 @@ def send_email():
                 one = PerformanceResult(row[0], row[1], row[2], row[3], row[4], row[5])
                 results_list.append(one)
         content = email_sender.generate_email_content(results_list)
-        email_sender.send(content.get('subject'), content.get('html_content'), '', email_sender.receivers, [])
+        email_sender.send(content.get('subject'), content.get('html_content'), '', config.receivers, [])
         return 0
-    except ReadEmailConfigException:
-        logging.error('Failed to get email config.')
+    except ReadEmailConfigException as e:
+        logging.error(e.msg or 'Failed to get email config.')
         return 1
 
 

@@ -683,9 +683,9 @@ TEST_F(DbTraceDatabaseTest2, TestQueryUnitsMetadataWhenPlaneTrackExistVersion_1_
         "\"groupName\", \"opId\", \"relay\", \"retry\", \"dataType\", \"algType\", \"count\", \"opType\", \"waitNs\", "
         "\"deviceId\") "
         "VALUES (6, 1729773871230644118, 1729773871230661178, 144529, 8, 1, 0, 0, 4, 9, 1, 10, 726280, 7);";
-    const std::string groupNameValue = "90.90.97.96%enp194s0f0_60008_8_1735556595505601";
+    const std::string groupNameValue = "192.0.2.3%eth0_50002_8_1700000000000003";
     const std::string stringIdsInsertSql = "INSERT INTO \"STRING_IDS\" (\"id\",\"value\") "
-                                           "VALUES (8, '90.90.97.96%enp194s0f0_60008_8_1735556595505601');";
+                                           "VALUES (8, '192.0.2.3%eth0_50002_8_1700000000000003');";
     DatabaseTestCaseMockUtil::InsertData(db, taskTableInsert);
     DatabaseTestCaseMockUtil::InsertData(db, commucationInfoInsertSql);
     DatabaseTestCaseMockUtil::InsertData(db, commucationOpInsertSql);
@@ -740,9 +740,9 @@ TEST_F(DbTraceDatabaseTest2, TestQueryUnitsMetadataWhenPlaneTrackIsWrongVersion_
         "\"groupName\", \"opId\", \"relay\", \"retry\", \"dataType\", \"algType\", \"count\", \"opType\", \"waitNs\", "
         "\"deviceId\") "
         "VALUES (6, 1729773871230644118, 1729773871230661178, 144529, 8, 1, 0, 0, 4, 9, 1, 10, 726280, 7);";
-    const std::string groupNameValue = "90.90.97.96%enp194s0f0_60008_8_1735556595505601";
+    const std::string groupNameValue = "192.0.2.3%eth0_50002_8_1700000000000003";
     const std::string stringIdsInsertSql = "INSERT INTO \"STRING_IDS\" (\"id\",\"value\") "
-                                           "VALUES (8, '90.90.97.96%enp194s0f0_60008_8_1735556595505601');";
+                                           "VALUES (8, '192.0.2.3%eth0_50002_8_1700000000000003');";
     DatabaseTestCaseMockUtil::InsertData(db, taskTableInsert);
     DatabaseTestCaseMockUtil::InsertData(db, commucationInfoInsertSql);
     DatabaseTestCaseMockUtil::InsertData(db, commucationOpInsertSql);
@@ -2245,7 +2245,7 @@ TEST_F(DbTraceDatabaseTest2, TestQueryEventsView4OSRT) {
 }
 
 TEST_F(DbTraceDatabaseTest2, TestIsValidGroupNameValueSuccess) {
-    const std::string groupNameValue = "10.170.22.98%enp67s0f5_60000_0_1708156014257149";
+    const std::string groupNameValue = "192.0.2.4%eth0_50003_0_1700000000000004";
     const bool res = Dic::Protocol::TraceDatabaseHelper::IsValidHCCLGroupNameValue(groupNameValue);
     EXPECT_EQ(res, true);
 }
