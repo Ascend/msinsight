@@ -36,6 +36,7 @@ import { modelDisplayOptions, type ModelOption } from '../modelDisplayName';
 import { CommandChip, CompletionIcon, findLeadingCompletion, getCompletionItems, type CompletionItem } from './CommandChip';
 import { atomicRange } from '../selectionText';
 import { SelectionOverlay } from './SelectionChips';
+import { GuideLabel } from './GuideLabel';
 import { AgentSelect } from './AgentSelect';
 
 const Container = styled.div`
@@ -657,7 +658,7 @@ export const Composer = (): JSX.Element => {
     const { t } = useTranslation('insightWebAgent');
     const {
         composerChips = [], hasDraftChips, composition, undoSelectionEdit, redoSelectionEdit, canUndoSelection, canRedoSelection, recoverSelection, checkingAcceptance,
-        sessionLoading, sessionLoadFailed, setEffort, updatingConfig,
+        sessionLoading, sessionLoadFailed, setEffort, updatingConfig, welcomeGuide, selectWelcomePrompt,
         activeAgentName, agentInfo, addImages, availableCommands, availableSkills, browsingInputHistory, moveInputHistory, cancelMessage, clearQueuedPrompts, composerRef, configOptions, configOptionsLoading, contextUsage, currentSessionId, images, input, pendingPrompt, queuedCount, queuedPrompts, removeImage, removeQueuedPrompt, sendMessage, setInput, setMode, setModel,
     } = useChatState();
     const [typedDuringReply, setTypedDuringReply] = useState(false);
@@ -753,7 +754,7 @@ export const Composer = (): JSX.Element => {
             menu.scrollTop = item.offsetTop + item.offsetHeight - menu.clientHeight;
         }
     }, [activeCommandIndex, commandMatchesKey]);
-    const hasDraft = Boolean(input.trim() || images.length);
+    const hasDraft = Boolean(welcomeGuide || input.trim() || images.length);
     const showStop = pendingPrompt && !hasDraft;
     const markDraftEdited = (): void => {
         if (pendingPrompt) setTypedDuringReply(true);
@@ -886,6 +887,11 @@ export const Composer = (): JSX.Element => {
         const isPlainEnter = event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey;
         const imeKey = ime.shouldIgnoreShortcut(event);
         if (!imeKey && !isPlainEnter) composition?.flush();
+        if (welcomeGuide && !imeKey && event.key === 'Backspace' && event.currentTarget.selectionEnd === 0) {
+            event.preventDefault();
+            selectWelcomePrompt();
+            return;
+        }
         // Key code 229 alone does not mean a composition is in progress.
         if ((event.key === 'Backspace' || event.key === 'Delete') && prepareEdit(event.currentTarget, event.key)) {
             event.preventDefault();
@@ -1056,6 +1062,9 @@ export const Composer = (): JSX.Element => {
                             ))}
                         </div>
                     ) : null}
+                    {welcomeGuide && (
+                        <GuideLabel id={welcomeGuide.id} prompt={welcomeGuide.prompt} onRemove={() => selectWelcomePrompt()} />
+                    )}
                     <div className={composerChips.length ? 'draft-editor has-selections' : 'draft-editor'}>
                         {composerChips.length > 0 && <SelectionOverlay text={input} chips={composerChips} composer={composerRef} />}
                         <textarea

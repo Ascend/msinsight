@@ -23,8 +23,8 @@ const freeze = value => {
     return value;
 };
 
-export function selectionBlock(turn, { attachments, ambientContext, toolsAvailable }, messageId) {
-    if (!turn && !Object.keys(ambientContext).length) return;
+export function selectionBlock(turn, { attachments, ambientContext, toolsAvailable }, messageId, keepMessageId = false) {
+    if (!turn && !keepMessageId && !Object.keys(ambientContext).length) return;
     const data = { messageId, ambientContext, attachments };
     if (turn) {
         const { immutableSelections, selectionTurnRef } = turn;

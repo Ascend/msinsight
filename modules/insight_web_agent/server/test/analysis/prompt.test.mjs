@@ -297,12 +297,33 @@ test("selection context follows preset and project resources and precedes user t
     assert.deepEqual(replay.content, prompt.slice(3));
 });
 
+for (const guideId of ["rag", "slow-card-analysis-assistant"]) {
+    test(`${guideId} survives ACP replay without selections and never labels identical follow-ups`, async t => {
+        const { chat, state, sent, rootDir } = await preparedChat(t);
+        const text = "Ask: question";
+        const guide = guideId === "rag" ? { ragGuide: true } : { promptPreset: guideId };
+        const accepted = await chat.prompt(text, { sessionId: "session", ...guide });
+        assert.equal(accepted.ok, true);
+        const restored = await createAnalysisRuntime({ rootDir, state });
+        t.after(() => restored.close());
+        const replay = filterHistoryMessages([{ role: "user", id: "acp-id", content: sent[0].prompt }]);
+        const [loaded, followUp, changed] = restored.store.hydrateMessages("external", accepted.sessionId, [
+            ...replay, { role: "user", id: "other", content: text }, { ...replay[0], content: "changed" },
+        ]);
+        assert.equal(loaded.guideId, guideId);
+        assert.equal(loaded.content[0].text, text);
+        assert.equal(loaded.inlineRefs, undefined);
+        assert.equal(followUp.guideId, undefined);
+        assert.equal(changed.guideId, undefined);
+    });
+}
+
 for (const text of ["", "  Why # /group/op?"]) {
     test(`selection messages survive ACP replay and store reload (body=${Boolean(text)})`, async t => {
         const { chat, state, sent, rootDir } = await preparedChat(t);
         const token = "# /group/op";
         const start = text.indexOf(token);
-        const input = { ...options(), attachments: [{ selectionId: "s", token, ...(text && { start, end: start + token.length }) }] };
+        const input = { ...options(), ragGuide: true, attachments: [{ selectionId: "s", token, ...(text && { start, end: start + token.length }) }] };
         const accepted = await chat.prompt(text, input);
         assert.equal(accepted.ok, true);
         const message = state.sessionContexts.get(accepted.sessionId).messages[0];
@@ -313,6 +334,7 @@ for (const text of ["", "  Why # /group/op?"]) {
         const replay = filterHistoryMessages([{ role: "user", id: "acp-id", content: sent[0].prompt }]);
         const [loaded] = restored.store.hydrateMessages("external", accepted.sessionId, replay);
         assert.equal(loaded.id, message.id);
+        assert.equal(loaded.guideId, "rag");
         assert.deepEqual(loaded.inlineRefs, JSON.parse(JSON.stringify(message.inlineRefs)));
     });
 }

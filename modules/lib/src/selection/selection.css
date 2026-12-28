@@ -38,7 +38,9 @@
 .insight-selection-drag-handle {
     display: grid;
     place-items: center;
-    flex: 0 0 20px;
+    /* Include the full handle in the popup's max-content width, even in older WebViews. */
+    width: 20px;
+    flex: none;
     height: 100%;
     border-radius: 4px;
     opacity: 0.65;

@@ -192,7 +192,11 @@ export const WelcomePanel = (): JSX.Element => {
                 <h1 className="welcome-title">{t('welcomeTitle')}</h1>
             </div>
             <div className="guide-list">
-                {guides.map((guide) => <button className="guide-card" key={guide.title} onClick={() => selectWelcomePrompt(t(guide.prompt), guide.promptPreset)} type="button">
+                {guides.map((guide) => <button className="guide-card" key={guide.title} type="button"
+                    onClick={() => selectWelcomePrompt({
+                        title: t(guide.title === 'ragGuideTitle' ? 'ragGuideLabel' : guide.title),
+                        prompt: t(guide.prompt),
+                    }, guide.promptPreset)}>
                     <img className="guide-icon" src={guide.icon} alt="" />
                     <div className="guide-copy">
                         <div className="guide-title">{t(guide.title)}</div>

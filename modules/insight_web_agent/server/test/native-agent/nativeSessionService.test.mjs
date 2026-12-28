@@ -284,10 +284,10 @@ const fp16 = id => ({
 
 for (const [text, offsets] of [["普通正文"], ["解释 FP16", []], ["\n# FP16 比较 # FP16", [1, 11]]]) {
     test(`Native keeps only user text after preset and project resources: ${text.trim()}`, async t => {
-        const { context, replayed, service, sessionId } = await nativeHistory(t);
+        const { root, context, replayed, service, sessionId } = await nativeHistory(t);
         const agent = "msinsight-native";
         const state = Object.assign(createRuntimeState(), { initialized: true, activeAgentName: agent });
-        const analysis = await createAnalysisRuntime({ state });
+        const analysis = await createAnalysisRuntime({ state, rootDir: root });
         t.after(() => analysis.close());
         const runtime = t.mock.method(context.aiRuntime, "runPrompt");
         const request = t.mock.fn(service.handleRequest);
@@ -324,9 +324,13 @@ for (const [text, offsets] of [["普通正文"], ["解释 FP16", []], ["\n# FP16
         const [, kind, body, id] = replayed[0];
         assert.equal(kind, "user_message_chunk");
         assert.equal(body, text);
-        assert.equal(id, accepted.messageId);
+        assert.equal(id, state.sessionContexts.get(sessionId).messages[0].id);
+        if (offsets) assert.equal(id, accepted.messageId);
+        const restored = await createAnalysisRuntime({ state, rootDir: root });
+        t.after(() => restored.close());
+        const [message] = restored.store.hydrateMessages(agent, sessionId, [{ id, role: "user", content: body }]);
+        assert.equal(message.guideId, options.promptPreset);
         if (offsets?.length) {
-            const [message] = analysis.store.hydrateMessages(agent, sessionId, [{ id, role: "user", content: body }]);
             assert.deepEqual(message.inlineRefs.map(ref => ref.start), offsets);
             for (const ref of message.inlineRefs) assert.equal(body.slice(ref.start, ref.end), token);
         }

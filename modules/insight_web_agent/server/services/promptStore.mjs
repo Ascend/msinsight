@@ -51,6 +51,7 @@ const list = value => Array.isArray(value) ? value : [];
 const entries = value => list(value).filter(item => Array.isArray(item) && typeof item[0] === "string");
 const hasRefs = turn => Array.isArray(turn?.inlineRefs) && turn.inlineRefs.length &&
     turn.inlineRefs.every(ref => ref && typeof ref === "object" && !Array.isArray(ref));
+const hasGuide = turn => ["memory-tuning-assistant", "slow-card-analysis-assistant", "rag"].includes(turn?.guideId);
 
 // Keep v1 read-only. The new document contains receipts and display tags, not prompt bodies or turn tokens.
 export async function createPromptStore({ filePath, now = Date.now } = {}) {
@@ -58,7 +59,8 @@ export async function createPromptStore({ filePath, now = Date.now } = {}) {
     const history = new Map();
     for (const [key, turns] of entries(saved.history)) {
         if (!Array.isArray(turns)) continue;
-        const valid = turns.filter(t => hasRefs(t) && typeof t.messageId === "string" && typeof t.textHash === "string");
+        const valid = turns.filter(t => (hasRefs(t) || hasGuide(t)) &&
+            typeof t.messageId === "string" && typeof t.textHash === "string");
         if (valid.length || !turns.length) history.set(key, valid);
     }
     const receipts = new Map();
@@ -143,12 +145,17 @@ export async function createPromptStore({ filePath, now = Date.now } = {}) {
         return task;
     }
 
-    function record(agent, sessionId, message, text) {
-        if (!message.inlineRefs?.length) return;
+    function record(agent, sessionId, message, text, sendId) {
+        if (!hasRefs(message) && !hasGuide(message)) return;
         const key = keyOf(agent, sessionId);
         const turns = history.get(key) ?? [];
-        turns.push({ messageId: message.id, textHash: textHash(text), inlineRefs: structuredClone(message.inlineRefs) });
+        turns.push({ messageId: message.id, textHash: textHash(text),
+            ...(hasRefs(message) && { inlineRefs: structuredClone(message.inlineRefs) }),
+            ...(hasGuide(message) && { guideId: message.guideId }),
+        });
         history.set(key, turns.slice(-500));
+        // Plain guide prompts have no receipt whose final write would flush the history.
+        if (!sendId && hasGuide(message)) return persist();
     }
 
     function hydrateMessages(agent, sessionId, messages) {
@@ -165,11 +172,13 @@ export async function createPromptStore({ filePath, now = Date.now } = {}) {
             const exact = turns.find(t => t.messageId === message.id);
             const item = exact ?? old.find(t => t?.turnIndex === turnIndex);
             const binding = exact ?? item?.binding;
-            if (!item?.inlineRefs?.length || (binding && binding.textHash !== digest)) return message;
+            if (!item || (binding && binding.textHash !== digest)) return message;
+            const restored = hasGuide(exact) ? { ...message, guideId: exact.guideId } : message;
+            if (!hasRefs(item)) return restored;
             try {
-                return { ...message, id: binding?.messageId ?? message.id, inlineRefs: projectSelection(item.inlineRefs) };
+                return { ...restored, id: binding?.messageId ?? message.id, inlineRefs: projectSelection(item.inlineRefs) };
             } catch {
-                return message;
+                return restored;
             }
         });
     }

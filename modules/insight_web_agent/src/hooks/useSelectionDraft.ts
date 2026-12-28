@@ -16,9 +16,10 @@ import type { SelectionContext } from '@insight/lib/selection/types';
 import { SelectionBridge } from '../bridge/selectionBridge';
 import { appendSelections, editSelectionText, refreshEvidence, type EditorValue } from '../selectionText';
 import { showMessage } from '../components/feedback/showMessage';
-import type { QueuedPrompt } from '../types';
+import type { QueuedPrompt, WelcomeGuide } from '../types';
 
 interface Draft extends EditorValue {
+    guide?: WelcomeGuide;
     promptPreset?: QueuedPrompt['promptPreset'];
     history?: { entries: string[]; index: number; sessionId?: string; agent?: string };
     uncertain?: QueuedPrompt;
@@ -61,6 +62,7 @@ interface DraftEditor {
     setDraft: (next: Draft) => void;
     setInput: (text: string, replacedRange?: [number, number]) => void;
     appendText: (snippet: string) => void;
+    setGuide: (guide?: WelcomeGuide, preset?: Draft['promptPreset']) => void;
     replace: (next: Draft) => void;
     consume: (expected?: Draft) => boolean;
     undoEdit: () => boolean;
@@ -84,13 +86,17 @@ export function reportSelectionError(error: unknown): void {
 }
 
 function recoverDraft(prompt: QueuedPrompt, context: SelectionContext | undefined, uncertain: boolean): Draft {
-    const { text, promptPreset, selection, selectionRevision } = prompt;
-    if (!selection) return { text, chips: [], promptPreset };
+    const { guide, promptPreset, selection, selectionRevision } = prompt;
+    const text = guide?.draftText ?? prompt.text;
+    if (!selection) return { text, chips: [], promptPreset, guide };
+    // The knowledge-base prefix exists only in the outgoing message.
+    const offset = prompt.text.length - text.length;
     const chips = selection.attachments.map((attachment, i) => ({
-        ...attachment, selection: selection.selections[i], compareRevision: selectionRevision ?? -1,
+        ...attachment, start: attachment.start - offset, end: attachment.end - offset,
+        selection: selection.selections[i], compareRevision: selectionRevision ?? -1,
     }));
     const value = context ? refreshEvidence({ text, chips }, context) : { text, chips };
-    return { ...value, promptPreset, uncertain: uncertain ? prompt : undefined };
+    return { ...value, promptPreset, guide, uncertain: uncertain ? prompt : undefined };
 }
 
 export function useSelectionDraft(composer: RefObject<HTMLTextAreaElement>, agent?: string, session?: string): DraftEditor {
@@ -135,7 +141,7 @@ export function useSelectionDraft(composer: RefObject<HTMLTextAreaElement>, agen
 
     const edit = useCallback((next: Draft): void => {
         const previous = current.current;
-        if (previous.chips.length || next.chips.length || undo.current.length || redo.current.length || pendingCaret.current !== undefined) {
+        if (previous.guide || next.guide || previous.chips.length || next.chips.length || undo.current.length || redo.current.length || pendingCaret.current !== undefined) {
             remember(undo.current, previous);
         }
         redo.current = [];
@@ -147,7 +153,10 @@ export function useSelectionDraft(composer: RefObject<HTMLTextAreaElement>, agen
         const browsing = base.history && base.history.sessionId === session && base.history.agent === agent;
         const cursor = composer.current?.value === text ? composer.current.selectionStart : undefined;
         const next = browsing ? { text, chips: [] } : editSelectionText(base, text, cursor, range);
-        return { text: next.text, chips: next.chips, promptPreset: next.text.trim() && !browsing ? base.promptPreset : undefined };
+        return {
+            text: next.text, chips: next.chips, guide: browsing ? undefined : base.guide,
+            promptPreset: !browsing && (base.guide || next.text.trim()) ? base.promptPreset : undefined,
+        };
     }, [agent, session, composer]);
 
     const composition = useMemo<DraftEditor['composition']>(() => {
@@ -253,7 +262,7 @@ export function useSelectionDraft(composer: RefObject<HTMLTextAreaElement>, agen
             const value = current.current;
             const next = appendSelections(value, items, context);
             pendingCaret.current = next.text.length;
-            edit({ ...next, promptPreset: value.promptPreset });
+            edit({ ...next, guide: value.guide, promptPreset: value.promptPreset });
         },
         update(context) {
             const refresh = (value: Draft): Draft => {
@@ -288,7 +297,7 @@ export function useSelectionDraft(composer: RefObject<HTMLTextAreaElement>, agen
         const separator = value.text && !/\s$/.test(value.text) && !/^\s/.test(snippet) ? '\n' : '';
         const text = value.text + separator + snippet;
         pendingCaret.current = text.length;
-        edit({ ...editSelectionText(value, text, text.length), promptPreset: value.promptPreset });
+        edit({ ...editSelectionText(value, text, text.length), guide: value.guide, promptPreset: value.promptPreset });
     }, [composition, edit]);
 
     function setInput(text: string, replacedRange?: [number, number]): void {
@@ -322,7 +331,7 @@ export function useSelectionDraft(composer: RefObject<HTMLTextAreaElement>, agen
 
     const restore = useCallback((prompt: QueuedPrompt, uncertain: boolean): void => {
         replace(recoverDraft(prompt, bridge.context, uncertain));
-        pendingCaret.current = prompt.text.length;
+        pendingCaret.current = current.current.text.length;
     }, [bridge, replace]);
 
     return {
@@ -334,6 +343,17 @@ export function useSelectionDraft(composer: RefObject<HTMLTextAreaElement>, agen
         setDraft,
         setInput,
         appendText,
+        setGuide(guide, promptPreset) {
+            composition.flush();
+            const { text, chips, guide: previous, history } = current.current;
+            pendingCaret.current = guide ? text.length : composer.current?.selectionEnd ?? text.length;
+            if (guide && !history && guide.title === previous?.title && guide.prompt === previous.prompt &&
+                promptPreset === current.current.promptPreset) {
+                setDraft({ ...current.current });
+                return;
+            }
+            edit({ text, chips, guide, promptPreset });
+        },
         replace,
         consume,
         recovery,

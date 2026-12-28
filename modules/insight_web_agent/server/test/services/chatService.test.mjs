@@ -593,6 +593,15 @@ const waitForPromptCall = async (calls, count) => {
     }
 };
 
+test("RAG guide is displayed without changing the question", async () => {
+    const { service, events, state } = createPromptTestService();
+    await service.prompt("Ask: question", { sessionId: "session-1", ragGuide: true });
+    await waitForPromptCompletion(state);
+    const user = events.find(event => event.type === "message_added" && event.message.role === "user").message;
+    assert.equal(user.guideId, "rag");
+    assert.equal(user.content[0].text, "Ask: question");
+});
+
 for (const promptPreset of ["memory-tuning-assistant", "slow-card-analysis-assistant"]) {
     test(`${promptPreset} attaches the Markdown to hidden system context without exposing it in messages`, async () => {
         const assistantPrompt = readFileSync(new URL(`../../../prompts/${promptPreset}.md`, import.meta.url), "utf8").trim();
@@ -614,6 +623,7 @@ for (const promptPreset of ["memory-tuning-assistant", "slow-card-analysis-assis
         assert.equal(prompt[1].resource.uri, "insight-hidden-context://project");
         assert.deepEqual(prompt.slice(2), [{ type: "text", text }]);
         const user = events.find((event) => event.type === "message_added" && event.message.role === "user").message;
+        assert.equal(user.guideId, promptPreset);
         assert.equal(user.content.length, 1);
         assert.equal(user.content[0].text, text);
         assert.equal(JSON.stringify(events).includes(JSON.stringify(assistantPrompt).slice(1, -1)), false);
@@ -622,6 +632,7 @@ for (const promptPreset of ["memory-tuning-assistant", "slow-card-analysis-assis
 
         await service.prompt("ordinary follow-up", { sessionId: "session-1" });
         await waitForPromptCompletion(state);
+        assert.equal(events.filter(event => event.message?.role === "user").at(-1).message.guideId, undefined);
         const next = calls.filter((call) => call.method === "session/prompt")[1].params.prompt;
         assert.equal(next.some((block) => ["insight-system-prompt://project", "insight-assistant-preset://project"].includes(block.resource?.uri)), false);
         assert.equal(JSON.stringify(next).includes("Host instructions"), false);

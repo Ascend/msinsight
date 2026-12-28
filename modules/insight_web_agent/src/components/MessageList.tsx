@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next';
 import type { ChatMessage, ConversationNotice, MessageContentBlock, PermissionDecision, ToolCallItem } from '../types';
 import { isReportTool } from '../artifacts';
 import { HistorySelections } from './SelectionChips';
+import { GuideLabel } from './GuideLabel';
 import { getUserPromptText } from '../userPromptText';
 import { ReportCard } from './ReportWorkspace';
 import arrowDownIcon from '../icons/arrow-down.svg';
@@ -1008,6 +1009,7 @@ const UserPromptCard = ({ message, completions }: { message: ChatMessage; comple
                 <div>
                     <div className="user-prompt-shell">
                         <div className="user-prompt-content" onWheel={handleWheel} ref={contentRef}>
+                            {message.guideId && <GuideLabel id={message.guideId} />}
                             {(text || message.inlineRefs?.length)
                                 ? <div className="user-prompt-text">
                                     {completion && <CommandChip item={completion} />}

@@ -41,7 +41,8 @@ import { subscribeEvents } from '../eventStream';
 import { showMessage } from '../components/feedback/showMessage';
 import { shouldPersistSessionExport } from '../env';
 import { useSelectionDraft, reportSelectionError } from './useSelectionDraft';
-import { freezeSelectionPrompt, refreshEvidence, type ComposerChip } from '../selectionText';
+import { editSelectionText, freezeSelectionPrompt, refreshEvidence, type ComposerChip } from '../selectionText';
+import type { GuideId, WelcomeGuide } from '../types';
 import { resolveAcceptance, sendSelectionPrompt, UnknownAcceptance, type ReceiptPrompt } from '../selectionSend';
 import { getUserPromptText } from '../userPromptText';
 import type { AgentCapabilities, AgentConfigSnapshot, AgentInfo, AgentServerItem, AppState, AvailableCapability, AvailableCommand, AvailableSkill, ChatMessage, ConfigOption, ConversationNotice, ContextUsage, ImageAttachment, MessageContentBlock, PermissionDecision, QueuedPrompt, RagStatus, ServerEvent, SessionItem, SessionRecord, SessionStatus } from '../types';
@@ -110,7 +111,8 @@ interface ChatStateValue {
     cancelMessage: () => Promise<void>;
     selectSession: (session: SessionItem) => Promise<void>;
     setInput: (value: string, replacedRange?: [number, number]) => void;
-    selectWelcomePrompt: (text: string, promptPreset?: QueuedPrompt['promptPreset']) => void;
+    welcomeGuide?: WelcomeGuide & { id: GuideId };
+    selectWelcomePrompt: (guide?: WelcomeGuide, promptPreset?: QueuedPrompt['promptPreset']) => void;
     composerRef: RefObject<HTMLTextAreaElement>;
     addImages: (images: ImageAttachment[]) => void;
     removeImage: (id: string) => void;
@@ -231,17 +233,6 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         return true;
     };
 
-    const [inputFocusRequest, setInputFocusRequest] = useState(0);
-    const selectWelcomePrompt = (text: string, promptPreset?: QueuedPrompt['promptPreset']): void => {
-        editor.replace({ text, promptPreset, chips: [] });
-        setInputFocusRequest((current) => current + 1);
-    };
-    useEffect(() => {
-        const textarea = composerRef.current;
-        if (!inputFocusRequest || !textarea) return;
-        textarea.focus();
-        textarea.setSelectionRange(textarea.value.length, textarea.value.length);
-    }, [inputFocusRequest]);
     const [images, setImages] = useState<ImageAttachment[]>([]);
     const projectRef = useRef(project);
     const projectViews = useRef(new Map<string, { sessionId?: string; draft: typeof draft; images: ImageAttachment[] }>());
@@ -825,7 +816,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         if (sessionId === stateRef.current.activeSessionId && (existingRecord?.loaded || existingRecord?.status === 'loading')) {
             return;
         }
-        setDraft({ ...liveDraft.current, history: undefined, promptPreset: undefined });
+        setDraft({ ...liveDraft.current, history: undefined, guide: undefined, promptPreset: undefined });
         setState(current => activateSession(current, sessionId));
         if (!existingRecord?.loaded) await restoreHistory(sessionId, agentName);
     };
@@ -959,10 +950,15 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         const entry = ready === draft ? history : undefined;
         if (!entry && ready.uncertain) return checkReceipt(ready.uncertain);
         const attached = !entry && ready.chips.length > 0;
-        const text = attached ? ready.text : (entry ? entry.entries[entry.index] : ready.text).trim();
+        const guide = entry ? undefined : ready.guide;
+        const question = attached ? ready.text : (entry ? entry.entries[entry.index] : ready.text).trim();
+        // Presets carry the assistant instructions. RAG still needs its text prefix.
+        const prefix = guide && (!ready.promptPreset || !question) ? guide.prompt : '';
+        const text = prefix + question;
         if (!text && !images.length) return;
         const prompt: QueuedPrompt = {
             text,
+            guide: guide && { ...guide, draftText: ready.text },
             images: images.map(image => ({ ...image })),
             promptPreset: entry ? undefined : ready.promptPreset,
             selectionAgent: state.activeAgentName,
@@ -971,7 +967,8 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         };
         if (attached) {
             try {
-                prompt.selection = freezeSelectionPrompt(ready, bridge.context);
+                const outgoing = prefix ? editSelectionText(ready, text, prefix.length, [0, 0]) : ready;
+                prompt.selection = freezeSelectionPrompt(outgoing, bridge.context);
                 prompt.selectionRevision = bridge.context?.compareRevision;
                 prompt.selectionProject = projectRef.current;
             } catch (error) {
@@ -1038,9 +1035,11 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         // SSE may finish a turn while its HTTP receipt is still being polled.
         activeSends.current.set(ownerId, sending);
         // Keep the preview out of history until the server publishes the canonical message.
+        const ragGuide = prompt.guide && !prompt.promptPreset ? true : undefined;
         const preparingMessage: ChatMessage = {
             id: `preparing-${runId}`,
             role: 'user',
+            guideId: ragGuide ? 'rag' : prompt.promptPreset,
             content: [
                 { type: 'text', id: `prompt-${runId}`, text: prompt.text },
                 ...prompt.images.map(image => ({ ...image, type: 'image' as const })),
@@ -1055,7 +1054,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
                 request = sendSelectionPrompt(prompt, Boolean(optimisticSession), target, () => bridge.resync(), controller.signal);
             } else {
                 request = sendPrompt(prompt.text, Boolean(optimisticSession), target, prompt.images, prompt.mode,
-                    prompt.pageObservation, prompt.promptPreset, { expectedAgent: agent, effort: prompt.effort }, controller.signal);
+                    prompt.pageObservation, prompt.promptPreset, { expectedAgent: agent, effort: prompt.effort, ragGuide }, controller.signal);
             }
             if (optimisticSession) sending.creation = request;
             const body = await request;
@@ -1083,7 +1082,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
             const sameSession = owner.activeSessionId === sessionId || owner.activeSessionId === ownerId;
             const sameProject = origin?.name === projectRef.current?.name && origin?.path === projectRef.current?.path;
             if (sameSession && sameProject) composition.flush();
-            const emptyDraft = !liveDraft.current.text && !composition.hasPending();
+            const emptyDraft = !liveDraft.current.text && !liveDraft.current.guide && !composition.hasPending();
             if (prompt.selection) {
                 const unconfirmed = error instanceof UnknownAcceptance;
                 const original = unconfirmed ? error.prompt ?? prompt : prompt;
@@ -1097,7 +1096,7 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
                 showError(error);
             } else {
                 if (owner.activeSessionId === ownerId) {
-                    if (emptyDraft) setDraft({ text: prompt.text, promptPreset: prompt.promptPreset, chips: [] });
+                    if (emptyDraft) restore(prompt, false);
                     setImages(current => current.length ? current : prompt.images);
                 }
                 showError(error);
@@ -1511,7 +1510,8 @@ export const ChatStateProvider = ({ children, project }: { children: ReactNode; 
         cancelMessage,
         selectSession: handleSelectSession,
         setInput,
-        selectWelcomePrompt,
+        welcomeGuide: history || !draft.guide ? undefined : { ...draft.guide, id: draft.promptPreset ?? 'rag' },
+        selectWelcomePrompt: editor.setGuide,
         composerRef,
         addImages,
         removeImage,

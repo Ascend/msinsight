@@ -89,6 +89,7 @@ export interface CitationSource {
 
 export interface ChatMessage {
     actionSourceId?: string;
+    guideId?: GuideId;
     inlineRefs?: Array<import('./selectionText').InlineRef>;
     id: string;
     role: MessageRole;
@@ -421,8 +422,15 @@ export interface SessionConfigUpdateResult {
 }
 
 export type PromptPreset = 'memory-tuning-assistant' | 'slow-card-analysis-assistant';
+export type GuideId = PromptPreset | 'rag';
+
+export interface WelcomeGuide {
+    title: string;
+    prompt: string;
+}
 
 export interface QueuedPrompt {
+    guide?: WelcomeGuide & { draftText: string };
     effort?: { value: string; model?: string };
     selectionProject?: import('./connection').ActiveProject;
     selection?: import('@insight/lib/selection/types').SelectionPrompt;

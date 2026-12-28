@@ -72,24 +72,29 @@ const renderWelcome = async (): Promise<void> => {
 };
 
 const clickGuide = (title: string): void => {
-    const button = screen.getByRole('button', { name: new RegExp(title) });
-    button.focus();
+    const button = screen.getByRole('button', { name: new RegExp(`^${title}`) });
+    act(() => button.focus());
     fireEvent.click(button);
 };
 
 test.each([
-    ['内存优化助手', '使用内存分析助手帮我分析当前数据'],
-    ['快慢卡分析助手', '使用快慢卡分析助手帮我分析当前集群数据'],
-    ['咨询领域知识', '使用领域知识库帮我回答：'],
-])('fills and focuses the composer when clicking %s, including repeated clicks', async (title, prompt) => {
+    ['内存优化助手', '内存优化助手', 'memory-tuning-assistant'],
+    ['快慢卡分析助手', '快慢卡分析助手', 'slow-card-analysis-assistant'],
+    ['咨询领域知识', '领域知识库', 'rag'],
+])('shows only one label and focuses the composer when clicking %s repeatedly', async (title, label, id) => {
     await renderWelcome();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '问题' } });
     for (let index = 0; index < 2; index += 1) {
         clickGuide(title);
         const input = screen.getByRole('textbox') as HTMLTextAreaElement;
-        expect(input).toHaveValue(prompt);
+        expect(input).toHaveValue('问题');
+        expect(document.querySelectorAll('.guide-label')).toHaveLength(1);
+        expect(document.querySelector('.guide-label')).toHaveTextContent(label);
+        expect(document.querySelector('.guide-label')).toHaveAttribute('data-guide', id);
+        expect(document.querySelector('.guide-label > .expert-logo:first-child')).toHaveAttribute('aria-hidden', 'true');
         expect(input).toHaveFocus();
-        expect(input.selectionStart).toBe(prompt.length);
-        expect(input.selectionEnd).toBe(prompt.length);
+        expect(input.selectionStart).toBe(2);
+        expect(input.selectionEnd).toBe(2);
     }
     expect(mockSendPrompt).not.toHaveBeenCalled();
 });
@@ -128,11 +133,12 @@ test.each([
     expect(mockSendPrompt.mock.calls[0][6]).toBe(preset);
 });
 
-test.each(['内存优化助手', '快慢卡分析助手'])('clearing the input removes the %s preset', async (title) => {
+test.each(['内存优化助手', '快慢卡分析助手'])('removing the %s label clears its preset and keeps the question', async (title) => {
     await renderWelcome();
     clickGuide(title);
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } });
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'ordinary question' } });
+    fireEvent.click(screen.getByRole('button', { name: `删除 ${title}` }));
+    expect(screen.getByRole('textbox')).toHaveValue('ordinary question');
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' });
     await waitFor(() => expect(mockSendPrompt).toHaveBeenCalledTimes(1));
     expect(mockSendPrompt.mock.calls[0][6]).toBeUndefined();
@@ -159,7 +165,7 @@ test.each([
     await screen.findByRole('button', { name: 'New session' });
     clickGuide(title);
     expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } });
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Backspace' });
     expect(screen.getByRole('button', { name: '取消' })).toBeVisible();
     clickGuide(title);
     fireEvent.click(screen.getByRole('button', { name: '发送' }));

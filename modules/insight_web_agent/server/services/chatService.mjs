@@ -260,9 +260,11 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
                 ...(project.sourceId ? { actionSourceId: project.sourceId } : {}),
             };
             if (options.promptPreset === "slow-card-analysis-assistant") actionStore?.markSlowCardTurn(assistant);
+            const guideId = options.promptPreset ?? (options.ragGuide === true ? "rag" : undefined);
             const userMessage = {
                 id: crypto.randomUUID(),
                 role: "user",
+                ...(guideId && { guideId }),
                 ...(promptText || !images.length ? {} : { hasGeneratedImageTitle: true }),
                 ...(request?.inlineRefs.length ? { inlineRefs: request.inlineRefs } : {}),
                 content: [
@@ -272,13 +274,16 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
             };
             if (request) {
                 selectionTurn = analysis.turns.open({ sessionId, messageId: userMessage.id, selections: request.selections, proof: request.proof });
-                analysis.store.record(request.agent, sessionId, userMessage, displayText);
             }
-            const block = request && selectionBlock(selectionTurn, request, userMessage.id);
+            const saved = (request || guideId) && analysis?.store.record(agent, sessionId, userMessage, displayText, options.sendId);
+            // ACP may assign a new ID on replay. Reuse the hidden ID binding even without selections.
+            const block = (request || (analysis && guideId)) &&
+                selectionBlock(selectionTurn, request ?? {}, userMessage.id, Boolean(guideId));
             const run = traceObserver?.start(sessionId, sessionContext, options.promptPreset ?? "none",
                 promptText, images.length, Boolean(hiddenContext?.pageObservation));
             sessionContext.messages.push(userMessage, assistant);
-            const turn = { assistant, sendId: options.sendId, accepting: false, toolIds: new Set(), sourceMessageIds: new Set(), interruptions: 0, toolCalls: new Map() };
+            const turn = { assistant, messageId: selectionTurn?.messageId ?? (guideId ? userMessage.id : undefined),
+                sendId: options.sendId, accepting: false, toolIds: new Set(), sourceMessageIds: new Set(), interruptions: 0, toolCalls: new Map() };
             activeTurns.set(sessionContext, turn);
             eventBus.broadcast({ type: "message_added", sessionId, message: userMessage });
             eventBus.broadcast({ type: "message_added", sessionId, message: assistant });
@@ -286,6 +291,7 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
 
             runPrompt(sessionId, block ? displayText : promptText, images, hiddenContext, turn, hostPrompt, block, selectionTurn, run, validateOwner);
             sessionService.refreshSessions();
+            if (saved) await saved;
             return { ok: true, sessionId,
                 ...(run && { traceId: run.trace.traceId }), ...(request ? { messageId: userMessage.id } : {}) };
         } catch (error) {
@@ -353,7 +359,7 @@ export const createChatService = ({ acpAdapter, acpClient, eventBus, sessionServ
             const request = adapter.request("session/prompt", {
                 sessionId, prompt,
                 ...(native ? { _meta: { msinsightSelection: { selectionTurnRef: selectionTurn?.selectionTurnRef,
-                    messageId: selectionTurn?.messageId } } } : {}),
+                    messageId: turn.messageId } } } : {}),
             });
             let flight;
             if (nativeAgent) {

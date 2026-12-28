@@ -600,6 +600,25 @@ test('rechecks the source after confirmation', async () => {
     expect(mockExecuteFrontendCommand.mock.calls.map(call => call[0])).not.toContain('MemScope.lifecycleGraph.selectBlock');
 });
 
+test.each<[NonNullable<ChatMessage['guideId']>, string]>([
+    ['memory-tuning-assistant', 'memoryGuideTitle'],
+    ['slow-card-analysis-assistant', 'slowGuideTitle'],
+    ['rag', 'ragGuideLabel'],
+])('shows a read-only %s label separately from the sent question', (guideId, key) => {
+    const text = '分析下是否存在泄漏tensor';
+    const { container } = render(<MessageList
+        messages={[{ id: 'prompt', role: 'user', guideId, content: [{ id: 'text', type: 'text', text }] }]}
+        onPermissionDecision={noopPermissionDecision}
+        pendingPrompt={false}
+    />);
+    const label = container.querySelector('.message.user .guide-label');
+    expect(label).toHaveAttribute('data-guide', guideId);
+    expect(label?.querySelector('.expert-logo:first-child')).toHaveAttribute('aria-hidden', 'true');
+    expect(label).toHaveTextContent(i18n.t(`insightWebAgent:${key}`));
+    expect(label?.querySelector('button')).toBeNull();
+    expect(container.querySelector('.user-prompt-text')?.textContent).toBe(text);
+});
+
 test('preserves Markdown syntax and whitespace in sent user text', () => {
     const text = '# Heading\n\n  **bold** and [link](https://example.com)\n```js\n  let x = 1;\n```';
     const { container } = render(<MessageList

@@ -13,7 +13,7 @@ import type { SelectionContext } from '@insight/lib/selection/types';
 import { selectionSource } from '@insight/lib/selection/selection';
 import { SelectionBridge } from '../../bridge/selectionBridge';
 import { ChatStateProvider, useChatState } from '../../hooks/useChatState';
-import type { AgentConfigSnapshot, ConfigOption, MessageContentBlock, ServerEvent } from '../../types';
+import type { AgentConfigSnapshot, ChatMessage, ConfigOption, MessageContentBlock, ServerEvent } from '../../types';
 import { requestFrontendCommand } from '../../bridge/frontendAgentCommandTransport';
 import { message } from 'antd';
 
@@ -139,7 +139,7 @@ function getComposition(): NonNullable<typeof chat.composition> {
 
 test('sending blocks active pinyin and consumes the settled selection and preset once in the same turn', async () => {
     await send('working');
-    act(() => chat.selectWelcomePrompt('prompt', 'memory-tuning-assistant'));
+    act(() => chat.selectWelcomePrompt({ title: 'Memory', prompt: 'prompt' }, 'memory-tuning-assistant'));
     insertChip();
     const prefix = chat.input;
     const composition = getComposition();
@@ -185,7 +185,7 @@ test('switching projects or sessions never persists pinyin or a pending composit
     expect(chat.composerChips?.[0].selectionId).toBe('a');
 });
 
-test('an external selection and a replacement draft invalidate old composition events', () => {
+test('an external selection invalidates stale composition and a guide keeps the settled edit', () => {
     const composition = getComposition();
     act(() => {
         chat.setInput('base');
@@ -199,11 +199,12 @@ test('an external selection and a replacement draft invalidate old composition e
         composition.begin();
         composition.update('base # Add ni');
         composition.end('base # Add 你');
-        chat.selectWelcomePrompt('new');
+        chat.selectWelcomePrompt({ title: 'RAG', prompt: 'new' });
         composition.flush();
     });
-    expect(chat.input).toBe('new');
-    expect(chat.composerChips).toEqual([]);
+    expect(chat.input).toBe('base # Add 你');
+    expect(chat.composerChips?.[0].selectionId).toBe('a');
+    expect(chat.welcomeGuide?.title).toBe('RAG');
 });
 
 test('context changes refresh the preview and the committed evidence restored on cancellation', () => {
@@ -226,7 +227,8 @@ test('a queue captures the original text, chip, preset and image before a later 
     await send('working');
     const image = { id: 'queued', name: 'x.png', mimeType: 'image/png', data: 'abc' };
     act(() => {
-        chat.selectWelcomePrompt(' 🔎', 'memory-tuning-assistant');
+        chat.setInput(' 🔎');
+        chat.selectWelcomePrompt({ title: 'Memory', prompt: 'analyze' }, 'memory-tuning-assistant');
         chat.addImages([image]);
     });
     insertChip();
@@ -454,6 +456,21 @@ test('cancel during the capability check sends no second POST and preserves the 
     expect(chat.messages.find(m => m.id === 'done')).toEqual(first);
 });
 
+test('RAG preserves selection offsets on failed negotiation and prefixes the question once on retry', async () => {
+    insertChip();
+    act(() => chat.selectWelcomePrompt({ title: 'RAG', prompt: 'Ask: ' }));
+    await act(async () => { await chat.sendMessage(); });
+    expect(chat.input).toBe('# Add ');
+    expect(chat.welcomeGuide?.title).toBe('RAG');
+    expect(chat.composerChips?.[0]).toMatchObject({ start: 0, end: 5 });
+    (api.fetchState as jest.Mock).mockResolvedValue({ activeAgentName: 'agent-a', selectionProtocolVersion: 2 });
+    mockSendPrompt.mockResolvedValueOnce({ sessionId: 'session-a', messageId: 'm1', ok: true });
+    await act(async () => { await chat.sendMessage(); });
+    expect(mockSendPrompt.mock.calls[0][0]).toBe('Ask: # Add ');
+    expect(mockSendPrompt.mock.calls[0][7].ragGuide).toBe(true);
+    expect(mockSendPrompt.mock.calls[0][7].attachments[0]).toMatchObject({ start: 5, end: 10 });
+});
+
 test('a failed protocol negotiation recovers the original chip and sends no text fallback', async () => {
     insertChip();
     await act(async () => { await chat.sendMessage(); });
@@ -576,9 +593,12 @@ test.each([
 test.each(['receipt', 'event'])('the preparing message is replaced once when the %s arrives first', async first => {
     const request = deferred();
     mockSendPrompt.mockReturnValueOnce(request.promise);
+    const guideId = 'memory-tuning-assistant';
+    act(() => chat.selectWelcomePrompt({ title: 'Memory', prompt: 'Analyze' }, guideId));
     await send('Question');
+    expect(chat.preparingMessage?.guideId).toBe(guideId);
     expect(chat.preparingMessage?.content[0]).toMatchObject({ type: 'text', text: 'Question' });
-    const message = { id: 'real', role: 'user' as const, content: [{ id: 'q', type: 'text' as const, text: 'Question' }] };
+    const message: ChatMessage = { id: 'real', role: 'user', guideId, content: [{ id: 'q', type: 'text', text: 'Question' }] };
     const announce = () => emit({ type: 'message_added', sessionId: 'session-a', message });
     if (first === 'event') announce();
     await act(async () => request.resolve({ sessionId: 'session-a' }));
@@ -590,6 +610,7 @@ test.each(['receipt', 'event'])('the preparing message is replaced once when the
     expect(chat.messages).toEqual([message]);
     emit({ type: 'prompt_status', sessionId: 'session-a', pendingPrompt: false });
     await send('Another question');
+    expect(chat.preparingMessage?.guideId).toBeUndefined();
     expect(chat.preparingMessage?.content[0]).toMatchObject({ text: 'Another question' });
     await act(async () => { await chat.cancelMessage(); });
     expect(chat.preparingMessage).toBeUndefined();
@@ -1553,7 +1574,7 @@ test.each(['active', 'draft', 'pending'])('creation failure preserves queued mes
     const provisionalId = chat.currentSessionId;
     const image = { id: 'queued-image', name: 'queued.png', mimeType: 'image/png', data: 'queued-data' };
     act(() => {
-        chat.selectWelcomePrompt('queued-one', 'memory-tuning-assistant');
+        chat.selectWelcomePrompt({ title: 'Memory', prompt: 'queued-one' }, 'memory-tuning-assistant');
         chat.addImages([image]);
     });
     await act(async () => { await chat.sendMessage(); });
@@ -1631,7 +1652,7 @@ test.each(['memory-tuning-assistant', 'slow-card-analysis-assistant'] as const)(
     const first = deferred();
     mockSendPrompt.mockReturnValueOnce(first.promise);
     await send('first');
-    act(() => chat.selectWelcomePrompt('queued', preset));
+    act(() => chat.selectWelcomePrompt({ title: 'Assistant', prompt: 'queued' }, preset));
     await act(async () => { await chat.sendMessage(); });
     expect(chat.queuedCount).toBe(1);
     await act(async () => { await chat.createSession(); });

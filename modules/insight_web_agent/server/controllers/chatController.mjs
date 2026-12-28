@@ -69,6 +69,7 @@ export const createChatController = ({ chatService, state }) => ({
             effort: body?.effort,
             pageObservation: body?.pageObservation,
             promptPreset: body?.promptPreset,
+            ragGuide: body?.ragGuide,
             protocolVersion: body?.protocolVersion,
             sendId: body?.sendId,
             expectedAgent: body?.expectedAgent,
