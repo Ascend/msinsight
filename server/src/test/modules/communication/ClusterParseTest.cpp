@@ -140,6 +140,20 @@ class ClusterParserRollbackTest : public ::testing::Test {
     std::string uniqueKey;
 };
 
+#ifdef MSINSIGHT_MACOS_UT
+TEST_F(ClusterParserRollbackTest, CommunicationPreservesNanosecondsInEpochTimestamps) {
+    const char *json = R"json({"p2p":{"step1":{"op@1":{"0":{
+        "Communication Time Info":{"Start Timestamp(us)":1695115378722392.501,"Elapse Time(ms)":1}
+    }}}}})json";
+    rapidjson::StringStream stream(json);
+    rapidjson::Reader reader;
+    CommunicationRapidSaxHandler handler(database, uniqueKey);
+    ASSERT_TRUE(reader.Parse<rapidjson::kParseNumbersAsStringsFlag>(stream, handler));
+    database->SaveLastData();
+    EXPECT_EQ(database->QueryInteger("SELECT start_time FROM communication_time_info"), 1695115378722392501LL);
+}
+
+#endif
 TEST_F(ClusterParserRollbackTest, CommunicationPreservesInputTotalsAndCompletesLegacyGroupHashes) {
     Dic::Module::CommGroupParallelInfo group;
     group.rankSetStr = "(0, 1)";

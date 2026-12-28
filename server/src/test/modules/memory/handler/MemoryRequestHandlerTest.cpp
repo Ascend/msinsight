@@ -17,7 +17,12 @@
  */
 
 #include <gtest/gtest.h>
+#ifdef MSINSIGHT_MACOS_UT
+#include "BaselineManager.h"
+#include "MemoryErrorManager.h"
+#else
 #include <mockcpp/mockcpp.hpp>
+#endif
 #include "QueryMemoryComponentHandler.h"
 #include "QueryMemoryOperatorHandler.h"
 #include "QueryMemoryResourceTypeHandler.h"
@@ -266,7 +271,12 @@ TEST_F(MemoryRequestHandlerTest, QueryMemoryOperatorHandlerComparisonGroupByStre
 TEST_F(MemoryRequestHandlerTest, QueryMemoryOperatorHandlerComparisonTestReturnFalse) {
     const int64_t defaultPageSize = 10;
     Dic::Module::Memory::QueryMemoryOperatorHandler handler;
+#ifdef MSINSIGHT_MACOS_UT
+    Dic::Module::Global::BaselineManager::Instance().Reset();
+    handler.ResetRequestContextError();
+#else
     MOCKER(&QueryMemoryOperatorHandler::GetRespectiveData).expects(once()).will(returnValue(false));
+#endif
     std::unique_ptr<Dic::Protocol::MemoryOperatorRequest> requestPtr =
         std::make_unique<Dic::Protocol::MemoryOperatorRequest>();
     requestPtr.get()->params.rankId = "0";
@@ -279,7 +289,15 @@ TEST_F(MemoryRequestHandlerTest, QueryMemoryOperatorHandlerComparisonTestReturnF
     requestPtr.get()->params.pageSize = defaultPageSize;
     requestPtr.get()->params.isCompare = true;
     EXPECT_FALSE(handler.HandleRequest(std::move(requestPtr)));
+#ifdef MSINSIGHT_MACOS_UT
+    Dic::Protocol::Response response;
+    handler.SetResponseErrorFromRequestContext(response);
+    handler.ResetRequestContextError();
+    ASSERT_TRUE(response.error.has_value());
+    EXPECT_EQ(response.error->code, static_cast<int>(Dic::Module::Memory::ErrorCode::GET_BASELINE_ID_FAILED));
+#else
     GlobalMockObject::verify();
+#endif
 }
 
 TEST_F(MemoryRequestHandlerTest, QueryMemoryOperatorHandlerGetOperatorDiffCompareEmptyTest) {

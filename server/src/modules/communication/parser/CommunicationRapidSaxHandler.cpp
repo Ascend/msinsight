@@ -68,7 +68,11 @@ bool CommunicationRapidSaxHandler::RawNumber(const char *str, SizeType len, bool
     }
     if (currentDepth == tableFlagDepth + 1 && tableFlag == "Communication Time Info") {
         if (currentKey == "Start Timestamp(us)") {
+#ifdef MSINSIGHT_MACOS_UT
+            const int64_t tempStartTime = NumberUtil::TimestampUsToNsStable(s);
+#else
             int64_t tempStartTime = NumberUtil::TimestampUsToNs(s);
+#endif
             timeInfo.startTime = tempStartTime < 0 ? -1 : tempStartTime;
         }
         if (currentKey == "Elapse Time(ms)") {

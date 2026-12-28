@@ -34,7 +34,11 @@ class WsServer : public BaseServer {
   public:
     WsServer(const std::string &host, int port, bool strictMode = true);
 
+#ifdef MSINSIGHT_MACOS_UT
+    ~WsServer() noexcept override { Stop(); }
+#else
     ~WsServer() noexcept override = default;
+#endif
 
     bool Start() override;
     bool Stop() override;
@@ -55,6 +59,10 @@ class WsServer : public BaseServer {
 
     static void PreLoadEventDir();
     std::unique_ptr<uWS::App> wsApp = nullptr;
+#ifdef MSINSIGHT_MACOS_UT
+    uWS::Loop *listenLoop = nullptr;
+    bool stopRequested = false;
+#endif
     volatile bool listenStart = false;
     std::unique_ptr<std::thread> listenThreadPtr;
     std::mutex resultMutex;

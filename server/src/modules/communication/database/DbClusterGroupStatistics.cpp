@@ -17,6 +17,9 @@
  */
 #include "DbClusterDataBase.h"
 #include "ClusterStatisticsQuery.h"
+#ifdef MSINSIGHT_MACOS_UT
+#include <cmath>
+#endif
 #include <map>
 #include <set>
 #include <tuple>
@@ -51,8 +54,13 @@ struct MetricSum {
     long double value = 0;
     long double correction = 0;
 
+#ifdef MSINSIGHT_MACOS_UT
+    void Add(long double metric) {
+        const long double adjusted = metric - correction;
+#else
     void Add(double metric) {
         const long double adjusted = static_cast<long double>(metric) - correction;
+#endif
         const long double next = value + adjusted;
         correction = (next - value) - adjusted;
         value = next;
@@ -64,6 +72,48 @@ struct GroupTimes {
     std::map<int64_t, MetricSum> byRank;
 };
 
+#ifdef MSINSIGHT_MACOS_UT
+// Keep each sum in units of a power of two. On arm64 macOS long double has
+// the same range as double, so either unscaled sum can overflow before division.
+struct ScaledMetricSum {
+    MetricSum sum;
+    int exponent = 0;
+
+    void Add(double metric) {
+        if (metric == 0) {
+            return;
+        }
+        int power;
+        const long double fraction = std::frexp(metric, &power);
+        if (sum.value == 0 || power > exponent) {
+            sum.value = std::ldexp(sum.value, exponent - power);
+            sum.correction = std::ldexp(sum.correction, exponent - power);
+            exponent = power;
+        }
+        sum.Add(std::ldexp(fraction, power - exponent));
+    }
+};
+
+struct GroupTraffic {
+    std::string id;
+    ScaledMetricSum size;
+    ScaledMetricSum time;
+};
+
+bool AppendGroupRatio(std::vector<GroupStatistic> &items, const std::string &name, const GroupTraffic &group) {
+    std::optional<double> value;
+    if (group.time.sum.value > 0) {
+        const auto ratio = group.size.sum.value / group.time.sum.value;
+        value = static_cast<double>(std::ldexp(ratio, group.size.exponent - group.time.exponent));
+        if (!std::isfinite(*value)) {
+            return false;
+        }
+    }
+    items.push_back({name, group.id, value});
+    return true;
+}
+
+#else
 struct GroupTraffic {
     std::string id;
     MetricSum size;
@@ -86,6 +136,7 @@ bool AppendGroupRatio(std::vector<GroupStatistic> &items, const std::string &nam
     return true;
 }
 
+#endif
 enum class GroupSortOrder { ASCENDING, DESCENDING };
 
 GroupResult SortGroupResults(std::vector<GroupStatistic> items, GroupSortOrder order) {
@@ -152,7 +203,11 @@ GroupResult ReadGroupBandwidths(sqlite3_stmt *row) {
 
     std::vector<GroupStatistic> items;
     for (const auto &[name, group] : groups) {
+#ifdef MSINSIGHT_MACOS_UT
+        if (!AppendGroupRatio(items, name, group)) {
+#else
         if (!AppendGroupRatio(items, name, group.id, group.size.value, group.time.value)) {
+#endif
             return {StatisticsStatus::INVALID_DATA, {}};
         }
     }

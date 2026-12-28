@@ -1122,6 +1122,18 @@ TEST_F(CommunicationStatisticsTest, GroupBandwidthKeepsFiniteRatiosWhenIntermedi
     EXPECT_DOUBLE_EQ(*result.rows[0].value, 1);
 }
 
+#ifdef MSINSIGHT_MACOS_UT
+TEST_F(CommunicationStatisticsTest, GroupBandwidthScalesEachSumIndependently) {
+    ASSERT_TRUE(database.ExecSql("DELETE FROM TransitStatistic; INSERT INTO TransitStatistic VALUES "
+                                 "('step13',0,'other','HCCS',1,1e308,1),('step13',1,'other','HCCS',1e308,1e308,1);"));
+    const auto result = QueryGroupBandwidth();
+    ASSERT_EQ(result.status, StatisticsStatus::SUCCESS);
+    ASSERT_EQ(result.rows.size(), 1U);
+    ASSERT_TRUE(result.rows[0].value.has_value());
+    EXPECT_DOUBLE_EQ(*result.rows[0].value, 0.5);
+}
+
+#endif
 TEST_F(CommunicationStatisticsTest, GroupBandwidthPreservesSmallContributionsWithoutPerStepRounding) {
     ASSERT_TRUE(database.ExecSql("DELETE FROM TransitStatistic; INSERT INTO TransitStatistic VALUES "
                                  "('step13',0,'other','HCCS',10000000000000000,1,0),"

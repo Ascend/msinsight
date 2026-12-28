@@ -179,11 +179,18 @@ TEST_F(GlobalHandlerTest, CheckProjectValidHandlerPrioritizesBlockingErrorsOverW
     }
 
     constexpr long long largeCsvSize = 2LL * 1024 * 1024 * 1024 + 1;
+#ifdef MSINSIGHT_MACOS_UT
+    // APFS supports sparse files. Exercise the real size check without patching executable code.
+    std::filesystem::resize_file(Dic::Test::Utf8TempDirectory::NativePath(largeFile), largeCsvSize);
+#else
     MOCKER(Dic::FileUtil::GetFileSize).stubs().will(returnValue(largeCsvSize));
+#endif
 
     const auto warningOnly = CheckProjectPaths({largeFile});
     const auto warningAndError = CheckProjectPaths({directory.Path()});
+#ifndef MSINSIGHT_MACOS_UT
     GlobalMockObject::reset();
+#endif
 
     ASSERT_TRUE(warningOnly.has_value());
     EXPECT_EQ(ProjectErrorType::EXISTING_LARGE_FILES, warningOnly->error);
@@ -301,7 +308,11 @@ TEST_F(GlobalHandlerTest, TestFilesGetHandlerSortByMtime) {
     char tmpl[] = "/tmp/msinsight_handler_mtime_XXXXXX";
     char *created = mkdtemp(tmpl);
     ASSERT_NE(created, nullptr);
+#ifdef MSINSIGHT_MACOS_UT
+    const std::string root = std::filesystem::canonical(created).string();
+#else
     const std::string root = created;
+#endif
 #endif
     const std::string older = Dic::FileUtil::SplicePath(root, "a_older.json");
     const std::string newer = Dic::FileUtil::SplicePath(root, "z_newer.json");

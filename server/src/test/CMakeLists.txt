@@ -122,6 +122,12 @@ target_include_directories(insight_test PUBLIC ${HOME_DIR}/src/protocol)
 target_include_directories(insight_test PRIVATE ${MOCKCPP_INCLUDE_DIR})
 target_link_directories(insight_test PRIVATE ${HOME_DIR}/output/mockcpp/lib)
 target_link_libraries(insight_test msinsight)
+if (APPLE AND _PROJECT_TYPE STREQUAL "test")
+    target_compile_definitions(insight_test PRIVATE MSINSIGHT_MACOS_UT)
+    target_sources(insight_test PRIVATE macos/ThreadPoolTest.cpp)
+    # Release builds skip CMake's automatic rpath. The test dylibs are next to the executable.
+    target_link_options(insight_test PRIVATE "LINKER:-rpath,@loader_path")
+endif()
 
 add_executable(insight_performance ${DIC_PERFORMANCE_TEST_LIST})
 add_dependencies(insight_performance mockcpp_build)

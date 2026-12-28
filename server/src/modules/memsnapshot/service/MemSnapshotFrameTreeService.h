@@ -17,6 +17,9 @@
 #include <optional>
 #include <string>
 #include <vector>
+#ifdef MSINSIGHT_MACOS_UT
+#include "PythonUtil.h"
+#endif
 
 namespace Dic::Module::MemSnapshot {
 struct SnapshotFrame {
@@ -53,7 +56,12 @@ class MemSnapshotFrameTreeService {
   public:
     // Python 统一查询和聚合；C++ 仅调用、校验结果并缓存最近一棵完整树供分页，不持有数据库连接。
     static std::shared_ptr<const SnapshotFrameTree> Query(const std::string &dataKey, const std::string &deviceId,
+#ifdef MSINSIGHT_MACOS_UT
+        int64_t eventId, bool includeStatic, std::optional<uint32_t> requestId = std::nullopt,
+        decltype(PythonUtil::ExecuteScript) &executeScript = PythonUtil::ExecuteScript);
+#else
         int64_t eventId, bool includeStatic, std::optional<uint32_t> requestId = std::nullopt);
+#endif
     // 接收线程先登记，再异步执行，避免线程池调度逆序使旧点击覆盖新点击。
     static void NotifyRequest(uint32_t requestId);
     static void ClearCache();

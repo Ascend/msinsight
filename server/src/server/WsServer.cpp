@@ -34,17 +34,36 @@ bool WsServer::Start() {
     listenStart = false;
     Dic::Core::PluginsManager::LoadPlugins();
     PreLoadEventDir();
+#ifdef MSINSIGHT_MACOS_UT
+    stopRequested = false;
+#endif
     listenThreadPtr = std::make_unique<std::thread>(WsServer::ListenThreadFunc, std::ref(*this));
     if (listenThreadPtr == nullptr) {
         return false;
     }
+#ifndef MSINSIGHT_MACOS_UT
     listenThreadPtr->detach();
+#endif
     std::unique_lock<std::mutex> lock(resultMutex);
     resultCv.wait_for(lock, std::chrono::milliseconds(resultTimeout), [&] { return this->listenStart; });
     return listenStart;
 }
 
 bool WsServer::Stop() {
+#ifdef MSINSIGHT_MACOS_UT
+    // The fixture owns the server. Stop its thread-local loop before the fixture is destroyed.
+    {
+        std::lock_guard<std::mutex> lock(resultMutex);
+        stopRequested = true;
+        if (listenLoop != nullptr) {
+            listenLoop->defer([this]() { wsApp->close(); });
+        }
+    }
+    if (listenThreadPtr && listenThreadPtr->joinable()) {
+        listenThreadPtr->join();
+    }
+    listenStart = false;
+#else
     listenStart = false;
     if (wsApp) {
         wsApp->close();
@@ -52,6 +71,7 @@ bool WsServer::Stop() {
             listenThreadPtr->join();
         }
     }
+#endif
     return true;
 }
 
@@ -68,6 +88,14 @@ void WsServer::StartListen() {
     wsApp->listen(host, port, std::bind(&WsServer::ListenCb, this, std::placeholders::_1));
     ServerLog::Info("Run server");
     wsApp->run();
+#ifdef MSINSIGHT_MACOS_UT
+    {
+        std::lock_guard<std::mutex> lock(resultMutex);
+        listenLoop = nullptr;
+    }
+    // uWS unregisters its callbacks from the current thread's loop in the App destructor.
+    wsApp.reset();
+#endif
 }
 
 uWS::App::WebSocketBehavior<WsUserData> WsServer::CreateWsBehavior() {
@@ -107,6 +135,15 @@ void WsServer::ListenCb(us_listen_socket_t *listenSocket) {
         ServerLog::Error("Failed to start server, listen error.");
         return;
     }
+#ifdef MSINSIGHT_MACOS_UT
+    std::lock_guard<std::mutex> lock(resultMutex);
+    listenLoop = uWS::Loop::get();
+    if (stopRequested) {
+        // Start may have timed out before the listen callback ran.
+        listenLoop->defer([this]() { wsApp->close(); });
+        return;
+    }
+#endif
     listenStart = true;
     resultCv.notify_one();
     ServerLog::Info("Start server successfully.");

@@ -35,12 +35,19 @@ class ServitizationOpenApiTest : public ::testing::Test {
 
 TEST_F(ServitizationOpenApiTest, InitDataBaseTest) {
     std::shared_ptr<ServitizationOpenApi> openApi = std::make_shared<ServitizationOpenApi>();
+#ifdef MSINSIGHT_MACOS_UT
+    Dic::Test::Utf8TempDirectory directory;
+    const std::string folder = directory.Path();
+    ASSERT_TRUE(Dic::Test::Utf8TempDirectory::Write(directory.Path("profiler.db"), ""));
+    ASSERT_TRUE(Dic::Test::Utf8TempDirectory::Write(directory.Path("mmmm.text"), ""));
+#else
     std::string folder = Dic::FileUtil::GetCurrPath();
     std::string tempFileName = Dic::FileUtil::SplicePath(folder, "profiler.db");
     std::string tempErrFileName = Dic::FileUtil::SplicePath(Dic::FileUtil::GetCurrPath(), "mmmm.text");
     Dic::Server::ServerLog::Info(tempFileName);
     std::ofstream tempFile(tempFileName, std::ios::out | std::ios::trunc);
     std::ofstream tempErrFile(tempErrFileName, std::ios::out | std::ios::trunc);
+#endif
     auto res = openApi->ComputeTaskInfo(folder);
     EXPECT_EQ(res.size(), 1); // 1
     openApi->Reset();

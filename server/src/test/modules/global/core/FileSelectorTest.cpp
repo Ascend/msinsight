@@ -16,6 +16,9 @@
  * -------------------------------------------------------------------------
  */
 #include <gtest/gtest.h>
+#ifdef MSINSIGHT_MACOS_UT
+#include <filesystem>
+#endif
 #include <fstream>
 #include <algorithm>
 #include <cctype>
@@ -158,7 +161,11 @@ TEST_F(FileSelectorTest, TestSortByMtimeDesc) {
     char tmpl[] = "/tmp/msinsight_file_selector_mtime_XXXXXX";
     char *created = mkdtemp(tmpl);
     ASSERT_NE(created, nullptr);
+#ifdef MSINSIGHT_MACOS_UT
+    const std::string tempRoot = std::filesystem::canonical(created).string();
+#else
     const std::string tempRoot = created;
+#endif
 #endif
 
     // Names intentionally reverse alphabetical vs intended mtime order.
@@ -261,7 +268,11 @@ std::string MakeTempRoot(const std::string &tag) {
     buf.push_back('\0');
     char *created = mkdtemp(buf.data());
     EXPECT_NE(created, nullptr);
+#ifdef MSINSIGHT_MACOS_UT
+    return created == nullptr ? std::string() : std::filesystem::canonical(created).string();
+#else
     return created == nullptr ? std::string() : std::string(created);
+#endif
 #endif
 }
 
@@ -565,7 +576,11 @@ TEST_F(FileSelectorTest, TestSortByMtimeUsesSubsecondPrecision) {
     char tmpl[] = "/tmp/msinsight_nsec_XXXXXX";
     char *created = mkdtemp(tmpl);
     ASSERT_NE(created, nullptr);
+#ifdef MSINSIGHT_MACOS_UT
+    const std::string root = std::filesystem::canonical(created).string();
+#else
     const std::string root = created;
+#endif
     const std::string older = Dic::FileUtil::SplicePath(root, "z_later_name.json");
     const std::string newer = Dic::FileUtil::SplicePath(root, "a_earlier_name.json");
     WriteFile(older, "old");

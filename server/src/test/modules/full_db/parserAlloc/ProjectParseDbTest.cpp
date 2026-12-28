@@ -59,6 +59,20 @@ class ProjectParserDbTest : public testing::Test {
             current.substr(0, pos + 6), "src", "test", "test_data", "multiDevice", "msprof_db");
     }
 
+#ifdef MSINSIGHT_MACOS_UT
+    void DataPrepare(const fs::path &path) {
+        const auto profDir = path / "PROF_000001_20250722180243900_BNJAGJGRKECIQHIA";
+        for (int i = 0; i < 4; i++) {
+            fs::create_directories(profDir / ("device_" + std::to_string(i)));
+        }
+        const auto source = fs::u8path(GetMultiDeviceTestDataPath()) / "ASCEND_PROFILER_OUTPUT";
+        const auto output = path / "ASCEND_PROFILER_OUTPUT";
+        fs::create_directories(output);
+        for (const std::string name : {"ascend_pytorch_profiler", "analysis"}) {
+            fs::copy_file(source / (name + ".dat"), output / (name + ".db"));
+        }
+    }
+#else
     void DataPrepare() {
         std::string path = GetMultiDeviceTestDataPath();
         std::string profDir = FileUtil::SplicePath(path, "PROF_000001_20250722180243900_BNJAGJGRKECIQHIA");
@@ -74,6 +88,7 @@ class ProjectParserDbTest : public testing::Test {
         std::string newAnalysisDbPath = FileUtil::SplicePath(path, "ASCEND_PROFILER_OUTPUT", "analysis.db");
         fs::rename(analysisDbPath, newAnalysisDbPath);
     }
+#endif
     void TearDown() override {
         FullDb::DataBaseManager::Instance().Clear();
         Timeline::DataBaseManager::Instance().Clear();
@@ -154,8 +169,17 @@ TEST_F(ProjectParserDbTest, SingleFileImportPreservesDatabasePath) {
 }
 
 TEST_F(ProjectParserDbTest, multiDeivce) {
+#ifdef MSINSIGHT_MACOS_UT
+    const auto temp = fs::canonical(fs::temp_directory_path()) /
+        ("msinsight-multi-device-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    ASSERT_TRUE(fs::create_directory(temp));
+    temporaryFiles_.push_back(temp);
+    const auto path = (temp / "msprof_db").u8string();
+    DataPrepare(fs::u8path(path));
+#else
     std::string path = GetMultiDeviceTestDataPath();
     DataPrepare();
+#endif
     ProjectExplorerInfo projectInfo;
     projectInfo.projectName = "multiDeviceTest";
     projectInfo.projectType = static_cast<int64_t>(Dic::ProjectTypeEnum::DB);

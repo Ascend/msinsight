@@ -10,7 +10,11 @@
  * See the Mulan PSL v2 for more details.
  */
 #include <gtest/gtest.h>
+#ifdef MSINSIGHT_MACOS_UT
+#include <functional>
+#else
 #include <mockcpp/mockcpp.hpp>
+#endif
 #include <fstream>
 #include <future>
 #include <thread>
@@ -64,6 +68,16 @@ int ExecuteQueryScript(
 
 class MemSnapshotFrameTreeAdapterTest : public testing::Test {
   protected:
+#ifdef MSINSIGHT_MACOS_UT
+    // Route only this fixture's queries through the fake script, including asynchronous calls.
+    struct MemSnapshotFrameTreeService : Dic::Module::MemSnapshot::MemSnapshotFrameTreeService {
+        static std::shared_ptr<const SnapshotFrameTree> Query(const std::string &key, const std::string &device,
+            int64_t eventId, bool includeStatic, std::optional<uint32_t> requestId = std::nullopt) {
+            return Dic::Module::MemSnapshot::MemSnapshotFrameTreeService::Query(
+                key, device, eventId, includeStatic, requestId, ExecuteQueryScript);
+        }
+    };
+#endif
     std::string source;
     std::string directory;
     static uint64_t sequence;
@@ -94,12 +108,16 @@ class MemSnapshotFrameTreeAdapterTest : public testing::Test {
         lastOutput.clear();
         scriptHook = {};
         MemSnapshotFrameTreeService::ClearCache();
+#ifndef MSINSIGHT_MACOS_UT
         MOCKER(PythonUtil::ExecuteScript).stubs().will(invoke(ExecuteQueryScript));
+#endif
     }
 
     void TearDown() override {
         MemSnapshotFrameTreeService::ClearCache();
+#ifndef MSINSIGHT_MACOS_UT
         GlobalMockObject::reset();
+#endif
         fs::remove_all(fs::u8path(directory));
     }
 

@@ -38,7 +38,11 @@ class Utf8TempDirectory {
         }
         root = StringUtil::WString2String(std::wstring(temp.data(), length));
 #else
+#ifdef MSINSIGHT_MACOS_UT
+        root = std::filesystem::canonical(std::filesystem::temp_directory_path()).u8string();
+#else
         root = std::filesystem::temp_directory_path().u8string();
+#endif
 #endif
         root = FileUtil::SplicePath(root, "msinsight_utf8_" + unique + u8"_练_😀 space");
         if (!std::filesystem::create_directory(NativePath(root))) {

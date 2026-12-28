@@ -234,7 +234,12 @@ std::shared_ptr<SnapshotFrameTree> ReadResult(const fs::path &path, const std::f
 }
 
 std::shared_ptr<const SnapshotFrameTree> MemSnapshotFrameTreeService::Query(const std::string &dataKey,
+#ifdef MSINSIGHT_MACOS_UT
+    const std::string &deviceId, int64_t eventId, bool includeStatic, std::optional<uint32_t> requestId,
+    decltype(PythonUtil::ExecuteScript) &executeScript) {
+#else
     const std::string &deviceId, int64_t eventId, bool includeStatic, std::optional<uint32_t> requestId) {
+#endif
     uint64_t version;
     {
         std::lock_guard<std::mutex> lock(cacheMutex);
@@ -275,7 +280,11 @@ std::shared_ptr<const SnapshotFrameTree> MemSnapshotFrameTreeService::Query(cons
         checkCancelled();
         activeCancelPath = output.CancelPath();
     }
+#ifdef MSINSIGHT_MACOS_UT
+    const auto exitCode = executeScript(FileUtil::SplicePath("mem_snap_dump", "tools", "frame_tree.py"),
+#else
     const auto exitCode = PythonUtil::ExecuteScript(FileUtil::SplicePath("mem_snap_dump", "tools", "frame_tree.py"),
+#endif
         {"--manifest", MemSnapshotSliceService::GetManifestPath(dataKey), "--device", deviceId, "--event",
             std::to_string(eventId), "--include-static", includeStatic ? "1" : "0", "--cancel-file",
             output.CancelPath().u8string(), "--output", resultPath.u8string()},
