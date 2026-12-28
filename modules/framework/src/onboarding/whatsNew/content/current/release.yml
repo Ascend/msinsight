@@ -30,61 +30,49 @@ guides:
     text:
       zh: '选中切片或拖选时间范围，右键选择“置入智能对话”。'
       en: 'Select a slice or drag across a time range, then right-click and choose Add to Insight Chat.'
-  'insight://module/Memory':
-    text:
-      zh: '放大内存曲线上的目标区间，点击工具栏中的“跳转到 Timeline”。'
-      en: 'Zoom in on the memory curve and select Go to Timeline on the chart toolbar.'
   'insight://module/Communication':
     text:
       zh: '选择通信域，点击通信算子缩略图，用 W 和 S 缩放时间轴。'
       en: 'Select a communication group and click the operator thumbnail. Use W and S to zoom the time axis.'
 
 groups:
-  - id: insight-bot-analysis
-    title: { zh: '智能分析与报告', en: 'Analysis with Insight Bot' }
-    navTitle: { zh: '智能分析与报告', en: 'AI analysis & reports' }
-    intro:
-      zh: '从[时间线选区](#chat-selection)发起提问，到生成可分享的[可视化报告](#visual-reports)，整个分析过程都可以在当前工程中完成。'
-      en: 'Ask about [a selection in Timeline](#chat-selection) and share the findings as a [visual report](#visual-reports) without leaving your project.'
+  - id: highlights
+    title: { zh: '亮点特性', en: 'Highlights' }
     sections:
       - id: insight-bot
-        title: { zh: 'Insight Bot 智能分析', en: 'Insight Bot' }
+        title: { zh: 'Insight Bot 智能分析', en: 'Analyze profiling data with Insight Bot' }
         navTitle: { zh: 'Insight Bot 智能分析', en: 'Insight Bot' }
         blocks:
           - template: paragraph
             text:
-              zh: 'Insight Bot 可以结合当前工程的性能数据回答问题，帮你追溯峰值时的内存分配位置，或找出集合通信中晚到的卡。'
-              en: 'Insight Bot answers questions about profiling data in your project. It can help you trace allocations that were still active at peak memory usage or identify ranks that arrived late for a collective.'
-          - template: image
-            src: assets/insight-bot-zh.webp
-            srcEn: assets/insight-bot-en.webp
-            alt: { zh: 'Insight Bot 欢迎页上的内存优化、快慢卡分析和领域知识库入口', en: 'Insight Bot welcome page with memory, slow-card and knowledge base options' }
-            caption: { zh: '欢迎页提供内存优化、快慢卡分析和领域知识查询入口。', en: 'The welcome page offers memory optimization, slow-card analysis and knowledge base search.' }
-          - template: subheading
-            text: { zh: '如何使用', en: 'How to use it' }
+              zh: '直接向 Insight Bot 提问，让它结合当前工程的性能数据排查瓶颈。你可以[添加界面元素到对话框](#chat-selection)，也可以将分析结果整理成[自定义可视化报告](#visual-reports)。'
+              en: 'Ask Insight Bot to investigate bottlenecks using profiling data from your project. You can [add a selection to chat](#chat-selection) or turn your findings into a [custom visual report](#visual-reports).'
           - template: paragraph
             text:
               zh: '首次使用时，在[Agent 设置](insight://assistant/settings)中配置内置 Agent，或通过 ACP 接入已安装的第三方 Agent。导入数据后，点击[新建对话](insight://assistant/new-chat)，选择助手并提问。'
               en: 'In [Agent settings](insight://assistant/settings), configure the built-in agent or connect an installed third-party agent through ACP. Import your data, select [New Chat](insight://assistant/new-chat) and choose an assistant.'
+          - template: subheading
+            text: { zh: '试试这样问', en: 'Questions to try' }
           - template: bullets
             items:
               - zh: '**内存优化助手**　打开 PyTorch 内存快照后，问“哪些内存块在峰值过后仍未释放？请列出分配位置和调用栈。”'
                 en: '**Memory optimization assistant** — Open a PyTorch snapshot and ask “Which blocks stayed allocated after the peak? Show their allocation sites and call stacks.”'
-              - zh: '**快慢卡分析助手**　对比各卡到达同一次集合通信的时间，区分[等待的卡和晚到的卡](#slow-card)。'
-                en: '**Slow-card analysis assistant** — Compare arrival times for the same collective to see [which ranks waited and which arrived late](#slow-card).'
-              - zh: '**领域知识库**　查询指标含义或采集方法。回答附有引用时，可打开来源核对原文。'
-                en: '**Knowledge base** — Ask what a metric means or how to collect it. When an answer includes citations, follow them to check the source.'
+              - zh: '**领域知识库**　“算子 MFU 表示什么？如何采集分析所需的数据？”回答附有引用时，可打开来源核对原文。'
+                en: '**Knowledge base** — “What does operator MFU mean? How do I collect the data for this analysis?” If the answer includes citations, follow them to check the source.'
+          - template: image
+            src: assets/insight-bot-zh.webp
+            srcEn: assets/insight-bot-en.webp
+            alt: { zh: 'Insight Bot 欢迎页上的助手入口和提问框', en: 'Assistant options and message box on the Insight Bot welcome page' }
+            caption: { zh: '在欢迎页选择助手，补充问题后发送。', en: 'Choose an assistant on the welcome page, then edit and send your question.' }
 
       - id: chat-selection
-        title: { zh: '在对话中引用时间线选区和页面文字', en: 'Timeline selections and page text in chat' }
-        navTitle: { zh: '选区置入智能对话', en: 'Selections in chat' }
+        title: { zh: '添加界面元素到对话框', en: 'Add selections to chat' }
+        navTitle: { zh: '添加界面元素到对话框', en: 'Add to chat' }
         blocks:
           - template: paragraph
             text:
               zh: 'Insight Bot 可以直接引用时间线上的切片、时间范围或整条泳道，省去手动复制时间戳和任务名称的操作。遇到不熟悉的指标，也可以选中页面文字提问。'
               en: 'Insight Bot can use a slice, time range or entire lane from Timeline as context, so you can skip copying timestamps and task names. You can also select text on the page to ask about an unfamiliar metric.'
-          - template: subheading
-            text: { zh: '如何使用', en: 'How to use it' }
           - template: paragraph
             text:
               zh: '在[时间线](insight://module/Timeline)中选中切片或拖选时间范围，右键选择**置入智能对话**。右键点击泳道名称可引用整个采集时段的所有层级。'
@@ -95,15 +83,13 @@ groups:
               en: 'Hover over the highlighted selection in the message box to verify the range, then ask “Which operators ran just before and after this gap?”'
 
       - id: visual-reports
-        title: { zh: '可视化报告与导出', en: 'Interactive reports and export' }
-        navTitle: { zh: '可视化报告与导出', en: 'Visual reports' }
+        title: { zh: '自定义可视化报告', en: 'Create custom visual reports' }
+        navTitle: { zh: '自定义可视化报告', en: 'Visual reports' }
         blocks:
           - template: paragraph
             text:
-              zh: 'Insight Bot 生成的可视化报告支持从图表跳转到算子核对结论，也能按版本导出，方便团队分享。'
-              en: 'Insight Bot can turn findings into an interactive report. Follow links from a chart to the underlying operators to verify a finding, or export a specific version to share with your team.'
-          - template: subheading
-            text: { zh: '如何使用', en: 'How to use it' }
+              zh: '告诉 Insight Bot 要对比哪些数据、用什么图表展示，它就能生成可交互的分析报告。你可以从图表跳转到关联算子核对结论，也可以选择报告版本导出分享。'
+              en: 'Tell Insight Bot which data to compare and how to chart it. In the interactive report, follow links to the underlying operators to verify a finding or export a specific version to share with your team.'
           - template: paragraph
             text:
               zh: '分析结束后，试着问“请对比各 Rank 的等待时间，在图表中为异常算子添加时间线链接。”点击报告中带定位标记的内容，确认后查看对应数据，再点击**返回报告**继续阅读。'
@@ -113,16 +99,9 @@ groups:
               zh: '在[历史对话](insight://assistant/history)中打开报告，选择版本并点击**导出**。**HTML** 保留离线图表和筛选交互，**Markdown** 便于编辑正文和表格。导出内容不含预览时的临时筛选，定位功能仅在工作区内可用。'
               en: 'Open the report in [Chat history](insight://assistant/history), choose a version and select **Export**. Use **HTML** for offline charts and filters or **Markdown** for editable text and tables. Exports omit temporary preview filters. Links to source data work only in the workspace.'
 
-  - id: timeline-operators
-    title: { zh: '时间线与算子分析', en: 'Timeline and operator analysis' }
-    navTitle: { zh: '时间线与算子分析', en: 'Timeline & operators' }
-    intro:
-      zh: '在同一时间轴上对照 Host 下发、CPU 调度和 NPU 执行情况，区分任务下发延迟和算子执行耗时。'
-      en: 'Timeline shows host dispatch, CPU scheduling and NPU execution on a shared time axis, helping you distinguish dispatch delays from slow operators.'
-    sections:
       - id: free-time
-        title: { zh: '空闲时间归因分析（Beta）', en: 'Device idle time attribution (Beta)' }
-        navTitle: { zh: '空闲时间归因', en: 'Free time attribution' }
+        title: { zh: '空闲时间归因分析（Beta）', en: 'Idle time attribution (Beta)' }
+        navTitle: { zh: '空闲时间归因分析（Beta）', en: 'Idle time' }
         blocks:
           - template: paragraph
             text:
@@ -134,7 +113,7 @@ groups:
             alt: { zh: '按 Host API 分组的累计空闲时长和区间数', en: 'Total free duration and interval count grouped by host API' }
             caption: { zh: '图中 aclnnMatmul 关联了 336 段空闲区间，累计约 28.15 ms。', en: 'In this example, aclnnMatmul is associated with 336 idle intervals totaling about 28.15 ms.' }
           - template: subheading
-            text: { zh: '如何使用', en: 'How to use it' }
+            text: { zh: '核实设备等待的原因', en: 'Check why the NPU was idle' }
           - template: paragraph
             text:
               zh: '在时间线的**系统视图**中选择**统计系统视图 > 空闲时间归因分析**。选定卡后，按累计空闲时长排序，展开目标 API，查看每段空闲后的第一个计算或通信任务。'
@@ -144,28 +123,68 @@ groups:
               zh: '归因仅提供线索。跳转到 API 和 `Free` 事件，对照下发与执行时间，核实等待原因。详见[字段说明](https://msinsight.readthedocs.io/zh-cn/26.3.0/zh/user_guide/system_tuning/timeline.html#空闲时间归因分析字段说明)。'
               en: 'An association alone does not establish the cause. Jump to the API and the `Free` event to compare dispatch and execution times. See the [field descriptions](https://msinsight.readthedocs.io/zh-cn/26.3.0/en/user_guide/system_tuning/timeline.html#free-time-attribution-field-description).'
 
-      - id: msprof-ftrace
-        title: { zh: 'msprof Ftrace 调度分析', en: 'CPU scheduling with msprof Ftrace' }
-        navTitle: { zh: 'msprof Ftrace 导入', en: 'msprof Ftrace' }
+      - id: operator-groups
+        title: { zh: '综合指标支持自定义拆解', en: 'Customize the compute time breakdown in Overall Metrics' }
+        navTitle: { zh: '综合指标支持自定义拆解', en: 'Compute time' }
         blocks:
           - template: paragraph
             text:
-              zh: '时间线新增 msprof 采集的 CPU 调度事件、线程状态和中断区间，方便排查 Host 下发延迟是否与线程抢占或中断有关。'
-              en: 'Timeline now shows CPU scheduling events, thread states and interrupt intervals captured by msprof. You can see whether a delay in host dispatch coincided with a preemption or interrupt.'
+              zh: '按业务需求自定义算子分类规则，拆解计算耗时，比较不同类型算子在正向和反向计算中的耗时分布。'
+              en: 'Define operator groups for your workload and compare how much time each group takes in the forward and backward passes.'
+          - template: paragraph
+            text:
+              zh: '在**综合指标**的 `Computing Time` 中打开**分类规则**，按 Host 侧算子名称关键词细分 `Other Cube` 和 `Other Vector`。多个规则匹配同一算子时，排在前面的规则生效。'
+              en: 'In **Overall Metrics**, open **Classification Rules** for `Computing Time`. Use keywords in host operator names to subdivide `Other Cube` and `Other Vector`. If several rules match an operator, the first one applies.'
+
+      - id: desktop-updates
+        title: { zh: '客户端在线更新', en: 'Update the desktop app' }
+        navTitle: { zh: '客户端在线更新', en: 'App updates' }
+        blocks:
+          - template: paragraph
+            text:
+              zh: '客户端启用在线更新并配置更新源后，你可以在**帮助 > 关于**中查看版本记录，点击**检查更新**查找新版本。下载期间可最小化更新窗口，继续分析当前工程。'
+              en: 'If online updates are enabled and an update source is configured, open **Help > About** to review release notes and select **Check for updates**. Minimize the update window to keep working during the download.'
+          - template: paragraph
+            text:
+              zh: '请先结束正在运行的任务并保存工作，再选择**重启并安装**。你也可以在 [GitCode 发布页](https://gitcode.com/Ascend/msinsight/releases)查看发布说明和安装包。'
+              en: 'Finish running tasks and save your work before choosing **Install & restart**. Release notes and installers are also available on the [GitCode releases page](https://gitcode.com/Ascend/msinsight/releases).'
+
+  - id: enhancements
+    title: { zh: '增强特性', en: 'Enhancements' }
+    sections:
+      - id: operator-mfu
+        title: { zh: '算子MFU分析', en: 'Analyze MFU by operator' }
+        navTitle: { zh: '算子MFU分析', en: 'Operator MFU' }
+        blocks:
+          - template: paragraph
+            text:
+              zh: '查看算子级模型算力利用率（MFU）时，可以对照 Kernel 执行时长、实际算力和芯片峰值算力，找出耗时长、算力利用率低的算子。'
+              en: 'Kernel-level model FLOPs utilization (MFU) analysis shows execution time alongside actual and peak TFLOPS. Use these figures to find long-running operators with low utilization.'
+          - template: paragraph
+            text:
+              zh: '使用 `msprof-analyze` 生成算子 MFU 数据后，在时间线的**统计系统视图**中选择**算子级 MFU 分析**。'
+              en: 'Once `msprof-analyze` has generated operator MFU data, open **Stats System View > Kernel-level MFU Analysis** in Timeline.'
+
+      - id: msprof-ftrace
+        title: { zh: 'Profiling&Ftrace联合采集分析', en: 'Analyze profiling and Ftrace data together' }
+        navTitle: { zh: 'Profiling&Ftrace联合采集分析', en: 'Profiling/Ftrace' }
+        blocks:
+          - template: paragraph
+            text:
+              zh: '在同一时间轴上对照 msprof 采集的 Profiling 数据与 Ftrace 调度事件，结合线程状态和中断区间，排查 Host 下发延迟是否与线程抢占或中断有关。'
+              en: 'View profiling data and Ftrace scheduling events captured by msprof on the same timeline. Compare thread states and interrupt intervals to see whether a host dispatch delay coincided with a preemption or interrupt.'
           - template: image
             src: assets/cpu-scheduling.webp
             alt: { zh: 'CPU 000 至 CPU 007 的调度泳道按时间对齐', en: 'Scheduling lanes for CPU 000 through CPU 007 on a shared time axis' }
             caption: { zh: '沿同一时间轴比较各 CPU 上运行的线程。', en: 'Compare which threads ran on each CPU at the same time.' }
-          - template: subheading
-            text: { zh: '如何使用', en: 'How to use it' }
           - template: paragraph
             text:
               zh: '导入包含调度事件的 Profiling DB，在时间线的 **Host** 下展开 **Ftrace** 卡片。定位到两次下发之间的空档，结合 **Ftrace 任务统计**中的上下文切换次数和中断时长排查。'
               en: 'Import a profiling DB that includes scheduling events and expand **Ftrace** under **Host** in Timeline. For a gap in dispatch, check the context switch count and interrupt duration in **Ftrace Task Summary**.'
 
       - id: graph-replay
-        title: { zh: '图模式回放连线', en: 'Graph replay links' }
-        navTitle: { zh: '图模式回放连线', en: 'Graph replay' }
+        title: { zh: '图模式下发连线', en: 'Trace graph dispatch from CPU to NPU' }
+        navTitle: { zh: '图模式下发连线', en: 'Graph dispatch' }
         blocks:
           - template: paragraph
             text:
@@ -176,18 +195,9 @@ groups:
               zh: '在 DB 工程的时间线连线选项中选择 `HostToDevice(Graph)`。每条连线对应一次整图执行，不展开图内的单个算子。'
               en: 'In a DB project, select `HostToDevice(Graph)` in the Timeline flow options. Each link represents one execution of the whole graph. Individual operators stay collapsed.'
 
-      - id: slice-filter
-        title: { zh: '选中列表多关键词筛选（Beta）', en: 'Multi-keyword filters for the Slice List (Beta)' }
-        navTitle: { zh: '选中列表筛选', en: 'Slice List filters' }
-        blocks:
-          - template: paragraph
-            text:
-              zh: '时间线的**选中列表**支持用多个关键词筛选算子名称，快速保留目标算子或排除无关任务。复制筛选结果时会一并复制 `Totals` 合计行，便于核对总耗时。'
-              en: 'The **Slice List** in Timeline now supports multiple keywords to include or exclude operators by name. The copied results include the `Totals` row so you can check the combined duration of the filtered operators.'
-
       - id: a5-lanes
-        title: { zh: 'A5 硬件指标与任务泳道', en: 'A5 hardware metrics and task lanes' }
-        navTitle: { zh: 'A5 硬件指标泳道', en: 'A5 hardware lanes' }
+        title: { zh: '增强A5数据分析能力', en: 'Inspect A5 hardware metrics and tasks' }
+        navTitle: { zh: '增强A5数据分析能力', en: 'A5 metrics' }
         blocks:
           - template: paragraph
             text:
@@ -198,220 +208,60 @@ groups:
               zh: '导入包含相应指标的 A5 DB 数据后，可按 Die 查看 `AICORE_FREQ` 和 QoS，并在同一时间轴上查看 UB Rx/Tx、SIO 和 DPU Task 泳道。'
               en: 'With the relevant metrics in an A5 DB capture, you can inspect `AICORE_FREQ` and QoS by die alongside the UB Rx/Tx, SIO and DPU Task lanes.'
 
-      - id: operator-mfu
-        title: { zh: '算子级模型算力利用率（MFU）', en: 'Model FLOPs utilization (MFU) by operator' }
-        navTitle: { zh: '算子级 MFU', en: 'Operator MFU' }
-        blocks:
-          - template: paragraph
-            text:
-              zh: '算子级 MFU 分析将 Kernel 执行时长、实际算力和芯片峰值算力并列展示，帮你优先找出耗时长、算力利用率低的算子。'
-              en: 'Kernel-level MFU analysis shows execution time alongside actual and peak TFLOPS. You can prioritize long-running operators that use only a small fraction of the available compute capacity.'
-          - template: paragraph
-            text:
-              zh: '使用 `msprof-analyze` 生成算子 MFU 数据后，在时间线的**统计系统视图**中选择**算子级 MFU 分析**。'
-              en: 'Once `msprof-analyze` has generated operator MFU data, open **Stats System View > Kernel-level MFU Analysis** in Timeline.'
-
-      - id: operator-groups
-        title: { zh: '自定义算子分类与系统视图统计', en: 'Custom operator groups and System View statistics' }
-        navTitle: { zh: '算子分类与统计', en: 'Operator groups' }
-        blocks:
-          - template: paragraph
-            text:
-              zh: '你可以按业务自定义算子分类，比较不同类型算子在正向和反向计算中的耗时。系统视图也优化了通信汇总、Kernel 详情和 Kernel 汇总的事件识别与过滤规则，便于核对汇总值与明细。'
-              en: 'You can now group operators by workload to compare compute time across categories and between forward and backward passes. Updated event filters in Communication Summary, Kernel Details and Kernel Summary make it easier to check totals against individual events.'
-          - template: subheading
-            text: { zh: '如何使用', en: 'How to use it' }
-          - template: paragraph
-            text:
-              zh: '在**综合指标**的 `Computing Time` 中打开**分类规则**，按 Host 侧算子名称关键词细分 `Other Cube` 和 `Other Vector`。多个规则匹配同一算子时，排在前面的规则生效。'
-              en: 'In **Overall Metrics**, open **Classification Rules** for `Computing Time`. Use keywords in host operator names to subdivide `Other Cube` and `Other Vector`. If several rules match an operator, the first one applies.'
-
-  - id: memory-analysis
-    title: { zh: '内存分析', en: 'Memory analysis' }
-    intro:
-      zh: '内存达到峰值时，哪些算子正在运行？哪些代码分配了这些内存？'
-      en: 'Which operators were running at peak memory usage? Which code allocated that memory?'
-    sections:
-      - id: memory-range
-        title: { zh: '内存与时间线联动（Beta）', en: 'Memory and Timeline integration (Beta)' }
-        navTitle: { zh: '内存与时间线联动', en: 'Memory to Timeline' }
-        blocks:
-          - template: paragraph
-            text:
-              zh: '从内存曲线可直接跳转到同一张卡、同一时段的时间线，查看峰值前后运行的算子，无需手动对齐时间。'
-              en: 'You can now jump from the memory chart to the same rank and time range in Timeline. See which operators ran around a memory peak without aligning timestamps by hand.'
-          - template: subheading
-            text: { zh: '如何使用', en: 'How to use it' }
-          - template: paragraph
-            text:
-              zh: '在[内存](insight://module/Memory)折线图中放大目标区间，点击工具栏中的**跳转到 Timeline**。时间线会根据目标 Rank 的设备时间偏移，自动对齐图中可见的时间范围。'
-              en: 'Zoom in on the interval in [Memory](insight://module/Memory) and select **Go to Timeline** on the chart toolbar. Timeline applies the device time offset for the target rank to match the visible range.'
-
-      - id: snapshot-peak
-        title: { zh: '跨分窗定位内存峰值', en: 'Peak memory across snapshot windows' }
-        navTitle: { zh: '分窗概览与峰值', en: 'Peak by window' }
-        blocks:
-          - template: paragraph
-            text:
-              zh: '**内存分窗概览**支持连续浏览相邻分窗，并标出全局峰值，无需逐个加载分窗就能找到峰值所在的位置。'
-              en: 'The **Memory window overview** now shows adjacent windows as a continuous trend and marks the global peak. You can find the window containing the peak without loading each window in turn.'
-          - template: paragraph
-            text:
-              zh: '放大概览后，可拖动或缩放趋势图、点击全局峰值点或按峰值排序。预览不影响主页面，确认后才切换分窗。'
-              en: 'Enlarge the overview to pan or zoom the chart. Select the peak marker or sort the table by peak usage. The main view keeps its current data until you confirm the switch.'
-
-      - id: snapshot-lifetime
-        title: { zh: '内存快照标记与调用栈搜索', en: 'Memory snapshot markers and call stack search' }
-        navTitle: { zh: '快照标记与调用栈', en: 'Markers and stacks' }
-        blocks:
-          - template: paragraph
-            text:
-              zh: '在内存块生命周期图中，你可以用标记直接读出内存增量，再搜索调用栈，找到分配这些内存的代码。'
-              en: 'You can now measure changes in memory usage with markers on the lifetime chart and search call stacks to trace the allocations behind an increase.'
-          - template: image
-            src: assets/snapshot-zh.webp
-            srcEn: assets/snapshot-en.webp
-            alt: { zh: '内存块生命周期图中的彩色内存块、内存曲线和底部缩放条', en: 'Memory block lifetimes, usage curves and the range selector below the chart' }
-            caption: { zh: '底部缩放条可放大内存快速增长的区间，查看这段时间内分配的内存块。', en: 'The range selector below the chart lets you inspect blocks allocated during a rise in memory usage.' }
-          - template: subheading
-            text: { zh: '如何使用', en: 'How to use it' }
-          - template: bullets
-            items:
-              - zh: '用快捷键缩放或移动生命周期图，在标记轴上添加两个横向标记，即可读取相邻标记的内存差值。可在**标记管理**中重命名、隐藏或删除标记。'
-                en: 'Use the keyboard shortcuts to zoom or pan. Add two horizontal markers on the marker axis to read the difference in memory usage between them. You can rename, hide or delete markers.'
-              - zh: '选中内存块，在详情中按函数名搜索调用栈，逐个查看高亮的匹配项。调用栈支持正序和倒序显示。'
-                en: 'Select a block and search its call stack in Slice Detail by function name. Step through highlighted matches or reverse the stack order.'
-
       - id: snapshot-loading
-        title: { zh: '大型内存快照加载优化', en: 'More efficient loading for large snapshots' }
-        navTitle: { zh: '大型快照加载', en: 'Large snapshots' }
+        title: { zh: '支持超大内存快照分析', en: 'Analyze large memory snapshots' }
+        navTitle: { zh: '支持超大内存快照分析', en: 'Large snapshots' }
         blocks:
           - template: paragraph
             text:
-              zh: '生命周期图分批读取数据、逐步绘制内存块，降低了加载大型快照时的峰值内存占用。快照写入、查询和事件回放也有优化，导入数据和切换分窗时的等待更短。'
+              zh: '加载超大内存快照时，生命周期图分批读取数据、逐步绘制内存块，降低峰值内存占用。快照写入、查询和事件回放也有优化，导入数据和切换分窗时的等待更短。'
               en: 'The lifetime chart now reads data in batches and draws blocks incrementally to reduce peak memory use when loading large snapshots. Faster writes, queries and event replay shorten the wait when importing a snapshot or switching windows.'
 
-      - id: snapshot-cache
-        title: { zh: '内存快照解析结果复用', en: 'Faster snapshot reimports' }
-        navTitle: { zh: '快照解析结果复用', en: 'Snapshot reuse' }
-        blocks:
-          - template: paragraph
-            text:
-              zh: '再次导入同一份[内存快照](https://msinsight.readthedocs.io/zh-cn/26.3.0/zh/user_guide/memory_tuning/pytorch_snapshot_memory_tuning.html)时，工具会自动校验并复用有效的解析结果，省去重新解析大型快照的等待。'
-              en: 'When you reimport a [memory snapshot](https://msinsight.readthedocs.io/zh-cn/26.3.0/en/user_guide/memory_tuning/pytorch_snapshot_memory_tuning.html), Insight automatically checks and reuses valid results. This saves time by skipping a second pass through large snapshots.'
-
-  - id: cluster-communication
-    title: { zh: '集群通信分析', en: 'Cluster communication analysis' }
-    navTitle: { zh: '集群通信分析', en: 'Communication' }
-    intro:
-      zh: '等待最久的卡可能最早到达。对比各卡的到达时间和传输时长，有助于区分通信前的延迟和传输耗时。'
-      en: 'The rank that waits longest may have arrived first. Comparing arrival times and transfer durations helps you tell whether a delay occurred before or during the collective.'
+  - id: other-features
+    title: { zh: '其他特性', en: 'Other features' }
     sections:
-      - id: slow-card
-        title: { zh: '集合通信快慢卡分析', en: 'Slow-card analysis for collectives' }
-        navTitle: { zh: '快慢卡分析', en: 'Slow-card analysis' }
+      - id: pytorch-trace
+        title: { zh: '原生 PyTorch Profiler Trace 导入', en: 'Import native PyTorch Profiler traces' }
+        navTitle: { zh: '原生 PyTorch Profiler Trace 导入', en: 'PyTorch traces' }
         blocks:
           - template: paragraph
             text:
-              zh: '快慢卡分析助手按迭代步和通信组对齐同一次集合通信，比较各 Rank 的开始时间、等待时长和传输时长，帮你区分哪些卡在等待、哪些卡晚到。'
-              en: 'The slow-card analysis assistant compares start times, wait times and transfer durations across ranks for the same collective, step and communication group. You can see which ranks waited and which arrived late.'
-          - template: subheading
-            text: { zh: '如何使用', en: 'How to use it' }
+              zh: '直接导入单个 `*.pt.trace.json` 文件或只含这一份 Trace 的目录。若采集了 CPU 内存事件，可在时间线上对照 `CPU Tensor Allocated` 曲线查看内存增长时运行的算子。'
+              en: 'Import a single `*.pt.trace.json` file or a folder with just one trace. If the capture includes CPU memory events, compare the `CPU Tensor Allocated` curve with operator activity in Timeline.'
           - template: paragraph
             text:
-              zh: '导入集群数据，在 Insight Bot 中选择**快慢卡分析助手**，试着问“哪些 Rank 晚到了？请对比它们和其他 Rank 在通信前执行的任务，列出耗时差异。”'
-              en: 'Import cluster data and choose the **Slow-card analysis assistant** in Insight Bot. Ask “Which ranks arrived late? Compare the tasks they ran before the collective with those on other ranks and list the duration differences.”'
+              zh: '此类工程按 `baseTimeNanoseconds` 对齐采集时间，在对比分析中单独分组，与 CANN 和普通 JSON 工程区分开。当前不提供独立内存页，也不展示 NPU Device Type 20 内存事件。'
+              en: 'Insight aligns these traces using `baseTimeNanoseconds` and groups them separately from CANN and standard JSON projects for comparison. Native PyTorch trace projects have no separate Memory tab and do not display NPU Device Type 20 memory events.'
+
+      - id: snapshot-lifetime
+        title: { zh: '内存快照标记与调用栈搜索', en: 'Mark memory changes and search call stacks' }
+        navTitle: { zh: '内存快照标记与调用栈搜索', en: 'Snapshot markers' }
+        blocks:
           - template: paragraph
             text:
-              zh: '在时间线上对照通信前的任务，检查差异来自计算、Host 下发还是前序通信。'
-              en: 'Check the preceding tasks in Timeline for differences in compute, host dispatch or earlier communication.'
+              zh: '在内存块生命周期图上添加两个横向标记，读取相邻标记的内存差值。选中内存块后，可在详情中按函数名搜索调用栈，定位分配代码。'
+              en: 'Add two horizontal markers to the lifetime chart to measure the change in memory usage. Select a block and search its call stack by function name to find the allocation site.'
+
+      - id: snapshot-peak
+        title: { zh: '跨分窗定位内存峰值', en: 'Find peak memory across snapshot windows' }
+        navTitle: { zh: '跨分窗定位内存峰值', en: 'Peak memory' }
+        blocks:
+          - template: paragraph
+            text:
+              zh: '在**内存分窗概览**中连续查看相邻分窗的内存变化，点击全局峰值点或按峰值排序即可找到目标分窗。确认后才会切换分窗。'
+              en: 'View adjacent windows as a continuous trend in the **Memory window overview**. Select the global peak or sort by peak usage to find the window. The main view switches only after you confirm.'
 
       - id: communication-shortcuts
         title: { zh: '通信算子缩略图快捷键', en: 'Keyboard shortcuts for the communication chart' }
-        navTitle: { zh: '通信缩略图快捷键', en: 'Chart shortcuts' }
+        navTitle: { zh: '通信算子缩略图快捷键', en: 'Chart shortcuts' }
         blocks:
           - template: paragraph
             text:
-              zh: '通信算子缩略图支持用键盘分别缩放和移动时间轴与 Rank 轴，方便在同一时段逐行对比各卡的通信起止时间。'
-              en: 'The communication operator chart now lets you zoom and pan the time and rank axes independently. Keep the same time range in view while comparing start and end times across ranks.'
-          - template: image
-            src: assets/communication-zh.webp
-            srcEn: assets/communication-en.webp
-            alt: { zh: '通信算子缩略图按 Rank 分行显示各算子的起止位置', en: 'Communication operator intervals arranged in rows by rank' }
-            caption: { zh: '同一时间范围内，每行展示一个 Rank 上的通信算子。', en: 'Each row shows communication operators on one rank over the same time range.' }
-          - template: subheading
-            text: { zh: '如何使用', en: 'How to use it' }
-          - template: paragraph
-            text:
-              zh: '在[通信](insight://module/Communication)页点击算子缩略图，启用键盘操作。按 `Esc` 退出。'
-              en: 'Click the operator thumbnail in [Communication](insight://module/Communication) to enable keyboard navigation. Press `Esc` to exit.'
+              zh: '点击[通信](insight://module/Communication)页的算子缩略图，用键盘分别缩放和平移时间轴与 Rank 轴，对比各卡的通信起止时间。按 `Esc` 退出。'
+              en: 'Click the operator thumbnail in [Communication](insight://module/Communication) to zoom and pan each axis independently and compare start and end times across ranks. Press `Esc` to exit.'
           - template: bullets
             items:
               - zh: '**时间轴**　按 `W` 或 `S` 放大或缩小，用 `A` 和 `D` 左右移动。'
                 en: '**Time axis** — Use `W` and `S` to zoom in and out. Press `A` or `D` to pan left or right.'
               - zh: '**Rank 轴**　按 `Shift+W` 或 `Shift+S` 放大或缩小，用 `↑` 和 `↓` 按整行移动。'
                 en: '**Rank axis** — Use `Shift+W` and `Shift+S` to zoom in and out. Press `↑` or `↓` to move one row at a time.'
-
-      - id: partial-communication
-        title: { zh: '部分指标缺失时的通信分析', en: 'Communication analysis with missing metrics' }
-        navTitle: { zh: '集群通信数据兼容', en: 'Missing metrics' }
-        blocks:
-          - template: paragraph
-            text:
-              zh: '即使采集结果缺少带宽或通信矩阵，通信页仍可展示已有的通信耗时和算子详情。统计时会排除缺失值，避免将其按零值计算。'
-              en: 'The Communication tab now shows available durations and operator details even if bandwidth or matrix data is missing. Calculations exclude missing values to avoid counting them as zero.'
-          - template: paragraph
-            text:
-              zh: '当时间数据足够时，通信页还会显示推算出的同步和等待时间占比。'
-              en: 'With sufficient timing data, the tab also shows estimated percentages of time spent synchronizing and waiting.'
-
-  - id: import-and-updates
-    title: { zh: '数据导入与软件更新', en: 'Data import and software updates' }
-    navTitle: { zh: '数据导入与软件更新', en: 'Import and updates' }
-    sections:
-      - id: pytorch-trace
-        title: { zh: '原生 PyTorch Profiler Trace 导入', en: 'Native PyTorch Profiler traces' }
-        navTitle: { zh: 'PyTorch Trace 导入', en: 'PyTorch traces' }
-        blocks:
-          - template: paragraph
-            text:
-              zh: '现在支持直接导入原生 PyTorch Profiler Trace。时间线将 CPU Tensor 内存曲线与算子执行时间对齐，方便查看内存增长时正在运行的算子。'
-              en: 'You can now import native PyTorch Profiler traces and view CPU tensor memory alongside operator execution in Timeline. This makes it easier to see which operators were running as memory usage grew.'
-          - template: subheading
-            text: { zh: '如何使用', en: 'How to use it' }
-          - template: paragraph
-            text:
-              zh: '选择单个 `*.pt.trace.json` 文件，或选择只包含这一份 Trace 的目录。若采集了 CPU 内存事件，时间线会展示 `CPU Tensor Allocated` 曲线。'
-              en: 'Select a single `*.pt.trace.json` file or a folder containing one such file and no other traces. If the capture includes CPU memory events, Timeline displays the `CPU Tensor Allocated` curve.'
-          - template: paragraph
-            text:
-              zh: '此类工程按 `baseTimeNanoseconds` 对齐采集时间，在对比分析中单独分组，与 CANN 和普通 JSON 工程区分开。当前不提供独立内存页，也不展示 NPU Device Type 20 内存事件。'
-              en: 'Insight aligns these traces using `baseTimeNanoseconds` and groups them separately from CANN and standard JSON projects for comparison. Native PyTorch trace projects have no separate Memory tab and do not display NPU Device Type 20 memory events.'
-
-      - id: import-by-date
-        title: { zh: '导入数据时按修改时间排序', en: 'Sort captures by modification date' }
-        navTitle: { zh: '按修改时间排序', en: 'Sort by date' }
-        blocks:
-          - template: paragraph
-            text:
-              zh: '资源浏览器支持按修改时间排序，方便快速找到近期采集的数据。在**导入数据**中选择**日期**和**降序**，最近修改的文件就会排在前面。'
-              en: 'The file browser can now sort captures by modification date, making recent runs easier to find in a folder. In **Import Data**, choose **Date** and **Descending** to list the newest files first.'
-
-      - id: desktop-updates
-        title: { zh: '桌面端在线更新', en: 'In-app desktop updates' }
-        navTitle: { zh: '桌面端在线更新', en: 'Desktop updates' }
-        blocks:
-          - template: paragraph
-            text:
-              zh: '桌面端支持直接查看版本记录、下载和安装更新。下载时可以最小化更新窗口，继续分析当前工程。'
-              en: 'You can now review release notes, download updates and install them in the desktop app. Minimize the update window to keep analyzing your project while the download runs.'
-          - template: subheading
-            text: { zh: '如何使用', en: 'How to use it' }
-          - template: paragraph
-            text:
-              zh: '在已启用在线更新并配置更新源的桌面版中，打开**帮助 > 关于**，点击**检查更新**。安装前请结束正在运行的任务并保存工作，再选择**重启并安装**。'
-              en: 'On desktop builds with updates enabled and an update source configured, open **Help > About** and select **Check for updates**. Finish running tasks and save your work before choosing **Install & restart**.'
-          - template: paragraph
-            text:
-              zh: '也可以在 [GitCode 发布页](https://gitcode.com/Ascend/msinsight/releases)查看发布说明和安装包。'
-              en: 'Release notes and installers are also available on the [GitCode releases page](https://gitcode.com/Ascend/msinsight/releases).'

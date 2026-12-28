@@ -25,7 +25,7 @@ import type { WhatsNewLinkTarget } from './inlineMarkdown.cjs';
 import { ReleaseIcon } from './ReleaseIcon';
 import { ReleaseFigure, ReleaseMediaPreview, type MediaPreview } from './ReleaseMedia';
 import { observeAssistantGuideAnchor, type GuideAnchor } from './assistantGuideAnchor';
-import type { ContentBlock, I18nText, WhatsNewContent } from './content/types';
+import type { ContentBlock, I18nText, WhatsNewContent, WhatsNewGroup, WhatsNewSection } from './content/types';
 import { WHATS_NEW_RESTORE_EVENT } from '../events';
 import './whatsNew.css';
 
@@ -41,6 +41,20 @@ interface Props {
 }
 
 const reducedMotion = (): boolean => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+const sectionPrefix = (group: number, section: number): string => `${group + 1}.${section + 1} `;
+
+function shortenDirectoryTitle(title: string): string {
+    // Allow eight full-width characters, counting ASCII as half-width and excluding the chapter number.
+    let remaining = 8 * 2;
+    let visible = '';
+    for (const char of title) {
+        remaining -= char.charCodeAt(0) <= 0x7f ? 1 : 2;
+        if (remaining < 0) return `${visible.trimEnd()}...`;
+        visible += char;
+    }
+    return title;
+}
+
 type GuideDock = Extract<WhatsNewLinkTarget, { kind: 'module' | 'assistant' }> & { label: string };
 type DockState = { kind: 'minimized' } | GuideDock;
 
@@ -320,6 +334,15 @@ export function WhatsNewPage({
         else if (item.bottom > bounds.bottom) nav.scrollTop += item.bottom - bounds.bottom;
     }, [active]);
 
+    const directoryItem = (entry: WhatsNewGroup | WhatsNewSection, prefix = ''): JSX.Element => {
+        const label = local(entry.navTitle ?? entry.title);
+        return <button key={entry.id} type="button" className={prefix ? undefined : 'wn-group'}
+            title={prefix + local(entry.title)} aria-label={prefix + label}
+            aria-current={active === entry.id || undefined} onClick={() => scrollTo(entry.id)}>
+            {prefix}{shortenDirectoryTitle(label)}
+        </button>;
+    };
+
     const link = (href: string, label: React.ReactNode, key?: number): React.ReactNode => {
         const target = classifyWhatsNewLink(href);
         switch (target.kind) {
@@ -409,21 +432,18 @@ export function WhatsNewPage({
                     {content
                         ? <div className="wn-reading">
                             <nav className="wn-directory" aria-label={t('whatsNew.directory')} ref={directory}>
-                                {groups.map(group => <React.Fragment key={group.id}>
-                                    <button type="button" className="wn-group" aria-current={active === group.id || undefined} onClick={() => scrollTo(group.id)}>
-                                        {local(group.navTitle ?? group.title)}
-                                    </button>
-                                    {group.sections.map(section => <button type="button" key={section.id} aria-current={active === section.id || undefined}
-                                        onClick={() => scrollTo(section.id)}>{local(section.navTitle ?? section.title)}</button>)}
+                                {groups.map((group, i) => <React.Fragment key={group.id}>
+                                    {directoryItem(group)}
+                                    {group.sections.map((section, j) => directoryItem(section, sectionPrefix(i, j)))}
                                 </React.Fragment>)}
                             </nav>
                             <div className="wn-reader" ref={reader} role="region" aria-label={t('whatsNew.details')} tabIndex={0} onScroll={syncDirectory}>
-                                {groups.map(group => <React.Fragment key={group.id}>
+                                {groups.map((group, i) => <React.Fragment key={group.id}>
                                     <h2 id={group.id} tabIndex={-1} ref={(node) => setAnchor(group.id, node)}>{local(group.title)}</h2>
                                     {group.intro && <p className="wn-copy wn-group-intro">{inline(local(group.intro))}</p>}
-                                    {group.sections.map(section => <section className="wn-entry" key={section.id} id={section.id} tabIndex={-1}
+                                    {group.sections.map((section, j) => <section className="wn-entry" key={section.id} id={section.id} tabIndex={-1}
                                         ref={(node) => setAnchor(section.id, node)}>
-                                        <h3>{local(section.title)}</h3>
+                                        <h3>{sectionPrefix(i, j)}{local(section.title)}</h3>
                                         <div className="wn-copy">{section.blocks.map((block, index) =>
                                             <React.Fragment key={index}>{renderBlock(block, local(section.title))}</React.Fragment>)}</div>
                                     </section>)}

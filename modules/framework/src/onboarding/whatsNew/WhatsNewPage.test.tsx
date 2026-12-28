@@ -79,10 +79,30 @@ describe('WhatsNewPage', () => {
         expect(view.getByText('1.0.0').closest('h1')).not.toBeNull();
         const directory = view.getByRole('navigation');
         expect(Array.from(directory.querySelectorAll('button'), button => button.textContent))
-            .toEqual(['Group shortcut', 'Intro shortcut', 'Second group', 'Other']);
+            .toEqual(['Group shortcut', '1.1 Intro shortcut', 'Second group', '2.1 Other']);
         expect(view.getByRole('button', { name: 'Group shortcut' }).getAttribute('aria-current')).toBe('true');
         expect(view.getByRole('heading', { name: 'Custom group' })).toBeTruthy();
+        expect(view.getByRole('heading', { name: '1.1 Intro' })).toBeTruthy();
+        expect(view.getByRole('heading', { name: '2.1 Other' })).toBeTruthy();
         expect(view.getByText('About this group')).toBeTruthy();
+    });
+
+    it('limits directory labels to eight full-width characters without shortening numbered headings', () => {
+        const titles = ['自定义可视化报告', '添加界面元素到对话框', 'Profiling&Ftrace联合采集分析', '算子MFU分析'];
+        const group = {
+            id: 'highlights',
+            title: text('亮点特性'),
+            sections: titles.map((title, i) => ({ id: `feature-${i}`, title: text(title), blocks: [] })),
+        };
+        const view = render(<WhatsNewPage content={{ ...content, groups: [group] }} onClose={jest.fn()} />);
+        const labels = ['自定义可视化报告', '添加界面元素到对...', 'Profiling&Ftrace...', '算子MFU分析'];
+        titles.forEach((title, i) => {
+            const full = `1.${i + 1} ${title}`;
+            const button = view.getByRole('button', { name: full });
+            expect(button.textContent).toBe(`1.${i + 1} ${labels[i]}`);
+            expect(button.title).toBe(full);
+            expect(view.getByRole('heading', { name: full }).closest('section')?.id).toBe(`feature-${i}`);
+        });
     });
 
     it('reports that the dialog rendered even when it shows the empty state', () => {

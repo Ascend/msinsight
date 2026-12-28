@@ -111,15 +111,16 @@
 .wn-window-controls button:hover { background: var(--wn-control-hover); }
 .wn-window-controls svg { display: block; width: 20px; height: 20px; stroke-width: 1.35; stroke-linecap: butt; }
 .wn-window-controls svg :is(path, rect) { vector-effect: non-scaling-stroke; }
-.wn-reading { display: grid; grid-template-columns: 130px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; gap: 24px; }
+.wn-reading { display: grid; grid-template-columns: 160px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; gap: 24px; }
 .wn-reader, .wn-directory { overflow: auto; scrollbar-width: thin; }
 .wn-reader { min-width: 0; min-height: 0; scrollbar-gutter: stable; scrollbar-color: var(--wn-line) transparent; overscroll-behavior: contain; }
 .wn-reader:focus { outline: none; }
 .wn-reader > * { max-width: 800px; }
-.wn-directory { display: grid; align-self: start; max-height: 100%; }
+.wn-directory { display: grid; grid-template-columns: minmax(0, 1fr); align-self: start; max-height: 100%; }
 .wn-directory button {
     min-height: 24px; min-width: 0; padding: 3px 0 3px 9px; border: 0; background: transparent;
-    font-size: 12px; line-height: 1.45; text-align: left; overflow-wrap: anywhere; color: var(--wn-secondary);
+    font-size: 12px; line-height: 1.45; text-align: left; font-variant-numeric: tabular-nums; color: var(--wn-secondary);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .wn-directory .wn-group { padding-inline: 0; color: var(--wn-text); }
 .wn-directory .wn-group:not(:first-child) { margin-top: 12px; }
