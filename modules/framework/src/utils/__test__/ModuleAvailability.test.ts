@@ -25,6 +25,8 @@ jest.mock('../../components/TabPane/WebAgentSessionPanel', () => {
     const react = jest.requireActual('react');
     return { __esModule: true, ...actual, WebAgentSessionPanel: (props: object) => react.createElement(actual.WebAgentSessionPanel, props) };
 });
+// Keep module switching independent of the startup dialog bundled with a release.
+jest.mock('../../onboarding/whatsNew/content/catalog.cjs', () => []);
 jest.mock('@/moduleConfig', () => jest.requireActual('../../moduleConfig'), { virtual: true });
 jest.mock('@/utils/enum', () => ({ SessionAction: { SWITCH_ACTIVE_MODULE: 'switch active module' } }), { virtual: true });
 jest.mock('@/utils/Request', () => ({ getModuleConfig: jest.fn() }), { virtual: true });
