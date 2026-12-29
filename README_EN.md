@@ -1,7 +1,7 @@
 <h1 align="center">MindStudio Insight</h1>
 
 <div align="center">
-  <img src="https://raw.gitcode.com/Ascend/msinsight/raw/master/modules/framework/public/favicon.ico" width="160" alt="MindStudio Insight Logo">
+  <img src="./modules/framework/public/favicon.ico" width="160" alt="MindStudio Insight Logo">
   <p><b><span style="font-size:24px;">A Powerful Visual Tuning Tool for the Full Ascend AI Workflow</span></b></p>
 
   [![Quick Start](https://badgen.net/badge/Quick%20Start/QuickStart/blue)](./docs/en/quick_start/system_tuning_quick_start.md)
@@ -10,7 +10,7 @@
   [![Exact Search](https://badgen.net/badge/Exact%20Search/ReadTheDocs/blue)](https://msinsight.readthedocs.io/zh-cn/latest/)
   [![Ascend Community](https://badgen.net/badge/Ascend%20Community/Community/blue)](https://www.hiascend.com/en/developer/software/mindstudio)
   [![Report Issues](https://badgen.net/badge/Report%20Issues/Issues/blue)](https://gitcode.com/Ascend/msinsight/issues)
-  [![Version](https://badgen.net/badge/Version/26.2.0/blue)](https://gitcode.com/Ascend/msinsight/releases)
+  [![Version](https://badgen.net/badge/Version/26.3.0/blue)](https://gitcode.com/Ascend/msinsight/releases)
 </div>
 
 English | [简体中文](./README.md)
@@ -18,6 +18,8 @@ English | [简体中文](./README.md)
 ## ✨ Latest News
 
 <span style="font-size:14px;">
+
+🔹 **[2026.12.19]**: MindStudio Insight 26.3.0 is released, with continuous enhancements in device free time attribution, memory and Timeline linkage, msprof Ftrace import, and cluster communication analysis.
 
 🔹 **[2026.10.19]**: MindStudio Insight 26.2.0 is released, with continuous enhancements in native PyTorch Trace import, memory snapshot analysis, Timeline hardware metrics, and the operator tuning experience.
 
@@ -39,7 +41,7 @@ English | [简体中文](./README.md)
 
 <div align="left">
   <h4>▶️ Core Capability Quick Demo</h4>
-  <img src="https://raw.gitcode.com/Ascend/msinsight/raw/master/assets/demo-system.gif" alt="System Tuning Demo" width="800">
+  <img src="./assets/demo-system.gif" alt="System Tuning Demo" width="800">
   <p><sup>Illustration: system tuning data import and performance analysis process</sup></p>
 </div>
 
