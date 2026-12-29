@@ -335,8 +335,11 @@ test.describe('Memory(Pytorch_MultiMachinesMultiRanksData)', () => {
     test('test_pageDisplay_when_change_rank', async ({ page, memoryPage }) => {
         const { memoryFrame, rankIdSelector } = memoryPage;
         const rankIdSelect = new SelectHelpers(page, rankIdSelector, memoryFrame);
+        await new FrameworkPage(page).getRankLocator(FilePath.MULTI_NODES_NODE_0_RANK_0).click();
+        await expect.poll(() => rankIdSelect.getValue()).toBe('0');
         await rankIdSelect.open();
         await rankIdSelect.selectOption('1');
+        await expect.poll(() => rankIdSelect.getValue()).toBe('1');
 
         // 等待 echarts 动画结束
         await page.waitForTimeout(1000);
@@ -377,12 +380,14 @@ test.describe('Memory(Pytorch_MultiMachinesMultiRanksData)', () => {
         const { memoryFrame, hostSelector, rankIdSelector } = memoryPage;
         const hostSelect = new SelectHelpers(page, hostSelector, memoryFrame);
         const rankIdSelect = new SelectHelpers(page, rankIdSelector, memoryFrame);
+        await new FrameworkPage(page).getRankLocator(FilePath.MULTI_NODES_NODE_0_RANK_0).click();
+        await expect.poll(() => rankIdSelect.getValue()).toBe('0');
         await hostSelect.open();
         await hostSelect.selectOption('ubuntu22044973785946912235777_0');
-        expect(await rankIdSelect.getValue()).toBe('8');
+        await expect.poll(() => rankIdSelect.getValue()).toBe('8');
         await hostSelect.open();
         await hostSelect.selectOption('node18899436934890168541_0');
-        expect(await rankIdSelect.getValue()).toBe('0');
+        await expect.poll(() => rankIdSelect.getValue()).toBe('0');
     });
 
     // 多机多卡db类型数据比对场景
@@ -825,7 +830,9 @@ test.describe('Memory(RangeNavigation)', () => {
         const info = card(timeline, rank);
         await info.hover();
         await info.getByTestId('offset-btn').click();
-        const tooltip = timeline.timelineFrame.getByRole('tooltip');
+        const tooltip = timeline.timelineFrame.getByRole('tooltip').filter({
+            has: timeline.timelineFrame.locator(`input[id="${rank}-host-offset"], input[id$=" ${rank}-host-offset"]`),
+        });
         for (const [side, value] of [['Host', host], ['Device', device]] as const) {
             const input = tooltip.getByRole('textbox', { name: `${side} Offset`, exact: true });
             await input.fill(String(value));

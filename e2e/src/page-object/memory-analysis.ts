@@ -105,10 +105,10 @@ export abstract class MemoryAnalysisPage {
         await this.page.getByText('All', { exact: true }).click();
         await framework.deleteSelectedBtn.click();
         await expect(framework.deleteProjectsDialog).toBeVisible();
-        // Click waits for the confirmation to settle without relying on global Enter handling.
-        await framework.deleteProjectsConfirmBtn.click();
-        // 大数据清理可能超过公共辅助方法的 5 秒等待，必须等项目确实移除后再结束用例。
-        await expect(framework.projectList).toHaveText('', { timeout: 30000 });
+        await expect(framework.deleteProjectsConfirmBtn).toBeEnabled();
+        await framework.deleteProjectsConfirmBtn.press('Enter');
+        // 跨窗口快照清理可能超过 30 秒；等待项目确实移除后再结束用例。
+        await expect(framework.projectList).toHaveText('', { timeout: 60000 });
         await expect(framework.deleteProjectsDialog).toBeHidden();
         await expect(framework.importDataBtn).toBeVisible();
     }

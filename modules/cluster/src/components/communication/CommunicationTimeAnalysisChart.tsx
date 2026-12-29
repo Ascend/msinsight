@@ -738,7 +738,10 @@ function initChartInstance(chartDom: HTMLElement, setDropDownVisible: (_: boolea
         }
         resizeObserverTimer = window.setTimeout((): void => {
             if (!chart.isDisposed() && chartDom.offsetHeight > 0 && chartDom.offsetWidth > 0) {
-                chart.resize();
+                // The initial observer notification can otherwise redraw a hovered operator.
+                if (chart.getWidth() !== chartDom.clientWidth || chart.getHeight() !== chartDom.clientHeight) {
+                    chart.resize();
+                }
                 scheduleWebGLRender(chartDom);
             }
             resizeObserverTimer = null;

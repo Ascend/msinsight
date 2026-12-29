@@ -16,10 +16,10 @@
  * -------------------------------------------------------------------------
  */
 
-import { test as baseTest, expect } from '@playwright/test';
+import { test as baseTest, expect, type Locator } from '@playwright/test';
 import { MemScopePage } from '@/page-object';
 import { importData, waitForWebSocketEvent } from '@/utils';
-import { FilePath } from '@/utils/constants';
+import { APP_URL, FilePath } from '@/utils/constants';
 
 interface TestFixtures {
     memScopePage: MemScopePage;
@@ -31,11 +31,18 @@ const test = baseTest.extend<TestFixtures>({
     },
 });
 
+async function expectCanvasScreenshot(canvas: Locator, name: string): Promise<void> {
+    // Two stable frames can still show the previous worker image.
+    await expect(async () => {
+        await expect(canvas).toHaveScreenshot(name, { maxDiffPixels: 100 });
+    }).toPass({ timeout: 30000 });
+}
+
 test.describe('MemScope', () => {
     let getAllocationsSuccess: Promise<unknown>;
     test.beforeEach(async ({ page, memScopePage }) => {
         getAllocationsSuccess = waitForWebSocketEvent(page, (res) => res?.command === 'Memory/leaks/allocations');
-        await page.goto('/');
+        await page.goto(APP_URL);
         await importData(page, FilePath.MEMSCOPE_DB);
         await memScopePage.goto();
         await getAllocationsSuccess;
@@ -212,19 +219,18 @@ test.describe('MemScope', () => {
     });
 
     test('toggle reserved memory legend', async ({ memScopePage, page }) => {
-        await expect(memScopePage.memoryFrame.getByTestId('blockDiagramSection').locator('canvas')).toHaveScreenshot('memscope-reserved-line-visible.png', { maxDiffPixels: 100, timeout: 30000 });
+        const canvas = memScopePage.memoryFrame.getByTestId('blockDiagramSection').locator('canvas');
+        await expectCanvasScreenshot(canvas, 'memscope-reserved-line-visible.png');
         const legend = memScopePage.memoryFrame.getByTestId('allocationLineLegend').getByRole('button', { name: 'PTA Reserved', exact: true });
         await expect(legend).toHaveAttribute('aria-pressed', 'true');
         await legend.click();
         await expect(legend).toHaveAttribute('aria-pressed', 'false');
         await page.mouse.move(0, 0);
-        await page.waitForTimeout(1000);
-        await expect(memScopePage.memoryFrame.getByTestId('blockDiagramSection').locator('canvas')).toHaveScreenshot('memscope-reserved-line-hidden.png', { maxDiffPixels: 100, timeout: 30000 });
+        await expectCanvasScreenshot(canvas, 'memscope-reserved-line-hidden.png');
         await legend.click();
         await expect(legend).toHaveAttribute('aria-pressed', 'true');
         await page.mouse.move(0, 0);
-        await page.waitForTimeout(1000);
-        await expect(memScopePage.memoryFrame.getByTestId('blockDiagramSection').locator('canvas')).toHaveScreenshot('memscope-reserved-line-visible.png', { maxDiffPixels: 100 });
+        await expectCanvasScreenshot(canvas, 'memscope-reserved-line-visible.png');
     });
 
     test('locate block and show matching detail', async ({ memScopePage }) => {

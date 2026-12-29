@@ -115,8 +115,11 @@ test.describe('Operator(MultiMachines)', () => {
         const { operatorFrame, rankIdSelector } = operatorPage;
         const seeMoreBtn = operatorFrame.getByRole('button', { name: 'Details' }).first();
         const rankIdSelect = new SelectHelpers(page, rankIdSelector, operatorFrame);
+        await new FrameworkPage(page).getRankLocator(FilePath.MULTI_NODES_NODE_0_RANK_0).click();
+        await expect.poll(() => rankIdSelect.getValue()).toBe('0');
         await rankIdSelect.open();
         await rankIdSelect.selectOption('1');
+        await expect.poll(() => rankIdSelect.getValue()).toBe('1');
         await seeMoreBtn.click();
         await page.mouse.move(0, 0);
         await expect(operatorFrame.locator('.mi-page')).toHaveScreenshot('operator-multi-machine.png', {
@@ -129,12 +132,14 @@ test.describe('Operator(MultiMachines)', () => {
         const { operatorFrame, hostSelector, rankIdSelector } = operatorPage;
         const hostSelect = new SelectHelpers(page, hostSelector, operatorFrame);
         const rankIdSelect = new SelectHelpers(page, rankIdSelector, operatorFrame);
+        await new FrameworkPage(page).getRankLocator(FilePath.MULTI_NODES_NODE_0_RANK_0).click();
+        await expect.poll(() => rankIdSelect.getValue()).toBe('0');
         await hostSelect.open();
         await hostSelect.selectOption('ubuntu22044973785946912235777_0');
-        expect(await rankIdSelect.getValue()).toBe('8');
+        await expect.poll(() => rankIdSelect.getValue()).toBe('8');
         await hostSelect.open();
         await hostSelect.selectOption('node18899436934890168541_0');
-        expect(await rankIdSelect.getValue()).toBe('0');
+        await expect.poll(() => rankIdSelect.getValue()).toBe('0');
     });
 
     // 点击侧边栏目录树切换到对应的卡
@@ -146,14 +151,13 @@ test.describe('Operator(MultiMachines)', () => {
         const rankIdSelect = new SelectHelpers(page, rankIdSelector, operatorFrame);
         const dbHost0Rank1 = frameworkPage.getRankLocator(FilePath.MULTI_NODES_NODE_0_RANK_1);
         await dbHost0Rank1.click();
-        expect(await hostSelect.getValue()).toBe('node18899436934890168541_0');
-        expect(await rankIdSelect.getValue()).toBe('1');
+        await expect.poll(() => hostSelect.getValue()).toBe('node18899436934890168541_0');
+        await expect.poll(() => rankIdSelect.getValue()).toBe('1');
 
         const dbHost1Rank1 = frameworkPage.getRankLocator(FilePath.MULTI_NODES_NODE_1_RANK_0);
         await dbHost1Rank1.click();
-        await page.waitForTimeout(1000);
-        expect(await hostSelect.getValue()).toBe('ubuntu22044973785946912235777_0');
-        expect(await rankIdSelect.getValue()).toBe('8');
+        await expect.poll(() => hostSelect.getValue()).toBe('ubuntu22044973785946912235777_0');
+        await expect.poll(() => rankIdSelect.getValue()).toBe('8');
         await page.mouse.move(0, 0);
         await expect(operatorFrame.locator('.mi-page')).toHaveScreenshot('operator-multi-click-rank.png', {
             maxDiffPixels: 500,

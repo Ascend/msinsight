@@ -17,10 +17,11 @@
  */
 
 import { test as baseTest, expect, WebSocket } from '@playwright/test';
+import * as path from 'node:path';
 import { SummaryPage, FrameworkPage } from '@/page-object';
 import { clearAllData, importData, setupWebSocketListener, waitForWebSocketEvent } from '@/utils';
 import { SelectHelpers } from '@/components';
-import { FilePath } from '@/utils/constants';
+import { APP_URL, FilePath } from '@/utils/constants';
 
 interface TestFixtures {
     summaryPage: SummaryPage;
@@ -45,7 +46,7 @@ test.describe('Summary', () => {
         const { fullmask } = summaryPage;
         waitFwdBwdTimelineResponse = waitForWebSocketEvent(page, (res) => res?.type === 'response' && res?.command === 'parallelism/pipeline/fwdBwdTimeline');
 
-        await page.goto('/');
+        await page.goto(APP_URL);
         await importData(page);
         await summaryPage.goto();
         if (await loadingDialog.count()) {
@@ -61,11 +62,26 @@ test.describe('Summary', () => {
     });
 
     // 基础数据展示
-    test('test_baseInfoDisplay', async ({ summaryPage }) => {
-        const { summaryFrame } = summaryPage;
-        const baseInfoContainer = summaryFrame.locator('.mi-collapsible-panel').first();
+    test.describe(() => {
+        test.use({ timezoneId: 'Asia/Shanghai' });
 
-        await expect(baseInfoContainer).toHaveScreenshot('base-info.png', { maxDiffPixels: 300 });
+        test('test_baseInfoDisplay', async ({ summaryPage }) => {
+            const { summaryFrame } = summaryPage;
+            const baseInfoContainer = summaryFrame.locator('.mi-collapsible-panel').first();
+
+            // The level2_text fixture starts at 1764246877076 ms. A zero timestamp can fit the image tolerance.
+            await expect(baseInfoContainer).toContainText('2025-11-27 20:34:37');
+            await expect(baseInfoContainer).toContainText('810.43ms');
+            const reportFile = baseInfoContainer.getByText(path.join(FilePath.TEXT, 'cluster.db'), { exact: true });
+            await expect(reportFile).toBeVisible();
+
+            // Only the data root varies between workspaces. Keep the verified relative path visible.
+            const snapshotRoot = process.platform === 'win32' ? 'C:\\msinsight-quick-start-demo\\GUI-test-data' : '/GUI-test-data';
+            await reportFile.evaluate((element, value) => {
+                element.textContent = value;
+            }, path.join(snapshotRoot, 'training', 'single-node', 'level2_text', 'cluster.db'));
+            await expect(baseInfoContainer).toHaveScreenshot('base-info.png', { maxDiffPixels: 300 });
+        });
     });
 
     // 配置并行策略，生成排布数据
@@ -245,7 +261,7 @@ test.describe('Summary(MoE)', () => {
         const { loadingDialog } = new FrameworkPage(page);
         const { fullmask } = summaryPage;
 
-        await page.goto('/');
+        await page.goto(APP_URL);
         await importData(page, FilePath.MOE_PROFILING);
         await summaryPage.goto();
         if (await loadingDialog.count()) {

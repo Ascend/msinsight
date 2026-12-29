@@ -23,9 +23,10 @@ const getCurrentFilePath = (): string => {
     return __dirname;
 };
 
-const DATA_PATH = 'C:\\msinsight-quick-start-demo\\GUI-test-data';
+const DATA_PATH = process.env.MSINSIGHT_GUI_DATA_DIR || 'C:\\msinsight-quick-start-demo\\GUI-test-data';
+const EXTRA_PATH = process.env.MSINSIGHT_GUI_EXTRA_DIR || 'D:\\GUI_TEST_DATA 路徑测试';
 
-export const FilePath = {
+const paths = {
     TEXT: `${DATA_PATH}\\training\\single-node\\level2_text`,
     TEXT_RANK_0: `${DATA_PATH}\\training\\single-node\\level2_text\\rank_0_ascend_pt\\ASCEND_PROFILER_OUTPUT`,
     TEXT_RANK_2: `${DATA_PATH}\\training\\single-node\\level2_text\\rank_2_ascend_pt\\ASCEND_PROFILER_OUTPUT`,
@@ -47,12 +48,12 @@ export const FilePath = {
     SNAPSHOT_PKL: `${DATA_PATH}\\memscope\\snapshot_expandable.pkl`,
     SNAPSHOT_PKL_SLICE_WINDOW: `${DATA_PATH}\\memscope\\memory0.pickle`,
 
-    TEXT_330: 'D:\\GUI_TEST_DATA 路徑测试\\系统调优\\test_level1_PipeUtilization\\profiling_data', // 给 Memory 模块使用
-    TEXT_330_RANK_0: 'D:\\GUI_TEST_DATA 路徑测试\\系统调优\\test_level1_PipeUtilization\\profiling_data\\ubuntu2204_3929556_20250411014455476_ascend_pt\\ASCEND_PROFILER_OUTPUT',
-    MIND_SPORE: 'D:\\GUI_TEST_DATA 路徑测试\\mindspore\\profile',
+    TEXT_330: `${EXTRA_PATH}\\系统调优\\test_level1_PipeUtilization\\profiling_data`, // 给 Memory 模块使用
+    TEXT_330_RANK_0: `${EXTRA_PATH}\\系统调优\\test_level1_PipeUtilization\\profiling_data\\ubuntu2204_3929556_20250411014455476_ascend_pt\\ASCEND_PROFILER_OUTPUT`,
+    MIND_SPORE: `${EXTRA_PATH}\\mindspore\\profile`,
     // 专家负载均衡数据
-    MOE_PROFILING: 'D:\\GUI_TEST_DATA 路徑测试\\系统调优\\MoE_balancing\\profiling',
-    MS_RANK_0: 'D:\\GUI_TEST_DATA 路徑测试\\mindspore\\profile\\test123_3028773_20250617091627998_ascend_ms',
+    MOE_PROFILING: `${EXTRA_PATH}\\系统调优\\MoE_balancing\\profiling`,
+    MS_RANK_0: `${EXTRA_PATH}\\mindspore\\profile\\test123_3028773_20250617091627998_ascend_ms`,
     //联合冒烟数据
     JOINT_DATA: '/home/profiler_performance/task',
 
@@ -60,4 +61,9 @@ export const FilePath = {
     SMOKE_DATA: path.join(getCurrentFilePath(), '..', '..', '..', 'test', 'st', 'level2'),
 };
 
-export const WEBSOCKET_URL = 'ws://localhost:9000/';
+export const FilePath = Object.fromEntries(Object.entries(paths).map(([key, value]) =>
+    [key, value.replaceAll('\\', path.sep)])) as typeof paths;
+
+export const SERVER_PORT = Number(process.env.MSINSIGHT_GUI_PORT || 9000);
+export const APP_URL = SERVER_PORT === 9000 ? '/' : `/?port=${SERVER_PORT}`;
+export const WEBSOCKET_URL = `ws://localhost:${SERVER_PORT}${APP_URL}`;

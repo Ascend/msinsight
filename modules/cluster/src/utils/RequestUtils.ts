@@ -383,7 +383,7 @@ export const queryParallelismArrangementCancelable = createCancelableApi(
 );
 
 export const queryAllConnections = async(params: ParamsWithClusterPath<ParallelismArrangementParams>): Promise<ParallelismArrangementResult> => {
-    return await window.requestData('parallelism/arrangement/all', withClusterPath(params), 'summary');
+    return await window.requestData('parallelism/arrangement/all', { ...withClusterPath(params), connectionsOnly: true }, 'summary');
 };
 
 export const getParallelismPerformanceDataCancelable = createCancelableApi(

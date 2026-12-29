@@ -32,14 +32,18 @@ class ParallelStrategyAlgorithmManager {
     bool AddOrUpdateAlgorithm(
         const std::string &projectName, const ParallelStrategyConfig &config, std::string &errMsg);
     bool DeleteAlgorithm(const std::string &projectName);
+    bool GenerateArrangement(const std::string &projectName, const ParallelStrategyConfig &config,
+        const std::string &dimension, ArrangementAndConnectionData &data, std::string &err,
+        bool connectionsOnly = false);
     std::shared_ptr<BaseParallelStrategyAlgorithm> GetAlgorithmByProjectName(const std::string &projectName);
     ParallelStrategyConfig GetParallelStrategyConfig(const std::string &key);
 
   private:
     ParallelStrategyAlgorithmManager() = default;
     ~ParallelStrategyAlgorithmManager() = default;
-    static bool IsSameAlgorithm(const std::string &algorithm1, const std::string &algorithm2);
     static std::shared_ptr<BaseParallelStrategyAlgorithm> CreateAlgorithm(const std::string &algorithm);
+    static std::shared_ptr<BaseParallelStrategyAlgorithm> CreateConfiguredAlgorithm(
+        const ParallelStrategyConfig &config, std::string &err);
 
     std::recursive_mutex mutex;
     std::map<std::string, std::shared_ptr<BaseParallelStrategyAlgorithm>> algorithmMap;

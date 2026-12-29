@@ -607,6 +607,7 @@ test.describe('Timeline', () => {
                 }, // aten::is_nonzero 算子
             });
         await timelineFrame.getByText('Fit to screen').click();
+        await secondLayerUnit.hover();
         await page.mouse.move(0, 0);
         await page.waitForTimeout(2000);
         await expect(mainContainer).toHaveScreenshot('fit-to-screen.png', { maxDiffPixels: 100 });
@@ -710,10 +711,10 @@ test.describe('Timeline', () => {
         const { timelineFrame, clickMenu, bottomPanel } = timelinePage;
         const unitList = timelineFrame.locator('#unitWrapperScroller');
         const clickUnit = unitList.locator('.unit-info').nth(1);
-        await page.waitForTimeout(1000);
         await clickMenu(clickUnit, timelineFrame, 'Show in Events View');
-        await timelineFrame.locator('.ant-spin').waitFor({ state: 'attached' });
-        await timelineFrame.locator('.ant-spin').waitFor({ state: 'detached' });
+        const eventsPane = bottomPanel.locator('.ant-tabs-tabpane-active');
+        await expect(eventsPane.locator('tbody tr.ant-table-row').first()).toBeVisible({ timeout: 15_000 });
+        await expect(eventsPane.locator('.ant-spin-spinning')).toHaveCount(0);
         await page.mouse.move(0, 0);
         await expect(bottomPanel).toHaveScreenshot('test-context-menu-click-ShowInEventsView.png', { maxDiffPixels: 400 });
     });

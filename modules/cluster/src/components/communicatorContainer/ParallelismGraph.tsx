@@ -106,48 +106,37 @@ interface UseFetchDataReturns {
     loading: boolean;
     isUpdated: boolean;
     data?: ParallelismArrangementResult;
-    error?: Error;
+    ready: boolean;
 }
 
-const useFetchData = (params: GenerateConditions | null, session: Session): UseFetchDataReturns => {
-    const [data, setData] = useState<ParallelismArrangementResult>();
+export const ArrangementContext = React.createContext<UseFetchDataReturns>({ loading: false, isUpdated: false, ready: false });
+
+export const useArrangement = (params: GenerateConditions, clusterPath: string, enabled: boolean): UseFetchDataReturns => {
+    const request = useMemo(() => ({ ...params, clusterPath }), [JSON.stringify(params), clusterPath, enabled]);
+    const [result, setResult] = useState<{ request: typeof request; data: ParallelismArrangementResult }>();
     const [loading, setLoading] = useState<boolean>(false);
-    const [error, setError] = useState<Error>();
     const [isUpdated, setIsUpdated] = useState<boolean>(false);
 
-    const fetchData = async (): Promise<void> => {
-        if (params === null) {
-            return;
-        }
-
-        const { invoke } = queryParallelismArrangementCancelable;
-        try {
-            setLoading(true);
-            const res = await invoke(params);
-            setData(res);
-            setIsUpdated((oldV) => !oldV);
-        } catch (err) {
-            setError(err as Error);
-        } finally {
-            setLoading(false);
-        }
-    };
-
     useEffect(() => {
-        if (!session?.isClusterPathInList) {
+        if (!enabled) {
+            setLoading(false);
             return;
         }
-        const isDefaultParams = params?.dpSize === 1 && params?.tpSize === 1 && params?.ppSize === 1 && params.cpSize === 1 && params?.epSize === 1;
-        if (params !== null && !isDefaultParams) {
-            fetchData();
-        }
-        const unitcount = session?.unitcount;
-        if (unitcount && unitcount <= 64 && isDefaultParams) {
-            fetchData();
-        }
-    }, [JSON.stringify(params), session?.isClusterPathInList]);
+        let active = true;
+        setLoading(true);
+        void queryParallelismArrangementCancelable.invoke(request).then(data => {
+            if (!active) { return; }
+            setResult({ request, data });
+            setIsUpdated((oldV) => !oldV);
+        }).catch((error: unknown) => {
+            if (active) { console.error('Failed to load parallel arrangement', error); }
+        }).finally(() => {
+            if (active) { setLoading(false); }
+        });
+        return () => { active = false; };
+    }, [request]);
 
-    return { data, loading, error, isUpdated };
+    return { data: result?.data, loading, isUpdated, ready: enabled && result?.request === request };
 };
 
 interface TooltipsDataProps {
@@ -245,7 +234,7 @@ export const ParallelismGraph = observer(({ session, targetRankIndex, targetTrig
     const [responsiveSize, setResponsiveSize] = useState({ width: 0, height: 0 });
     const { parallelTypeList, dyeingMode, setDyeingMode, startVal, endVal } = useParallelSwitchConditions();
     const theme = useTheme();
-    const { data, loading, isUpdated } = useFetchData(generateConditions, session);
+    const { data, loading, isUpdated } = React.useContext(ArrangementContext);
     const { tpSize = 1, dpSize = 1, cpSize = 1, epSize = 1, ppSize = 1, dimension } = generateConditions ?? {};
     const locateTargetAnim = useLocateAnim(canvasContainerRef);
     const [contextMenuRect, setContextMenuRect] = useState<Rectangle | null>(null);

@@ -20,7 +20,7 @@ import { test as baseTest, expect, WebSocket } from '@playwright/test';
 import { CommunicationPage, FrameworkPage, TimelinePage } from '@/page-object';
 import { clearAllData, importData, setupWebSocketListener, waitForResponse, waitForWebSocketEvent } from '@/utils';
 import { SelectHelpers, TableHelpers } from '@/components';
-import { FilePath } from '@/utils/constants';
+import { APP_URL, FilePath } from '@/utils/constants';
 import { dragSelect } from '../../utils';
 
 interface TestFixtures {
@@ -48,7 +48,7 @@ test.describe('Communication', () => {
         allPagesSuccessRes = waitForWebSocketEvent(page, (res) => res?.event === 'allPagesSuccess');
 
         const { loadingDialog } = new FrameworkPage(page);
-        await page.goto('/');
+        await page.goto(APP_URL);
         await importData(page, FilePath.DB);
         await communicationPage.goto();
         await page.mouse.move(0,0);
@@ -62,7 +62,7 @@ test.describe('Communication', () => {
     });
 
     // 【case】数据展示配置
-    test('data display configuration', async ({ page, communicationPage }) => {
+    test('data display configuration', async ({ page, communicationPage, ws }) => {
         test.setTimeout(90_000);
         const {
             fullPage,
@@ -71,23 +71,33 @@ test.describe('Communication', () => {
             communicationGroupSelector,
             operatorNameSelector,
         } = communicationPage;
+        await allPagesSuccessRes;
+        // Step 13 is already selected on load; reselecting it need not issue another group request.
+        await expect.poll(async () => Number(await communicationPage.communicationMatrixMaxRangeInput.inputValue())).toBeGreaterThan(0);
         // 筛选迭代id
         const stepSelect = new SelectHelpers(page, stepSelector, communicationFrame);
         await stepSelect.open();
         await stepSelect.selectOption('13');
+        await expect.poll(() => stepSelect.getValue()).toBe('13');
         // 筛选通信域
         const communicationGroupSelect = new SelectHelpers(page, communicationGroupSelector, communicationFrame);
         await communicationGroupSelect.open();
+        const operators = waitForResponse(await ws, res => res?.command === 'communication/matrix/sortOpNames');
         await communicationGroupSelect.selectOption('dp_cp:(0, 1)');
+        await operators;
 
         // 筛选算子名称
         const operatorNameSelect = new SelectHelpers(page, operatorNameSelector, communicationFrame);
         await operatorNameSelect.open();
         await operatorNameSelect.selectOption('allgather-bottom1');
-        await page.waitForTimeout(1000);
+        await expect.poll(() => communicationGroupSelect.getValue()).toBe('dp_cp:(0, 1)');
+        await expect(communicationPage.communicationMatrixMinRangeInput).toHaveValue('19.4683');
+        await expect(communicationPage.communicationMatrixMaxRangeInput).toHaveValue('19.4696');
+        // Opening a dropdown can scroll the filter panel inside the iframe.
+        await communicationFrame.getByText('Matrix Model', { exact: true }).hover();
+        await page.mouse.wheel(0, -200);
         await page.mouse.move(0, 0);
         await expect(fullPage).toHaveScreenshot('page-loaded.png');
-        await allPagesSuccessRes;
     });
 
     // 【case】通信矩阵配置
@@ -133,16 +143,26 @@ test.describe('Communication', () => {
         await expect(showInnerCommunicationCheckbox).not.toBeChecked();
         // 勾选显示卡内通信
         await showInnerCommunicationCheckbox.check();
-        // 根据输入控制所显示数据的范围并截图对比
+        await expect(communicationMatrixMinRangeInput).toHaveValue('0.0012');
+        await expect(communicationMatrixMaxRangeInput).toHaveValue('0.0104');
+        // The 0.1 step exceeds this fixture's range, so both arrows clamp to the opposite bound.
         await communicationMatrixMinRangeInput.press('ArrowUp');
         await communicationMatrixMaxRangeInput.press('ArrowDown');
         const confirmBtn = communicationFrame.locator('button.ant-btn-primary').first();
+        await confirmBtn.click();
+        await expect(communicationFrame.getByText('Invalid Range: The start value cannot be greater than the end value.')).toBeVisible();
+        await communicationMatrixMinRangeInput.press('ArrowDown');
+        await communicationMatrixMaxRangeInput.press('ArrowUp');
+        await expect(communicationMatrixMinRangeInput).toHaveValue('0.0012');
+        await expect(communicationMatrixMaxRangeInput).toHaveValue('0.0104');
         await confirmBtn.click();
         await page.mouse.move(0, 0);
         await page.waitForTimeout(1000);
         await expect(matrixChart).toHaveScreenshot('matrix-show-inner.png');
         // 图表上滚动鼠标滚轮可以放大缩小图表
-        await page.mouse.move(1000, 500);
+        // Anchor the tooltip to the chart even when the filter bar scrolls.
+        const matrixPoint = { position: { x: 660, y: 242 } };
+        await matrixChart.hover(matrixPoint);
         // 放大图表
         for (let _ = 0; _ < 5; _++) {
             await page.mouse.wheel(0, -200);
@@ -150,17 +170,16 @@ test.describe('Communication', () => {
         }
         await page.mouse.move(0, 0);
         await expect(matrixChart).toHaveScreenshot('matrix-zoom-in.png');
+        await matrixChart.hover(matrixPoint);
+        await expect(matrixChart.locator('.tooltip-value').first()).toContainText('1 -> 3');
+        await expect(matrixChart).toHaveScreenshot('matrix-tooltip.png');
         // 缩小图表
         for (let _ = 0; _ < 5; _++) {
             await page.mouse.wheel(0, 200);
             await page.waitForTimeout(200);
         }
         await page.mouse.move(0, 0);
-        await expect(matrixChart).toHaveScreenshot('matrix-zoom-out.png');
-
-        await page.mouse.move(1000, 500);
-        await page.waitForTimeout(1000);
-        await expect(matrixChart).toHaveScreenshot('matrix-tooltip.png');
+        await expect(matrixChart).toHaveScreenshot('matrix-show-inner.png');
     });
 
     // HCCL 图表、通信时长图表
@@ -179,6 +198,10 @@ test.describe('Communication', () => {
             },
         });
         await expect(communicationFrame.locator('#hccl')).toHaveScreenshot('communication-hccl-tooltip.png', { maxDiffPixels: 500 });
+        // Leave the highlighted operator before dragging the zoom handle.
+        await durationAnalysisRadio.hover();
+        await page.mouse.move(0, 0);
+        await expect(communicationFrame.locator('#hccl')).toHaveScreenshot('communication-hccl.png', { maxDiffPixels: 500 });
         // HCCL图中横轴测试
         const canvasBox = await communicationFrame.locator('#hccl').boundingBox();
         await dragSelect(page, { x: canvasBox.x + 1326, y: canvasBox.y + 417 }, { x: canvasBox.x + 1393, y: canvasBox.y + 417 });

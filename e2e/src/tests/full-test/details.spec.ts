@@ -18,7 +18,7 @@
 import { expect, test as baseTest, WebSocket } from '@playwright/test';
 import { DetailsPage, FrameworkPage } from '@/page-object';
 import { clearAllData, importData, setCompare, setupWebSocketListener, waitForAllParsed } from '@/utils';
-import { FilePath } from '@/utils/constants';
+import { APP_URL, FilePath } from '@/utils/constants';
 import { SelectHelpers } from '@/components';
 
 interface TestFixtures {
@@ -63,7 +63,7 @@ const inputMap = {
 
 test.describe('Details', () => {
     test.beforeEach(async ({ page, detailsPage, ws }, testInfo) => {
-        await page.goto('/');
+        await page.goto(APP_URL);
         await clearAllData(page);
         const filePath = testInfo.title.includes('roofline') ? FilePath.DETAILS_ROOFLINE : FilePath.DETAILS;
         await importData(page, filePath);
@@ -101,7 +101,7 @@ test.describe('Details', () => {
     // 计算负载分析
     // 预期：
     // 1、柱状图显示正确
-    // 2、下拉选项showAs修改后，数值、颜色正确
+    // 2、该数据只有 Block ID 0，重新选择后选中值和图表保持正确
     test('test_details_compute_workload_correct', async ({ page, detailsPage }) => {
         const { ComputeWorkloadChart, computeWorkloadBlockIdSelector, detailsFrame } = detailsPage;
 
@@ -111,10 +111,12 @@ test.describe('Details', () => {
         await page.waitForTimeout(1000);
         await frameworkPage.clickTab('details');
 
-        await expect(ComputeWorkloadChart).toHaveScreenshot(imgMap.computeWorkloadChartCorrect);
         const blockIdSelect = new SelectHelpers(page, computeWorkloadBlockIdSelector, detailsFrame);
+        await expect.poll(() => blockIdSelect.getValue()).toBe(inputMap.computeWorkloadBlockId);
+        await expect(ComputeWorkloadChart).toHaveScreenshot(imgMap.computeWorkloadChartCorrect);
         await blockIdSelect.open();
         await blockIdSelect.selectOption(inputMap.computeWorkloadBlockId);
+        await expect.poll(() => blockIdSelect.getValue()).toBe(inputMap.computeWorkloadBlockId);
         // 等待 1s 图表动画完成
         await page.waitForTimeout(1000);
         await expect(ComputeWorkloadChart).toHaveScreenshot(imgMap.computeWorkloadBlockIdChange);
@@ -160,7 +162,7 @@ test.describe('Details', () => {
 
 test.describe('Details(Core)', () => {
     test.beforeEach(async ({ page, detailsPage, ws }, testInfo) => {
-        await page.goto('/');
+        await page.goto(APP_URL);
         await clearAllData(page);
         await importData(page, FilePath.DETAILS_CORE);
         await waitForAllParsed(page, detailsPage);
@@ -189,7 +191,7 @@ test.describe('Details(Core)', () => {
 test.describe('Details(Compare)', () => {
     test.beforeEach(async ({ page, detailsPage, ws }) => {
         const { detailsFrame } = detailsPage;
-        await page.goto('/');
+        await page.goto(APP_URL);
         await clearAllData(page);
         await importData(page, FilePath.DETAILS);
         await waitForAllParsed(page, detailsPage);
@@ -223,6 +225,16 @@ test.describe('Details(Compare)', () => {
     // 预期：表格信息正确
     test('test_details_compute_workload_table_compare', async ({ detailsPage }) => {
         const { computeWorkloadTable } = detailsPage;
+        for (const name of ['CUBE0', 'VECTOR0', 'VECTOR1']) {
+            await expect(computeWorkloadTable.getByRole('columnheader', { name, exact: true })).toBeVisible();
+        }
+        // 两份数据的 Cube FP 指令数均为 80，指标列顺序不固定。
+        const cubeFp = computeWorkloadTable.getByRole('row').filter({ hasText: 'Cube FP' });
+        await expect(cubeFp.getByRole('cell', { name: 'Difference', exact: true })).toBeVisible();
+        const instructionsIndex = await computeWorkloadTable.getByRole('row').filter({ hasText: 'CUBE0' })
+            .getByRole('columnheader', { name: 'Instructions', exact: true })
+            .evaluate(header => (header as HTMLTableCellElement).cellIndex);
+        await expect(cubeFp.getByRole('cell').nth(instructionsIndex)).toHaveText('0');
         await expect(computeWorkloadTable).toHaveScreenshot(imgMap.computeWorkloadTableCompare);
     });
 
@@ -237,6 +249,13 @@ test.describe('Details(Compare)', () => {
     // 预期：表格信息正确
     test('test_details_memory_workload_table_compare', async ({ detailsPage }) => {
         const { memoryWorkloadTable } = detailsPage;
+        // 各分表都有 Read Main Memory，按表名校验 Requests 差值（对比值 - 基准值）。
+        for (const [section, difference] of [['GM Cube', '-10'], ['GM Vector Core0', '0'], ['GM Vector Core1', '-9']]) {
+            const table = memoryWorkloadTable.getByRole('table').filter({ hasText: section });
+            const row = table.getByRole('row').filter({ hasText: 'Read Main Memory' });
+            await expect(row.getByRole('cell').nth(1)).toHaveText('Difference');
+            await expect(row.getByRole('cell').nth(2)).toHaveText(difference);
+        }
         await expect(memoryWorkloadTable).toHaveScreenshot(imgMap.memoryWorkloadTableCompare);
     });
 });

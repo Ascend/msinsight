@@ -206,6 +206,9 @@ std::unique_ptr<Request> SummaryProtocol::ToQueryParallelismArrangementRequest(c
     if (json["params"].HasMember(KEY_MOE_TP_SIZE.c_str())) {
         JsonUtil::SetByJsonKeyValue(reqPtr->params.config.moeTpSize, json["params"], KEY_MOE_TP_SIZE);
     }
+    if (json["params"].HasMember("connectionsOnly")) {
+        JsonUtil::SetByJsonKeyValue(reqPtr->params.connectionsOnly, json["params"], "connectionsOnly");
+    }
     JsonUtil::SetByJsonKeyValue(reqPtr->params.dimension, json["params"], KEY_DIMENSION);
     JsonUtil::SetByJsonKeyValue(reqPtr->params.clusterPath, json["params"], "clusterPath");
     return reqPtr;

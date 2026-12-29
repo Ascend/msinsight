@@ -127,6 +127,7 @@ struct ParallelismArrangement {
     Module::ParallelStrategyConfig config;
     std::string dimension;
     std::string clusterPath;
+    bool connectionsOnly = false;
     bool CheckParams(std::string &errorMsg) const {
         if (!config.CheckParams(errorMsg)) {
             return false;

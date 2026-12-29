@@ -17,6 +17,7 @@
  */
 
 import { type Locator, type Page } from '@playwright/test';
+import { APP_URL } from '@/utils/constants';
 
 export type TabName = 'timeline' | 'memory' | 'operator' | 'summary' | 'communication' | 'Source' | 'details' | 'trace' | 'cache' | 'MemScope' | 'MemSnapshot' | 'RL';
 export class FrameworkPage {
@@ -83,7 +84,7 @@ export class FrameworkPage {
     }
 
     async goto(): Promise<void> {
-        await this.page.goto('/');
+        await this.page.goto(APP_URL);
     }
 
     async clickTab(tabName: TabName): Promise<void> {

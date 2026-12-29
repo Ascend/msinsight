@@ -418,12 +418,14 @@ test.describe('Timeline(DB)', () => {
             button: 'right',
         });
         await timelineFrame.getByText('Pin Same-named Lane (mp:Group group_name_13 Communication)').click();
+        await timelineFrame.locator('#unitWrapperScroller .unit-info').first().hover();
         await page.mouse.move(0, 0);
         await expect(timelineFrame.locator('#main-container')).toHaveScreenshot('communication_group_pin.png', { maxDiffPixels: 100 });
         await timelineFrame.locator('#pinnedUnitWrapperScroller').getByText('mp:Group group_name_13 Communication_Communication (HCCL)_localhost.localdomain2152938157304401006_0 0').click({
             button: 'right',
         });
         await timelineFrame.getByText('Unpin Same-named Lane').click();
+        await timelineFrame.locator('#unitWrapperScroller .unit-info').first().hover();
         await page.mouse.move(0, 0);
         await expect(timelineFrame.locator('#main-container')).toHaveScreenshot('communication_group_unpin.png', { maxDiffPixels: 100 });
     });

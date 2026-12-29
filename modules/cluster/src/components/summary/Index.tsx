@@ -25,6 +25,7 @@ import { Filter } from './Filter';
 import { StatisticsTable } from './StatisticsTable';
 import BaseInfo from './BaseInfo';
 import { CommunicatorContainer } from '../communicatorContainer/CommunicatorContainer';
+import { ArrangementContext, useArrangement } from '../communicatorContainer/ParallelismGraph';
 import { HelpIcon } from '@insight/lib/icon';
 import { Tooltip, FormItem, CollapsiblePanel, Layout } from '@insight/lib/components';
 import { PerformanceChart } from './PerformanceChart';
@@ -122,7 +123,7 @@ export const Index = observer(({ session, clusterPath }: { session: Session; clu
     }, [JSON.stringify(generateConditions)]);
     const performancePanelRef = useRef<HTMLDivElement>(null);
 
-    const getPerformanceData = async (): Promise<void> => {
+    const getPerformanceData = async (isCurrent: () => boolean): Promise<void> => {
         setPerformanceLoading(true);
         const params = {
             step: performanceChartConditions.step,
@@ -133,8 +134,9 @@ export const Index = observer(({ session, clusterPath }: { session: Session; clu
 
         const { invoke } = getParallelismPerformanceDataCancelable;
         const { performance, advice } = await invoke(params).finally(() => {
-            setPerformanceLoading(false);
+            if (isCurrent()) { setPerformanceLoading(false); }
         });
+        if (!isCurrent()) { return; }
         const performanceAfterDeal = performance.map(item => {
             return {
                 index: item.index,
@@ -171,8 +173,9 @@ export const Index = observer(({ session, clusterPath }: { session: Session; clu
     };
 
     // 获取全展开的连线数据
-    const getAllConnections = async (): Promise<void> => {
+    const getAllConnections = async (isCurrent: () => boolean): Promise<void> => {
         const { connections } = await queryAllConnections({ ...generateConditions, dimension: 'ep-dp-pp-cp-tp', clusterPath });
+        if (!isCurrent()) { return; }
         runInAction(() => {
             if (connections === undefined) {
                 return;
@@ -202,14 +205,6 @@ export const Index = observer(({ session, clusterPath }: { session: Session; clu
         connector.send({ event: 'updateCommunicatorData', body: session.communicatorData, to: 'Communication' });
     };
 
-    const getSlowRankData = async (): Promise<void> => {
-        const params = {
-            ...generateConditions,
-        };
-        const slowRankRes: GetSlowRankAdviseRes = await slowRankAdvisor(params);
-        setSlowRankData(slowRankRes);
-    };
-
     const handleFilterChange = (conditions: PerformanceChartConditions): void => {
         setPerformanceChartConditions(conditions);
     };
@@ -229,21 +224,30 @@ export const Index = observer(({ session, clusterPath }: { session: Session; clu
         setPerformanceChartConditions(defaultPerformanceChartConditions);
     });
 
+    // Do not pair the previous strategy with a new cluster during the reset render.
+    const [strategyPath, setStrategyPath] = useState<string>();
     useEffect(() => {
-        if (isDefaultGenerateConditions) {
-            return;
-        }
-        getPerformanceData();
-        getSlowRankData();
-    }, [performanceChartConditions.step, performanceChartConditions.baselineStep, JSON.stringify(generateConditions), session.isCompare]);
+        parallelismStore.updateGenerateConditions(defaultGenerateConditions);
+        setStrategyPath(clusterPath);
+    }, [clusterPath]);
+    const enabled = strategyPath === clusterPath && session.isClusterPathInList;
+    const arrangement = useArrangement(generateConditions, clusterPath, enabled &&
+        (!isDefaultGenerateConditions || Boolean(session.unitcount && session.unitcount <= 64)));
 
     useEffect(() => {
-        if (isDefaultGenerateConditions || !session.isClusterPathInList) {
+        if (isDefaultGenerateConditions || !enabled) {
             return;
         }
-        getAllConnections();
+        let active = true;
+        void getAllConnections(() => active).catch((error: unknown) => {
+            if (active) { console.error('Failed to load parallel connections', error); }
+        });
+        return () => { active = false; };
     }, [
-        session.isClusterPathInList,
+        clusterPath,
+        isDefaultGenerateConditions,
+        enabled,
+        generateConditions.moeTpSize,
         generateConditions.algorithm,
         generateConditions.ppSize,
         generateConditions.tpSize,
@@ -253,8 +257,25 @@ export const Index = observer(({ session, clusterPath }: { session: Session; clu
     ]);
 
     useEffect(() => {
-        parallelismStore.updateGenerateConditions(defaultGenerateConditions);
-    }, [clusterPath]);
+        setSlowRankData(defaultSlowRankRes);
+        if (isDefaultGenerateConditions || !arrangement.ready) {
+            setPerformanceLoading(false);
+            return;
+        }
+        let active = true;
+        // Arrangement initializes the strategy; performance populates the advice read by the advisor.
+        const loadPerformance = async (): Promise<void> => {
+            await getPerformanceData(() => active);
+            if (!active) { return; }
+            const advice = await slowRankAdvisor({ ...generateConditions });
+            if (active) { setSlowRankData(advice); }
+        };
+        void loadPerformance().catch((error: unknown) => {
+            if (active) { console.error('Failed to load parallel performance or advice', error); }
+        });
+        return () => { active = false; };
+    }, [clusterPath, arrangement.ready, performanceChartConditions.step, performanceChartConditions.baselineStep,
+        JSON.stringify(generateConditions), session.isCompare]);
 
     return <Layout>
         <div style={{ padding: '0 24px 6px' }}>
@@ -266,11 +287,9 @@ export const Index = observer(({ session, clusterPath }: { session: Session; clu
         <BaseInfo session={session}/>
 
         <CollapsiblePanel title={t('Parallel Strategy Analysis')}>
-            <CommunicatorContainer
-                session={session}
-                loading={performanceLoading}
-                clusterPath={clusterPath}
-            />
+            <ArrangementContext.Provider value={arrangement}>
+                <CommunicatorContainer session={session} loading={performanceLoading} clusterPath={clusterPath}/>
+            </ArrangementContext.Provider>
             <SlowRankTable
                 generateConditions={generateConditions}
                 slowRankRes={slowRankData}

@@ -85,12 +85,32 @@ export interface OrderOptions {
 
 export const useJumpTarget = (session: Session, unitsArea: InsightUnit[], supportJump: boolean,
     orderOptions: OrderOptions, dom: HTMLDivElement | null): void => {
-    const scrollToResult = (scrollHResult: number, callback?: (scrolled: number) => void): void => {
-        requestAnimationFrame(() => {
-            dom?.scrollTo(0, scrollHResult);
+    const cancelPendingScroll = React.useRef<() => void>(() => {});
+    React.useEffect(() => () => cancelPendingScroll.current(), [session, dom, supportJump]);
+
+    const scrollToResult = React.useCallback((scrollHResult: number, callback?: (scrolled: number) => void): void => {
+        if (dom === null || !supportJump) { return; }
+        cancelPendingScroll.current();
+        let observer: ResizeObserver | undefined;
+        const scroll = (): void => {
+            // A cross-tab jump can arrive before the Timeline iframe has a layout box.
+            if (dom.clientHeight === 0 && typeof ResizeObserver === 'function') {
+                if (!observer) {
+                    observer = new ResizeObserver(scroll);
+                    observer.observe(dom);
+                }
+                return;
+            }
+            observer?.disconnect();
+            dom.scrollTo(0, scrollHResult);
             callback?.(scrollHResult);
-        });
-    };
+        };
+        const frame = requestAnimationFrame(scroll);
+        cancelPendingScroll.current = () => {
+            cancelAnimationFrame(frame);
+            observer?.disconnect();
+        };
+    }, [dom, supportJump]);
 
     const handleUnitSelection = (targetUnit: InsightUnit): void => {
         session.selectedUnits = [targetUnit];
@@ -106,7 +126,7 @@ export const useJumpTarget = (session: Session, unitsArea: InsightUnit[], suppor
         const halfScrollerHeight = dom.clientHeight / 2;
         const offset = Math.max(relativeSliceY - halfScrollerHeight, 0);
         scrollToResult(scrolled + offset);
-    }, [session, dom]);
+    }, [session, dom, supportJump, scrollToResult]);
 
     React.useEffect(() => autorun(
         () => {

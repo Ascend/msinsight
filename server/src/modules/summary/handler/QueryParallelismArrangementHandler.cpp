@@ -55,21 +55,7 @@ bool QueryParallelismArrangementHandler::HandleRequest(std::unique_ptr<Protocol:
 
 bool QueryParallelismArrangementHandler::QueryArrangementByDimension(const std::string &projectName, std::string &err,
     const QueryParallelismArrangementRequest &request, ParallelismArrangementResponse &response) {
-    if (!ParallelStrategyAlgorithmManager::Instance().AddOrUpdateAlgorithm(projectName, request.params.config, err)) {
-        return false;
-    }
-    auto algPtr = ParallelStrategyAlgorithmManager::Instance().GetAlgorithmByProjectName(projectName);
-    if (algPtr == nullptr) {
-        return false;
-    }
-    BaseParallelStrategyAlgorithm &algorithm = *algPtr;
-    if (!algorithm.UpdateParallelDimension(request.params.dimension, request.params.config, err)) {
-        return false;
-    }
-    if (!algorithm.GenerateArrangementByDimension(err)) {
-        return false;
-    }
-    response.arrangeData = algorithm.GetArrangementData();
-    return true;
+    return ParallelStrategyAlgorithmManager::Instance().GenerateArrangement(projectName, request.params.config,
+        request.params.dimension, response.arrangeData, err, request.params.connectionsOnly);
 }
 } // Dic::Module::Summary

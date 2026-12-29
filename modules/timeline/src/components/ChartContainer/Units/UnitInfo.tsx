@@ -773,7 +773,6 @@ export const UnitInfo = observer(({ session, unit, laneInfoWidth, hasExpandIcon,
         // 当前泳道已选中，不再对当前泳道选中
         if (!isSelected) {
             selectSelf();
-            // 显示右键菜单需使用 contentmenu 事件，不在 mouseup 事件中处理
         }
         selectedUnitChanged();
     };
@@ -804,6 +803,8 @@ export const UnitInfo = observer(({ session, unit, laneInfoWidth, hasExpandIcon,
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         onMouseDown={onMouseDown}
+        // macOS 上 contextmenu 可能早于 mouseup，需在事件冒泡至 document 前选中泳道。两者共用按下标记，仅处理一次。
+        onContextMenu={onMouseRight}
         onMouseUp={onUnitInfoContainerMouseUp}
     >
         <UnitInfoBody offset={0}>

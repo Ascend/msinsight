@@ -4,6 +4,8 @@
   "private": true,
   "scripts": {
     "test": "playwright test tests/full-test",
+    "test:full:mac": "CI=true BROWSER=none playwright test --config=playwright.full-mac.config.ts",
+    "test:full:mac:isolated": "bash run-full-mac.sh",
     "test:smoke": "playwright test tests/smoke --max-failures 1",
     "jointTest": "npx playwright test tests/joint-test",
     "lint": "eslint . --ext .js,.ts,.cjs,.mts --fix --ignore-path .gitignore",

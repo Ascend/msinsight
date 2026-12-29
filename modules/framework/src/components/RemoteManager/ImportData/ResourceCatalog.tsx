@@ -111,6 +111,7 @@ const ResourceCatalog = observer(({ actionListener, sortBy, order, onSearchRetur
     const sortOptionsRef = useRef(sortOptions);
     sortOptionsRef.current = sortOptions;
     const requestEpoch = useRef(0);
+    const editedEpoch = useRef(-1);
     // 上次成功选中的路径。排序重载用它，不用输入框里尚未确认的内容
     const resolvedTargetRef = useRef('');
     // 当前应用用户排序的目录（文件焦点时为其父目录）
@@ -202,7 +203,7 @@ const ResourceCatalog = observer(({ actionListener, sortBy, order, onSearchRetur
                 } else {
                     await onLoadData(node, sortFocus, epoch);
                 }
-                if (epoch !== requestEpoch.current) {
+                if (epoch !== requestEpoch.current || epoch === editedEpoch.current) {
                     return;
                 }
                 setExpandedKeys([...routeKeys, node.key]);
@@ -302,8 +303,12 @@ const ResourceCatalog = observer(({ actionListener, sortBy, order, onSearchRetur
             void reloadFocusSort();
             return;
         }
-        if (type === CatalogAction.INPUT_PATH_CHANGE && value !== selectedPath) {
-            setSelectedPath('');
+        if (type === CatalogAction.INPUT_PATH_CHANGE) {
+            // Let the directory load, but do not let its selection overwrite newer input.
+            editedEpoch.current = requestEpoch.current;
+            if (value !== selectedPath) {
+                setSelectedPath('');
+            }
         }
     }, [actionListener, sortOptions]);
 

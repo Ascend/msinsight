@@ -36,14 +36,6 @@ void ParallelStrategyAlgorithmManager::Reset() {
     algorithmMap.clear();
 }
 
-bool ParallelStrategyAlgorithmManager::IsSameAlgorithm(const std::string &algorithm1, const std::string &algorithm2) {
-    if (algorithm1 == algorithm2 ||
-        (StringUtil::Contains(algorithm1, MEGATRON_ALG) && StringUtil::Contains(algorithm2, MEGATRON_ALG))) {
-        return true;
-    }
-    return false;
-}
-
 // algorithmFactoryTable算法映射表，用于按照算法名称创建对应类型算法实例 key: matcher, value: creator
 using AlgorithmCreator = std::function<std::shared_ptr<BaseParallelStrategyAlgorithm>()>;
 const std::vector<std::pair<std::function<bool(const std::string &)>, AlgorithmCreator>> algorithmFactoryTable = {
@@ -74,28 +66,41 @@ std::shared_ptr<BaseParallelStrategyAlgorithm> ParallelStrategyAlgorithmManager:
 
 bool ParallelStrategyAlgorithmManager::AddOrUpdateAlgorithm(
     const std::string &projectName, const ParallelStrategyConfig &config, std::string &errMsg) {
-    std::unique_lock<std::recursive_mutex> lock(mutex);
-    auto it = algorithmMap.find(projectName);
-    if (it != algorithmMap.end()) {
-        ParallelStrategyConfig oldConfig = algorithmMap.at(projectName)->GetStrategyConfig();
-        // 若已存在该project，且算法类别相同, 则更新config
-        if (IsSameAlgorithm(oldConfig.algorithm, config.algorithm)) {
-            algorithmMap.at(projectName)->ClearStrategyConfigCache();
-            algorithmMap.at(projectName)->SetStrategyConfig(config);
-            Server::ServerLog::Info("Algorithm already exist. Update parallel strategy config for this program.");
-            return true;
-        }
-        DeleteAlgorithm(projectName);
+    auto algorithm = CreateConfiguredAlgorithm(config, errMsg);
+    if (!algorithm) {
+        return false;
     }
-    // 若不存在, 或算法类不同，则添加相应算法类
+    std::unique_lock<std::recursive_mutex> lock(mutex);
+    algorithmMap[projectName] = std::move(algorithm);
+    return true;
+}
+
+std::shared_ptr<BaseParallelStrategyAlgorithm> ParallelStrategyAlgorithmManager::CreateConfiguredAlgorithm(
+    const ParallelStrategyConfig &config, std::string &errMsg) {
     auto algorithm = CreateAlgorithm(config.algorithm);
     if (!algorithm) {
         errMsg = "Failed to add algorithm to manager. Unexpected algorithm.";
         SetSummaryError(ErrorCode::ADD_ALGORITHM_FAILED);
+        return nullptr;
+    }
+    algorithm->SetStrategyConfig(config);
+    return algorithm;
+}
+
+bool ParallelStrategyAlgorithmManager::GenerateArrangement(const std::string &projectName,
+    const ParallelStrategyConfig &config, const std::string &dimension, ArrangementAndConnectionData &data,
+    std::string &err, bool connectionsOnly) {
+    auto algorithm = CreateConfiguredAlgorithm(config, err);
+    if (!algorithm || !algorithm->UpdateParallelDimension(dimension, config, err) ||
+        !algorithm->GenerateArrangementByDimension(err)) {
         return false;
     }
-    algorithmMap.emplace(projectName, algorithm);
-    algorithmMap.at(projectName)->SetStrategyConfig(config);
+    data = algorithm->GetArrangementData();
+    // 全展开连线仅用于通信组，不能替换性能和慢卡建议使用的当前维度。
+    if (!connectionsOnly) {
+        std::unique_lock<std::recursive_mutex> lock(mutex);
+        algorithmMap[projectName] = std::move(algorithm);
+    }
     return true;
 }
 

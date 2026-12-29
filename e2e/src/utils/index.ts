@@ -16,7 +16,7 @@
  * -------------------------------------------------------------------------
  */
 
-import { expect, type FrameLocator, type Page, WebSocket } from '@playwright/test';
+import { expect, type FrameLocator, type Page, test, WebSocket } from '@playwright/test';
 import { FrameworkPage, FileExploreDialogPage } from '@/page-object';
 import { FilePath, WEBSOCKET_URL } from './constants';
 
@@ -62,16 +62,30 @@ export async function clearAllData(page: Page, ws?: Promise<WebSocket>): Promise
 
     await deleteSelectedBtn.click();
     await expect(deleteProjectsDialog).toBeVisible();
-    await deleteProjectsConfirmBtn.click();
-
-    if (ws) {
-        await waitForResponse(await ws, (res) => res?.command === 'remote/reset');
+    await expect(deleteProjectsConfirmBtn).toBeEnabled();
+    const socket = await ws;
+    const observer = socket && process.platform === 'darwin' && test.info().file.includes('/full-test/')
+        ? observeWebSocketRequests(socket, 'remote/reset') : undefined;
+    try {
+        const reset = socket && !observer && waitForResponse(socket, (res) => res?.command === 'remote/reset');
+        // The confirmation popover can still move while entering the viewport.
+        await deleteProjectsConfirmBtn.press('Enter');
+        await expect(deleteProjectsDialog).toBeHidden();
+        if (observer) {
+            const { response } = await observer.waitFor(() => true);
+            expect(response.result).toBe(true);
+        } else {
+            await reset;
+        }
+    } finally {
+        observer?.dispose();
     }
 
     await expect(projectList).toHaveText('');
     await expect(importDataBtn).toBeVisible();
-    // 等待后端完成清理动作
-    await page.waitForTimeout(2000);
+    if (!observer) {
+        await page.waitForTimeout(2000); // 等待后端完成清理动作
+    }
 }
 
 // 等待ws返回指定数据

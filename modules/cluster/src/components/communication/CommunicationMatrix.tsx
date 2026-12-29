@@ -473,7 +473,10 @@ const CommunicationMatrix = observer(({ isShow, conditions, session }: { isShow:
             const hasSize = chartDom.clientWidth > 0 && chartDom.clientHeight > 0;
             setHasChartSize(hasSize);
             if (hasSize) {
-                getInstanceByDom(chartDom)?.resize();
+                const chart = getInstanceByDom(chartDom);
+                if (chart && (chart.getWidth() !== chartDom.clientWidth || chart.getHeight() !== chartDom.clientHeight)) {
+                    chart.resize();
+                }
             }
         };
         const resizeObserver = new ResizeObserver(resizeChart);

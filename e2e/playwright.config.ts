@@ -18,6 +18,7 @@
 import { defineConfig, devices } from '@playwright/test';
 import os from 'os';
 import * as path from 'path';
+import { SERVER_PORT } from './src/utils/constants';
 
 /**
  * Read environment variables from file.
@@ -28,7 +29,10 @@ import * as path from 'path';
  * See https://playwright.dev/docs/test-configuration.
  */
 const isCI = !!process.env.CI;
-const getProfilerServerCmd = (port = 9000) => {
+const getProfilerServerCmd = (port: number) => {
+    if (!Number.isInteger(port) || port < 9000 || port > 9100) {
+        throw new Error('MSINSIGHT_GUI_PORT must be an integer between 9000 and 9100');
+    }
     const platform = os.platform();
     let serverBinDir = '../server/output/';
     let profilerServer = 'profiler_server';
@@ -41,6 +45,8 @@ const getProfilerServerCmd = (port = 9000) => {
     } else if (platform === 'darwin') {
         // mac平台使用apple clang进行编译
         serverBinDir += 'darwin/bin/';
+        const guard = process.env.MSINSIGHT_GUI_EXIT_LOG ? 'bash ./guard-profiler.sh ' : '';
+        return `DYLD_LIBRARY_PATH=${serverBinDir} ${guard}${serverBinDir}${profilerServer} --wsPort=${port} --wsHost=127.0.0.1 --logPath="${logPath}"`;
     } else if (platform === 'linux') {
         // linux平台使用gcc编译，但arch不同输出目录不同
         const arch = os.arch() === 'x64' ? 'x86_64' : 'aarch64';
@@ -104,7 +110,8 @@ export default defineConfig({
     /* Run your local dev server before starting the tests */
     webServer: [
         {
-            command: getProfilerServerCmd(9000),
+            command: getProfilerServerCmd(SERVER_PORT),
+            port: SERVER_PORT,
             reuseExistingServer: !isCI,
         },
         {

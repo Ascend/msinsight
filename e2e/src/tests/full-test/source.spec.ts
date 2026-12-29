@@ -18,7 +18,7 @@
 import { expect, test as baseTest, WebSocket } from '@playwright/test';
 import { FrameworkPage, SourcePage } from '@/page-object';
 import { clearAllData, importData, setupWebSocketListener } from '@/utils';
-import { FilePath } from '@/utils/constants';
+import { APP_URL, FilePath } from '@/utils/constants';
 import { SelectHelpers } from '@/components';
 
 interface TestFixtures {
@@ -53,7 +53,7 @@ const resMap = {
 
 test.describe('Source', () => {
     test.beforeEach(async ({ page, sourcePage, ws }, testInfo) => {
-        await page.goto('/');
+        await page.goto(APP_URL);
         const filePath = FilePath.OP_SIMULATOR_BIN;
         await importData(page, filePath);
         await sourcePage.goto();

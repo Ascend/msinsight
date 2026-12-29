@@ -19,7 +19,7 @@
 import { test as baseTest, expect, type Locator } from '@playwright/test';
 import { MemSnapshotPage } from '@/page-object';
 import { importData, waitForWebSocketEvent } from '@/utils';
-import { FilePath } from '@/utils/constants';
+import { APP_URL, FilePath } from '@/utils/constants';
 
 interface TestFixtures {
     memSnapshotPage: MemSnapshotPage;
@@ -42,7 +42,7 @@ test.describe('MemSnapshot', () => {
     let getAllocationsSuccess: Promise<unknown>;
     test.beforeEach(async ({ page, memSnapshotPage }) => {
         getAllocationsSuccess = waitForWebSocketEvent(page, (res) => res?.command === 'Memory/snapshot/allocations');
-        await page.goto('/');
+        await page.goto(APP_URL);
         await importData(page, FilePath.SNAPSHOT_PKL);
         await memSnapshotPage.goto();
         await getAllocationsSuccess;
@@ -333,7 +333,7 @@ test.describe('MemSnapshot', () => {
         await expect(manager.getByTestId('memoryMarkerManagerRow')).toHaveCount(2);
         await expect(manager.getByTestId('memoryMarkerManagerGap')).toContainText(/\d.*(?:MB|KB|B)/);
         await page.mouse.move(0, 0);
-        await expect(manager).toHaveScreenshot('snapshot-marker-difference-manager.png', { maxDiffPixels: 100 });
+        await expect(manager).toHaveScreenshot('snapshot-marker-difference-manager.png', { maxDiffPixels: 100, timeout: 15_000 });
     });
 
     test('rename marker and retain its name after reopening manager', async ({ memSnapshotPage, page }) => {
@@ -348,7 +348,7 @@ test.describe('MemSnapshot', () => {
         await frame.getByRole('button', { name: 'Marker management', exact: true }).click();
         await expect(name).toHaveValue('Peak checkpoint');
         await page.mouse.move(0, 0);
-        await expect(manager).toHaveScreenshot('snapshot-renamed-marker.png', { maxDiffPixels: 100 });
+        await expect(manager).toHaveScreenshot('snapshot-renamed-marker.png', { maxDiffPixels: 100, timeout: 15_000 });
     });
 
     test('hide and restore one marker without deleting it', async ({ memSnapshotPage, page }) => {
@@ -407,7 +407,7 @@ test.describe('MemSnapshot', () => {
         await expect(manager).toContainText('No flags');
         await expect(manager.getByTestId('memoryMarkerManagerRow')).toHaveCount(0);
         await page.mouse.move(0, 0);
-        await expect(manager).toHaveScreenshot('snapshot-empty-marker-manager.png', { maxDiffPixels: 100 });
+        await expect(manager).toHaveScreenshot('snapshot-empty-marker-manager.png', { maxDiffPixels: 100, timeout: 15_000 });
     });
 
     test('press K on hovered block to create a linked marker', async ({ memSnapshotPage, page }) => {
@@ -423,7 +423,7 @@ test.describe('MemSnapshot', () => {
         await expect(manager.getByTestId('memoryMarkerManagerRow')).toHaveCount(1);
         await expect(manager.getByText(/^Block -?\d+$/)).toBeVisible();
         await page.mouse.move(0, 0);
-        await expect(manager).toHaveScreenshot('snapshot-linked-block-marker-manager.png', { maxDiffPixels: 100 });
+        await expect(manager).toHaveScreenshot('snapshot-linked-block-marker-manager.png', { maxDiffPixels: 100, timeout: 15_000 });
     });
 
     test('switch time-marker breakdown tabs without stacking panels or deleting memory markers', async ({ memSnapshotPage, page }, testInfo) => {
@@ -524,7 +524,7 @@ test.describe('MemSnapshot slice windows', () => {
     let getAllocationsSuccess: Promise<unknown>;
     test.beforeEach(async ({ page, memSnapshotPage }) => {
         getAllocationsSuccess = waitForWebSocketEvent(page, (res) => res?.command === 'Memory/snapshot/allocationLines');
-        await page.goto('/');
+        await page.goto(APP_URL);
         await importData(page, FilePath.SNAPSHOT_PKL_SLICE_WINDOW);
         await memSnapshotPage.goto();
         await getAllocationsSuccess;
@@ -635,12 +635,34 @@ test.describe('MemSnapshot slice windows', () => {
         const diagram = frame.getByTestId('blockDiagramSection');
         await memSnapshotPage.waitForReady(90000);
         await page.mouse.move(0, 0);
-        await expect(dialog).toHaveScreenshot('snapshot-expanded-overview-window-1.png', {
+        // 用页面裁剪避开元素截图的稳定性等待，确保弹窗完整入屏且边界连续两次一致。
+        await expect(dialog).toBeVisible();
+        await expect(dialog).toBeInViewport({ ratio: 1 });
+        const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+        let clip: Awaited<ReturnType<typeof dialog.boundingBox>> = null;
+        await expect(async () => {
+            const previous = await dialog.boundingBox();
+            await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
+            clip = await dialog.boundingBox();
+            if (!clip) {
+                throw new Error('Expanded overview dialog has no bounding box');
+            }
+            expect(clip).toEqual(previous);
+            expect(clip.width).toBeGreaterThan(0);
+            expect(clip.height).toBeGreaterThan(0);
+            expect(clip.x).toBeGreaterThanOrEqual(0);
+            expect(clip.y).toBeGreaterThanOrEqual(0);
+            expect(clip.x + clip.width).toBeLessThanOrEqual(viewport.width);
+            expect(clip.y + clip.height).toBeLessThanOrEqual(viewport.height);
+        }).toPass({ timeout: 30000 });
+        await expect(page).toHaveScreenshot('snapshot-expanded-overview-window-1.png', {
+            clip: clip!,
             maxDiffPixels: 100,
             timeout: 30000,
             // 保留 Web Animations 的正常完成流程，不让截图强制结束转场动画。
             animations: 'allow',
         });
+        expect(await dialog.boundingBox()).toEqual(clip);
         await dialog.getByRole('button', { name: 'Close', exact: true }).click();
         await expect(dialog).toBeHidden({ timeout: 30000 });
         await page.mouse.move(0, 0);

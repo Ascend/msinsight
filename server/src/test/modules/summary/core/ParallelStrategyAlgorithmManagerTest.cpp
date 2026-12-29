@@ -48,6 +48,34 @@ class MockParallelStrategyAlgorithm : public BaseParallelStrategyAlgorithm {
     ArrangementAndConnectionData data;
 };
 
+TEST_F(ParallelStrategyAlgorithmManagerTest, FullConnectionsPreserveCurrentDimensionInEitherOrder) {
+    auto &manager = ParallelStrategyAlgorithmManager::Instance();
+    ParallelStrategyConfig config;
+    config.tpSize = 2;
+    config.dpSize = 2;
+    config.ppSize = 2;
+    std::string err;
+    for (bool fullFirst : {true, false}) {
+        manager.Reset();
+        ArrangementAndConnectionData full;
+        ArrangementAndConnectionData current;
+        if (fullFirst) {
+            ASSERT_TRUE(manager.GenerateArrangement("project", config, DIMENSIONS_TP, full, err, true)) << err;
+            EXPECT_EQ(manager.GetAlgorithmByProjectName("project"), nullptr);
+        }
+        ASSERT_TRUE(manager.GenerateArrangement("project", config, DIMENSIONS_PP, current, err)) << err;
+        auto selected = manager.GetAlgorithmByProjectName("project");
+        ASSERT_NE(selected, nullptr);
+        if (!fullFirst) {
+            ASSERT_TRUE(manager.GenerateArrangement("project", config, DIMENSIONS_TP, full, err, true)) << err;
+        }
+        EXPECT_EQ(full.arrangements.size(), 8U);
+        EXPECT_FALSE(full.connections.empty());
+        EXPECT_EQ(manager.GetAlgorithmByProjectName("project"), selected);
+        EXPECT_EQ(selected->GetArrangementData().arrangements.size(), 4U);
+    }
+}
+
 TEST_F(ParallelStrategyAlgorithmManagerTest, AddAlgorithm_ShouldReturnTrue_WhenProjectAlreadyExists) {
     std::string projectName = "testProject";
     ParallelStrategyConfig config;
