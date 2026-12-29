@@ -61,6 +61,10 @@ TEST_F(ServitizationOpenApiTest, ParseTest) {
     std::ofstream tempFile(tempFileName, std::ios::out | std::ios::trunc);
     std::ofstream tempErrFile(tempErrFileName, std::ios::out | std::ios::trunc);
     std::unordered_map<std::string, std::string> inputs;
+#ifdef _WIN32
+    // GetCurrPath ends with a separator on Windows; Parse expects the directory name.
+    folder = Dic::FileUtil::GetParentPath(tempFileName);
+#endif
     inputs["lll"] = folder;
     auto res = openApi->Parse(inputs);
     EXPECT_EQ(res, false);
@@ -83,6 +87,10 @@ TEST_F(ServitizationOpenApiTest, ParseMsTest) {
     std::ofstream tempFile(tempFileName, std::ios::out | std::ios::trunc);
     std::ofstream tem2pFile(tempFile1Name, std::ios::out | std::ios::trunc);
     std::unordered_map<std::string, std::string> inputs;
+#ifdef _WIN32
+    // GetCurrPath ends with a separator on Windows; Parse expects the directory name.
+    folder = Dic::FileUtil::GetParentPath(tempFileName);
+#endif
     inputs["lll"] = folder;
     auto res = openApi->Parse(inputs);
     EXPECT_EQ(res, false);

@@ -18,6 +18,14 @@
 
 #include "TestSuit.h"
 #include <filesystem>
+#ifdef _WIN32
+#include "TrackInfoManager.h"
+#include <chrono>
+#include <thread>
+#endif
+#if defined(__MINGW32__) && defined(__GLIBCXX__)
+#include <cxxabi.h>
+#endif
 
 using namespace Dic::Module::Timeline;
 using namespace Dic::Module::Summary;
@@ -28,8 +36,17 @@ namespace {
 class ServerLogTestEnvironment : public ::testing::Environment {
   public:
     void SetUp() override {
+#if defined(__MINGW32__) && defined(__GLIBCXX__)
+        // Initialize MinGW's TLS destructor registry after main starts, before test workers use emulated TLS.
+        ASSERT_EQ(__cxxabiv1::__cxa_thread_atexit([](void *){}, nullptr, nullptr), 0);
+#endif
         const ParamsOption &option = ParamsParser::Instance().GetOption();
+#ifdef _WIN32
+        ServerLog::Initialize(
+            option.logPath.empty() ? "." : option.logPath, option.logSize, option.logLevel, to_string(option.wsPort));
+#else
         ServerLog::Initialize(option.logPath, option.logSize, option.logLevel, to_string(option.wsPort));
+#endif
     }
 };
 
@@ -60,6 +77,10 @@ void TestSuit::SetUpTestSuite() {
     // Close singleton-owned connections before touching this fixture's files.
     KernelParse::Instance().Reset();
     DataBaseManager::Instance().Clear();
+#ifdef _WIN32
+    // MinGW runs other parser fixtures first; this import expects fresh track IDs.
+    TrackInfoManager::Instance().Reset();
+#endif
     for (const auto &path : {dbPath0, dbPath1}) {
         for (const auto &suffix : {"", "-wal", "-shm"}) {
             std::filesystem::remove(path + suffix);
@@ -111,6 +132,21 @@ void TestSuit::WaitParseEnd(std::vector<std::string> statusList) {
         }
     }
 }
+
+#ifdef _WIN32
+bool TestSuit::WaitForAllParsers() {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    std::string pending;
+    while (!ParserStatusManager::Instance().IsAllFinished(pending)) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            ADD_FAILURE() << "Parser still running: " << pending;
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return true;
+}
+#endif
 
 void TestSuit::TearDownTestSuite() {
     KernelParse::Instance().Reset();

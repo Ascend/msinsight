@@ -33,7 +33,14 @@ using namespace Dic::Module::FullDb;
 using namespace Dic::Module::Global;
 class OperatorDetailRequestHandlerTest : public ::testing::Test {
   public:
-    static void SetUpTestSuite() { SetBaseLineManager(); }
+    static void SetUpTestSuite() {
+#ifdef _WIN32
+        ParserStatusManager::Instance().ClearAllParserStatus();
+        ASSERT_TRUE(SetBaseLineManager());
+#else
+        SetBaseLineManager();
+#endif
+    }
 
     static void TearDownTestSuite() { ClearProjectExplorerData(); }
 
@@ -54,6 +61,10 @@ class OperatorDetailRequestHandlerTest : public ::testing::Test {
         request.params.filePath = filePathText;
         request.params.currentClusterPath = COMPARE;
         bool result = BaselineManagerService::InitBaselineData(request, baselineInfo);
+#ifdef _WIN32
+        // A Debug baseline import can exceed the fixed four-second retry window.
+        return result && TestSuit::WaitForAllParsers();
+#else
         std::string notFinishTask = "";
         int index = 0;
         while (index < retry && !Dic::Module::Timeline::ParserStatusManager::Instance().IsAllFinished(notFinishTask)) {
@@ -62,6 +73,7 @@ class OperatorDetailRequestHandlerTest : public ::testing::Test {
             index++;
         }
         return result;
+#endif
     }
 
     static void ClearProjectExplorerData() {

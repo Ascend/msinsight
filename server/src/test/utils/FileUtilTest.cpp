@@ -24,6 +24,9 @@
 #include "../TestSuit.h"
 #include "JsonUtil.h"
 #include "ValidateUtil.h"
+#ifdef _WIN32
+#include <uv.h>
+#endif
 
 using namespace Dic;
 
@@ -276,25 +279,62 @@ TEST(FileUtilTest, IsSoftLinkCheckFailedWhenPathNotExist) {
     EXPECT_EQ(FileUtil::IsSoftLink(".//example_bot_exist.txt"), false);
 }
 
+#ifdef _WIN32
+static void CheckWithFileSymlink(void (*check)(const std::string &)) {
+    Dic::Test::Utf8TempDirectory directory;
+    const auto source = directory.Path("example.txt");
+    const auto link = directory.Path("example_softlink.txt");
+    ASSERT_TRUE(Dic::Test::Utf8TempDirectory::Write(source, "data"));
+    const auto sourcePath = FileUtil::ConvertToLongPathW(source);
+    const auto linkPath = FileUtil::ConvertToLongPathW(link);
+    if (!CreateSymbolicLinkW(linkPath.c_str(), sourcePath.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+        const auto error = GetLastError();
+        if (error == ERROR_PRIVILEGE_NOT_HELD) {
+            GTEST_SKIP() << "Creating a file symlink requires Developer Mode or SeCreateSymbolicLinkPrivilege (1314)";
+        }
+        FAIL() << "CreateSymbolicLink failed, Win32 error: " << error;
+    }
+    check(link);
+}
+
+static void ExpectLinkRejected(const std::string &linkPath) {
+    const auto result = FileUtil::CheckPathSecurity(linkPath);
+    EXPECT_FALSE(result);
+    EXPECT_EQ(result.errMsg, "The path is soft link.");
+}
+
+// Windows checks FILE_ATTRIBUTE_REPARSE_POINT for both file symlinks and directory junctions.
+TEST(FileUtilTest, WindowsJunctionIsDetectedAndRejected) {
+    Dic::Test::Utf8TempDirectory directory;
+    const auto target = directory.Path("target");
+    const auto junction = directory.Path("junction");
+    ASSERT_TRUE(std::filesystem::create_directory(Dic::Test::Utf8TempDirectory::NativePath(target)));
+    ASSERT_FALSE(FileUtil::IsSoftLink(target));
+    uv_fs_t request{};
+    const int rc = uv_fs_symlink(nullptr, &request, target.c_str(), junction.c_str(), UV_FS_SYMLINK_JUNCTION, nullptr);
+    uv_fs_req_cleanup(&request);
+    ASSERT_EQ(rc, 0) << uv_strerror(rc);
+    EXPECT_TRUE(FileUtil::IsSoftLink(junction));
+    ExpectLinkRejected(junction);
+}
+#endif
+
 TEST(FileUtilTest, IsSoftLinkCheckSuccessWhenPathIsSoftlink) {
+#ifdef _WIN32
+    CheckWithFileSymlink([](const std::string &linkPath) { EXPECT_TRUE(FileUtil::IsSoftLink(linkPath)); });
+#else
     // 源文件路径
     const char *srcPath = ".//example.txt";
     // 链接文件路径
     const char *linkPath = ".//example_softlink.txt";
     std::ofstream file(srcPath);
     file.close();
-#ifdef _WIN32
-    // 创建软链接
-    DWORD flags = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE;
-    EXPECT_NE(CreateSymbolicLink(linkPath, srcPath, flags), 0);
-    EXPECT_EQ(FileUtil::IsSoftLink(linkPath), true);
-#else
     // 创建软链接
     EXPECT_EQ(symlink(srcPath, linkPath), 0);
     EXPECT_EQ(FileUtil::IsSoftLink(".//example_softlink.txt"), true);
-#endif
     EXPECT_NE(unlink(linkPath), -1);
     EXPECT_EQ(std::remove(srcPath), 0);
+#endif
 }
 
 TEST(FileUtilTest, CheckPathValidFailedWhenPathNotExist) {
@@ -324,24 +364,21 @@ TEST(FileUtilTest, CheckPathInvalidCharHandlesWindowsRules) {
 #endif
 
 TEST(FileUtilTest, CheckPathValidFailedWhenFileIsSoftlink) {
+#ifdef _WIN32
+    CheckWithFileSymlink(ExpectLinkRejected);
+#else
     // 源文件路径
     const char *srcPath = ".//example.txt";
     // 链接文件路径
     const char *linkPath = ".//example_softlink.txt";
     std::ofstream file(srcPath);
     file.close();
-#ifdef _WIN32
-    // 创建软链接
-    DWORD flags = SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE;
-    EXPECT_NE(CreateSymbolicLink(linkPath, srcPath, flags), 0);
-    EXPECT_FALSE(FileUtil::CheckPathSecurity("te\\nst.text"));
-#else
     // 创建软链接
     EXPECT_EQ(symlink(srcPath, linkPath), 0);
     EXPECT_FALSE(FileUtil::CheckPathSecurity("te\\nst.text"));
-#endif
     EXPECT_NE(unlink(linkPath), -1);
     EXPECT_EQ(std::remove(srcPath), 0);
+#endif
 }
 
 TEST(FileUtilTest, CheckPathValidSuccessWhenFileExist) {

@@ -9,7 +9,12 @@ list(APPEND CORE_INCLUDE
         ${SOURCE_DIR}/include/utils
         ${SOURCE_DIR}/include/base)
 set(CMAKE_CXX_VISIBILITY_PRESET default)
-add_library(${PROJECT_NAME} SHARED ${CORE_SRC})
+if(WIN32 AND _PROJECT_TYPE STREQUAL "test")
+    # Destroy the request thread pool before Windows begins DLL shutdown.
+    add_library(${PROJECT_NAME} STATIC ${CORE_SRC})
+else()
+    add_library(${PROJECT_NAME} SHARED ${CORE_SRC})
+endif()
 target_include_directories(${PROJECT_NAME} PUBLIC ${CORE_INCLUDE})
 if (CMAKE_SYSTEM_NAME MATCHES "Windows")
     target_link_libraries(${PROJECT_NAME} shlwapi )

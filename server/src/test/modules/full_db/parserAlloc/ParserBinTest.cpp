@@ -18,6 +18,9 @@
 
 #include <gtest/gtest.h>
 #include "ProjectParserBin.h"
+#ifdef _WIN32
+#include "FileUtil.h"
+#endif
 #include "TrackInfoManager.h"
 #include "../../source/mockUtils/BinFileGenerator.h"
 #include "../../source/DetailsComputeLoadJson.h"
@@ -30,7 +33,12 @@ class ParserBinTest : public ::testing::Test {};
 
 TEST_F(ParserBinTest, ParserWithValidData) {
     std::string fileName = "ParserBinTest.bin";
+#ifdef _WIN32
+    fileName = Dic::FileUtil::SplicePath(Dic::FileUtil::GetCurrPath(), fileName);
+    const auto &filePath = fileName;
+#else
     std::string filePath = "./" + fileName;
+#endif
 
     // generate bin file
     NormalDataBlock baseInfoDataBlock(DataTypeEnum::DETAILS_BASE_INFO, DETAILS_BASE_INFO_JSON);
@@ -61,7 +69,12 @@ TEST_F(ParserBinTest, ParserWithValidData) {
 
 TEST_F(ParserBinTest, ResponseHasRankList) {
     std::string fileName = "ParserBinTest.bin";
+#ifdef _WIN32
+    fileName = Dic::FileUtil::SplicePath(Dic::FileUtil::GetCurrPath(), fileName);
+    const auto &filePath = fileName;
+#else
     std::string filePath = "./" + fileName;
+#endif
 
     // generate bin file
     NormalDataBlock baseInfoDataBlock(DataTypeEnum::DETAILS_BASE_INFO, DETAILS_BASE_INFO_JSON);
@@ -84,7 +97,11 @@ TEST_F(ParserBinTest, ResponseHasRankList) {
     ImportActionResponse response;
     parserBin.Parser({info}, request, response);
     auto rankList = Timeline::TrackInfoManager::Instance().GetRankListByFileId(
+#ifdef _WIN32
+        Dic::FileUtil::SplicePath(Dic::FileUtil::GetCurrPath(), "ParserBinTest_mindstudio_insight_data.db"), filePath);
+#else
         "./ParserBinTest_mindstudio_insight_data.db", "./ParserBinTest.bin");
+#endif
     EXPECT_FALSE(rankList.empty());
     // remove file
     BinFileGenerator::RemoveFile(fileName);

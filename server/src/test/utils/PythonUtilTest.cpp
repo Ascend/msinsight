@@ -37,11 +37,17 @@ TEST_F(PythonUtilTest, ExecuteCommandListOnLinuxOrMac) {
 #endif
 
 #ifdef _WIN32
+#ifdef INSIGHT_DEBUG
+TEST_F(PythonUtilTest, GetPythonCommandReturnsSystemPythonOnWindowsDebug) {
+    EXPECT_EQ(PythonUtil::GetPythonCommand(), "python");
+}
+#else
 TEST_F(PythonUtilTest, GetPythonCommandReturnsBundledPythonPathOnWindows) {
     std::string expected = FileUtil::SplicePath(FileUtil::GetCurrPath(), "python", "python.exe");
 
     EXPECT_EQ(PythonUtil::GetPythonCommand(), expected);
 }
+#endif
 
 TEST_F(PythonUtilTest, ExecuteCommandReturnsFailureWhenExecutableMissingOnWindows) {
     std::string executablePath =

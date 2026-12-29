@@ -108,7 +108,11 @@ TEST_F(SourceFileParserTest, Parse) {
 
 // 生成包含 0x0f Top Warp Stall Reason 数据段的测试 bin 文件
 static std::string GenerateStallReasonBinFile() {
+#ifdef _WIN32
+    std::string testBinPath = Dic::FileUtil::SplicePath(TestSuit::GetSrcTestPath(), "test_stall_reason.bin");
+#else
     std::string testBinPath = TestSuit::GetSrcTestPath() + "/test_stall_reason.bin";
+#endif
     std::string stallJson = R"({
         "top_stall_reason_table": {
             "IBuf_Empty": 100,
@@ -130,14 +134,22 @@ static std::string GenerateStallReasonBinFile() {
 
 TEST_F(SourceFileParserTest, GetTopWarpStallReason_DataExists) {
     std::string testBinPath = GenerateStallReasonBinFile();
+#ifdef _WIN32
+    std::string testDbPath = Dic::FileUtil::SplicePath(TestSuit::GetSrcTestPath(), "test_stall_reason.db");
+#else
     std::string testDbPath = TestSuit::GetSrcTestPath() + "/test_stall_reason.db";
+#endif
     DataBaseManager::Instance().SetDataType(DataType::TEXT, testDbPath);
     DataBaseManager::Instance().CreateTraceConnectionPool(testBinPath, testDbPath);
     auto &parser = SourceFileParser::Instance();
     parser.SetFilePath(testBinPath);
 
     // 直接调用 Parse 来解析 bin 文件并填充 dataBlockMap
+#ifdef _WIN32
+    ASSERT_TRUE(parser.Parse(std::vector<std::string>(), testBinPath, testBinPath, testDbPath));
+#else
     parser.Parse(std::vector<std::string>(), testBinPath, testBinPath, testDbPath);
+#endif
     WaitParseEnd({testBinPath});
 
     std::vector<Protocol::StallReasonItem> data;

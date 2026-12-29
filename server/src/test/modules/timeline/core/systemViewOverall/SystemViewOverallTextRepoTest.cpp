@@ -101,7 +101,9 @@ class SystemViewOverallTextRepoTest : public ::testing::Test {
     }
 
     static void TearDownTestSuite() {
+#ifndef _WIN32
         SystemViewOverallRepoFactory::Instance()->Reset();
+#endif
         KernelParse::Instance().Reset();
         TraceFileParser::DeleteParseFiles({"0"});
         TraceFileParser::DeleteParseFiles({"1"});

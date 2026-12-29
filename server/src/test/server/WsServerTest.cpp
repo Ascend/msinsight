@@ -212,14 +212,24 @@ class LoopbackClient {
         }
         timeoutTimer = us_create_timer(NativeLoop(), 0, sizeof(LoopbackClient *));
         *static_cast<LoopbackClient **>(us_timer_ext(timeoutTimer)) = this;
-        us_timer_set(
-            timeoutTimer,
-            [](us_timer_t *timer) {
-                auto &client = **static_cast<LoopbackClient **>(us_timer_ext(timer));
-                client.timedOut = true;
-                client.Finish();
-            },
-            3000, 0);
+#ifdef _WIN32
+        // Start the timer only after libuv has refreshed the cached loop time.
+        uWS::Loop::get()->defer([this]() {
+            if (finished) {
+                return;
+            }
+#endif
+            us_timer_set(
+                timeoutTimer,
+                [](us_timer_t *timer) {
+                    auto &client = **static_cast<LoopbackClient **>(us_timer_ext(timer));
+                    client.timedOut = true;
+                    client.Finish();
+                },
+                3000, 0);
+#ifdef _WIN32
+        });
+#endif
         socket = us_socket_context_connect(0, context, "127.0.0.1", port, nullptr, 0, 0);
         if (!socket) {
             connectFailed = true;

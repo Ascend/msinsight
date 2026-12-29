@@ -16,25 +16,65 @@
 #   报告提交到 msinsight-org/qa-test-assets；汇总回帖到 MR。缺令牌则跳过。
 
 set -e
-CUR_DIR=$(dirname $(readlink -f $0))
+CUR_DIR=$(dirname "$(readlink -f "$0")")
 ARCH=$(uname -m)
 TOP_DIR=${CUR_DIR}/..
-cd ${TOP_DIR}/server/build
-export LD_LIBRARY_PATH=${TOP_DIR}'/server/output/linux-'${ARCH}'/bin':${LD_LIBRARY_PATH}
-python3 preprocess_third_party.py
-python3 build.py test
+cd "${TOP_DIR}/server/build"
+os=$(uname -s)
+case "$os" in
+    MINGW*|MSYS*)
+        python_cmd=python
+        # MinGW g++ can resolve ld from PATH even when CMake cached an absolute compiler path.
+        cache=build/test/CMakeCache.txt
+        if [[ -f $cache ]]; then
+            compiler=$(sed -n 's/^CMAKE_CXX_COMPILER:[^=]*=//p' "$cache" | tr -d '\r')
+        else
+            compiler=$(command -v "${CXX:-g++}" || true)
+        fi
+        [[ -x $compiler ]] || { echo "Invalid MinGW compiler: $compiler" >&2; exit 1; }
+        tool_dir=$(dirname "$(cygpath -u "$compiler")")
+        export PATH="$tool_dir:$PATH"
+        ;;
+    Linux*)
+        python_cmd=python3
+        export LD_LIBRARY_PATH="${TOP_DIR}/server/output/linux-${ARCH}/bin:${LD_LIBRARY_PATH}"
+        ;;
+    *) echo 'Use Linux or Git Bash on Windows' >&2; exit 1 ;;
+esac
+"$python_cmd" preprocess_third_party.py
+"$python_cmd" build.py test
 
-COV_DIR=${TOP_DIR}/build_llt/output/cpp_coverage
-BUILD_DIR=${TOP_DIR}/server/build
-
-if [ ! -d "${COV_DIR}" ] ; then
-    mkdir -p ${COV_DIR}
+if [[ $os != Linux* ]]; then
+    report=$(cygpath -m "$PWD/build/test/insight_test.xml")
+    rm -f -- "$report"
+    export GTEST_OUTPUT="xml:$report"
+    echo "Windows UT report: $report"
+    # UT fixtures locate writable databases relative to the executable.
+    runtime=$(mktemp -d)
+    trap 'cd "$CUR_DIR"; rm -rf -- "$runtime"' EXIT
+    bin="$runtime/server/output/win_mingw64/bin"
+    mkdir -p "$bin" "$runtime/server/src/test" "$runtime/test/st"
+    cp build/test/bin/{insight_test.exe,libsqlite.dll} "$bin/"
+    cp -R ../src/test/test_data "$runtime/server/src/test/"
+    cp -R ../../test/data "$runtime/test/"
+    cp -R ../../test/st/level2 "$runtime/test/st/"
+    cd "$bin"
+else
+    COV_DIR=${TOP_DIR}/build_llt/output/cpp_coverage
+    BUILD_DIR=${TOP_DIR}/server/build
+    mkdir -p "${COV_DIR}"
+    rm -rf "${COV_DIR}/modules" "${COV_DIR}/result"
+    cd "../output/linux-${ARCH}/bin"
 fi
-rm -rf ${COV_DIR}/modules ${COV_DIR}/result
-
-cd ../output/linux-${ARCH}/bin
 
 ./insight_test
+if [[ $os != Linux* ]]; then
+    if [[ ! -s $report ]] || ! grep -q 'status="run"' "$report"; then
+        echo 'No GoogleTest cases ran. Check the MinGW toolchain and relink insight_test.exe.' >&2
+        exit 1
+    fi
+    exit 0
+fi
 
 cd ${BUILD_DIR}
 test_dir=$(find ${BUILD_DIR} -name 'insight_test.dir')

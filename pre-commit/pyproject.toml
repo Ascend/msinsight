@@ -111,8 +111,8 @@ for path in [
     root / "scripts/MemSnapDump/test",
     root / "server",
     root / "server/build",
-    root / "test",
     root / "test/performance",
+    root / "test",
 ]:
     value = str(path)
     if value not in sys.path:

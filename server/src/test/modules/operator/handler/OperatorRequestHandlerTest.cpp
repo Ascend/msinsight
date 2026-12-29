@@ -50,6 +50,9 @@ using namespace Dic::Module::FullDb;
 class OperatorRequestHandlerTest : public TestSuit {
   public:
     static void SetUpTestSuite() {
+#ifdef _WIN32
+        ParserStatusManager::Instance().ClearAllParserStatus();
+#endif
         capturingSession = std::make_shared<OperatorLogTestUtil::CapturingWsSession>();
         WsSessionManager::Instance().RemoveSession();
         WsSessionManager::Instance().AddSession(capturingSession);
@@ -118,6 +121,10 @@ class OperatorRequestHandlerTest : public TestSuit {
         request.params.filePath = filePathText;
         request.params.currentClusterPath = COMPARE;
         bool result = BaselineManagerService::InitBaselineData(request, baselineInfo);
+#ifdef _WIN32
+        // A Debug baseline import can exceed the fixed four-second retry window.
+        return result && TestSuit::WaitForAllParsers();
+#else
         std::string notFinishTask = "";
         int index = 0;
         while (index < retry && !Dic::Module::Timeline::ParserStatusManager::Instance().IsAllFinished(notFinishTask)) {
@@ -126,6 +133,7 @@ class OperatorRequestHandlerTest : public TestSuit {
             index++;
         }
         return result;
+#endif
     }
 
     static void SetBaselineIdOnly(const std::string &baselineId) {

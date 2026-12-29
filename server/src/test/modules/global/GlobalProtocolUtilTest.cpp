@@ -25,6 +25,10 @@
 
 using namespace Dic::Protocol;
 
+#ifdef _WIN32
+// The protocol subdirectory defines an unrelated fixture with the same name but a different layout.
+#define GlobalProtocolUtilTest GlobalProtocolRegistrationTest
+#endif
 class GlobalProtocolUtilTest : public ::testing::Test {
   protected:
     void SetUp() override { protocol.Register(); }

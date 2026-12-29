@@ -23,9 +23,11 @@ See the Mulan PSL v2 for more details.
 import logging
 import os
 import platform
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from email_sender import read_email_config, EmailSender, ReadEmailConfigException
@@ -83,6 +85,22 @@ def send_email(result=False):
     return 0
 
 
+def run_windows_ut():
+    # Prefer Git Bash over the System32 WSL launcher. The shell entry point owns
+    # preprocessing, building, MinGW selection and the writable fixture copy.
+    git = shutil.which('git')
+    bash = Path(git).parent.parent / 'bin' / 'bash.exe' if git else None
+    if not bash or not bash.is_file():
+        cygpath = shutil.which('cygpath')
+        bash = Path(cygpath).with_name('bash.exe') if cygpath else None
+    if not bash or not bash.is_file():
+        logging.error('Git Bash not found. Install Git for Windows and add git to PATH.')
+        return 1
+    result = exec_command([str(bash), 'build/cpp_coverage.sh'], ROOT_DIR, 'Windows UT')
+    mail_result = send_email(result == 0)
+    return result or mail_result
+
+
 def main():
     # download and preprocess third party dependency
     download_deps_cmd = [Const.PYTHON, 'download_third_party.py']
@@ -90,6 +108,9 @@ def main():
     if ret != 0:
         logging.error('Failed to download dependencies')
         return 1
+
+    if platform.system() == 'Windows':
+        return run_windows_ut()
 
     preprocess_deps_cmd = [Const.PYTHON, 'preprocess_third_party.py']
     ret = exec_command(preprocess_deps_cmd, Const.SERVER_BUILD_PATH, 'Preprocess Dependencies')
@@ -105,9 +126,7 @@ def main():
         return 1
 
     # execute ut case and logging the result
-    if platform.system() == 'Windows':
-        sub_build_dir = 'win_mingw64'
-    elif platform.system() == 'Darwin':
+    if platform.system() == 'Darwin':
         sub_build_dir = 'darwin'
     else:
         sub_build_dir = 'linux-x86_64' if platform.machine() == 'x86_64' else 'linux-aarch64'
@@ -130,6 +149,9 @@ def main():
 
 if __name__ == "__main__":
     logging.basicConfig(
-        filename='server_ut_test.log', filemode='w', level=logging.INFO, format='%(levelname)s - %(message)s'
+        filename=Const.LOG_FILE if platform.system() == 'Windows' else 'server_ut_test.log',
+        filemode='w',
+        level=logging.INFO,
+        format='%(levelname)s - %(message)s',
     )
     sys.exit(main())

@@ -57,6 +57,9 @@ class TestSuit : public ::testing::Test {
 
     // 等待解析结束的函数
     static void WaitParseEnd(std::vector<std::string> statusList);
+#ifdef _WIN32
+    static bool WaitForAllParsers();
+#endif
 
     // 主函数
     static int Main(int argc, char **argv);

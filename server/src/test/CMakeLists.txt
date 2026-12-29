@@ -110,7 +110,7 @@ list(APPEND DIC_PERFORMANCE_TEST_LIST
         ${DIC_CHANNEL_SRC})
 
 # mockcpp
-set(MOCKCPP_INCLUDE_DIR ${HOME_DIR}/output/mockcpp/include)
+set(MOCKCPP_INCLUDE_DIR ${MOCKCPP_ROOT}/include)
 message(STATUS "MOCKCPP_INCLUDE_DIR: ${MOCKCPP_INCLUDE_DIR}")
 
 add_executable(insight_test ${DIC_TEST_LIST} modules/summary/SummaryTest.cpp modules/summary/MockTraceDatabase.h TestSuit.cpp
@@ -120,7 +120,7 @@ add_executable(insight_test ${DIC_TEST_LIST} modules/summary/SummaryTest.cpp mod
 add_dependencies(insight_test mockcpp_build)
 target_include_directories(insight_test PUBLIC ${HOME_DIR}/src/protocol)
 target_include_directories(insight_test PRIVATE ${MOCKCPP_INCLUDE_DIR})
-target_link_directories(insight_test PRIVATE ${HOME_DIR}/output/mockcpp/lib)
+target_link_directories(insight_test PRIVATE ${MOCKCPP_ROOT}/lib)
 target_link_libraries(insight_test msinsight)
 if (APPLE AND _PROJECT_TYPE STREQUAL "test")
     target_compile_definitions(insight_test PRIVATE MSINSIGHT_MACOS_UT)
@@ -132,18 +132,18 @@ endif()
 add_executable(insight_performance ${DIC_PERFORMANCE_TEST_LIST})
 add_dependencies(insight_performance mockcpp_build)
 target_include_directories(insight_performance PRIVATE ${MOCKCPP_INCLUDE_DIR})
-target_link_directories(insight_performance PRIVATE ${HOME_DIR}/output/mockcpp/lib)
+target_link_directories(insight_performance PRIVATE ${MOCKCPP_ROOT}/lib)
 target_link_libraries(insight_performance msinsight)
 
 if (CMAKE_SYSTEM_NAME MATCHES "Windows")
     target_link_libraries(insight_test
             gtest_main gmock_main mockcpp
             uv_a userenv ws2_32 iphlpapi shlwapi z
-            ${EXECUTABLE_OUTPUT_PATH}/libsqlite.dll)
+            sqlite)
     target_link_libraries(insight_performance
             gtest_main gmock_main mockcpp
             uv_a userenv ws2_32 iphlpapi shlwapi z
-            ${EXECUTABLE_OUTPUT_PATH}/libsqlite.dll)
+            sqlite)
 else()
     target_link_libraries(insight_test
             gtest_main gmock_main mockcpp
