@@ -25,8 +25,9 @@ import { FilterIcon, HelpIcon } from '@insight/lib/icon';
 import type { Session } from '../entity/session';
 import { CustomButton } from './base/StyledButton';
 import type { InsightUnit } from '../entity/insight';
-import type { CardMetaData, MetaDataInnerBase } from '../entity/data';
+import type { CardMetaData, CounterMetaData, MetaDataInnerBase } from '../entity/data';
 import { PMU_GROUP_NAME } from '../entity/pmuCounter';
+import { getCounterLaneDisplayName } from '../insight/units/counterUnit';
 import { useTranslation } from 'react-i18next';
 
 const CustomDiv = styled.div`
@@ -116,10 +117,21 @@ const FixedTooltipWrapper = styled.div`
     right: 24px;
 `;
 
-interface CompleteOptionProps {
+export interface UnitFilterOption {
     label: string;
     value: string;
 }
+
+interface UnitFilterNodeContext {
+    unit: InsightUnit;
+    key: string;
+    path: string[];
+    isFilterable: boolean;
+}
+
+const FILTERABLE_UNIT_NAMES = new Set(['Label', 'Process', 'Thread', 'Counter', 'LLC Cache', 'Thread State']);
+const THREAD_NAME_UNIT_NAMES = new Set(['Thread', 'Counter', 'LLC Cache', 'Thread State']);
+const MAX_FILTER_DEPTH = 100;
 
 export const normalizeUnitFilterName = (name = ''): string => name.replace(/\(\d{0,12}\)/, '').trim();
 
@@ -131,13 +143,65 @@ export const getUnitFilterName = (unit: InsightUnit): string => {
         if (metadata.pmu.kind === 'cpu') { return ''; }
         if (metadata.pmu.kind === 'event') { return normalizeUnitFilterName(metadata.pmu.eventName ?? metadata.threadName); }
     }
-    if (unit.name === 'Thread' || unit.name === 'Counter') {
+    if (THREAD_NAME_UNIT_NAMES.has(unit.name)) {
         return normalizeUnitFilterName(metadata.threadName);
     }
     return normalizeUnitFilterName(metadata.processName);
 };
 
+const isPmuCpuLane = (unit: InsightUnit): boolean => {
+    const metadata = unit.metadata as MetaDataInnerBase;
+    return metadata.metaType === 'PMU_COUNTER' && metadata.pmu?.kind === 'cpu';
+};
+
+// Hidden, merged-away and multi-device-hidden lanes are not rendered, so they must not be
+// offered as filter options or take part in filtering.
+const isUnitHidden = (unit: InsightUnit): boolean => {
+    const { isUnitVisible, isMerged, isMultiDeviceHidden } = unit as Partial<InsightUnit>;
+    return isUnitVisible === false || isMerged === true || isMultiDeviceHidden === true;
+};
+
+// Keep the logical key based on the normalized filter name, but show the same text the lane
+// renders (ordinary counters append their unit to the name, e.g. "Bandwidth (B/s)").
+const getUnitFilterLabelName = (unit: InsightUnit, filterName: string): string => {
+    if (unit.name === 'Counter' && filterName !== '') {
+        const metadata = unit.metadata as CounterMetaData;
+        if (metadata.metaType !== 'PMU_COUNTER' && Array.isArray(metadata.dataType)) {
+            return getCounterLaneDisplayName(metadata);
+        }
+    }
+    return filterName;
+};
+
+const getChildContexts = (units: InsightUnit[], parentKey = '', parentPath: string[] = []): UnitFilterNodeContext[] => {
+    const siblingOccurrences = new Map<string, number>();
+    return units.filter(unit => !isUnitHidden(unit)).map(unit => {
+        const filterName = getUnitFilterName(unit);
+        if (filterName === '' && isPmuCpuLane(unit)) {
+            // PMU CPU lanes only organize events; keep them transparent so an event shares one
+            // logical key across every CPU.
+            return { unit, key: parentKey, path: parentPath, isFilterable: false };
+        }
+        const segmentBase = filterName === ''
+            ? `${unit.name}:~`
+            : `${unit.name}:${encodeURIComponent(filterName)}`;
+        const occurrence = siblingOccurrences.get(segmentBase) ?? 0;
+        siblingOccurrences.set(segmentBase, occurrence + 1);
+        const segment = `${segmentBase}:${occurrence}`;
+        return {
+            unit,
+            key: parentKey === '' ? segment : `${parentKey}/${segment}`,
+            // Anonymous lanes stay out of labels but keep a private segment so that sibling
+            // branches with the same visible names never share a logical key.
+            path: filterName === '' ? parentPath : [...parentPath, getUnitFilterLabelName(unit, filterName)],
+            isFilterable: filterName !== '' && FILTERABLE_UNIT_NAMES.has(unit.name),
+        };
+    });
+};
+
 const expandUnit = (unit: InsightUnit): void => {
+    // Lanes without children that cannot be collapsed have no way to be collapsed again once
+    // marked expanded, which also disables dragging them in UnitInfo.
     if (!unit.children?.length && (!unit.collapsible || unit.collapseAction === undefined)) {
         return;
     }
@@ -216,78 +280,56 @@ const doCardFilter = (flattenUnits: InsightUnit[], selectValues: string[]): void
  * @param selectValues - 选中的单位名称数组。
  */
 export const doUnitsFilter = (flattenUnits: InsightUnit[], selectValues: string[]): void => {
+    const selectedKeys = new Set(selectValues);
     runInAction(() => {
-        const normalizedSelectValues = selectValues.map(normalizeUnitFilterName);
         flattenUnits.forEach(unit => {
-            if (!unit.children) {
-                // 如果没有子单位，则隐藏该单位
-                unit.isDisplay = false;
+            // Cards already excluded by the card filter must not be traversed, otherwise their
+            // collapsed lanes would be expanded as a side effect of filtering another card.
+            if (!unit.isDisplay || isUnitHidden(unit)) {
                 return;
             }
             let hasMatchUnit = false;
-            unit.children.forEach(childUnit => {
-                const isUnitMatch = normalizedSelectValues.includes(getUnitFilterName(childUnit));
-                const hasMatchedChild = isUnitMatch ? false : findMatchUnit(childUnit, normalizedSelectValues);
-                if (isUnitMatch) {
-                    displayUnitTree(childUnit);
-                } else {
-                    childUnit.isDisplay = hasMatchedChild;
-                }
-                if (childUnit.isDisplay) {
-                    expandUnit(childUnit);
-                }
-                hasMatchUnit = hasMatchUnit || childUnit.isDisplay;
+            getChildContexts(unit.children ?? []).forEach(context => {
+                hasMatchUnit = filterUnitTree(context, selectedKeys, 0) || hasMatchUnit;
             });
+            unit.isDisplay = hasMatchUnit;
             if (hasMatchUnit) {
                 expandUnit(unit);
-            } else {
-                // 如果没有匹配的子单位，则隐藏该单位
-                unit.isDisplay = false;
-            }
-        });
-
-        flattenUnits.forEach(unit => {
-            if (!unit.children) {
-                return;
-            }
-            if (unit.name === 'Thread') {
-                // 如果是线程单位，则根据线程名称设置显示状态
-                if (normalizedSelectValues.includes(getUnitFilterName(unit))) {
-                    displayUnitTree(unit);
-                    expandUnit(unit);
-                }
-            } else {
-                // 如果是进程单位，则根据进程名称设置显示状态
-                if (normalizedSelectValues.includes(getUnitFilterName(unit))) {
-                    displayUnitTree(unit);
-                    expandUnit(unit);
-                }
             }
         });
     });
 };
 
-/**
- * 检查单元是否与给定的选择值匹配。
- * @param unit - 要检查的单元。
- * @param selectValues - 选择值数组。
- * @returns 如果单元匹配则返回true，否则返回false。
- */
-export const findMatchUnit = (unit: InsightUnit, selectValues: string[]): boolean => {
+const filterUnitTree = (
+    context: UnitFilterNodeContext,
+    selectedKeys: Set<string>,
+    depth: number,
+    isAncestorSelected = false,
+): boolean => {
+    const { unit, key, path, isFilterable } = context;
+    if (depth > MAX_FILTER_DEPTH) {
+        unit.isDisplay = isAncestorSelected;
+        return false;
+    }
+    // Structural lanes (e.g. PMU CPUs) inherit their parent's key. Only a lane that owns a
+    // filter option may be treated as an explicit match, otherwise selecting the parent would
+    // expand every structural lane such as all CPUs.
+    if (isFilterable && selectedKeys.has(key)) {
+        // A selected parent keeps its whole subtree visible. Keep walking the subtree so that
+        // other explicitly selected lanes below it also expand their collapsed ancestors.
+        displayUnitTree(unit);
+        expandUnit(unit);
+        getChildContexts(unit.children ?? [], key, path).forEach(childContext => {
+            filterUnitTree(childContext, selectedKeys, depth + 1, true);
+        });
+        return true;
+    }
+
     let hasMatchUnit = false;
-    unit.children?.forEach(childUnit => {
-        const isUnitMatch = selectValues.includes(getUnitFilterName(childUnit));
-        const hasMatchedChild = isUnitMatch ? false : findMatchUnit(childUnit, selectValues);
-        if (isUnitMatch) {
-            displayUnitTree(childUnit);
-        } else {
-            childUnit.isDisplay = hasMatchedChild;
-        }
-        if (childUnit.isDisplay) {
-            expandUnit(childUnit);
-        }
-        hasMatchUnit = hasMatchUnit || childUnit.isDisplay;
+    getChildContexts(unit.children ?? [], key, path).forEach(childContext => {
+        hasMatchUnit = filterUnitTree(childContext, selectedKeys, depth + 1, isAncestorSelected) || hasMatchUnit;
     });
+    unit.isDisplay = isAncestorSelected || hasMatchUnit;
     if (hasMatchUnit) {
         expandUnit(unit);
     }
@@ -318,51 +360,81 @@ const setAllUnitsDisplay = (session: Session): void => {
     }
 };
 
-/**
- * 获取单元名称集合。
- * @param session - 包含单元的会话对象。
- * @returns 包含卡片名称和单元名称的集合对象。
- */
-export const useUnitsNameSet = (session: Session): { cardNames: Set<string>; unitNames: Set<string> } => {
-    const cardNames = new Set<string>();
-    const unitNames = new Set<string>();
+const collectUnitOptions = (
+    units: InsightUnit[],
+    optionMap: Map<string, UnitFilterOption>,
+    parentKey = '',
+    parentPath: string[] = [],
+    depth = 0,
+): void => {
+    if (depth > MAX_FILTER_DEPTH) {
+        return;
+    }
+    getChildContexts(units, parentKey, parentPath).forEach(context => {
+        const { unit, key, path, isFilterable } = context;
+        if (isFilterable && !optionMap.has(key)) {
+            optionMap.set(key, { label: path.join(' / '), value: key });
+        }
+        collectUnitOptions(unit.children ?? [], optionMap, key, path, depth + 1);
+    });
+};
 
-    const visitUnit = (unit: InsightUnit, loopIndex = 0): void => {
-        const MaxLoop = 100;
-        if (loopIndex > MaxLoop) {
+const distinguishDuplicateLabels = (options: UnitFilterOption[]): UnitFilterOption[] => {
+    const labelCounts = options.reduce<Map<string, number>>((counts, option) => {
+        counts.set(option.label, (counts.get(option.label) ?? 0) + 1);
+        return counts;
+    }, new Map());
+    const labelIndexes = new Map<string, number>();
+    return options.map(option => {
+        if ((labelCounts.get(option.label) ?? 0) < 2) {
+            return option;
+        }
+        const index = (labelIndexes.get(option.label) ?? 0) + 1;
+        labelIndexes.set(option.label, index);
+        return { ...option, label: `${option.label} [${index}]` };
+    });
+};
+
+export const getUnitsFilterOptions = (session: Session): {
+    cardOptions: UnitFilterOption[];
+    unitOptions: UnitFilterOption[];
+} => {
+    const cardOptions: UnitFilterOption[] = [];
+    const cardNames = new Set<string>();
+    const unitOptionMap = new Map<string, UnitFilterOption>();
+    session.units.forEach(cardUnit => {
+        // Skip hidden cards together with their exclusive lanes so they never show up as
+        // options that would render an empty timeline when selected.
+        if (isUnitHidden(cardUnit)) {
             return;
         }
-        if (unit.name === 'Card' && !unit.isMultiDeviceHidden) {
-            cardNames.add((unit.metadata as CardMetaData).cardName ?? '');
+        const cardName = (cardUnit.metadata as CardMetaData).cardName ?? '';
+        if (cardName !== '' && !cardNames.has(cardName)) {
+            cardNames.add(cardName);
+            cardOptions.push({ label: cardName, value: cardName });
         }
-        const metadata = unit.metadata as MetaDataInnerBase;
-        const pmuKind = metadata.metaType === 'PMU_COUNTER' ? metadata.pmu?.kind : undefined;
-        if (pmuKind === 'event') {
-            const eventName = getUnitFilterName(unit);
-            if (eventName) { unitNames.add(eventName); }
-        } else if (pmuKind !== 'cpu' && (unit.name === 'Process' || unit.name === 'Label')) {
-            const metaDataName = getUnitFilterName(unit);
-            if (metaDataName === 'Process Scheduling' || (!metaDataName.toLowerCase().includes('process') && !metaDataName.toLowerCase().includes('thread'))) {
-                unitNames.add(metaDataName);
-            }
-        }
-        if (unit.name === 'Thread') {
-            const metaDataName = getUnitFilterName(unit);
-            if (metaDataName && metaDataName !== '' && ['pytorch', 'mstx', 'python gc', 'cann', 'os runtime api'].includes(metaDataName.toLowerCase())) {
-                unitNames.add(metaDataName);
-            }
-        }
-        if (unit.children) {
-            for (const child of unit.children) {
-                visitUnit(child, loopIndex + 1);
-            }
-        }
-    };
-
-    session.units.forEach(unit => {
-        visitUnit(unit);
+        // Card is deliberately excluded so the same logical lane key works across ranks.
+        collectUnitOptions(cardUnit.children ?? [], unitOptionMap);
     });
-    return { cardNames, unitNames };
+    return {
+        cardOptions,
+        unitOptions: distinguishDuplicateLabels([...unitOptionMap.values()]),
+    };
+};
+
+export const filterOptionByLabel = (input: string, option?: { label?: unknown }): boolean =>
+    typeof option?.label === 'string' && option.label.toLowerCase().includes(input.toLowerCase());
+
+/**
+ * 移除已失效的选项值（如取消合并后的合并泳道），没有变化时返回原数组引用。
+ */
+export const pruneSelectionByOptions = (selection: string[], options: UnitFilterOption[]): string[] => {
+    if (selection.length === 0) {
+        return selection;
+    }
+    const availableValues = new Set(options.map(option => option.value));
+    const validSelection = selection.filter(value => availableValues.has(value));
+    return validSelection.length === selection.length ? selection : validSelection;
 };
 
 /**
@@ -372,44 +444,17 @@ export const useUnitsNameSet = (session: Session): { cardNames: Set<string>; uni
  */
 const CategorySearchContent = (session: Session): JSX.Element => {
     const theme = useTheme();
-    const { cardNames, unitNames } = useUnitsNameSet(session);
-    const [completeCardOptions, setCompleteCardOptions] = useState<CompleteOptionProps[]>([]);
-    const [completeUnitOptions, setCompleteUnitOptions] = useState<CompleteOptionProps[]>([]);
+    const { cardOptions, unitOptions } = getUnitsFilterOptions(session);
     const [cardSelection, setCardSelection] = useState<string[]>([]);
     const [unitSelection, setUnitSelection] = useState<string[]>([]);
     const { t } = useTranslation();
-
-    /**
-     * 处理搜索操作。
-     * @param value - 搜索值。
-     * @param key - 搜索类型，可以是'Card'或'Unit'
-     */
-    const handleSearch = (value: string, key = 'Card'): void => {
-        const result: CompleteOptionProps[] = [];
-        let targetSet = new Set<string>();
-        if (key === 'Unit') {
-            targetSet = unitNames;
-        }
-        if (key === 'Card') {
-            targetSet = cardNames;
-        }
-        targetSet.forEach((cardName) => {
-            if (cardName.toLowerCase().includes(value.toLowerCase())) {
-                result.push({ label: cardName, value: cardName });
-            }
-        });
-        if (key === 'Unit') {
-            setCompleteUnitOptions(result);
-        }
-        if (key === 'Card') {
-            setCompleteCardOptions(result);
-        }
-    };
+    const optionsKey = JSON.stringify([
+        cardOptions.map(option => option.value),
+        unitOptions.map(option => option.value),
+    ]);
 
     // 切换项目时 session.projectName 改变，触发 selectValue 重置
     useEffect(() => {
-        setCompleteUnitOptions([]);
-        setCompleteCardOptions([]);
         setCardSelection([]);
         setUnitSelection([]);
     }, [session.projectName]);
@@ -419,29 +464,18 @@ const CategorySearchContent = (session: Session): JSX.Element => {
     }, [cardSelection, unitSelection]);
 
     useEffect(() => {
-        startFilter(session, cardSelection, unitSelection);
-    }, [cardSelection, unitSelection]);
-
-    if (completeCardOptions.length !== cardNames.size && cardNames.size > 0) {
-        handleSearch('', 'Card');
-    }
-    if (completeUnitOptions.length !== unitNames.size && unitNames.size > 0) {
-        handleSearch('', 'Unit');
-    }
-
-    useEffect(() => {
-        // 检查 session.units 数组是否为空
         if (session.units.length === 0) {
-            // 如果为空，则将 completeUnitOptions 设置为空数组
-            setCompleteUnitOptions([]);
-            // 将 completeCardOptions 设置为空数组
-            setCompleteCardOptions([]);
-            // 将 cardSelection 设置为空数组
             setCardSelection([]);
-            // 将 unitSelection 设置为空数组
             setUnitSelection([]);
         }
-    }, [session.units]); // 依赖数组，当 session.units 发生变化时，执行该 effect
+    }, [session.units]);
+
+    // 隐藏泳道、合并或取消合并会改变可选项，及时移除已失效的选择并重新应用筛选。
+    useEffect(() => {
+        const latest = getUnitsFilterOptions(session);
+        setCardSelection(prev => pruneSelectionByOptions(prev, latest.cardOptions));
+        setUnitSelection(prev => pruneSelectionByOptions(prev, latest.unitOptions));
+    }, [session, optionsKey]);
 
     return (
         <CustomDiv theme={theme}>
@@ -451,8 +485,10 @@ const CategorySearchContent = (session: Session): JSX.Element => {
                     id={ 'select-card-filter-content' }
                     mode="multiple"
                     allowClear
+                    showSearch
+                    filterOption={ filterOptionByLabel }
                     placeholder={ t('Please select card', { ns: 'timeline' }) }
-                    options={ completeCardOptions }
+                    options={ cardOptions }
                     width={ 280 }
                     value={ cardSelection }
                     onChange={ (val: string[]) => setCardSelection(val) }
@@ -464,8 +500,10 @@ const CategorySearchContent = (session: Session): JSX.Element => {
                     id={ 'select-unit-filter-content' }
                     mode="multiple"
                     allowClear
+                    showSearch
+                    filterOption={ filterOptionByLabel }
                     placeholder={ t('Please select unit', { ns: 'timeline' }) }
-                    options={ completeUnitOptions }
+                    options={ unitOptions }
                     width={ 280 }
                     value={ unitSelection }
                     onChange={ (val: string[]) => setUnitSelection(val) }
