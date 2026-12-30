@@ -24,21 +24,27 @@ import type { PreOrderFlattenOptions, TreeNode } from '../../../../entity/common
 import { InsightUnit, UnitHeight, UnitMatcher } from '../../../../entity/insight';
 import type { Session } from '../../../../entity/session';
 import { getRootUnit } from '../../../../utils';
+import { isInitiallyHidden, revealInitialUnit } from '../../../../insight/units/hiddenUnits';
 /**
  * Searches a list of given @param units recursively in pre-order, comparing them with @param matcher, and save the result path in @path
  *
  * @param units the root units to start searching from
  * @param matcher matcher
  * @param path if a matching unit is found, keeps the path from root to the matching unit.
+ * @param insideInitialSubtree whether the current process was hidden on import.
  * @returns true if found a matching unit
  */
-const searchUnit = (units: InsightUnit[], matcher: UnitMatcher['target'], path: InsightUnit[]): boolean => {
+const searchUnit = (units: InsightUnit[], matcher: UnitMatcher['target'], path: InsightUnit[], insideInitialSubtree = false): boolean => {
     for (const unit of units) {
-        path.push(unit);
-        if (unit.isUnitVisible && !unit.isMerged && matcher(unit)) {
-            return true;
+        const reveal = isInitiallyHidden(unit);
+        if (!unit.isUnitVisible && !insideInitialSubtree && !reveal) {
+            continue;
         }
-        if (unit.children && searchUnit(unit.children, matcher, path)) {
+        path.push(unit);
+        if ((!unit.isMerged && matcher(unit)) || (unit.children && searchUnit(unit.children, matcher, path, insideInitialSubtree || reveal))) {
+            if (reveal) {
+                revealInitialUnit(units, unit);
+            }
             return true;
         }
         path.pop();

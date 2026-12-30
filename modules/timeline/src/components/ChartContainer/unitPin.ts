@@ -16,6 +16,7 @@
  * -------------------------------------------------------------------------
  */
 import type { InsightUnit } from '../../entity/insight';
+import { preOrderPinnedFlatten, type TreeNode } from '../../entity/common';
 const pinState = Symbol('pinnedState');
 const sonPinned = Symbol('sonPinned');
 
@@ -33,6 +34,24 @@ export const isSonPinned = function <T extends object>(unit: PinUnit<T>): boolea
         unit[sonPinned] = false;
     }
     return unit[sonPinned];
+};
+
+const belongsToFilteredCard = (unit: InsightUnit): boolean => {
+    let owner: InsightUnit | undefined = unit;
+    while (owner !== undefined && owner.name !== 'Card') {
+        owner = owner.parent;
+    }
+    return owner?.isDisplay === false;
+};
+
+export const pinnedUnitOrder = {
+    preOrderFlatten: preOrderPinnedFlatten,
+    options: {
+        when: (unit: TreeNode<InsightUnit>): boolean => unit.isExpanded,
+        bypass: (unit: TreeNode<InsightUnit>): boolean => unit.type === 'transparent',
+        exclude: (unit: TreeNode<InsightUnit>): boolean => !unit.isDisplay || unit.isMultiDeviceHidden || !unit.isUnitVisible,
+        excludeEx: (unit: TreeNode<InsightUnit>): boolean => isSonPinned(unit) || belongsToFilteredCard(unit),
+    },
 };
 
 export const isAncestorPinned = function <T extends object>(unit: PinUnit<T>): boolean {

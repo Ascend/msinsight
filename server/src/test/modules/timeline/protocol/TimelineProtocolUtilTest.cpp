@@ -33,6 +33,20 @@ TEST_F(TimelineProtocolUtilTest, ParseSuccessEventSerializesIsFtrace) {
     EXPECT_TRUE(json["body"]["isFtrace"].GetBool());
 }
 
+TEST_F(TimelineProtocolUtilTest, ImportActionMarksReportRelativeClock) {
+    Dic::Protocol::ImportActionResponse response;
+    auto &actions = response.body.result;
+    actions.emplace_back().projectType = static_cast<int64_t>(Dic::ProjectTypeEnum::DB);
+    actions.emplace_back().projectType = static_cast<int64_t>(Dic::ProjectTypeEnum::NSYS_REP);
+    auto result = Dic::Protocol::ToResponseJson(response);
+    ASSERT_TRUE(result.has_value());
+    const auto &items = (*result)["body"]["result"];
+    ASSERT_EQ(items.Size(), 2u);
+    EXPECT_FALSE(items[0].HasMember("clockDomain"));
+    ASSERT_TRUE(items[1].HasMember("clockDomain"));
+    EXPECT_STREQ(items[1]["clockDomain"].GetString(), "relative");
+}
+
 TEST_F(TimelineProtocolUtilTest, ParseSuccessEventSerializesTrackDatabasePath) {
     Dic::Protocol::ParseSuccessEvent event;
     auto track = std::make_unique<Dic::Protocol::UnitTrack>();

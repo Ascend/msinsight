@@ -17,6 +17,7 @@
  */
 #include "WsSessionManager.h"
 #include "DataBaseManager.h"
+#include "NsysQuery.h"
 #include "PythonStackHelper.h"
 #include "TrackInfoManager.h"
 #include "TraceTime.h"
@@ -49,6 +50,18 @@ bool QueryThreadDetailHandler::HandleRequest(std::unique_ptr<Protocol::Request> 
         queryParams.dbPath = request.fileId;
     }
     PythonStackHelper::RestoreThreadDetailParams(queryParams);
+    if (queryParams.metaType == NSYS_GPU_NVTX) {
+        auto &manager = DataBaseManager::Instance();
+        auto db = queryParams.dbPath.empty() ? manager.GetTraceDatabaseByRankId(queryParams.rankId)
+                                             : manager.GetTraceDatabaseByFileId(queryParams.dbPath);
+        const bool ok = db && manager.IsNsysReport(queryParams.rankId) &&
+            QueryNsysGpuProjectionDetail(*db, queryParams, response.body);
+        if (!ok) {
+            SetTimelineError(ErrorCode::QUERY_THREAD_DETAIL_FAILED);
+        }
+        SendResponse(std::move(responsePtr), ok);
+        return ok;
+    }
     uint64_t trackId = TrackInfoManager::Instance().GetTrackId(queryParams.rankId, queryParams.pid, queryParams.tid);
     renderEngine->QueryThreadDetail(queryParams, response.body, trackId);
     SendResponse(std::move(responsePtr), true);

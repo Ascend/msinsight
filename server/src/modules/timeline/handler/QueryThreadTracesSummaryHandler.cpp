@@ -29,7 +29,7 @@ bool QueryThreadTracesSummaryHandler::HandleRequest(std::unique_ptr<Protocol::Re
     std::unique_ptr<UnitThreadTracesSummaryResponse> responsePtr = std::make_unique<UnitThreadTracesSummaryResponse>();
     UnitThreadTracesSummaryResponse &response = *responsePtr.get();
     SetBaseResponse(request, response);
-    uint64_t minTimestamp = TraceTime::Instance().GetStartTime();
+    uint64_t minTimestamp = TraceTime::Instance().GetStartTime(request.params.cardId);
     std::string warnMsg;
     if (!request.params.CheckParams(minTimestamp, warnMsg)) {
         ServerLog::Warn(warnMsg);

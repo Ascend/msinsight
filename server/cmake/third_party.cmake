@@ -2,6 +2,16 @@ message(STATUS "===============================third party cmake begin==========
 
 set(THIRD_PARTY_DIR ${HOME_DIR}/third_party)
 
+# Only the raw block decoder from the pinned LZ4 release is compiled into the server.
+set(LZ4_LIB_DIR ${THIRD_PARTY_DIR}/lz4/lib)
+file(SHA256 "${LZ4_LIB_DIR}/lz4.c" LZ4_SOURCE_HASH)
+file(SHA256 "${LZ4_LIB_DIR}/lz4.h" LZ4_HEADER_HASH)
+if(NOT LZ4_SOURCE_HASH STREQUAL "9396f7de527bc8435de9c7569fb7998e56545a84b4f3c2d808c0235c01774539" OR
+   NOT LZ4_HEADER_HASH STREQUAL "26b82efc53d1570f3b54eef02e9c4764c1ad374ff03cac04e2ced5ea4d4c552f")
+    message(FATAL_ERROR "Unexpected LZ4 sources. Use LZ4 v1.10.0 with core.autocrlf=false (see download_third_party.py).")
+endif()
+configure_file("${LZ4_LIB_DIR}/LICENSE" "${EXECUTABLE_OUTPUT_PATH}/licenses/LZ4.txt" COPYONLY)
+
 message(STATUS "THIRD_PARTY_DIR: ${THIRD_PARTY_DIR}")
 
 # googletest

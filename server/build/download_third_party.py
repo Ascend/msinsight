@@ -37,6 +37,7 @@ OPEN_SOURCE = [
     ['googletest', 'v1.13.0', 'https://gitcode.com/GitHub_Trending/go/googletest.git'],
     ['mockcpp', 'master', 'https://gitcode.com/Ascend/mockcpp.git'],
     ['libuv', 'v1.44.2', 'https://gitcode.com/gh_mirrors/li/libuv.git'],
+    ['lz4', 'v1.10.0', 'https://gitcode.com/GitHub_Trending/lz/lz4.git'],
     ['uSockets', 'v0.8.6', 'https://gitcode.com/gh_mirrors/us/uSockets.git'],
     ['uWebSockets', 'v20.48.0', 'https://gitcode.com/gh_mirrors/uw/uWebSockets.git'],
     ['rapidjson', 'master', 'https://gitcode.com/GitHub_Trending/ra/rapidjson.git'],
@@ -71,6 +72,10 @@ def download_3rd_party():
         ]
         with subprocess.Popen(download_cmd, cwd=THIRD_PARTY_DIR, stdout=subprocess.PIPE) as output:
             log_output(output)
+        if source[0] == 'lz4' and output.returncode:
+            log('LZ4 mirror unavailable, retrying the same tag from upstream')
+            download_cmd[download_cmd.index(source[2])] = 'https://github.com/lz4/lz4.git'
+            subprocess.run(download_cmd, cwd=THIRD_PARTY_DIR, check=True)
 
     log('finish to download third party')
 

@@ -26,6 +26,7 @@ import { ProjectType } from '../utils/enum';
 import { clusterView } from './viewVersion';
 import { store } from '../store';
 import { cancelBaseline, setBaseline } from '../utils/Request';
+import { getRankInfo } from '../utils/Rank';
 
 const initialEnv = process.env;
 beforeEach(() => { process.env = { ...initialEnv, REACT_APP_IS_VSCODE: 'false' }; });
@@ -40,6 +41,7 @@ jest.mock('@/utils/Rank', () => ({ getRankInfo: jest.fn() }));
 jest.mock('@/store', () => ({ store: { sessionStore: { activeSession: { activeDataSource: { projectName: 'current' }, isCluster: true, compareSet: { baseline: { projectName: '', filePath: '', rankId: '' }, comparison: {} } } } } }));
 const input = { projectName: 'baseline', fileType: 'PROJECT' as const, filePath: '/baseline', rankId: '', baselineClusterPath: '/baseline', currentClusterPath: '/current' };
 beforeEach(() => {
+    store.sessionStore.activeSession.getDataSourceByProjectName = () => undefined;
     store.sessionStore.activeSession.activeDataSource.children = [{ type: 'CLUSTER', name: 'current', path: '/current', projectType: ProjectType.DB_CLUSTER, children: [] }];
     clusterView.setComparisonPending(false); clusterView.select('modern');
     (cancelBaseline as jest.Mock).mockResolvedValue({});
@@ -126,4 +128,68 @@ it('preserves cluster comparison for text data despite a modern preference', asy
     expect(setBaseline).toHaveBeenCalledWith(input);
     expect(isInClusterCompare()).toBe(true);
     expect(clusterView.version).toBe('modern');
+});
+
+describe('Nsight project comparison', () => {
+    const gpu = { type: 'RANK' as const, projectType: ProjectType.NSYS_REP, name: 'GPU', path: '/a.nsys-rep', rankId: 'nsys:a', children: [] };
+    const npu = { type: 'RANK' as const, projectType: ProjectType.DB_CLUSTER, name: 'NPU', path: '/current/rank', rankId: '1', children: [] };
+    const gpuFile = { ...input, projectName: 'current', fileType: 'RANK' as const, filePath: gpu.path, rankId: gpu.rankId };
+    const npuFile = { ...gpuFile, filePath: npu.path, rankId: npu.rankId };
+    const session = store.sessionStore.activeSession;
+    beforeEach(() => {
+        Object.assign(session, {
+            selectedFile: gpuFile,
+            contextMenu: { visible: true },
+            getClusterPath: () => '/current',
+            compareSet: { baseline: { ...input, fileType: 'RANK', rankId: '0' }, comparison: {} },
+        });
+        session.activeDataSource.children = [gpu, npu];
+        session.activeDataSource.projectPath = [gpu.path, '/current'];
+    });
+
+    it('hides both actions for GPU ranks and preserves the existing NPU baseline on direct calls', async () => {
+        const view = renderWithProviders(React.createElement(ContextMenu, { session }));
+        expect(view.queryByText('Set as Baseline Data')).toBeNull();
+        expect(view.queryByText('Set as Comparison Data')).toBeNull();
+        const before = JSON.stringify(session.compareSet);
+        await setBaselineData(gpuFile);
+        setCompareData(gpuFile);
+        expect(JSON.stringify(session.compareSet)).toBe(before);
+        expect(cancelBaseline).not.toHaveBeenCalled();
+        expect(setBaseline).not.toHaveBeenCalled();
+    });
+
+    it('allows NPU rank actions in the same project', async () => {
+        session.selectedFile = npuFile;
+        const view = renderWithProviders(React.createElement(ContextMenu, { session }));
+        expect(view.getByText('Set as Baseline Data')).toBeInTheDocument();
+        (getRankInfo as jest.Mock).mockReturnValue(npu);
+        fireEvent.click(view.getByText('Set as Comparison Data'));
+        expect(session.compareSet.comparison.rankId).toBe(npu.rankId);
+        (setBaseline as jest.Mock).mockResolvedValue({ isCluster: false, rankId: npu.rankId });
+        await setBaselineData(npuFile);
+        expect(session.compareSet.baseline.rankId).toBe(npu.rankId);
+    });
+
+    it('blocks report-only projects on either side, including inactive project nodes', async () => {
+        clusterView.select('legacy');
+        const other = { ...session.activeDataSource, projectName: input.projectName, children: [gpu] };
+        session.getDataSourceByProjectName = () => other;
+        session.selectedFile = input;
+        const view = renderWithProviders(React.createElement(ContextMenu, { session }));
+        expect(view.queryByText('Set as Baseline Data')).toBeNull();
+        await setBaselineData(input);
+        session.activeDataSource.children = [gpu];
+        other.children = [npu];
+        await setBaselineData({ ...npuFile, projectName: other.projectName });
+        expect(cancelBaseline).not.toHaveBeenCalled();
+        expect(setBaseline).not.toHaveBeenCalled();
+    });
+
+    it('sends the NPU import root for a mixed legacy cluster while preserving the project tree identity', async () => {
+        clusterView.select('legacy');
+        await setBaselineData({ ...gpuFile, fileType: 'PROJECT', rankId: '', baselineClusterPath: gpu.path });
+        expect(setBaseline).toHaveBeenCalledWith(expect.objectContaining({ filePath: '/current', baselineClusterPath: '/current' }));
+        expect(session.compareSet.baseline.filePath).toBe(gpu.path);
+    });
 });

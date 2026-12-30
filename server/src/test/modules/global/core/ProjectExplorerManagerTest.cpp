@@ -21,10 +21,13 @@
 #include <fstream>
 #include <gtest/gtest.h>
 #include "FileUtil.h"
+#include "HashUtil.h"
 #include "ProjectExplorerManager.h"
 #include "GlobalDefs.h"
 #include "ProjectParserJson.h"
+#include "ProjectParserNsys.h"
 #include "TestSuit.h"
+#include "utils/Utf8TestUtil.h"
 
 const int64_t NUMBER_ZERO = 0;
 const int64_t NUMBER_THREE = 3;
@@ -231,6 +234,34 @@ TEST_F(ProjectExplorerManagerTest, GetProjectTypeWithOnlyMulitDbType) {
     EXPECT_EQ(type, Dic::ProjectTypeEnum::DB_CLUSTER);
 }
 
+TEST_F(ProjectExplorerManagerTest, MixedNsysProjectFindsProfilingClustersInEitherImportOrder) {
+    using Dic::ProjectTypeEnum;
+    auto &manager = ProjectExplorerManager::Instance();
+    const std::string name = "mixed-cluster-lookup";
+    for (bool gpuFirst : {true, false}) {
+        const auto gpu =
+            CreateProjectData(name, gpuFirst ? "a.nsys-rep" : "z.nsys-rep", "import", ProjectTypeEnum::NSYS_REP, {});
+        for (auto type : {ProjectTypeEnum::DB_CLUSTER, ProjectTypeEnum::TEXT_CLUSTER}) {
+            auto npu = CreateProjectData(name, "profiling", "import", type, {});
+            ASSERT_TRUE(manager.SaveProjectExplorer(gpuFirst ? gpu : npu, true));
+            EXPECT_EQ(manager.IsClusterData(name), !gpuFirst);
+            ASSERT_TRUE(manager.SaveProjectExplorer(gpuFirst ? npu : gpu, false));
+            EXPECT_TRUE(manager.IsClusterData(name));
+            for (const std::string clusterId : {"first", "second"}) {
+                auto cluster = std::make_shared<ParseFileInfo>();
+                cluster->type = ParseFileType::CLUSTER;
+                cluster->parseFilePath = Dic::FileUtil::SplicePath(npu.fileName, clusterId);
+                cluster->subId = cluster->parseFilePath;
+                npu.AddSubParseFileInfo(cluster);
+                ASSERT_TRUE(manager.SaveProjectExplorer(npu, false));
+                EXPECT_EQ(
+                    manager.IsTextMultiCluster(name), type == ProjectTypeEnum::TEXT_CLUSTER && clusterId == "second");
+            }
+        }
+    }
+    ASSERT_TRUE(manager.ClearProjectExplorer({name}));
+}
+
 TEST_F(ProjectExplorerManagerTest, DeleteFileNode) {
     std::string importPath = "test_rank_1";
     ProjectExplorerInfo projectInfo;
@@ -243,4 +274,143 @@ TEST_F(ProjectExplorerManagerTest, DeleteFileNode) {
     ProjectExplorerManager::Instance().DeleteProjectAndFilePath("testDeleteFile", {parsedFilePath});
     auto result = ProjectExplorerManager::Instance().QueryProjectExplorer("testDeleteFile", {});
     EXPECT_EQ(result.size(), 0);
+}
+
+TEST_F(ProjectExplorerManagerTest, NsysReportCannotBridgeIncompatibleAscendInputs) {
+    ClearProjectExplorerData();
+    const std::string projectName = "testProject";
+    auto &manager = ProjectExplorerManager::Instance();
+    ASSERT_TRUE(manager.SaveProjectExplorer(
+        CreateProjectData(projectName, "gpu.nsys-rep", "import", Dic::ProjectTypeEnum::NSYS_REP, {}), false));
+    const auto trace = CreateTempJsonFile(R"([{"ph":"X","pid":1,"tid":1,"ts":1,"dur":1,"name":"NPU"}])");
+    ASSERT_FALSE(trace.empty());
+    EXPECT_EQ(manager.CheckProjectConflict(projectName, trace), Dic::Protocol::ProjectErrorType::NO_ERRORS);
+    ASSERT_TRUE(manager.SaveProjectExplorer(
+        CreateProjectData(projectName, "msprof_1.db", "import", Dic::ProjectTypeEnum::DB, {}), false));
+    EXPECT_EQ(manager.CheckProjectConflict(projectName, trace), Dic::Protocol::ProjectErrorType::PROJECT_NAME_CONFLICT);
+    ClearProjectExplorerData();
+}
+
+TEST_F(ProjectExplorerManagerTest, NsysFolderRestoresBothProjectTypesAndDistinctReportNodesAfterReplacement) {
+    namespace fs = std::filesystem;
+    using namespace Dic;
+    auto &manager = ProjectExplorerManager::Instance();
+    const std::string projectName = "nsys-folder-restore";
+    const auto root = fs::path(::testing::TempDir()) / (projectName + std::to_string(std::rand()));
+    ASSERT_TRUE(fs::create_directories(root / "nested"));
+    const auto first = root / "report.nsys-rep";
+    const auto second = root / "nested" / "report.nsys-rep";
+    std::ofstream(first) << "NVIDIA Tegra Profiler Report";
+    std::ofstream(second) << "NVIDIA Tegra Profiler Report";
+    std::ofstream(root / "msprof_1.db") << "db";
+    auto npu = CreateProjectData(projectName, root.u8string(), "import", ProjectTypeEnum::DB, {});
+    ProjectExplorerInfo gpu;
+    gpu.fileName = npu.fileName;
+    gpu.projectName = projectName;
+    gpu.importType = "import";
+    gpu.projectType = static_cast<int>(ProjectTypeEnum::NSYS_REP);
+    Module::ProjectParserNsys::BuildProjectExploreInfo(gpu, {first.u8string(), second.u8string()});
+    ASSERT_TRUE(manager.SaveProjectExplorer(
+        CreateProjectData(projectName, "old.db", "import", ProjectTypeEnum::DB_NPUMONITOR, {}), true));
+    EXPECT_EQ(
+        manager.CheckProjectConflict(projectName, gpu.fileName), Protocol::ProjectErrorType::PROJECT_NAME_CONFLICT);
+    ASSERT_TRUE(manager.SaveProjectExplorers({npu, gpu}, true));
+    ASSERT_TRUE(manager.SaveProjectExplorers({npu, gpu}, false));
+    auto restored = manager.QueryProjectExplorer(projectName, {});
+    ASSERT_EQ(restored.size(), 2u);
+    const auto found = std::find_if(restored.begin(), restored.end(),
+        [&gpu](const auto &project) { return project.projectType == gpu.projectType; });
+    ASSERT_NE(found, restored.end());
+    ASSERT_EQ(found->projectFileTree.size(), 1u);
+    ASSERT_EQ(found->projectFileTree.front()->subParseFile.size(), 2u);
+    auto absent = std::make_shared<ParseFileInfo>();
+    absent->subId = "outside-this-project";
+    EXPECT_TRUE(found->GetFileIdsToDelete(absent).empty());
+    for (const auto &source : gpu.subParseFileInfo) {
+        auto reopened = found->GetSubParseFileInfo(source->subId, ParseFileType::RANK);
+        ASSERT_NE(reopened, nullptr);
+        EXPECT_EQ(reopened->rankId, source->rankId);
+        EXPECT_EQ(reopened->curDirName, source->curDirName);
+        EXPECT_EQ(reopened->parseFilePath, source->parseFilePath);
+    }
+    EXPECT_EQ(manager.CheckProjectConflict(projectName, gpu.fileName), Protocol::ProjectErrorType::TRANSFER_PROJECT);
+    ASSERT_TRUE(manager.DeleteProjectAndFilePath(projectName, {first.u8string()}));
+    auto remaining = manager.QueryProjectExplorer(projectName, {second.u8string()});
+    ASSERT_EQ(remaining.size(), 1u);
+    ASSERT_EQ(remaining.front().subParseFileInfo.size(), 1u);
+    EXPECT_EQ(remaining.front().subParseFileInfo.front()->parseFilePath, second.u8string());
+    EXPECT_EQ(manager.QueryProjectExplorer(projectName, {}).size(), 2u);
+    EXPECT_TRUE(manager.ClearProjectExplorer({projectName}));
+    fs::remove_all(root);
+}
+
+TEST_F(ProjectExplorerManagerTest, OnlyLastProjectReferenceReclaimsClosedNsysCache) {
+    namespace fs = std::filesystem;
+    auto &manager = ProjectExplorerManager::Instance();
+    const std::string first = "nsys-shared-first";
+    const std::string last = "nsys-shared-last";
+    ASSERT_TRUE(manager.ClearProjectExplorer({first, last}));
+    const auto root = fs::current_path() / ("nsys-cache-test-" + std::to_string(std::rand()));
+    ASSERT_TRUE(fs::create_directory(root));
+    const auto fileId = (root / "logical.db").u8string();
+    const auto generation =
+        root / "nsys_cache" / (Dic::HashUtil::CalculateSha256(fileId).substr(0, 16) + "-" + std::string(24, 'a'));
+    for (bool clearLast : {true, false}) {
+        ASSERT_TRUE(fs::create_directories(generation));
+        std::ofstream(generation / "timeline.db") << "cached";
+        for (const auto &name : {first, last}) {
+            auto project = CreateProjectData(name, "gpu.nsys-rep", "import", Dic::ProjectTypeEnum::NSYS_REP, {});
+            auto node = project.subParseFileInfo.front();
+            node->fileId = fileId;
+            node->rankId = "nsys:shared";
+            node->projectType = project.projectType;
+            ASSERT_TRUE(manager.SaveProjectExplorer(project, false));
+        }
+        ASSERT_TRUE(clearLast ? manager.DeleteProjectAndFilePath(first, {}) : manager.ClearProjectExplorer({first}));
+        EXPECT_TRUE(fs::exists(generation / "timeline.db"));
+        ASSERT_TRUE(clearLast ? manager.ClearProjectExplorer({last}) : manager.DeleteProjectAndFilePath(last, {}));
+        EXPECT_FALSE(fs::exists(generation));
+    }
+    fs::remove_all(root);
+}
+
+TEST_F(ProjectExplorerManagerTest, ReplacingProjectDeletesOldRowsAndOnlyReclaimsUnreferencedCacheAfterCommit) {
+    namespace fs = std::filesystem;
+    Dic::Test::Utf8TempDirectory directory;
+    ProjectExplorerManager manager;
+    manager.InitSystemMemoryDbPath(directory.Path());
+    auto gpu = CreateProjectData("original", "gpu.nsys-rep", "import", Dic::ProjectTypeEnum::NSYS_REP, {});
+    const auto fileId = directory.Path("logical.db");
+    const auto generation = fs::u8path(directory.Path("nsys_cache")) /
+        (Dic::HashUtil::CalculateSha256(fileId).substr(0, 16) + "-" + std::string(24, 'a'));
+    ASSERT_TRUE(fs::create_directories(generation));
+    ASSERT_TRUE(Dic::Test::Utf8TempDirectory::Write((generation / "timeline.db").u8string(), "cached"));
+    auto &rank = *gpu.subParseFileInfo.front();
+    rank.fileId = fileId;
+    rank.projectType = gpu.projectType;
+    ASSERT_TRUE(manager.SaveProjectExplorer(gpu, false));
+    const auto oldId = rank.projectExplorerId;
+    std::recursive_mutex mutex;
+    SystemMemoryDatabase reader(mutex);
+    ASSERT_TRUE(reader.OpenDb(directory.Path("system_memory.db"), false));
+    auto npu = CreateProjectData(gpu.projectName, "msprof_1.db", "import", Dic::ProjectTypeEnum::DB, {});
+    auto invalid = npu;
+    invalid.fileName.clear();
+    EXPECT_FALSE(manager.SaveProjectExplorers({npu, invalid}, true));
+    EXPECT_FALSE(reader.QueryParseFileInfo({oldId}, {}).empty());
+    EXPECT_TRUE(fs::exists(generation));
+
+    // The replacement itself retains the GPU reference.
+    ASSERT_TRUE(manager.SaveProjectExplorers({npu, gpu}, true));
+    EXPECT_TRUE(reader.QueryParseFileInfo({oldId}, {}).empty());
+    EXPECT_TRUE(fs::exists(generation));
+    auto shared = gpu;
+    shared.projectName = "other";
+    ASSERT_TRUE(manager.SaveProjectExplorer(shared, false));
+    ASSERT_TRUE(manager.SaveProjectExplorer(npu, true));
+    EXPECT_TRUE(fs::exists(generation));
+
+    npu.projectName = shared.projectName;
+    ASSERT_TRUE(manager.SaveProjectExplorer(npu, true));
+    EXPECT_FALSE(fs::exists(generation));
 }

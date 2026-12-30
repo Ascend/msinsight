@@ -13,11 +13,14 @@
 #ifndef PROFILER_SERVER_HASHUTIL_H
 #define PROFILER_SERVER_HASHUTIL_H
 
+#include <functional>
 #include <string>
 #include <string_view>
 
 namespace Dic::HashUtil {
-std::string CalculateFileSha256(const std::string &filePath, std::string_view salt = "");
+std::string CalculateSha256(std::string_view value);
+std::string CalculateFileSha256(
+    const std::string &filePath, std::string_view salt = "", const std::function<bool()> &cancelled = {});
 }
 
 #endif // PROFILER_SERVER_HASHUTIL_H

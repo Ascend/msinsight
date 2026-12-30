@@ -17,6 +17,7 @@ import connector from './index';
 import { store } from '../store';
 import { CardUnit } from '../insight/units/AscendUnit';
 import type { Session } from '../entity/session';
+import { ProjectType } from '../entity/insight';
 import type { CardRankInfo } from '../api/interface';
 import { SimpleCache } from '../cache/simplecache';
 
@@ -95,6 +96,34 @@ it('reconciles provisional JSON offsets after all ranks finish without replacing
     expect(session.units[0].alignStartTimestamp).toBe(0);
 });
 
+it('keeps report clocks separate from JSON corrections and skips cards omitted from a mixed import', async () => {
+    const session = makeSession();
+    const offsets = { json__host: 27, json__device: 82, gpu__report: 42, gpu__host: 23 };
+    Object.assign(session, {
+        units: [
+            { metadata: { cardId: 'json', isFullDb: false }, alignStartTimestamp: 27 },
+            {
+                projectType: ProjectType.NSYS_REP,
+                metadata: { cardId: 'gpu', isFullDb: false, clockDomain: 'relative' },
+                alignStartTimestamp: 23,
+            },
+            { projectType: ProjectType.NSYS_REP, metadata: { cardId: 'new', isFullDb: false } },
+            { metadata: { cardId: 'omitted', isFullDb: false }, alignStartTimestamp: 91 },
+        ],
+        unitsConfig: { offsetConfig: { timestampOffset: offsets } },
+        replaceTimestampOffsets: jest.fn(),
+    });
+    Object.defineProperty(store.sessionStore, 'activeSession', { value: session, writable: true, configurable: true });
+    await allSuccessHandler({
+        isAllPageParsed: true,
+        minTime: '1736408883573887920',
+        cardOffsets: [{ cardId: 'json', offset: 4 }, { cardId: 'gpu', offset: 0 }, { cardId: 'new', offset: 0 }],
+    });
+    expect(session.replaceTimestampOffsets).toHaveBeenCalledWith({ ...offsets, json__host: 4, new__report: 0 });
+    expect(session.units.map(unit => unit.alignStartTimestamp)).toEqual([4, 0, 0, 91]);
+    expect(session.startTime).toBe('1736408883573887920');
+});
+
 it.each(['cached', 'empty', 'pending', 'native', 'unchanged'])('handles origin changes after deleting a source: %s', async mode => {
     const session = makeSession();
     const removedSource = { ...dataSource, dataPath: ['removed'] };
@@ -143,7 +172,7 @@ it.each(['cached', 'empty', 'pending', 'native', 'unchanged'])('handles origin c
 });
 
 beforeEach(() => {
-    (CardUnit as jest.Mock).mockImplementation(metadata => ({ metadata, phase: 'configuring', children: [] }));
+    (CardUnit as jest.Mock).mockImplementation((metadata, projectType) => ({ metadata, projectType, phase: 'configuring', children: [] }));
 });
 
 it('clears previous project registrations even when every incoming card reuses a downloaded unit', async () => {
@@ -194,6 +223,46 @@ it('preserves registered primary and baseline cards when appending within the sa
     expect(CardUnit).toHaveBeenCalledTimes(1);
     expect(session.mergedThreadData.clear).not.toHaveBeenCalled();
     expect(session.pmuCounterCache.clear).not.toHaveBeenCalled();
+});
+
+it.each([
+    { clusters: ['cluster-a', 'cluster-a'], expected: false },
+    { clusters: ['cluster-a', 'cluster-b'], expected: true },
+])('counts only profiling clusters when importing GPU and NPU cards together: $clusters', async ({ clusters, expected }) => {
+    const session = makeSession();
+    Object.defineProperty(store.sessionStore, 'activeSession', { value: session, writable: true, configurable: true });
+    const gpu = { ...incomingCard('report'), projectType: ProjectType.NSYS_REP };
+    const npu = clusters.map((cluster, index) => ({ ...incomingCard(`rank-${index}`), projectType: ProjectType.DB_CLUSTER, cluster }));
+    await importRemoteHandler({ dataSource, switchProject: true, importResult: { isCluster: true, result: [gpu, ...npu] } });
+
+    expect(session.isMultiCluster).toBe(expected);
+});
+
+it('keeps the NPU cluster visible and preserves its time range when a GPU report is appended', async () => {
+    const session = makeSession();
+    Object.defineProperty(store.sessionStore, 'activeSession', { value: session, writable: true, configurable: true });
+    session.isCluster = true;
+    session.isMultiCluster = true;
+    session.isMultiDevice = true;
+    session.endTimeAll = 12_345;
+    const path = '/profiles/experiment/gpu.nsys-rep';
+    const rankId = 'report0123';
+    await importRemoteHandler({
+        dataSource: { ...dataSource, projectPath: ['/profiles/experiment', path] },
+        switchProject: false,
+        importResult: {
+            isCluster: false,
+            isMultiDevice: false,
+            isOnlyTraceJson: true,
+            result: [{ ...incomingCard(rankId), cardName: 'gpu.nsys-rep', projectType: 15, clockDomain: 'relative', dataPathList: [path] }],
+        },
+    });
+    expect(session.isCluster).toBe(true);
+    expect(session.isMultiCluster).toBe(true);
+    expect(session.isMultiDevice).toBe(true);
+    expect(session.endTimeAll).toBe(12_345);
+    expect(session.units.map(unit => unit.isExpanded)).toEqual([true, true]);
+    expect(session.units[1].metadata).toMatchObject({ cardId: rankId, importedSourcePath: path, clockDomain: 'relative' });
 });
 
 it('invalidates previously cached overlap data without changing completion notifications', async () => {

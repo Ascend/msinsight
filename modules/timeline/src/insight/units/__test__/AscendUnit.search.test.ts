@@ -17,35 +17,41 @@
  */
 
 import { message } from 'antd';
+// eslint-disable-next-line import/named -- Re-exported from @testing-library/dom.
+import { fireEvent, render, waitFor } from '@testing-library/react';
 import type { ChartHandle, Scale, StackStatusConfig, StackStatusData } from '../../../entity/chart';
 import { getFlowPointIdentity, type LabelMetaData, type ThreadMetaData } from '../../../entity/data';
-import type { ChartDesc, InsightUnit, SingleDataDesc } from '../../../entity/insight';
-import type { ReactElement } from 'react';
+import { type ChartDesc, type InsightUnit, type SingleDataDesc, UnitHeight } from '../../../entity/insight';
+import { createElement, type ReactElement } from 'react';
 import type { Theme } from '@emotion/react';
 import { Session, type ForegroundTarget, type SearchData, type SelectedDataType } from '../../../entity/session';
 import { actionAlignToBenchmarkLeft, actionAlignToBenchmarkRight, actionSetBenchmarkSlice } from '../../../actions/actionSetBenchmarkSlice';
 import { actionAlignByOperatorLeft, actionAlignByOperatorRight } from '../../../actions/actionAlignByOperator';
-import { queryTimelineOffset } from '../../../api/request';
+import { getUnitFlows, queryAllSameOperatorsDuration, queryTimelineOffset } from '../../../api/request';
 import type { OffsetSide } from '../offset';
 import { renderRadiusBorder } from '../../../components/details/utils';
 import { actionJumpToLinkSlice } from '../../../actions/actionJumpToLinkSlice';
 import jumpToUnitOperator from '../../../utils/jumpToUnitOperator';
 import type { ThreadTraceResponse } from '../../../cache/threadTraceCache';
+import { getSliceSelection } from '../../../utils/selectionContext';
 import {
     drawForegroundTargetLayer,
     drawSearchResultLayers,
+    getDetailTimeDisplay,
     buildSingleLinkLines,
     handleLinkLinesMap,
     isForegroundTargetSlice,
     isSearchMatched,
     LabelUnit,
+    ProcessUnit,
+    SameOperatorsList,
     normalizeCategoryFlowEvent,
     normalizeFlowEventSource,
     ThreadUnit,
 } from '../AscendUnit';
 
 jest.mock('@insight/lib/resize', () => ({
-    ResizeTable: (): null => null,
+    ResizeTable: jest.requireActual('antd').Table,
     fetchColumnFilterProps: (): Record<string, never> => ({}),
 }), { virtual: true });
 jest.mock('@insight/lib', () => ({
@@ -79,7 +85,7 @@ jest.mock('../unitFunc', () => ({
 jest.mock('../config/offsetConfig', () => ({ cardOffsetConfig: jest.fn() }));
 jest.mock('../../../utils/jumpToUnitOperator', () => jest.fn());
 jest.mock('../../../components/ContextMenu', () => ({ CONTEXT_MENU_SEPARATOR: 'separator' }));
-jest.mock('../../../utils/operatorUnit', () => ({ findOperatorUnit: jest.fn() }));
+jest.mock('../../../utils/operatorUnit', () => ({ ...jest.requireActual('../../../utils/operatorUnit'), findOperatorUnit: jest.fn() }));
 jest.mock('../../../api/request', () => ({
     getUnitFlows: jest.fn(),
     queryAllSameOperatorsDuration: jest.fn(),
@@ -103,6 +109,41 @@ const createStackStatusData = (overrides: Partial<StackStatusData> = {}): StackS
     cname: '',
     threadId: '2',
     ...overrides,
+});
+
+it.each([
+    [-500, '-500ns'],
+    [-1_002_003, '-1ms2us3ns'],
+    [-1_203.9, '-1us203ns'],
+    [-0.1, '0ns'],
+    [0, '0ns'],
+    [2_001_123, '2ms1us123ns'],
+])('formats signed display time %s', (ns, expected) => {
+    expect(getDetailTimeDisplay(ns as number)).toBe(expected);
+});
+
+it('selects and locates CPU NVTX and GPU projection rows independently for the same slice ID', async () => {
+    const slice = { name: 'NVTX range', rankId: 'nsys:report', count: 2 };
+    const host = { pid: 'h:1', tid: '42', id: '7', timestamp: 100, duration: 20, depth: 0, startTime: '' };
+    const projection = { ...host, pid: 'g:1:0:7', tid: 'all-nvtx:5', timestamp: 105 };
+    jest.mocked(queryAllSameOperatorsDuration).mockResolvedValue({ currentPage: 1, pageSize: 10, sameOperatorsDetails: [host, projection] });
+    const page = { current: 1, pageSize: 10, total: 2 };
+    const sorter = {};
+    const view = render(createElement(SameOperatorsList, {
+        session: new Session(),
+        metadata: { cardId: slice.rankId },
+        updater: () => ({ slice, page, sorter, defaultPage: page, defaultSorter: sorter, setPage: jest.fn(), setSorter: jest.fn() }),
+    }));
+    await waitFor(() => expect(view.getAllByRole('row')).toHaveLength(3));
+    const rows = view.getAllByRole('row').slice(1);
+    for (const index of [0, 1, 0]) {
+        fireEvent.click(rows[index]);
+        expect(rows.filter(row => row.classList.contains('selected-row'))).toEqual([rows[index]]);
+        expect(jumpToUnitOperator).toHaveBeenLastCalledWith(expect.objectContaining([host, projection][index]));
+    }
+    const keys = rows.map(row => row.getAttribute('data-row-key'));
+    expect(keys).toEqual([expect.any(String), expect.any(String)]);
+    expect(keys[0]).not.toEqual(keys[1]);
 });
 
 describe('AscendUnit link line identity', () => {
@@ -563,6 +604,20 @@ const createSummarySession = (tryFetchFromCache: jest.Mock): Session => ({
     simpleCache: { tryFetchFromCache },
 } as unknown as Session);
 
+it('uses the profiling process height and summary query for a CUDA group', async () => {
+    const metadata = { ...createLabelMetadata(), metaType: 'NSYS_GPU', processId: 'gpu:81:0', processName: 'CUDA Hardware (GPU 0)', label: 'GPU' };
+    const unit = new ProcessUnit(metadata);
+    const fetch = jest.fn().mockResolvedValue({ data: [{ startTime: 10, duration: 42 }] });
+    expect(unit.height()).toBe(UnitHeight.UPPER);
+    const summary = unit.chart as ChartDesc<'status'>;
+    await expect(summary.mapFunc(createSummarySession(fetch), metadata, unit)).resolves.toEqual([
+        expect.objectContaining({ startTime: 10, duration: 42 }),
+    ]);
+    expect(fetch).toHaveBeenCalledWith('unit/threadTracesSummary', expect.anything(), expect.objectContaining({
+        processId: metadata.processId, metaType: 'NSYS_GPU', unitType: 'process',
+    }));
+});
+
 describe.each([
     { name: 'benchmark LEFT', action: actionAlignToBenchmarkLeft, useBenchmark: true, expectedStart: 100, referenceEnd: 100, targetEnd: 0 },
     { name: 'benchmark RIGHT', action: actionAlignToBenchmarkRight, useBenchmark: true, expectedStart: 70, referenceEnd: 120, targetEnd: 50 },
@@ -689,6 +744,117 @@ describe('ThreadUnit trace layout', () => {
         };
         return session as unknown as Session;
     };
+
+    it.each(['all-streams', 'all-kernels', 'all-memory', 'all-graphs', 'all-nvtx:5'])(
+        'switches between full and visible overlap depths for %s', async threadId => {
+            const metadata = {
+                ...MERGED_METADATA,
+                dataSource,
+                processId: 'g:1:0:2',
+                threadId,
+                threadIdList: undefined,
+                metaType: threadId.startsWith('all-nvtx:') ? 'NSYS_GPU_NVTX' : 'NSYS_ALL_STREAMS',
+            } as ThreadMetaData;
+            const unit = new ThreadUnit(metadata);
+            unit.collapsible = false;
+            const chart = unit.chart as ChartDesc<'stackStatus'>;
+            const config = chart.config as StackStatusConfig;
+            config.isCollapse = false;
+            const session = createSession();
+            const checkHeight = async (auto: boolean, count: number, expected: number): Promise<void> => {
+                session.autoAdjustUnitHeight = auto;
+                const raw = Array.from({ length: count }, (_, i) => createStackStatusData({
+                    id: String(i), startTime: 100, duration: 50, depth: 7, threadId,
+                }));
+                window.request = jest.fn().mockResolvedValue({ data: [raw], maxDepth: 3, currentMaxDepth: count });
+                await chart.mapFunc(session, metadata, unit);
+                expect(config.maxDepth).toBe(expected);
+                expect(chart.height).toBe(expected * config.rowHeight);
+            };
+            await checkHeight(false, 2, 3);
+            await checkHeight(true, 2, 2);
+            session.domainRange = { domainStart: 200, domainEnd: 300 };
+            await checkHeight(true, 0, 1);
+            await checkHeight(false, 0, 3);
+        });
+
+    it.each(['all-streams', 'all-kernels', 'all-memory'])('uses one viewport query and preserves source depth for %s', async threadId => {
+        const metadata = { ...MERGED_METADATA, dataSource, processId: 'g:1:0:2', threadId, threadIdList: undefined, metaType: 'NSYS_ALL_STREAMS' };
+        const unit = new ThreadUnit(metadata);
+        unit.collapsible = false;
+        const chart = unit.chart as ChartDesc<'stackStatus'>;
+        const raw = ['stream:7', 'stream:9'].map((tid, index) => createStackStatusData({
+            id: String(index), startTime: 10, duration: 20, depth: 3, threadId: tid,
+        }));
+        window.request = jest.fn().mockResolvedValue({ data: [raw], maxDepth: 4, currentMaxDepth: 4 });
+
+        const rows = await chart.mapFunc(createSession(), metadata, unit);
+
+        expect(window.request).toHaveBeenCalledTimes(1);
+        expect(window.request).toHaveBeenCalledWith(dataSource, {
+            command: 'unit/threadTraces', params: expect.objectContaining({ processId: metadata.processId, threadId, metaType: 'NSYS_ALL_STREAMS' }),
+        }, { silent: true });
+        expect(rows.map(row => row[0].depth)).toEqual([0, 1]);
+        expect(unit.isExpanded).toBe(false);
+        expect(raw[1].depth).toBe(3);
+        expect(getSliceSelection(metadata, rows[1][0])).toMatchObject({ processId: metadata.processId, threadId: 'stream:9', id: '1', depth: 3, metaType: 'TEXT' });
+    });
+
+    it('keeps the physical depth and foreground target on the sole active stream when the viewport omits lower rows', async () => {
+        const metadata = {
+            ...MERGED_METADATA,
+            dataSource,
+            processId: 'g:1:0:2',
+            threadId: 'all-streams',
+            nsysSourceThreadId: '3',
+            threadIdList: undefined,
+            metaType: 'NSYS_ALL_STREAMS',
+        };
+        const unit = new ThreadUnit(metadata);
+        const chart = unit.chart as ChartDesc<'stackStatus'>;
+        const raw = createStackStatusData({ id: '42', startTime: 10, duration: 20, depth: 1, threadId: '3' });
+        window.request = jest.fn().mockResolvedValue({ data: [[raw]], maxDepth: 2, currentMaxDepth: 1 });
+        const rows = await chart.mapFunc(createSession(true), metadata, unit);
+        expect(rows[0]).toEqual([]);
+        expect(rows[1][0]).toMatchObject({ id: '42', depth: 1, threadId: '3' });
+        expect(getSliceSelection(metadata, rows[1][0])).toMatchObject({ metaType: 'TEXT', threadId: '3', depth: 1 });
+        const handle: ChartHandle<'stackStatus'> = {
+            context: {} as CanvasRenderingContext2D,
+            findAll: predicate => rows.map(row => row.filter(predicate)),
+            draw: jest.fn(),
+        };
+        const target = {
+            id: '42', tid: '3', pid: metadata.processId, rankId: metadata.cardId, dbPath: metadata.dbPath, metaType: 'TEXT',
+        } as ForegroundTarget;
+        expect(drawForegroundTargetLayer(target, handle, metadata, value => value, value => value)).toBe(rows[1][0]);
+    });
+
+    it('keeps overlapping projected NVTX ranges on their GPU domain, locates by ID and skips launch flow lookup', async () => {
+        const metadata = { ...MERGED_METADATA, dataSource, processId: 'g:1:0:2', threadId: 'all-nvtx:5', threadIdList: undefined, metaType: 'NSYS_GPU_NVTX' };
+        const unit = new ThreadUnit(metadata);
+        const chart = unit.chart as ChartDesc<'stackStatus'>;
+        const session = createSession();
+        session.mapOfLinkLines = new Map();
+        const raw = [7, 5].map(depth => createStackStatusData({
+            id: String(depth), startTime: 10, duration: 20, depth, threadId: metadata.threadId,
+        }));
+        window.request = jest.fn().mockResolvedValue({ data: [raw], maxDepth: 8, currentMaxDepth: 8 });
+        const rows = await chart.mapFunc(session, metadata, unit);
+        const slice = rows[1][0];
+        expect(slice).toMatchObject({ id: '7', depth: 1, threadId: 'all-nvtx:5' });
+        session.selectedData = getSliceSelection(metadata, slice);
+        expect(session.selectedData).toMatchObject({ id: '7', depth: 7, processId: metadata.processId, threadId: metadata.threadId, metaType: 'NSYS_GPU_NVTX' });
+        const handle: ChartHandle<'stackStatus'> = {
+            context: {} as CanvasRenderingContext2D,
+            findAll: predicate => rows.map(row => row.filter(predicate)),
+            draw: jest.fn(),
+        };
+        await chart.decorator?.(session, metadata).action?.(handle, value => value, value => value, { textColorPrimary: 'black' } as Theme);
+        expect(renderRadiusBorder).toHaveBeenCalledWith(expect.objectContaining({ ctx: handle.context, depth: 1 }));
+        await chart.onClick?.(slice, session, metadata);
+        expect(getUnitFlows).not.toHaveBeenCalled();
+        expect(session.singleLinkLine).toEqual({});
+    });
 
     it.each([['TEXT', '2', true], ['PYTORCH_API_PYTHON_STACK', 'python_stack:text:2', true],
         ['PYTORCH_API', '2', false], ['PYTORCH_API_PYTHON_STACK', 'python_stack:2', false],

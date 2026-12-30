@@ -33,6 +33,9 @@
 #include "GlobalDefs.h"
 #include "ProjectParserFactory.h"
 #include "ProjectParserPytorchTrace.h"
+#include "ProjectParserNsys.h"
+#include "NsysImportService.h"
+#include "ParserStatusManager.h"
 #include "ProjectParserBin.h"
 #include "ProjectParserDb.h"
 #include "ProjectParserDbNPUMonitor.h"
@@ -571,6 +574,143 @@ TEST_F(ParserFactoryTest, GetImportTypeTextTest) {
     const std::string rmCommand = "rm -rf " + pathList1;
     system(rmCommand.c_str());
 #endif
+}
+
+TEST_F(ParserFactoryTest, NsysFileUsesNativeParserAndPreservesOriginalSourceIdentity) {
+    const std::string name = "model.step.2.nsys-rep";
+    const auto directory = CreateTempDirectoryWithFiles({name});
+    const auto otherDirectory = CreateTempDirectoryWithFiles({name});
+    ASSERT_FALSE(directory.empty());
+    ASSERT_FALSE(otherDirectory.empty());
+    const auto file = FileUtil::SplicePath(directory, name);
+    EXPECT_EQ(ParserFactory::GetImportType(file).second, ParserType::NSYS_REP);
+    EXPECT_EQ(coverProjectTypeToParserType(ProjectTypeEnum::NSYS_REP), ParserType::NSYS_REP);
+    auto parser = ParserFactory::GetProjectParser(ParserType::NSYS_REP);
+    ASSERT_NE(parser, nullptr);
+    std::string error;
+    EXPECT_TRUE(parser->GetParseFileByImportFile(file, error).empty());
+    EXPECT_FALSE(error.empty());
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << "NVIDIA Tegra Profiler Report 2026";
+    error.clear();
+    EXPECT_EQ(parser->GetParseFileByImportFile(file, error), (std::vector<std::string>{file}));
+    const auto makeNode = [](const std::string &source) {
+        Global::ProjectExplorerInfo project;
+        project.fileName = source;
+        project.projectType = static_cast<int64_t>(ProjectTypeEnum::NSYS_REP);
+        ProjectParserNsys::BuildProjectExploreInfo(project, {source});
+        return project.subParseFileInfo.at(0);
+    };
+    const auto first = makeNode(file);
+    const auto reopened = makeNode(file);
+    const auto other = makeNode(FileUtil::SplicePath(otherDirectory, name));
+    EXPECT_EQ(first->parseFilePath, file);
+    EXPECT_EQ(first->rankId.substr(0, 5), "nsys:");
+    EXPECT_EQ(first->rankId, reopened->rankId);
+    EXPECT_EQ(first->fileId, reopened->fileId);
+    EXPECT_NE(first->rankId, other->rankId);
+    EXPECT_NE(first->fileId, other->fileId);
+}
+
+TEST_F(ParserFactoryTest, NsysFolderFindsEveryReportAndKeepsStableDistinctSourceIds) {
+    const auto directory = CreateStableTempDirectoryWithFiles(
+        {"export.json", "result.jsonl", "result_mindstudio_insight_data.db", "archive.nsys-rep.zip"});
+    ASSERT_FALSE(directory.empty());
+    EXPECT_EQ(ParserFactory::GetImportTypes(directory), (std::vector<ParserType>{ParserType::OTHER}));
+    ASSERT_TRUE(std::filesystem::create_directories(FileUtil::SplicePath(directory, "runs", "b")));
+    std::vector<std::string> files{FileUtil::SplicePath(directory, "report.nsys-rep"),
+        FileUtil::SplicePath(directory, "runs", "another.NSYS-REP"),
+        FileUtil::SplicePath(directory, "runs", "b", "report.nsys-rep")};
+    for (const auto &path : files) {
+        std::ofstream(path, std::ios::binary) << "NVIDIA Tegra Profiler Report 2025";
+    }
+    EXPECT_EQ(ParserFactory::GetImportTypes(directory), (std::vector<ParserType>{ParserType::NSYS_REP}));
+    ProjectParserNsys parser;
+    std::string error;
+    std::sort(files.begin(), files.end());
+    EXPECT_EQ(parser.GetParseFileByImportFile(directory, error), files);
+    EXPECT_TRUE(error.empty());
+    Global::ProjectExplorerInfo folder;
+    folder.fileName = directory;
+    folder.projectType = static_cast<int64_t>(ProjectTypeEnum::NSYS_REP);
+    ProjectParserNsys::BuildProjectExploreInfo(folder, files);
+    std::set<std::string> ranks;
+    std::set<std::string> names;
+    for (const auto &node : folder.subParseFileInfo) {
+        Global::ProjectExplorerInfo single;
+        single.fileName = node->parseFilePath;
+        single.projectType = folder.projectType;
+        ProjectParserNsys::BuildProjectExploreInfo(single, {single.fileName});
+        ASSERT_EQ(single.subParseFileInfo.size(), 1u);
+        EXPECT_EQ(node->rankId, single.subParseFileInfo.front()->rankId);
+        EXPECT_EQ(node->fileId, single.subParseFileInfo.front()->fileId);
+        ranks.insert(node->rankId);
+        names.insert(node->curDirName);
+    }
+    EXPECT_EQ(ranks.size(), files.size());
+    EXPECT_EQ(names, (std::set<std::string>{"report.nsys-rep", "runs/another.NSYS-REP", "runs/b/report.nsys-rep"}));
+    const auto broken = FileUtil::SplicePath(directory, "truncated.nsys-rep");
+    std::ofstream(broken, std::ios::binary) << "abc";
+    EXPECT_TRUE(parser.GetParseFileByImportFile(directory, error).empty());
+    EXPECT_NE(error.find(broken), std::string::npos);
+}
+
+TEST_F(ParserFactoryTest, NsysFolderCollectsReportsAlongsideProfiling) {
+    for (const auto &entry : std::vector<std::pair<std::string, ParserType>>{
+             {"msprof_1.db", ParserType::DB}, {"trace_view.json", ParserType::JSON}}) {
+        const auto directory = CreateStableTempDirectoryWithFiles({entry.first});
+        ASSERT_FALSE(directory.empty());
+        EXPECT_EQ(ParserFactory::GetImportTypes(directory), (std::vector<ParserType>{entry.second}));
+        const auto nested = FileUtil::SplicePath(directory, "gpu");
+        ASSERT_TRUE(std::filesystem::create_directories(nested));
+        std::ofstream(FileUtil::SplicePath(nested, "inference.nsys-rep")) << "NVIDIA Tegra Profiler Report 2024";
+        EXPECT_EQ(
+            ParserFactory::GetImportTypes(directory), (std::vector<ParserType>{entry.second, ParserType::NSYS_REP}));
+    }
+}
+
+TEST_F(ParserFactoryTest, NsysParserKeepsMixedProjectTabsRegardlessOfImportOrder) {
+    const auto directory = CreateTempDirectoryWithFiles({"test.nsys-rep"});
+    ASSERT_FALSE(directory.empty());
+    Global::ProjectExplorerInfo report;
+    report.fileName = FileUtil::SplicePath(directory, "test.nsys-rep");
+    report.projectType = static_cast<int64_t>(ProjectTypeEnum::NSYS_REP);
+    ProjectParserNsys::BuildProjectExploreInfo(report, {report.fileName});
+    const auto &rankId = report.subParseFileInfo.front()->rankId;
+    ProjectParserNsys parser;
+    for (bool gpuFirst : {true, false}) {
+        Dic::Protocol::ImportActionResponse response;
+        Dic::Protocol::ImportActionRequest request;
+        if (!gpuFirst) {
+            response.body.result.emplace_back().projectType = static_cast<int64_t>(ProjectTypeEnum::DB);
+        }
+        Timeline::ParserStatusManager::Instance().ResetParse();
+        parser.Parser({report}, request, response);
+        EXPECT_TRUE(Timeline::NsysImportService::Instance().Remove(rankId));
+        Timeline::ParserStatusManager::Instance().NotifyStartParse();
+        if (gpuFirst) {
+            response.body.result.emplace_back().projectType = static_cast<int64_t>(ProjectTypeEnum::DB);
+        }
+        EXPECT_FALSE(response.body.isOnlyTraceJson);
+        ASSERT_EQ(response.body.result.size(), 2u);
+        EXPECT_EQ(response.body.result[gpuFirst ? 0 : 1].rankId, rankId);
+    }
+}
+
+TEST_F(ParserFactoryTest, NsysInvalidSiblingDoesNotRegisterPreparedRanks) {
+    const auto directory = CreateStableTempDirectoryWithFiles({"valid.nsys-rep", "invalid.nsys-rep"});
+    ASSERT_FALSE(directory.empty());
+    Global::ProjectExplorerInfo project;
+    project.fileName = directory;
+    project.projectType = static_cast<int64_t>(ProjectTypeEnum::NSYS_REP);
+    ProjectParserNsys::BuildProjectExploreInfo(project,
+        {FileUtil::SplicePath(directory, "valid.nsys-rep"), FileUtil::SplicePath(directory, "invalid.nsys-rep")});
+    ASSERT_EQ(project.subParseFileInfo.size(), 2u);
+    project.subParseFileInfo.back()->fileId.clear();
+    ProjectParserNsys parser;
+    EXPECT_FALSE(parser.Prepare({project}, false));
+    const auto &rank = project.subParseFileInfo.front()->rankId;
+    EXPECT_FALSE(Timeline::NsysImportService::Instance().Remove(rank));
+    ModuleRequestHandler::ResetRequestContextError();
 }
 
 TEST_F(ParserFactoryTest, GetImportTypePytorchTraceSampleFileAndDirectoryTest) {

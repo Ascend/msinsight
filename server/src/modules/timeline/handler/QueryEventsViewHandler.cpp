@@ -17,6 +17,7 @@
  */
 #include "WsSessionManager.h"
 #include "DataBaseManager.h"
+#include "NsysQuery.h"
 #include "PythonStackHelper.h"
 #include "TraceTime.h"
 #include "QueryEventsViewHandler.h"
@@ -32,7 +33,7 @@ bool QueryEventsViewHandler::HandleRequest(std::unique_ptr<Protocol::Request> re
     std::unique_ptr<EventsViewResponse> responsePtr = std::make_unique<EventsViewResponse>();
     EventsViewResponse &response = *responsePtr.get();
     SetBaseResponse(request, response);
-    uint64_t minTimestamp = TraceTime::Instance().GetStartTime();
+    uint64_t minTimestamp = TraceTime::Instance().GetStartTime(request.params.rankId);
     std::string warnMsg;
     if (!request.params.CheckParams(minTimestamp, warnMsg)) {
         ServerLog::Warn(warnMsg);
@@ -51,7 +52,7 @@ bool QueryEventsViewHandler::HandleRequest(std::unique_ptr<Protocol::Request> re
     }
     EventsViewParams queryParams = request.params;
     PythonStackHelper::RestoreEventsViewParams(queryParams);
-    if (!queryParams.tid.empty()) {
+    if (!queryParams.tid.empty() && queryParams.metaType != NSYS_ALL_STREAMS && queryParams.metaType != NSYS_GPU_NVTX) {
         queryParams.threadIdList.emplace_back(queryParams.tid);
     }
     if (!database->QueryEventsViewData(queryParams, responsePtr->body, minTimestamp)) {

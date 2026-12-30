@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -38,6 +39,7 @@
 #include "SystemMemoryDatabase.h"
 #include "SystemMemoryDatabaseDef.h"
 #include "ParserStatusManager.h"
+#include "ProjectParserFactory.h"
 #include "TimelineProtocolEvent.h"
 #include "DataEngine.h"
 #include "RepositoryFactory.h"
@@ -669,6 +671,42 @@ TEST_F(MsprofFtraceImportServiceTest, BusyBaselineRequestPreservesTheCurrentBase
     EXPECT_EQ(Global::BaselineManager::Instance().GetBaselineId(), previous.cardId);
     EXPECT_EQ(capture.session->allPagesSuccess.load(), 0);
     EXPECT_EQ(service.GetResource(id)->fileId, id);
+}
+
+TEST_F(MsprofFtraceImportServiceTest, DerivedFtraceAndNsysReportSendOneCompletionPerImport) {
+    auto &service = MsprofFtraceImportService::Instance();
+    auto completion = std::make_shared<std::atomic_bool>(false);
+    const auto resource = service.Discover(source.u8string());
+    ASSERT_TRUE(resource);
+    service.SetImportCompletion(resource->fileId, completion);
+    ScopedBaselineResponseSession capture;
+    auto notified = std::make_shared<std::condition_variable>();
+    capture.session->eventHook = [notified](const Protocol::Event &event) {
+        if (event.event == Protocol::EVENT_ALL_SUCCESS) {
+            notified->notify_all();
+        }
+    };
+    const auto waitForEvents = [&](unsigned count) {
+        std::unique_lock<std::mutex> lock(capture.session->eventsMutex);
+        return notified->wait_for(
+            lock, std::chrono::seconds(10), [&] { return capture.session->allPagesSuccess.load() >= count; });
+    };
+
+    auto &status = Timeline::ParserStatusManager::Instance();
+    status.ResetParse();
+    service.Schedule(source.u8string());
+    ProjectParserBase::SendAllParseSuccessIfReady(completion);
+    EXPECT_FALSE(completion->load());
+    status.NotifyStartParse();
+    ASSERT_TRUE(waitForEvents(1));
+    EXPECT_TRUE(completion->load());
+    ProjectParserBase::SendAllParseSuccessIfReady(completion);
+    EXPECT_EQ(capture.session->allPagesSuccess.load(), 1u);
+
+    service.SetImportCompletion(resource->fileId, nullptr);
+    service.Schedule(source.u8string());
+    ASSERT_TRUE(waitForEvents(2));
+    EXPECT_EQ(capture.session->allPagesSuccess.load(), 2u);
 }
 
 TEST_F(MsprofFtraceImportServiceTest, SuccessfulBaselineRequestStillSendsCompletionAfterItsResponse) {

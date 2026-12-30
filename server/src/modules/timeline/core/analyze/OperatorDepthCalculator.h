@@ -21,6 +21,8 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
+#include <queue>
 #include <vector>
 
 #include "DomainObject.h"
@@ -33,6 +35,19 @@ struct LaneInterval {
     bool operator<(const LaneInterval &other) const {
         return timestamp < other.timestamp || (timestamp == other.timestamp && id < other.id);
     }
+};
+
+// Feed intervals in start-time order. Reuse the lowest free depth for adjacent slices.
+class LaneDepthAllocator {
+  public:
+    uint32_t Place(uint64_t start, uint64_t end);
+    uint32_t Count() const { return next; }
+
+  private:
+    using BusyDepth = std::pair<uint64_t, uint32_t>;
+    std::priority_queue<BusyDepth, std::vector<BusyDepth>, std::greater<BusyDepth>> busy;
+    std::priority_queue<uint32_t, std::vector<uint32_t>, std::greater<uint32_t>> free;
+    uint32_t next = 0;
 };
 
 class OperatorDepthCalculator {

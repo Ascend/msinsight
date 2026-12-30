@@ -56,6 +56,7 @@ class MsprofFtraceImportService {
 
     // Synchronous core used by both normal import and focused integration tests.
     bool Import(const std::string &sourceFileId, std::string &error, bool notify = false);
+    void SetImportCompletion(const std::string &resourceId, const std::shared_ptr<std::atomic_bool> &completion);
     void Schedule(const std::string &sourceFileId);
     // Non-blocking preflight only; CreateBaseline rechecks under the same build lock.
     bool CheckBaselineReady(const std::string &resourceId, std::string &error) const;
@@ -73,6 +74,7 @@ class MsprofFtraceImportService {
         std::mutex buildMutex;
         std::atomic<bool> cancelled{false};
         std::atomic<bool> scheduled{false};
+        std::weak_ptr<std::atomic_bool> importCompletion;
         std::string fingerprint;
         std::set<std::string> cachePins;
     };

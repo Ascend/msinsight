@@ -44,12 +44,52 @@ import { LLC_CACHE_METRIC_GROUP } from './llcCache';
 import { THREADING_STATE_METRIC_GROUP } from './threadingAnalysis';
 import { PmuCounterUnit, PmuGroupUnit } from './PmuCounterUnit';
 import { getPmuSourceIdentityKey, getPmuUnitIdentityKey, type PmuLaneMetadata } from '../../entity/pmuCounter';
+import { isNsysDisplayRow, isNsysStreamOverview, NSYS_GPU, NSYS_GROUP } from '../../utils/cardCapabilities';
+import { hideInitialSource, hideSiblingUnits } from './hiddenUnits';
 
+const DEFAULT_NSYS_PROCESS_COUNT = 5;
+const DEFAULT_NSYS_THREAD_COUNT = 5;
 const THREADING_ANALYSIS_META_TYPE = 'THREADING_ANALYSIS';
 
 const parentMetaDataTree = new Map();
 
 const MAX_RECURSIVE_COUNT = 10;
+
+function initializeNsysThreads(group: InsightUnit): void {
+    const threads = group.children ?? [];
+    const active = threads.filter(thread => thread.metadata.nsysTrackKind !== 'profiler_thread' &&
+        thread.children?.some(lane => lane.metadata.nsysTrackKind !== 'profiler_overhead'));
+    // Keep the most relevant thread accessible even for reports containing only profiler overhead.
+    const visible = active.length ? active.slice(0, DEFAULT_NSYS_THREAD_COUNT) : threads.slice(0, 1);
+    hideSiblingUnits(threads, threads.filter(thread => !visible.includes(thread)), 'initial');
+    const traced = visible.filter(thread => thread.children?.some(lane =>
+        lane.metadata.nsysTrackKind === 'cuda_api' || lane.metadata.nsysTrackKind === 'nvtx'));
+    for (const thread of traced.length ? traced : visible.slice(0, 1)) {
+        thread.isExpanded = true;
+    }
+}
+
+// The report supplies processes and threads in relevance order. Apply defaults only on first import.
+function initializeNsysProcesses(root: InsightUnit): void {
+    const processes = root.children ?? [];
+    const visible = processes.slice(0, DEFAULT_NSYS_PROCESS_COUNT);
+    hideSiblingUnits(processes, processes.slice(DEFAULT_NSYS_PROCESS_COUNT), 'initial');
+    const isDevice = (unit: InsightUnit): boolean => unit.metadata.metaType === NSYS_GPU;
+    const process = visible.find(child => child.children?.some(isDevice)) ?? visible[0];
+    const hardware = process?.children?.find(isDevice);
+    for (const owner of visible) {
+        const threads = owner.children?.find(child => child.metadata.metaType === NSYS_GROUP);
+        if (threads?.children?.length) {
+            initializeNsysThreads(threads);
+            threads.isExpanded = owner === process;
+        }
+    }
+    for (const group of [root, process, hardware]) {
+        if (group?.children?.length) {
+            group.isExpanded = true;
+        }
+    }
+}
 
 function containsPythonStack(metaData: InsightMetaData<keyof MetaDataEnumType>): boolean {
     return metaData.metadata.metaType === 'PYTORCH_API_PYTHON_STACK' ||
@@ -100,6 +140,9 @@ export function recursiveExpandUnit<T extends keyof MetaDataEnumType>(metaDataLi
                 parentUnit.children = parentUnit.children ?? [];
                 parentUnit.children.push(newUnit);
                 recursiveExpandUnit(metaData.children ?? [], newUnit, depth + 1);
+                if (depth === 0 && newUnit.metadata.metaType === NSYS_GROUP && newUnit.metadata.processId === 'processes') {
+                    initializeNsysProcesses(newUnit);
+                }
             }
         }
     }
@@ -235,11 +278,13 @@ function newLane(
             meta.dataSource = parentMetaDataTree.get(insightMetaData.metadata).dataSource;
             meta.label = insightMetaData.metadata.label;
             meta.metaType = insightMetaData.metadata.metaType;
+            meta.nsysTrackKind = insightMetaData.metadata.nsysTrackKind;
             inheritOffsetSide(meta, parentMetaData, subtreeOffsetSide);
             meta.bucketWidthNs = insightMetaData.metadata.bucketWidthNs;
-            return meta.metaType === THREADING_ANALYSIS_META_TYPE
-                ? new ThreadingProcessUnit(meta)
-                : new ProcessUnit(meta);
+            if (meta.metaType === THREADING_ANALYSIS_META_TYPE) {
+                return new ThreadingProcessUnit(meta);
+            }
+            return new ProcessUnit(meta);
         }
         case 'thread': {
             const meta = generateMetaData<ThreadMetaData>({ cardId: insightMetaData.metadata.cardId, dbPath: insightMetaData.metadata.dbPath ?? parentMetaData.dbPath },
@@ -250,6 +295,8 @@ function newLane(
             meta.metaType = insightMetaData.metadata.metaType;
             inheritOffsetSide(meta, parentMetaData, subtreeOffsetSide);
             meta.sourceLabel = insightMetaData.metadata.sourceLabel;
+            meta.nsysTrackKind = insightMetaData.metadata.nsysTrackKind;
+            meta.nsysSourceThreadId = insightMetaData.metadata.nsysSourceThreadId;
             meta.groupNameValue = insightMetaData.metadata.groupNameValue;
             meta.rankList = insightMetaData.metadata.rankList;
             meta.headerTooltip = insightMetaData.metadata.headerTooltip;
@@ -258,11 +305,18 @@ function newLane(
                 return new ThreadingThreadUnit(meta);
             }
             const threadUnit = new ThreadUnit(meta);
+            if (meta.nsysTrackKind === 'gpu_sync_source') {
+                hideInitialSource(threadUnit);
+            }
             const chart = threadUnit.chart as ChartDesc<'stackStatus'>;
-            if (insightMetaData.metadata.maxDepth === 1 || insightMetaData.metadata.maxDepth === 0) {
+            if (isNsysStreamOverview(meta.metaType) || insightMetaData.metadata.maxDepth === 1 || insightMetaData.metadata.maxDepth === 0) {
                 chart.height = UnitHeight.STANDARD;
                 (chart.config as any).isCollapse = false;
                 threadUnit.collapsible = false;
+            }
+            if (isNsysStreamOverview(meta.metaType)) {
+                // Expanding an overview reveals categories. Its concurrent events stay visible in either state.
+                threadUnit.collapseAction = undefined;
             }
             (chart.config as any).maxDepth = insightMetaData.metadata.maxDepth;
             return threadUnit;
@@ -321,6 +375,10 @@ function checkMetaData<T extends keyof MetaDataEnumType>(unitMetaData: any, para
             getPmuUnitIdentityKey(unitMetaData) === getPmuUnitIdentityKey(paramMetaData.metadata);
     }
     const sameDbPath = unitMetaData.dbPath === paramMetaData.metadata.dbPath;
+    if (isNsysDisplayRow(paramMetaData.metadata.metaType)) {
+        return sameDbPath && unitMetaData.metaType === paramMetaData.metadata.metaType &&
+            unitMetaData.processId === paramMetaData.metadata.processId;
+    }
     if (paramMetaData.type === 'label' && paramMetaData.metadata.metaType === 'CPU_METRICS') {
         return unitMetaData.metaType === 'CPU_METRICS' && sameDbPath &&
             getPmuSourceIdentityKey(unitMetaData) === getPmuSourceIdentityKey(paramMetaData.metadata);

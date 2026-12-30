@@ -109,6 +109,11 @@ describe('hooks test', () => {
             rerender({ session, detail: detailDescriptor, tabState: {} as TabState, dep: tabDep, onDataLoaded: onDataLoadFinish });
         });
         expect(onDataLoadFinish).toBeCalled();
+        await act(async () => {
+            session.setCardSideOffset('0', 'device', 100);
+            rerender({ session, detail: detailDescriptor, tabState: {} as TabState, dep: tabDep, onDataLoaded: onDataLoadFinish });
+        });
+        expect(detailDescriptor.fetchData).toHaveBeenCalledTimes(2);
 
         detailDescriptor = {
             columns: [],

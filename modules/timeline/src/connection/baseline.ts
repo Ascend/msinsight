@@ -18,6 +18,7 @@
 
 import { cloneDeep } from 'lodash';
 import type { CardMetaData } from '../entity/data';
+import type { ProjectType } from '../entity/insight';
 
 export interface TimelineCard {
     cardName: string;
@@ -29,6 +30,7 @@ export interface TimelineCard {
     dbPath?: string;
     result: boolean;
     isFtrace?: boolean;
+    projectType?: ProjectType;
     ftraceCapabilities?: string[];
 }
 

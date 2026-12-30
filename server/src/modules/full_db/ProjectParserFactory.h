@@ -19,6 +19,7 @@
 #ifndef PROFILER_SERVER_PARSERFACTORY_H
 #define PROFILER_SERVER_PARSERFACTORY_H
 
+#include <atomic>
 #include <iostream>
 #include <memory>
 #include <map>
@@ -34,6 +35,8 @@ class ProjectParserBase {
   public:
     ProjectParserBase() = default;
     virtual ~ProjectParserBase() = default;
+    using ImportCompletion = std::shared_ptr<std::atomic_bool>;
+    void SetImportCompletion(const ImportCompletion &completion) { importCompletion = completion; }
     virtual void Parser(const std::vector<Global::ProjectExplorerInfo> &projectInfos, ImportActionRequest &request,
         ImportActionResponse &response) {
         // 需要返回应答
@@ -58,10 +61,11 @@ class ProjectParserBase {
     static void ParseEndCallBack(
         const std::string &rankId, const std::string &fileId, bool result, const std::string &message);
     static void ParseProgressCallBack(const std::string &fileId, uint64_t parsedSize, uint64_t totalSize, int progress);
-    static void ParsePostProcess(const std::vector<std::shared_ptr<ParseFileInfo>> &clusterInfos);
+    static void ParsePostProcess(
+        const std::vector<std::shared_ptr<ParseFileInfo>> &clusterInfos, const ImportCompletion &completion = nullptr);
     static bool ParseHeatMapToCluster(const std::vector<std::shared_ptr<ParseFileInfo>> &clusterInfos);
-    static void SendAllParseSuccess();
-    static void SendAllParseSuccessIfReady();
+    static void SendAllParseSuccess(const ImportCompletion &completion = nullptr);
+    static void SendAllParseSuccessIfReady(const ImportCompletion &completion = nullptr);
     static bool CheckIsOpenClusterTag(
         ProjectActionEnum action, ProjectTypeEnum curType, const std::string &projectName);
     static bool IsParsedFile(const std::string &file);
@@ -98,6 +102,7 @@ class ProjectParserBase {
     static void SendImportActionRes(std::unique_ptr<ImportActionResponse> responsePtr);
 
   protected:
+    ImportCompletion importCompletion;
     std::string curScene;
     std::map<std::string, std::vector<std::string>> dataPathToDbMap;
     std::unique_ptr<IFileReader> fileReader = nullptr;
@@ -128,6 +133,7 @@ class ParserFactory {
   public:
     static std::shared_ptr<ProjectParserBase> GetProjectParser(ParserType allocType);
     static std::pair<std::string, ParserType> GetImportType(const std::string &path);
+    static std::vector<ParserType> GetImportTypes(const std::string &path);
     static void Reset();
 
   private:

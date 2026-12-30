@@ -27,11 +27,11 @@ import { ChartErrorBoundary } from '../error/ChartErrorBoundary';
 import styled from '@emotion/styled';
 import { DEFAULT_CARD_VALUE, RankFilter, SelectedCardInfo } from './SystemView';
 import { getDetailTimeDisplay } from '../../insight/units/AscendUnit';
-import type { InsightUnit } from '../../entity/insight';
 import { getTimeOffset } from '../../insight/units/utils';
-import { type CardMetaData, getCardSourceDbPaths, ProcessMetaData, type ThreadMetaData } from '../../entity/data';
+import { findCard, isGpuCard } from '../../utils/cardCapabilities';
+import { type CardMetaData, getCardSourceDbPaths } from '../../entity/data';
 import jumpToUnitOperator from '../../utils/jumpToUnitOperator';
-import { getTimeAnalysisRangeMetadataList, isTimeAnalysisRangeRestricted, type RangeMetadata } from '../../utils/rangeMetadata';
+import { getSearchRangeMetadataList, isTimeAnalysisRangeRestricted } from '../../utils/rangeMetadata';
 import { ResponseValidator } from '../../utils/response-validator';
 
 const CONTAINER = styled.div`
@@ -182,6 +182,7 @@ export const FindDetailView = observer((props: { session: Session; bottomHeight:
 
 const defaultPage = { current: 1, pageSize: 10, total: 0 };
 const defaultSorter = { field: 'duration', order: 'descend' };
+const getResultKey = (row: SearchAllSlicesDetails): string => JSON.stringify([row.rankId, row.dbPath, row.pid, row.tid, row.id]);
 
 export interface FindDetailProps {
     card: SelectedCardInfo;
@@ -203,9 +204,11 @@ const FindDetail = observer((props: FindDetailProps) => {
     const [page, setPage] = useState(defaultPage);
     const [sorter, setSorter] = useState(defaultSorter);
     const [isLoading, setLoading] = useState(false);
-    const [rowData, setRowData] = useState<Partial<SearchAllSlicesDetails>>({});
+    const [rowData, setRowData] = useState<SearchAllSlicesDetails>();
+    const selectedKey = rowData === undefined ? undefined : getResultKey(rowData);
     const [nameFilter, setNameFilter] = useState<string>('');
     const responseValidatorRef = useRef(new ResponseValidator());
+    const timestampOffsets = props.session.unitsConfig.offsetConfig.timestampOffset;
     const [allCondition, setAllCondition] = useState<AllConditionType>(
         { doContextSearch: props.session.doContextSearch, page, sorter, selectCard: props.card, nameFilter: '' });
     const { t } = useTranslation('timeline', { keyPrefix: 'tableHead' });
@@ -230,7 +233,7 @@ const FindDetail = observer((props: FindDetailProps) => {
 
     useEffect(() => {
         setNameFilter('');
-        setRowData({});
+        setRowData(undefined);
         setAllCondition({
             ...allCondition,
             doContextSearch: props.session.doContextSearch,
@@ -250,17 +253,17 @@ const FindDetail = observer((props: FindDetailProps) => {
         updateData(allCondition.page, allCondition.sorter, props);
     }, [allCondition.sorter, allCondition.selectCard.cardId, allCondition.page.current,
         allCondition.page.pageSize, allCondition.doContextSearch, allCondition.nameFilter, props.session.doReset,
-        props.session.isTimeAnalysisMode, props.session.timeAnalysisRange]);
+        props.session.isTimeAnalysisMode, props.session.timeAnalysisRange, timestampOffsets]);
 
     useEffect(() => () => {
         responseValidatorRef.current.markUpdate();
     }, []);
 
     useEffect(() => {
-        if (rowData.name === null || rowData.name === undefined) {
+        if (rowData === undefined || rowData.name === null || rowData.name === undefined) {
             return;
         }
-        handleFindSelected(rowData as SearchAllSlicesDetails, props);
+        handleFindSelected(rowData, props);
     }, [rowData]);
 
     const updateData = async(pages: any, sorters: {field: string;order: string}, prop: FindDetailProps): Promise<void> => {
@@ -287,10 +290,9 @@ const FindDetail = observer((props: FindDetailProps) => {
             if (!responseValidatorRef.current.isValid(requestVersion)) {
                 return;
             }
-            const timestampoffset = getTimeOffset(props.session, props.card);
             const data = res.searchAllSlicesDetails.map(item => {
-                item.startTime = getDetailTimeDisplay(item.timestamp - timestampoffset);
-                return item;
+                const offset = getTimeOffset(props.session, { cardId: props.card.cardId, metaType: item.metaType, processId: item.pid });
+                return { ...item, startTime: getDetailTimeDisplay(item.timestamp - offset) };
             });
             setDataSource(data);
             setPage(currentPage => ({ ...currentPage, total: res.count }));
@@ -308,9 +310,8 @@ const FindDetail = observer((props: FindDetailProps) => {
                     setSorter(newsorter as typeof sorter);
                 }
             }}
-            rowClassName={(record: any): string => {
-                return record.id === rowData.id ? 'selected-row' : 'click-able';
-            }}
+            rowKey={getResultKey}
+            rowClassName={record => getResultKey(record) === selectedKey ? 'selected-row' : 'click-able'}
             key={`${props.card.cardId}-${props.card.dbPath}-${props.session.doReset}`}
             pagination={getPageData(page, setPage)}
             dataSource={dataSource}
@@ -323,25 +324,8 @@ const FindDetail = observer((props: FindDetailProps) => {
 });
 
 const searchData = async(pages: any, sorters: {field: string;order: string}, prop: FindDetailProps, nameFilter?: string): Promise<SearchTableData> => {
-    let metadataList: RangeMetadata[] = (prop.session.lockUnit as InsightUnit[]).map(selectUnit => {
-        const { threadId, processId, metaType, cardId, dbPath } = selectUnit?.metadata as ThreadMetaData ?? {};
-        const timestampOffset = getTimeOffset(prop.session, selectUnit?.metadata as ProcessMetaData);
-        const lockStartTime = prop.session.lockRange === undefined ? 0 : Math.floor(prop.session.lockRange[0] + timestampOffset);
-        const lockEndTime = prop.session.lockRange === undefined ? 0 : Math.ceil(prop.session.lockRange[1] + timestampOffset);
-        return {
-            tid: threadId,
-            pid: processId,
-            metaType,
-            rankId: cardId,
-            dbPath,
-            lockStartTime,
-            lockEndTime,
-        };
-    });
-    const isTimeRangeRestricted = isTimeAnalysisRangeRestricted(prop.session);
-    if (isTimeRangeRestricted) {
-        metadataList = getTimeAnalysisRangeMetadataList(prop.session);
-    }
+    const metadataList = getSearchRangeMetadataList(prop.session);
+    const isTimeRangeRestricted = isTimeAnalysisRangeRestricted(prop.session) || prop.session.lockRange !== undefined;
     if (isTimeRangeRestricted && metadataList.length === 0) {
         return { searchAllSlicesDetails: [], count: 0 };
     }
@@ -355,7 +339,7 @@ const searchData = async(pages: any, sorters: {field: string;order: string}, pro
     const responses = [];
     for (const dbPath of queryDbPaths) {
         const sourceMetadataList = metadataList.filter(item =>
-            (!isTimeRangeRestricted || item.rankId === prop.card.cardId) &&
+            (item.rankId === undefined || item.rankId === prop.card.cardId) &&
             (item.dbPath === undefined || item.dbPath === dbPath));
         // 时间范围分析下空限制会被后端当作无限制查询，直接跳过该数据源
         if (isTimeRangeRestricted && sourceMetadataList.length === 0) {
@@ -393,7 +377,7 @@ const searchData = async(pages: any, sorters: {field: string;order: string}, pro
 
 export const handleFindSelected = async(rowData: SearchAllSlicesDetails & { originOptimizer: string }, props: FindDetailProps): Promise<void> => {
     const queryName = rowData.name ?? rowData.originOptimizer;
-    const res = rowData.metaType === 'CCU' || rowData.metaType === 'DPU'
+    const res = isGpuCard(findCard(props.session, rowData.rankId)) || rowData.metaType === 'CCU' || rowData.metaType === 'DPU'
         ? { id: rowData.id, threadId: rowData.tid, pid: rowData.pid, depth: rowData.depth, metaType: rowData.metaType }
         : await queryOneKernel({
             rankId: rowData.rankId,

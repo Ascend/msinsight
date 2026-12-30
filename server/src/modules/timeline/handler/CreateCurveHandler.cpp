@@ -48,7 +48,7 @@ bool CreateCurveHandler::HandleRequest(std::unique_ptr<Protocol::Request> reques
 std::string CreateCurveHandler::CreateBubbleCurve(const CreateCurveRequest &request) {
     std::string trackId = std::to_string(
         TrackInfoManager::Instance().GetTrackId(request.params.fileId, request.params.pid, request.params.tid));
-    auto start = TraceTime::Instance().GetStartTime();
+    auto start = TraceTime::Instance().GetStartTime(request.params.fileId);
     std::string viewName = request.params.x + "_bubble_" + trackId + "_curve";
     std::string sql = "WITH gaps AS (SELECT timestamp,end_time,LEAD( timestamp ) OVER ( ORDER BY timestamp ) - "
                       "end_time AS duration FROM slice WHERE track_id = " +
@@ -67,7 +67,7 @@ std::string CreateCurveHandler::CreateSliceDurationCurve(const CreateCurveReques
     std::string trackId = std::to_string(
         TrackInfoManager::Instance().GetTrackId(request.params.fileId, request.params.pid, request.params.tid));
     std::string viewName = request.params.x + "_" + trackId + "_curve";
-    auto start = Timeline::TraceTime::Instance().GetStartTime();
+    auto start = Timeline::TraceTime::Instance().GetStartTime(request.params.fileId);
     std::string sql = "SELECT timestamp - " + std::to_string(start) +
         " as startTime,AVG( duration ) OVER ( ) AS avg_duration,duration FROM slice WHERE track_id = " + trackId +
         " AND name = '" + request.params.x + "' ORDER BY timestamp;";

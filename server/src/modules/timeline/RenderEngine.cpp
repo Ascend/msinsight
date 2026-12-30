@@ -21,11 +21,13 @@
 #include "DomainObject.h"
 #include "SliceAnalyzer.h"
 #include "FlowAnalyzer.h"
+#include "GlobalDefs.h"
 #include "TrackInfoManager.h"
 #include "FullDbEnumUtil.h"
 #include "PythonStackHelper.h"
 #include "SliceCacheManager.h"
 #include "DataBaseManager.h"
+#include "NsysQuery.h"
 #include "SingleRankCommunicationJsonParser.h"
 #include "TimeRangeUtils.h"
 #include "RenderEngine.h"
@@ -34,6 +36,10 @@ using namespace Dic::Server;
 using namespace Dic::Protocol;
 namespace {
 std::mutex singleRankCommunicationDatabaseMutex;
+
+const std::string &GetFlowQuerySource(const Protocol::FlowCategoryEventsParams &params) {
+    return params.dbPath.empty() ? params.rankId : params.dbPath;
+}
 
 uint64_t ComputeCoveredDurationByChildren(
     const std::vector<SliceDomain> &childSlices, uint64_t parentStartTime, uint64_t parentEndTime) {
@@ -357,11 +363,15 @@ void RenderEngine::QueryThreadTraces(const Protocol::UnitThreadTracesParams &req
 
 bool RenderEngine::QueryFlowCategoryEvents(Protocol::FlowCategoryEventsParams &params, uint64_t minTimestamp,
     std::vector<std::unique_ptr<Protocol::UnitSingleFlow>> &flowDetailList) {
+    if (DataBaseManager::Instance().IsNsysReport(params.rankId)) {
+        auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(params.rankId);
+        return db && QueryNsysCategoryFlows(*db, params, minTimestamp, flowDetailList);
+    }
     std::vector<FlowPoint> flowPointResult;
     std::vector<FlowPoint> flowEventsVec;
     FlowQuery flowQuery;
     flowQuery.cat = params.category;
-    const std::string queryFileId = params.dbPath.empty() ? params.rankId : params.dbPath;
+    const std::string &queryFileId = GetFlowQuerySource(params);
     flowQuery.fileId = queryFileId;
     flowQuery.minTimestamp = minTimestamp;
     dataEngine->QueryFlowPointByCategory(flowQuery, flowEventsVec);
@@ -440,7 +450,7 @@ std::vector<FlowPoint> RenderEngine::ComputeLockRangePoints(
         }
         Protocol::Metadata queryMetadata = metadata;
         PythonStackHelper::RestoreMetadata(queryMetadata);
-        const std::string queryFileId = params.dbPath.empty() ? params.rankId : params.dbPath;
+        const std::string &queryFileId = GetFlowQuerySource(params);
         uint64_t trackId = TrackInfoManager::Instance().GetTrackId(queryFileId, queryMetadata.pid, queryMetadata.tid);
         trackIdSet.emplace(trackId);
     }

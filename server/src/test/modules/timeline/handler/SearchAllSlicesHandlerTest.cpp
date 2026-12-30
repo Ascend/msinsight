@@ -20,6 +20,9 @@
 #include "SearchAllSlicesHandler.h"
 #include "SearchCountHandler.h"
 #include "SearchSliceHandler.h"
+#include "NsysQuery.h"
+#include "NsysTraceDbWriter.h"
+#include "../core/parser/NsysReportFixture.h"
 
 namespace Dic::Module::Timeline::Test {
 class SearchAllSlicesHandlerTest : public TimelineHandlerDatabaseTest {
@@ -161,6 +164,114 @@ TEST_F(SearchAllSlicesHandlerTest, LockRangeLimitsSearchAndBypassesTheCache) {
     ASSERT_EQ(response->body.searchAllSlices.size(), 1U);
     EXPECT_EQ(response->body.searchAllSlices[0].name, "MatMul");
     EXPECT_EQ(SearchSliceCacheManager::Instance().size(), 0U);
+}
+
+class NsysLockedSearchTest : public TimelineHandlerDatabaseTest {
+  protected:
+    const std::string rank = "nsys-report";
+    const std::string gpu = "g:" + std::to_string(NsysTest::PID) + ":0:1";
+    static constexpr uint64_t origin = NsysTest::KERNEL_START - 120;
+
+    void SetUp() override {
+        ASSERT_NO_FATAL_FAILURE(TimelineHandlerDatabaseTest::SetUp());
+        using namespace NsysTest;
+        const auto annotation = Envelope(59, 102,
+            Number(1, 59) + Number(2, KERNEL_START - 101) + Blob(7, "training phase") + Number(9, TID) +
+                Number(10, KERNEL_START + 11));
+        const auto report = directory / "locked.nsys-rep";
+        std::ofstream(report, std::ios::binary) << Report(Block(Message(Events() + annotation)));
+        const auto path = (directory / "timeline.db").string();
+        std::recursive_mutex mutex;
+        TextTraceDatabase db(mutex);
+        std::string error;
+        ASSERT_TRUE(db.OpenDb(path, true));
+        ASSERT_TRUE(NsysTraceDbWriter::Write(report.string(), db, {}, error)) << error;
+        TrackInfoManager::Instance().UpdateTrackIdMap(rank, db.QueryAllThreadMap());
+        db.CloseDb();
+        ASSERT_TRUE(DataBaseManager::Instance().PublishDerivedTextTraceConnectionPool(
+            rank, rank, path, {}, ProjectTypeEnum::NSYS_REP));
+        TraceTime::Instance().RegisterRelativeCard(rank, origin, KERNEL_END);
+    }
+
+    void CheckHits(const std::vector<Protocol::Metadata> &lanes, const std::string &keyword,
+        const std::vector<std::string> &expectedIds, const std::string &tid, const std::string &metaType) {
+        SCOPED_TRACE(lanes.front().tid + " / " + keyword);
+        auto count = std::make_unique<Protocol::SearchCountRequest>();
+        count->params.rankId = rank;
+        count->params.searchContent = keyword;
+        count->params.metadataList = lanes;
+        ASSERT_TRUE(SearchCountHandler().HandleRequest(std::move(count)));
+        const auto *counts = session->Get<Protocol::SearchCountResponse>();
+        ASSERT_NE(counts, nullptr);
+        EXPECT_EQ(counts->body.totalCount, expectedIds.size());
+
+        auto list = std::make_unique<Protocol::SearchAllSlicesRequest>();
+        list->params.rankId = rank;
+        list->params.dbPath = rank;
+        list->params.searchContent = keyword;
+        list->params.metadataList = lanes;
+        list->params.orderBy = "timestamp";
+        list->params.order = "ascend";
+        list->params.current = 1;
+        list->params.pageSize = 10;
+        ASSERT_TRUE(SearchAllSlicesHandler().HandleRequest(std::move(list)));
+        const auto *results = session->Get<Protocol::SearchAllSlicesResponse>();
+        ASSERT_NE(results, nullptr);
+        EXPECT_EQ(results->body.count, expectedIds.size());
+        const auto rows = results->body.searchAllSlices;
+        ASSERT_EQ(rows.size(), expectedIds.size());
+        for (size_t i = 0; i < rows.size(); ++i) {
+            SCOPED_TRACE(i);
+            EXPECT_EQ(rows[i].id, expectedIds[i]);
+            EXPECT_EQ(rows[i].timestamp, NsysTest::KERNEL_START - origin);
+            EXPECT_EQ(rows[i].duration, NsysTest::KERNEL_END - NsysTest::KERNEL_START);
+            EXPECT_EQ(rows[i].pid, gpu);
+            EXPECT_EQ(rows[i].tid, tid);
+            EXPECT_EQ(rows[i].metaType, metaType);
+            auto jump = std::make_unique<Protocol::SearchSliceRequest>();
+            jump->params.rankId = rank;
+            jump->params.dbPath = rank;
+            jump->params.searchContent = keyword;
+            jump->params.metadataList = lanes;
+            jump->params.index = i + 1;
+            ASSERT_TRUE(SearchSliceHandler().HandleRequest(std::move(jump)));
+            const auto *hit = session->Get<Protocol::SearchSliceResponse>();
+            ASSERT_NE(hit, nullptr);
+            EXPECT_EQ(hit->body.id, rows[i].id);
+            EXPECT_EQ(hit->body.startTime, rows[i].timestamp);
+            EXPECT_EQ(hit->body.duration, rows[i].duration);
+            EXPECT_EQ(hit->body.pid, rows[i].pid);
+            EXPECT_EQ(hit->body.tid, rows[i].tid);
+            EXPECT_EQ(hit->body.metaType, rows[i].metaType);
+        }
+    }
+};
+
+TEST_F(NsysLockedSearchTest, OverviewSearchUsesContextCategoryAndOneHitPerSourceEvent) {
+    const uint64_t end = NsysTest::KERNEL_END - origin;
+    const Protocol::Metadata streams{"all-streams", gpu, NSYS_ALL_STREAMS, rank, 0, end};
+    const Protocol::Metadata kernels{"all-kernels", gpu, NSYS_ALL_STREAMS, rank, 0, end};
+    const Protocol::Metadata memory{"all-memory", gpu, NSYS_ALL_STREAMS, rank, 0, end};
+    const Protocol::Metadata physical{"2", gpu, "TEXT", rank, 0, end};
+    CheckHits({streams}, "elementwise", {"2"}, "2", "TEXT");
+    CheckHits({kernels}, "elementwise", {"2"}, "2", "TEXT");
+    CheckHits({streams, kernels, physical}, "elementwise", {"2"}, "2", "TEXT");
+    CheckHits({memory}, "CUDA mem", {"3", "4"}, "2", "TEXT");
+    CheckHits({memory}, "elementwise", {}, "", "");
+    const std::string otherContext = "g:" + std::to_string(NsysTest::PID) + ":0:2";
+    CheckHits({{"all-kernels", otherContext, NSYS_ALL_STREAMS, rank, 0, end}}, "elementwise", {}, "", "");
+    CheckHits({{"all-kernels", gpu, NSYS_ALL_STREAMS, rank, 0, end - 1}, memory}, "elementwise", {}, "", "");
+    CheckHits({{"all-kernels", gpu, NSYS_ALL_STREAMS, rank, 1, end}, physical}, "elementwise", {"2"}, "2", "TEXT");
+}
+
+TEST_F(NsysLockedSearchTest, ProjectedNvtxSearchUsesGpuRangeAndLaneForNavigation) {
+    const Protocol::Metadata projection{
+        "all-nvtx:0", gpu, NSYS_GPU_NVTX, rank, NsysTest::KERNEL_START - origin, NsysTest::KERNEL_END - origin};
+    CheckHits({projection, projection}, "training phase", {"6"}, "all-nvtx:0", NSYS_GPU_NVTX);
+    auto stream = projection;
+    stream.tid = "stream-nvtx:0";
+    CheckHits({stream}, "training phase", {"6"}, stream.tid, NSYS_GPU_NVTX);
+    CheckHits({projection, stream}, "training phase", {"6"}, stream.tid, NSYS_GPU_NVTX);
 }
 
 TEST_F(SearchAllSlicesHandlerTest, ReportsValidationConnectionAndSqlFallbackErrors) {

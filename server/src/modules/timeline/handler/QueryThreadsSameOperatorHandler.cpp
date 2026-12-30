@@ -17,6 +17,7 @@
  */
 #include "WsSessionManager.h"
 #include "DataBaseManager.h"
+#include "NsysQuery.h"
 #include "PythonStackHelper.h"
 #include "TrackInfoManager.h"
 #include "TraceTime.h"
@@ -32,7 +33,7 @@ bool QueryThreadsSameOperatorHandler::HandleRequest(std::unique_ptr<Protocol::Re
     std::unique_ptr<UnitThreadsOperatorsResponse> responsePtr = std::make_unique<UnitThreadsOperatorsResponse>();
     UnitThreadsOperatorsResponse &response = *responsePtr.get();
     SetBaseResponse(request, response);
-    uint64_t minTimestamp = TraceTime::Instance().GetStartTime();
+    uint64_t minTimestamp = TraceTime::Instance().GetStartTime(request.params.rankId);
     std::string warnMsg;
     if (!request.params.CheckParams(minTimestamp, warnMsg)) {
         ServerLog::Warn(warnMsg);
@@ -52,10 +53,13 @@ bool QueryThreadsSameOperatorHandler::HandleRequest(std::unique_ptr<Protocol::Re
     UnitThreadsOperatorsParams queryParams = request.params;
     PythonStackHelper::RestoreSameOperatorParams(queryParams);
     std::vector<uint64_t> trackIdList;
-    auto &TrackInfoManagerIns = TrackInfoManager::Instance();
-    for (const auto &process : queryParams.processes) {
-        for (const auto &tid : process.tidList) {
-            trackIdList.emplace_back(TrackInfoManagerIns.GetTrackId(queryParams.rankId, process.pid, tid));
+    if (!HasNsysSelection(queryParams.selectionMetadataList) ||
+        !DataBaseManager::Instance().IsNsysReport(queryParams.rankId)) {
+        auto &trackInfo = TrackInfoManager::Instance();
+        for (const auto &process : queryParams.processes) {
+            for (const auto &tid : process.tidList) {
+                trackIdList.emplace_back(trackInfo.GetTrackId(queryParams.rankId, process.pid, tid));
+            }
         }
     }
     bool result = db->QueryThreadSameOperatorsDetails(queryParams, response.body, minTimestamp, trackIdList);

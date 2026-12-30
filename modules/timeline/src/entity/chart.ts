@@ -146,6 +146,7 @@ export interface StackStatusData {
     cname: string;
     id?: string;
     threadId?: string;
+    source?: { processId: string; threadId: string; depth: number; metaType: string };
 };
 
 export interface StackedBarData {

@@ -11,8 +11,9 @@
  */
 
 import React from 'react';
+import { observable, runInAction } from 'mobx';
 // eslint-disable-next-line import/named -- waitFor is re-exported from @testing-library/dom.
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { createInstance } from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import { message } from 'antd';
@@ -35,10 +36,10 @@ jest.mock('../TableDataView', () => ({ TableDataView: (): null => null }));
 jest.mock('../StatsSystemView', () => ({ StatsSystemView: [] }));
 // 提示测试无需加载整个画布链路，按钮、翻译及BaseSummary导出处理保持真实。
 jest.mock('../../../insight/units/AscendUnit', () => ({ getDetailTimeDisplay: (value: number): string => String(value) }));
-jest.mock('../../../insight/units/utils', () => ({ getTimeOffset: (): number => 0 }));
 
 const session: any = {
     units: [{ metadata: { cardId: '0' }, phase: 'download' }],
+    unitsConfig: { offsetConfig: { timestampOffset: {} } },
     timeAnalysisRange: [0, 1000],
     language: 'en',
     selectedUnits: [],
@@ -131,6 +132,27 @@ describe.each(['zh', 'en'] as const)('Affinity API export feedback (%s)', (langu
         expect(success).not.toHaveBeenCalled();
         expect(failure).not.toHaveBeenCalled();
     });
+});
+
+it('refreshes device summaries after alignment and skips requests for an empty shifted range', async () => {
+    const request = jest.fn().mockResolvedValue({ systemViewDetails: [], count: 0 });
+    const state = observable({
+        ...session,
+        timeAnalysisRange: [-80, -20],
+        unitsConfig: { offsetConfig: { timestampOffset: { '0__host': 10, '0__device': 100 } } },
+    });
+    render(<BaseSummary key={0} card={{ cardId: '0', dbPath: 'demo.db' }} session={state} bottomHeight={400}
+        columns={[]} request={request} layerType="HCCL" isStats />);
+    await waitFor(() => expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ startTime: 20, endTime: 80 })));
+    const setOffset = (offset: number): void => {
+        act(() => runInAction(() => { state.unitsConfig.offsetConfig.timestampOffset['0__device'] = offset; }));
+    };
+    setOffset(50);
+    await waitFor(() => expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ startTime: 0, endTime: 30 })));
+    setOffset(20);
+    expect(request).toHaveBeenCalledTimes(2);
+    act(() => runInAction(() => { state.timeAnalysisRange = undefined; }));
+    await waitFor(() => expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ startTime: 0, endTime: 0 })));
 });
 
 it('keeps the affinity export protocol and result while delegating failure feedback to the page', async () => {

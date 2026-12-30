@@ -31,6 +31,7 @@ import {
 import type { CardMetaData } from '../../entity/data';
 import { getDetailTimeDisplay } from '../../insight/units/AscendUnit';
 import { getTimeOffset } from '../../insight/units/utils';
+import { resolveShiftedTimeRange } from '../../insight/units/offset';
 import { Button } from '@insight/lib/components';
 import { ResizeTable } from '@insight/lib/resize';
 import { StyledEmpty } from '@insight/lib/utils';
@@ -101,52 +102,45 @@ const KernelDetails = observer((props: SelectContentViewProps) => {
     const { t } = useTranslation('timeline', { keyPrefix: 'tableHead' });
 
     const status = props.session.units.find((unit: any) => (unit.metadata as CardMetaData).cardId === props.card.cardId)?.phase;
+    const timestampOffset = getTimeOffset(props.session, { cardId: props.card.cardId, offsetSide: 'device' });
     useEffect(() => {
-        updateData(page, sorter, filters);
-    }, [sorter, filters, props.card.cardId, props.session.timeAnalysisRange]);
-    useEffect(() => {
-        if (status === 'download') {
-            updateData(page, sorter, filters);
-        }
-    }, [status]);
-    const updateData = async(pages: any, sorters: {field: string;order: string}, filtersConditions: any): Promise<void> => {
+        let current = true;
+        updateData(() => current);
+        return () => { current = false; };
+    }, [sorter, filters, props.card.cardId, props.card.dbPath, status, props.session.timeAnalysisRange, timestampOffset]);
+    const updateData = async (isCurrent: () => boolean): Promise<void> => {
         const targetInfo = props.session.units.find(unitItem => (unitItem.metadata as CardMetaData)?.cardId === props.card?.cardId);
-        if (props.card === undefined || props.card.cardId === '' || targetInfo?.projectType === ProjectType.IE) {
+        const range = resolveShiftedTimeRange(props.session.timeAnalysisRange, timestampOffset);
+        if (range.kind === 'empty' || !props.card?.cardId || targetInfo?.projectType === ProjectType.IE || status !== 'download') {
+            setLoading(false);
             setDataSource([]);
             setPage(defaultPage);
             return;
         }
         const filterTypes: string[] = [];
-        Object.keys(filtersConditions).forEach(key => {
-            const filterValue = filtersConditions[key];
-            if (filterColumn.includes(key) && filterValue != null) {
-                if (Array.isArray((filterValue)) && filterValue.length > 0) {
-                    filterTypes.push(JSON.stringify({ columnName: key, value: filterValue[0] }));
-                }
+        Object.entries(filters).forEach(([key, value]) => {
+            if (filterColumn.includes(key) && Array.isArray(value) && value.length > 0) {
+                filterTypes.push(JSON.stringify({ columnName: key, value: value[0] }));
             }
         });
         setLoading(true);
-        let startTime = props.session.timeAnalysisRange?.[0] ?? 0;
-        startTime = startTime < 0 ? 0 : startTime;
-        let endTime = props.session.timeAnalysisRange?.[1] ?? 0;
-        endTime = endTime < 0 ? 0 : endTime;
-        const timestampOffset = getTimeOffset(props.session, props.card);
-        const sortedField = sorters.field === 'startTimeLabel' ? 'startTime' : sorters.field;
+        const sortedField = sorter.field === 'startTimeLabel' ? 'startTime' : sorter.field;
         try {
             const res = await queryKernelDetails({
                 rankId: props.card.cardId,
                 dbPath: props.card.dbPath,
-                pageSize: pages.pageSize,
-                current: pages.current,
-                orderBy: sorters.order ? sortedField : defaultSorter.field,
-                order: sorters.order ?? defaultSorter.order,
-                startTime: Math.floor(startTime + timestampOffset),
-                endTime: Math.ceil(endTime + timestampOffset),
+                pageSize: page.pageSize,
+                current: page.current,
+                orderBy: sorter.order ? sortedField : defaultSorter.field,
+                order: sorter.order ?? defaultSorter.order,
+                startTime: range.startTime,
+                endTime: range.endTime,
                 coreType: '',
                 computingOnly: true,
                 filterCondition: filterTypes,
             });
 
+            if (!isCurrent()) { return; }
             const data = res.kernelDetails.map((item: {
                 startTimeLabel: string;
                 startTime: number;}) => {
@@ -154,12 +148,13 @@ const KernelDetails = observer((props: SelectContentViewProps) => {
                 return item;
             });
             setDataSource(data);
-            setPage({ ...pages, total: res.count });
+            setPage({ ...page, total: res.count });
         } catch {
+            if (!isCurrent()) { return; }
             setDataSource([]);
-            setPage({ ...pages, total: 0 });
+            setPage({ ...page, total: 0 });
         } finally {
-            setLoading(false);
+            if (isCurrent()) { setLoading(false); }
         }
     };
 

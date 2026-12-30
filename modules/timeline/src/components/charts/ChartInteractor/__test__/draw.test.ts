@@ -21,7 +21,8 @@ import type { Session } from '../../../../entity/session';
 import { unitBase, UnitHeight, type InsightUnit } from '../../../../entity/insight';
 import { getLaneProcessIdentity } from '../../../../entity/data';
 import type { DataBlock, FlowEvent } from '../../../FilterLinkLine';
-import { draw, getHeight, processIsCol, UNDRAW_HEIGHT, type DrawCanvasArgs } from '../draw';
+import { calcHeightOfSlice, calcLevelsOfSlice, draw, getHeight, processIsCol, UNDRAW_HEIGHT, type DrawCanvasArgs } from '../draw';
+import { getClassNameByMetadata } from '../../../ChartContainer/Units/Units';
 
 // Use D3's bundled build because pnpm's nested ESM packages are not transformed by Jest.
 jest.mock('d3', () => jest.requireActual(require.resolve('d3').replace(/src[\\/]index\.js$/, 'dist/d3.min.js')));
@@ -93,6 +94,25 @@ const createSession = (units: InsightUnit[], flows: FlowEvent[], mode: 'single' 
     unitsConfig: { offsetConfig: { timestampOffset: {} } },
 } as unknown as Session);
 
+it.each(['NSYS_ALL_STREAMS', 'NSYS_GPU_NVTX'])('brushes the whole %s overview when dragging through one of its packed rows', metaType => {
+    const height = 4 * UnitHeight.STANDARD;
+    const target = createUnit({ metaType }, [], height);
+    const session = createSession([target], []);
+    Object.assign(session.sliceSelection, { active: true, targetUnit: target, startPos: [10, 35] });
+    const element = document.createElement('div');
+    element.className = 'chart-selected overview';
+    document.body.appendChild(element);
+    jest.spyOn(element, 'getBoundingClientRect').mockReturnValue({ top: 20, bottom: 20 + height } as DOMRect);
+    (getClassNameByMetadata as jest.Mock).mockReturnValue('overview');
+    try {
+        calcLevelsOfSlice(36, session);
+        expect(session.sliceSelection.rangeOfLevels).toEqual([0, 0]);
+        expect(calcHeightOfSlice(session)).toBe(height);
+    } finally {
+        element.remove();
+    }
+});
+
 const drawScene = (session: Session): jest.Mock => {
     const bezierCurveTo = jest.fn();
     const ctx = {
@@ -113,6 +133,30 @@ const drawScene = (session: Session): jest.Mock => {
     draw({ ctx, width: 1000, height: 2000, session, theme: { colorPalette: {} } as Theme } as DrawCanvasArgs);
     return bezierCurveTo;
 };
+
+it.each(['single', 'all'] as const)('anchors %s CUDA launch arrows to the physical depth on a single-stream overview', mode => {
+    const gpu = { processId: 'g:1:0:2', dbPath: 'gpu.db' };
+    const api = createUnit({ processId: 'h:1', threadId: '1', dbPath: gpu.dbPath });
+    const overview = createUnit({ ...gpu, threadId: 'all-streams', nsysSourceThreadId: '3', metaType: 'NSYS_ALL_STREAMS' },
+        [createUnit({ ...gpu, threadId: 'all-nvtx:0' })], UnitHeight.STANDARD * 2);
+    const device = createUnit({ processId: 'gpu:1:0' }, [overview, createUnit({ ...gpu, threadId: 'all-memory' })]);
+    const flow = {
+        category: 'HostToDevice',
+        cardId: 'rank0',
+        from: { pid: 'h:1', tid: '1', timestamp: 10, depth: 0, dbPath: gpu.dbPath },
+        to: { pid: gpu.processId, tid: '3', timestamp: 50, depth: 1, dbPath: gpu.dbPath },
+    };
+    const session = createSession([createUnit({}, [api, device])], [flow], mode);
+    const deviceTop = 2 * (UnitHeight.UPPER + 1);
+    const overviewTop = deviceTop + UnitHeight.UPPER + 1;
+    overview.isExpanded = false;
+    expect(drawScene(session).mock.calls[0][5]).toBe(UNDRAW_HEIGHT + overviewTop + UnitHeight.STANDARD * 1.5);
+    overview.isUnitVisible = false;
+    expect(drawScene(session)).not.toHaveBeenCalled();
+    overview.isUnitVisible = true;
+    device.isExpanded = false;
+    expect(drawScene(session).mock.calls[0][5]).toBe(UNDRAW_HEIGHT + deviceTop + UnitHeight.UPPER / 2);
+});
 
 describe.each(['above', 'below'] as const)('link endpoints with Python Stack %s its sibling Thread', pythonPosition => {
     const createOrderedScene = (dbPath?: string): ReturnType<typeof createScene> => createScene(dbPath, pythonPosition);

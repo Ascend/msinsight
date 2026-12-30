@@ -19,6 +19,8 @@
 #include <sstream>
 #include <algorithm>
 #include "CounterEventHelper.h"
+#include "DataBaseManager.h"
+#include "NsysQuery.h"
 #include "NpuInfoRepo.h"
 #include "Database.h"
 #include "OverlapAnsRepo.h"
@@ -58,6 +60,7 @@ std::map<std::string, std::string> analysisType = {
 };
 
 std::map<PROCESS_TYPE, std::vector<Protocol::EventsViewColumnAttr>> eventsViewColumnsMap = {
+    {PROCESS_TYPE::TEXT, {columnName, columnStart, columnDuration, {"Lane", "string", "threadName"}}},
     {PROCESS_TYPE::PROCESS, {columnName, columnStart, columnDuration, columnTid, columnPid}},
     {PROCESS_TYPE::MS_TX, {columnName, columnStart, columnDuration, columnTid, columnPid}},
     {PROCESS_TYPE::API, {columnName, columnStart, columnDuration, columnTid, columnPid}},
@@ -1243,12 +1246,27 @@ PROCESS_TYPE GetProcessTypeByProcessName(const std::string &processName)
     return PROCESS_TYPE::NONE;
 }
 
+static PROCESS_TYPE GetTextEventsViewType(const Protocol::EventsViewParams &params)
+{
+    return DataBaseManager::Instance().IsNsysReport(params.rankId) ? PROCESS_TYPE::TEXT
+                                                                  : GetProcessTypeByProcessName(params.processName);
+}
+
 std::string TraceDatabaseHelper::GetTextEventViewSql(const Protocol::EventsViewParams &params, const std::string &orderBy)
 {
-    std::string sql4Details = GetSql4QueryEventsViewDetailsInText(params);
+    const bool projection = params.metaType == NSYS_GPU_NVTX && DataBaseManager::Instance().IsNsysReport(params.rankId);
+    std::string sql4Details = projection
+        ? "SELECT * FROM (SELECT s.id,s.name,p.gpu_start AS start,p.gpu_end-p.gpu_start AS duration,s.depth,"
+          " ? AS threadName,? AS threadId,p.context_pid AS processId FROM nsys_gpu_projection p"
+          " JOIN slice s ON s.id=p.host_slice_id WHERE p.context_pid=? AND p.domain_id=? AND p.gpu_start>=?) AS s "
+        : GetSql4QueryEventsViewDetailsInText(params);
     // 拼接SQL语句
-    sql4Details.append("WHERE t.pid = ? ");
-    if (!params.threadIdList.empty()) {
+    sql4Details.append(projection ? "WHERE 1=1 " : "WHERE t.pid = ? ");
+    if (params.metaType == NSYS_ALL_STREAMS && DataBaseManager::Instance().IsNsysReport(params.rankId)) {
+        sql4Details.append("AND s.timestamp >= ? AND s.kind IN (1,2,4,7) AND ")
+            .append(NsysStreamActivityPredicate(params.tid)).append(" ");
+    }
+    if (!projection && !params.threadIdList.empty()) {
         std::vector<std::string> temp = std::vector<std::string>(params.threadIdList.size(), "?");
         std::string tempSql = StringUtil::join(temp, ",");
         sql4Details.append("AND t.tid IN ( ");
@@ -1257,21 +1275,28 @@ std::string TraceDatabaseHelper::GetTextEventViewSql(const Protocol::EventsViewP
     }
 
     if (params.startTime != params.endTime) {
-        sql4Details.append("AND (timestamp + duration) >= ? AND timestamp <= ? ");
+        sql4Details.append(projection ? "AND (start + duration) >= ? AND start <= ? "
+                                      : "AND (timestamp + duration) >= ? AND timestamp <= ? ");
     }
 
     AppendFilterToDBEventViewSql(sql4Details, "", params);
 
     // 拼接分页相关的条件
+    if (orderBy.empty()) {
+        return sql4Details;
+    }
     std::string order = params.order == "descend" ? "DESC" : "ASC";
     sql4Details.append("ORDER BY " + orderBy + " " + order);
+    if (DataBaseManager::Instance().IsNsysReport(params.rankId)) {
+        sql4Details.append(", s.id");
+    }
     return sql4Details;
 }
 
 std::string TraceDatabaseHelper::GetSql4QueryEventsViewDetailsInText(const Protocol::EventsViewParams &params)
 {
     std::string baseSql;
-    auto metaType = GetProcessTypeByProcessName(params.processName);
+    auto metaType = GetTextEventsViewType(params);
     switch (metaType) {
         case PROCESS_TYPE::API:
         case PROCESS_TYPE::CANN_API:
@@ -1282,6 +1307,13 @@ std::string TraceDatabaseHelper::GetSql4QueryEventsViewDetailsInText(const Proto
             baseSql = "SELECT id, name, timestamp AS start, duration, thread_name AS threadName, s.track_id, "
                       "tid AS threadId, pid AS processId FROM slice AS s "
                       "LEFT JOIN thread AS t ON s.track_id = t.track_id AND threadName NOT LIKE 'Plane%' ";
+            break;
+        case PROCESS_TYPE::TEXT:
+            baseSql = "SELECT s.id, s.name, s.timestamp AS start, s.duration, s.depth, t.thread_name AS threadName, "
+                      "t.tid AS threadId, t.pid AS processId FROM ";
+            baseSql += params.metaType == NSYS_ALL_STREAMS
+                ? "thread AS t CROSS JOIN slice AS s ON s.track_id = t.track_id "
+                : "slice AS s JOIN thread AS t ON s.track_id = t.track_id ";
             break;
         case PROCESS_TYPE::ASCEND_HARDWARE:
         case PROCESS_TYPE::OVERLAP_ANALYSIS:
@@ -1296,12 +1328,26 @@ std::string TraceDatabaseHelper::GetSql4QueryEventsViewDetailsInText(const Proto
 }
 
 void ResolveEventsViewResultSet(std::unique_ptr<SqliteResultSet> &resultSet,
-    const Protocol::EventsViewParams &params, EventsViewBody &body, uint64_t minTimestamp)
+    const Protocol::EventsViewParams &params, EventsViewBody &body, uint64_t minTimestamp,
+    std::optional<uint64_t> pageTotal)
 {
     // 封装结果
-    auto metaType = GetProcessTypeByProcessName(params.processName);
-    std::vector<std::unique_ptr<EventDetail>> details;
+    auto metaType = GetTextEventsViewType(params);
+    body.count = pageTotal.value_or(0);
+    body.currentPage = params.currentPage;
+    body.pageSize = params.pageSize;
+    const uint64_t firstRow = (params.currentPage - 1) * params.pageSize;
     while (resultSet->Next()) {
+        const uint64_t rawStart = resultSet->GetUint64("start");
+        if (rawStart < minTimestamp) {
+            continue;
+        }
+        if (!pageTotal.has_value()) {
+            const uint64_t row = body.count++;
+            if (row < firstRow || row - firstRow >= params.pageSize) {
+                continue;
+            }
+        }
         auto ptr = std::make_unique<EventDetail>();
         if (metaType == PROCESS_TYPE::API || metaType == PROCESS_TYPE::CANN_API) {
             auto hostPtr = std::make_unique<HostEventDetail>();
@@ -1315,26 +1361,15 @@ void ResolveEventsViewResultSet(std::unique_ptr<SqliteResultSet> &resultSet,
             ptr = std::move(devicePtr);
         }
         ptr->name = resultSet->GetString("name");
-        uint64_t tempStartTime = resultSet->GetUint64("start");
-        if (tempStartTime < minTimestamp) {
-            continue;
+        ptr->startTime = rawStart - minTimestamp;
+        if (metaType == PROCESS_TYPE::TEXT) {
+            ptr->depth = resultSet->GetUint64("depth");
         }
-        ptr->startTime = tempStartTime - minTimestamp;
         ptr->duration = resultSet->GetUint64("duration");
         ptr->threadId = resultSet->GetString("threadId");
         ptr->processId = resultSet->GetString("processId");
         ptr->id = std::to_string(resultSet->GetUint64("id"));
-        details.emplace_back(std::move(ptr));
-    }
-    body.count = details.size();
-    body.currentPage = params.currentPage;
-    body.pageSize = params.pageSize;
-    // 计算分页信息，获取对应分页的数据
-    auto indexStart = (params.currentPage - 1) * params.pageSize;
-    auto indexEnd = indexStart + params.pageSize;
-    indexEnd = indexEnd > details.size() ? details.size() : indexEnd;
-    for (uint64_t i = indexStart; i < indexEnd; ++i) {
-        body.eventDetailList.emplace_back(std::move(details.at(i)));
+        body.eventDetailList.emplace_back(std::move(ptr));
     }
     for (const auto &item: eventsViewColumnsMap.at(metaType)) {
         body.columnList.emplace_back(item);
@@ -1349,48 +1384,64 @@ bool TraceDatabaseHelper::QueryEventsViewData4Text(std::unique_ptr <SqlitePrepar
         ServerLog::Error("Query events view data text is an SQL injection attack");
         return false;
     }
-    std::string sql4Details = GetTextEventViewSql(params, orderBy);
-    stmt->Prepare(sql4Details);
-    if (stmt == nullptr) {
-        ServerLog::Error("Query events view data text failed to prepare sql.");
+    const bool overview = params.metaType == NSYS_ALL_STREAMS && DataBaseManager::Instance().IsNsysReport(params.rankId);
+    const bool projection = params.metaType == NSYS_GPU_NVTX && DataBaseManager::Instance().IsNsysReport(params.rankId);
+    const bool paginate = overview || projection;
+    int64_t domain = 0;
+    if (projection && !ParseNsysGpuDomain(params.tid, domain)) {
         return false;
     }
-    stmt->BindParams(params.pid);
-    // 查询数据库
-    std::unique_ptr<SqliteResultSet> resultSet;
-    try {
-        if (params.threadIdList.empty()) {
-            if (params.startTime != params.endTime) {
-                stmt->BindParams(params.startTime + minTimestamp, params.endTime + minTimestamp);
-            }
-            for (const auto &filter: params.filters) {
-                stmt->BindParams("%" + filter.second + "%");
-            }
-            resultSet = stmt->ExecuteQuery();
-            if (resultSet == nullptr) {
-                throw DatabaseException("Failed to ExecuteQuery.");
-            }
+    const auto prepare = [&](const std::string &sql) {
+        if (!stmt || !stmt->Prepare(sql)) {
+            return false;
+        }
+        stmt->Reset();
+        if (projection) {
+            stmt->BindParams(params.threadName, params.tid, params.pid, domain, minTimestamp);
         } else {
-            for (const auto &item: params.threadIdList) {
-                stmt->BindParams(item);
+            stmt->BindParams(params.pid);
+            if (overview) {
+                stmt->BindParams(minTimestamp);
             }
-            if (params.startTime != params.endTime) {
-                stmt->BindParams(params.startTime + minTimestamp, params.endTime + minTimestamp);
-            }
-            for (const auto &filter: params.filters) {
-                stmt->BindParams("%" + filter.second + "%");
-            }
-            resultSet = stmt->ExecuteQuery();
-            if (resultSet == nullptr) {
-                throw DatabaseException("Failed to ExecuteQuery.");
+            for (const auto &tid : params.threadIdList) {
+                stmt->BindParams(tid);
             }
         }
-    } catch (DatabaseException &e) {
-        ServerLog::Error("Query events view data for text. Execute query failed: ", e.What());
+        if (params.startTime != params.endTime) {
+            stmt->BindParams(params.startTime + minTimestamp, params.endTime + minTimestamp);
+        }
+        for (const auto &filter : params.filters) {
+            stmt->BindParams("%" + filter.second + "%");
+        }
+        return true;
+    };
+    std::optional<uint64_t> pageTotal;
+    auto sql = GetTextEventViewSql(params, orderBy);
+    if (paginate) {
+        // A context may span millions of operations. Count the matches without sorting or reading their names.
+        if (!prepare("SELECT COUNT(*) AS total FROM (" + GetTextEventViewSql(params, "") + ")")) {
+            return false;
+        }
+        const auto count = stmt->ExecuteQuery();
+        if (!count || !count->Next()) {
+            return false;
+        }
+        pageTotal = count->GetUint64("total");
+        sql.append(" LIMIT ? OFFSET ?");
+    }
+    if (!prepare(sql)) {
+        ServerLog::Error("Failed to prepare Events View query.");
         return false;
     }
-    ResolveEventsViewResultSet(resultSet, params, body, minTimestamp);
-    return true;
+    if (paginate) {
+        stmt->BindParams(params.pageSize, (params.currentPage - 1) * params.pageSize);
+    }
+    auto rows = stmt->ExecuteQuery();
+    if (!rows) {
+        return false;
+    }
+    ResolveEventsViewResultSet(rows, params, body, minTimestamp, pageTotal);
+    return rows->GetErrorCode() == SQLITE_DONE;
 }
 
 void TraceDatabaseHelper::ComputeSummarySlice(std::unique_ptr<SqliteResultSet> &resultSet,

@@ -18,6 +18,9 @@ import { updateProject } from '@/utils/Project';
 import { updateSession } from '@/connection/notificationHandler';
 import connector from '@/connection';
 import { ProjectAction } from '@/utils/enum';
+import { ProjectType } from '../utils/enum';
+import { updateDataScene } from '@/components/TabPane/Index';
+import { errorCenter } from '@insight/lib';
 
 jest.mock('./websocket/connection', () => ({ Connection: jest.fn() }));
 jest.mock('@/connection', () => ({ __esModule: true, default: { send: jest.fn() } }));
@@ -30,6 +33,26 @@ jest.mock('@/connection/notificationHandler', () => ({ updateSession: jest.fn() 
 jest.mock('@/entity/session', () => ({ Session: jest.fn() }));
 jest.mock('@insight/lib', () => ({ errorCenter: { handleError: jest.fn() }, WsError: Error }));
 jest.mock('@/vscode-adapter', () => ({ isVscodeEnv: () => false }));
+
+it('keeps the current project when a rejected import includes a response body', async () => {
+    const session = { reset: jest.fn(), resetActionListener: jest.fn() } as unknown as Session;
+    const project = { projectName: 'training', projectPath: ['/gpu.nsys-rep'] } as Project;
+    (importProject as jest.Mock).mockResolvedValue({
+        result: false,
+        error: { code: 4112, message: 'Cannot start Nsight report import' },
+        body: { reset: true, children: [], result: [] },
+    });
+    CONNECTION_MAP.set(`${GLOBAL_HOST.remote}:${GLOBAL_HOST.port}`, {} as any);
+    try {
+        await expect(addDataPath(project, ProjectAction.ADD_FILE, true, session)).resolves.toBe(false);
+        expect(errorCenter.handleError).toHaveBeenCalled();
+        expect(session.reset).not.toHaveBeenCalled();
+        expect(session.resetActionListener).not.toHaveBeenCalled();
+        expect(updateProject).not.toHaveBeenCalled();
+    } finally {
+        CONNECTION_MAP.clear();
+    }
+});
 
 it.each([true, false])('restores early snapshot completion only for the selected file: %s', async matching => {
     const fileId = '/first.pickle';
@@ -57,5 +80,28 @@ it.each([true, false])('restores early snapshot completion only for the selected
     expect(session.reset).toHaveBeenCalled();
     expect(session.fileHash).toBe(matching ? 'early-hash' : '');
     if (matching) expect(connector.send).toHaveBeenCalledWith(expect.objectContaining({ to: 'MemSnapshot', body: expect.objectContaining({ fileHash: 'early-hash', memSnapshotParseLoading: false }) }));
+    CONNECTION_MAP.clear();
+});
+
+it.each([
+    ['RANK', '/npu/cluster/rank0'],
+    ['PROJECT', '/npu'],
+])('preserves the NPU scene and selected %s node when a GPU report is appended', async (selectedFileType, selectedFilePath) => {
+    const activeDataSource = {
+        projectName: 'training',
+        children: [{ type: 'CLUSTER', path: '/npu/cluster', projectType: ProjectType.DB_CLUSTER }],
+        selectedFileType,
+        selectedFilePath,
+        selectedRankId: '0',
+    };
+    const session = { activeDataSource, actionListener: {}, resetActionListener: jest.fn() } as unknown as Session;
+    const report = { type: 'RANK', projectType: ProjectType.NSYS_REP, filePath: '/gpu.nsys-rep', rankId: 'nsys:gpu', children: [] };
+    (importProject as jest.Mock).mockResolvedValue({ body: { reset: false, children: [report] } });
+    (updateDataScene as jest.Mock).mockClear();
+    (updateProject as jest.Mock).mockReset();
+    CONNECTION_MAP.set(`${GLOBAL_HOST.remote}:${GLOBAL_HOST.port}`, {} as any);
+    await addDataPath({ projectName: 'training', projectPath: [report.filePath] } as Project, ProjectAction.ADD_FILE, false, session);
+    expect(updateDataScene).not.toHaveBeenCalled();
+    expect(updateProject).toHaveBeenCalledWith(expect.objectContaining({ selectedFileType, selectedFilePath, selectedRankId: '0' }));
     CONNECTION_MAP.clear();
 });

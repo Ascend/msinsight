@@ -44,6 +44,7 @@ void TraceTime::Reset() {
     maxTimestamp = 0;
     minTimestamp = UINT64_MAX;
     cardTimeDurationMap.clear();
+    relativeCardRanges.clear();
     cardGroupTimeDurations.clear();
     rankMinTimestampMap.clear();
     isSimulation = false;
@@ -53,6 +54,9 @@ TraceTime::TraceTime() { Reset(); }
 
 void TraceTime::RemoveCard(const std::string &fileId) {
     std::lock_guard<std::mutex> lock(mutex);
+    if (relativeCardRanges.erase(fileId) != 0) {
+        return;
+    }
     cardTimeDurationMap.erase(fileId);
     rankMinTimestampMap.erase(fileId);
     cardGroupTimeDurations.clear();
@@ -76,8 +80,15 @@ void TraceTime::UpdateTime(uint64_t min, uint64_t max) {
     maxTimestamp = std::max(maxTimestamp, max);
 }
 
-uint64_t TraceTime::GetStartTime() {
-    std::unique_lock<std::mutex> lock(mutex);
+uint64_t TraceTime::GetStartTime(const std::string &rankId) {
+    std::lock_guard<std::mutex> lock(mutex);
+    auto relative = relativeCardRanges.find(rankId);
+    if (relative != relativeCardRanges.end()) {
+        return relative->second.first;
+    }
+    if (minTimestamp == UINT64_MAX && !relativeCardRanges.empty()) {
+        return 0; // A project containing only report-relative clocks has no shared epoch.
+    }
     return minTimestamp;
 }
 
@@ -90,11 +101,28 @@ uint64_t TraceTime::GetDuration() {
             maxDuration = duration;
         }
     }
+    for (const auto &item : relativeCardRanges) {
+        maxDuration = std::max(maxDuration, item.second.second - item.second.first);
+    }
     return maxDuration;
+}
+
+void TraceTime::RegisterRelativeCard(const std::string &rankId, uint64_t min, uint64_t max) {
+    if (min <= max) {
+        std::lock_guard<std::mutex> lock(mutex);
+        relativeCardRanges[rankId] = {min, max};
+    }
 }
 
 void TraceTime::UpdateCardTimeDuration(const std::string &fileId, uint64_t min, uint64_t max) {
     std::unique_lock<std::mutex> lock(mutex);
+    if (relativeCardRanges.count(fileId) != 0) {
+        if (min <= max) {
+            relativeCardRanges[fileId] = {min, max};
+        }
+        return;
+    }
+    maxTimestamp = std::max(maxTimestamp, max);
     if (cardTimeDurationMap.count(fileId) == 0) {
         cardTimeDurationMap[fileId] = {min, max};
     } else {
@@ -112,6 +140,9 @@ std::vector<std::pair<std::string, uint64_t>> TraceTime::ComputeCardMinTimeInfo(
     for (const auto &item : cardTimeDurationMap) {
         uint64_t offset = ComputetargetOffset(item.second);
         result.emplace_back(item.first, offset);
+    }
+    for (const auto &item : relativeCardRanges) {
+        result.emplace_back(item.first, 0);
     }
     return result;
 }
@@ -194,6 +225,9 @@ void TraceTime::UpdateCardGroupTime(uint64_t min, uint64_t max) {
 
 void TraceTime::UpdateCardMinTimestamp(const std::string &fileId, uint64_t minTs) {
     std::unique_lock<std::mutex> lock(mutex);
+    if (relativeCardRanges.count(fileId) != 0) {
+        return;
+    }
     if (rankMinTimestampMap.find(fileId) == rankMinTimestampMap.end()) {
         rankMinTimestampMap[fileId] = minTs;
     } else {

@@ -26,6 +26,7 @@
 #include <mutex>
 #include <memory>
 #include <iterator>
+#include <string_view>
 #include <utility>
 #include "DomainObject.h"
 #include "DominQuery.h"
@@ -53,7 +54,7 @@ class SliceCacheManager {
 
     // This separates cached slice rows for two UI lanes; depth values still come from the database.
     static std::string BuildSliceLaneCacheKey(uint64_t trackId, bool isPythonStack) {
-        return std::to_string(trackId) + (isPythonStack ? "@python_stack" : "");
+        return std::to_string(trackId) + (isPythonStack ? PYTHON_STACK_SUFFIX : "");
     }
     /* *
      * 全量DB场景下, 获取对应泳道的[start, end]时间区间内的算子
@@ -72,7 +73,7 @@ class SliceCacheManager {
         uint64_t *generation = nullptr) {
         SpinLockGuard lock(mutex);
         if (generation != nullptr) {
-            *generation = cacheGeneration;
+            *generation = SourceGeneration(rankId);
         }
         std::string key = rankId + "@" + trackId;
         auto it = cache.find(key);
@@ -108,7 +109,7 @@ class SliceCacheManager {
         uint64_t generation;
         {
             SpinLockGuard lock(mutex);
-            generation = cacheGeneration;
+            generation = SourceGeneration(slicePagedQuery.GetDataSourceId());
         }
         UpdateSliceCache(trackId, value, slicePagedQuery, generation);
     }
@@ -220,6 +221,31 @@ class SliceCacheManager {
         trackIdAndPythonFunctionMap[key] = status;
     }
 
+    // A derived database can be replaced while its logical file and rank IDs stay unchanged.
+    void InvalidateSliceSource(const std::string &fileId, const std::string &rankId) {
+        std::vector<Snapshot> retired;
+        SpinLockGuard lock(mutex);
+        const auto removedFile = sourceGenerations.erase(fileId);
+        const auto removedRank = sourceGenerations.erase(rankId);
+        if (!removedFile && !removedRank) {
+            return;
+        }
+        ++cacheGeneration;
+        for (auto it = cache.begin(); it != cache.end();) {
+            const auto source = SliceSourceId(it->first);
+            if (source != fileId && source != rankId) {
+                ++it;
+                continue;
+            }
+            retired.emplace_back(std::move(it->second.first));
+            curCapacity -= retired.back()->size();
+            used.erase(it->second.second);
+            cacheDuration.erase(it->first);
+            it = cache.erase(it);
+        }
+        // The guard is destroyed before the retired snapshots, just as in Clear().
+    }
+
     void Clear() {
         CacheMap retired;
         VisitOrderList retiredUsed;
@@ -233,6 +259,7 @@ class SliceCacheManager {
             pythonFunctionIDCache.clear();
             pythonFunctionIdUsed.clear();
             curCapacity = 0;
+            sourceGenerations.clear();
             ++cacheGeneration;
         }
         // Destroy unpinned pages after releasing the cache lock. Existing readers own their snapshots.
@@ -266,6 +293,22 @@ class SliceCacheManager {
     // 当前缓存大小
     uint64_t curCapacity = 0;
     uint64_t cacheGeneration = 0;
+    std::unordered_map<std::string, uint64_t> sourceGenerations;
+    static constexpr char PYTHON_STACK_SUFFIX[] = "@python_stack";
+
+    // Called under mutex. Other sources keep their generation across a selective invalidation.
+    uint64_t SourceGeneration(const std::string &source) {
+        return sourceGenerations.try_emplace(source, cacheGeneration).first->second;
+    }
+
+    static std::string_view SliceSourceId(std::string_view key) {
+        // File paths may themselves contain '@'. Strip the optional lane suffix before splitting.
+        auto separator = key.rfind('@');
+        if (separator != std::string_view::npos && key.substr(separator) == PYTHON_STACK_SUFFIX) {
+            separator = key.rfind('@', separator - 1);
+        }
+        return key.substr(0, separator);
+    }
 
     void PutSliceSnapshot(
         const std::string &trackId, Snapshot snapshot, const SliceQuery &slicePagedQuery, uint64_t generation) {
@@ -275,7 +318,8 @@ class SliceCacheManager {
         std::vector<Snapshot> retired;
         {
             SpinLockGuard lock(mutex);
-            if (generation != cacheGeneration) {
+            const auto source = sourceGenerations.find(slicePagedQuery.GetDataSourceId());
+            if (source == sourceGenerations.end() || generation != source->second) {
                 return;
             }
             const std::string key = slicePagedQuery.GetDataSourceId() + "@" + trackId;

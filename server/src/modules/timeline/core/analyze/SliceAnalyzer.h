@@ -57,6 +57,8 @@ class SliceAnalyzer {
     void ComputeAllThreadInfo(
         const ThreadQuery &flowQuery, std::unordered_map<uint64_t, std::pair<std::string, std::string>> &threadInfo);
     void SetRepository(std::shared_ptr<IBaseSliceRepo> repository);
+    static void CalculateSelfTime(
+        const std::vector<Protocol::SimpleSlice> &rows, std::map<std::string, uint64_t> &selfTimeKeyValue);
     static std::set<std::pair<uint64_t, uint32_t>> ComputeSmallScreenIds(uint64_t startTime, uint64_t endTime,
         std::vector<SliceDomain> &sliceDomain, std::vector<DepthHelper> &endList,
         const std::vector<uint64_t> &pythonFunctionIds);
@@ -64,17 +66,12 @@ class SliceAnalyzer {
   private:
     std::shared_ptr<IBaseSliceRepo> repository;
     static bool CompareTimestampASC(const SliceDomain &first, const SliceDomain &second);
-    static void AddData(
-        std::map<std::string, uint64_t> &selfTimeKeyValue, const std::string &name, uint64_t tmpSelfTime);
     static std::set<std::pair<uint64_t, uint32_t>> ComputeResultIds(uint64_t startTime, uint64_t endTime,
         const std::vector<SliceDomain> &sliceDomain, std::vector<DepthHelper> &endList,
         const std::vector<uint64_t> &pythonFunctionIds);
     static std::set<std::pair<uint64_t, uint32_t>> ComputeSmallScreenIdsReadOnly(uint64_t startTime, uint64_t endTime,
         const std::vector<SliceDomain> &sliceDomain, std::vector<DepthHelper> &endList,
         const std::vector<uint64_t> &pythonFunctionIds);
-    static void CalculateSelfTime(
-        std::vector<CompeteSliceDomain> &rows, std::map<std::string, uint64_t> &selfTimeKeyValue);
-
     void QueryPythonFuncIds(const SliceQuery &sliceQuery, std::vector<uint64_t> &pythonFunctionIds);
     void QueryPythonFuncFromDBAndUpdateCache(
         const std::string &key, const SliceQuery &sliceQuery, std::vector<uint64_t> &pythonFunctionIds);

@@ -100,6 +100,7 @@ class Database {
      * @return 所有符合前缀的表名
      */
     std::vector<std::string> QueryTableNamesByPrefix(const std::string &prefix);
+    std::string GetValueFromStatusInfoTable(const std::string &key);
     bool CheckValueFromStatusInfoTable(const std::string &key, const std::string &refValue);
     bool UpdateValueIntoStatusInfoTable(const std::string &key, const std::string &value);
     std::unordered_map<std::string, std::string> QueryTranslate(bool isZh);
@@ -180,7 +181,6 @@ class Database {
 
     std::string GetValueFromMetaDataTable(const std::string &name);
     bool CreateStatusInfoTable(); // 创建表时未加锁，需要在调用处加锁
-    std::string GetValueFromStatusInfoTable(const std::string &key);
     bool CheckAndResetDatabaseOnVersionChange();
     template <typename... Args>
     static inline std::unique_ptr<SqliteResultSet> ExecuteQuery(

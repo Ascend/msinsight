@@ -21,7 +21,7 @@ import { customConsole as console } from '@insight/lib/utils';
 import { LocalStorageKey, localStorageService } from '@insight/lib';
 import connector from '@/connection';
 import { store } from '@/store';
-import { ProjectAction } from '@/utils/enum';
+import { ProjectAction, ProjectType } from '@/utils/enum';
 import {
     DataSource,
     FileOrDirectory,
@@ -48,6 +48,7 @@ import { cancelBaselineData, updateProjectNameHandler } from '@/utils/Compare';
 import { updateRankMapByProjectName } from '@/utils/Rank';
 import { closeLoading, openLoading } from '@/utils/useLoading';
 import { DEFAULT_ACTIVE_DATASOURCE } from '@/entity/session';
+import { hasNsysReport, hasOnlyNsysReports } from './nsysReports';
 
 export interface UpdateProjectParam {
     projectAction: ProjectAction;
@@ -98,11 +99,25 @@ export const transformFile = (tree: ImportTreeInfo | undefined, depth: number): 
     return result;
 };
 
+// PROJECT and HOST nodes are flattened above. Overlapping import roots can now expose the same report twice.
+function uniqueReportRanks(children: FileOrDirectory[]): FileOrDirectory[] {
+    const seen = new Set<string>();
+    return children.filter(child => {
+        if (child.type !== 'RANK' || child.projectType !== ProjectType.NSYS_REP) { return true; }
+        const key = child.rankId?.length ? child.rankId : child.path;
+        if (seen.has(key)) { return false; }
+        seen.add(key);
+        return true;
+    });
+}
+
 const transformProject = (data: ProjectDirectory): Project => {
     return {
         projectName: data.projectName,
-        projectPath: [data.children?.[0].filePath ?? ''],
-        children: data.children?.map((child) => transformFile(child, 0))?.flat()?.filter((item) => item !== undefined) as FileOrDirectory[],
+        projectPath: hasNsysReport(data.children ?? [])
+            ? Array.from(new Set(data.children.map(root => root.filePath)))
+            : [data.children?.[0].filePath ?? ''],
+        children: uniqueReportRanks((data.children ?? []).flatMap(child => transformFile(child, 0) ?? [])),
     };
 };
 // 历史项目
@@ -136,12 +151,19 @@ export async function handleProjectAction({ action, project, isConflict, selecte
         openLoading();
         // 切换项目
         if (action === ProjectAction.SWITCH_PROJECT) {
-            const firstFilePath = selectedFilePath ?? dataSources.find(data => data.projectName === newProject.projectName)?.projectPath[0];
-            const firstFileType: LayerType = selectedFileType ?? 'PROJECT';
+            const stored = dataSources.find(data => data.projectName === newProject.projectName);
+            const hasReports = stored?.children && hasNsysReport(stored.children);
+            if (hasReports) {
+                newProject.projectPath = stored.projectPath;
+            }
+            const defaultFile = selectedFilePath === undefined && hasReports && !hasOnlyNsysReports(stored.children)
+                ? getProjectFirstFile(stored)
+                : undefined;
+            const firstFilePath = selectedFilePath ?? defaultFile?.path ?? stored?.projectPath[0];
             if (firstFilePath !== undefined) {
-                newProject.selectedFileType = firstFileType;
+                newProject.selectedFileType = selectedFileType ?? defaultFile?.type ?? 'PROJECT';
                 newProject.selectedFilePath = firstFilePath;
-                newProject.selectedRankId = selectedRankId;
+                newProject.selectedRankId = selectedRankId ?? defaultFile?.rankId;
             }
         }
         // First imports also need an identity for notifications arriving before import/action returns.
@@ -175,11 +197,16 @@ function arraysValueEqual<T>(a: T[], b: T[]): boolean {
 export const updateProject = ({ projectAction, projectName, children, hasConflict, projectPath, selectedFileType, selectedFilePath, selectedRankId }:
 UpdateProjectParam): void => {
     const session = store.sessionStore.activeSession;
-    const dataSource: DataSource = { ...GLOBAL_HOST, projectName, projectPath, children };
+    const dataSource: DataSource = { ...GLOBAL_HOST, projectName, projectPath, children: uniqueReportRanks(children) };
     runInAction(() => {
         if (projectAction === ProjectAction.ADD_FILE) {
             // 更新项目目录
             session.dataSources = getMergedDataSources(session.dataSources, dataSource, hasConflict);
+            const merged = session.getDataSourceByProjectName(projectName);
+            if (!hasConflict && merged !== undefined && hasNsysReport(merged.children)) {
+                dataSource.children = merged.children;
+                dataSource.projectPath = merged.projectPath;
+            }
             // 如果存在冲突 或 切换的子目录存在多个，则选中一级目录
             if (hasConflict || children.length > 1) {
                 const firstFile = getProjectFirstFile(dataSource);
@@ -191,7 +218,8 @@ UpdateProjectParam): void => {
                 };
             }
             // 导入项目时，如果项目发生了切换，或原本选的为二级目录，则更新当前选中目录
-            if (session.activeDataSource.projectName !== dataSource.projectName || session.activeDataSource.selectedFilePath !== '') {
+            if (session.activeDataSource.projectName !== dataSource.projectName || session.activeDataSource.selectedFilePath !== '' ||
+                hasNsysReport(dataSource.children)) {
                 session.activeDataSource = { ...dataSource, selectedFileType, selectedFilePath, selectedRankId };
                 return;
             }
@@ -215,6 +243,16 @@ function getMergedDataSources(oldDataSources: DataSource[], dataSource: DataSour
         // 有冲突，替换项目的子文件
         if (hasConflict) {
             dataSources[projectIndex].children = dataSource.children;
+            dataSources[projectIndex].projectPath = dataSource.projectPath;
+        } else if (hasNsysReport(dataSource.children) || hasNsysReport(dataSources[projectIndex].children)) {
+            // A report can be stored beneath an NPU dataset directory and still represents an independent source.
+            const previous = dataSources[projectIndex];
+            const reportRoot = (child: FileOrDirectory): boolean => hasOnlyNsysReports([child]);
+            const [oldReports, oldNpuRoots] = _.partition(previous.children, reportRoot);
+            const [newReports, newNpuRoots] = _.partition(dataSource.children, reportRoot);
+            const merged = mergeProjects({ ...previous, children: oldNpuRoots }, { ...dataSource, children: newNpuRoots });
+            previous.children = [...merged.children, ...uniqueReportRanks([...newReports, ...oldReports])];
+            previous.projectPath = merged.projectPath;
         } else {
             // 新导入文件全部不在当前项目下
             if (!hasFileOverlap(dataSources[projectIndex], dataSource)) {
@@ -305,11 +343,13 @@ export const removeDataPath = (projectIndex: number, dataPath: string): void => 
             if (session.activeDataSource.projectName === dataSource.projectName && session.activeDataSource.selectedFilePath === singleDataPath) {
                 const firstFile = getProjectFirstFile(nextDataSource);
                 session.activeDataSource = {
-                    ...dataSource,
+                    ...nextDataSource,
                     selectedFileType: firstFile?.type ?? 'UNKNOWN',
                     selectedFilePath: firstFile?.path ?? '',
                     selectedRankId: firstFile?.rankId,
                 };
+            } else if (session.activeDataSource.projectName === dataSource.projectName && hasNsysReport(dataSource.children)) {
+                session.activeDataSource = { ...session.activeDataSource, children: nextDataSource.children, projectPath: nextDataSource.projectPath };
             }
         } catch {
             console.error('removeSingle error');
@@ -349,11 +389,8 @@ export const getProjectFirstFile = (project: Project): FileOrDirectory | undefin
             console.error('over 5 layers of file，deleting fail!');
             return undefined;
         }
-        if (files[0].children.length === 0) {
-            return files[0];
-        } else {
-            return getFirstFile(files[0].children, depth + 1);
-        }
+        const first = files.find(file => !hasOnlyNsysReports([file])) ?? files[0];
+        return first.children.length === 0 ? first : getFirstFile(first.children, depth + 1);
     };
 
     return getFirstFile(project.children, 0);
@@ -412,7 +449,7 @@ const mergeNodes = (nodeA: FileOrDirectory | undefined, nodeB: FileOrDirectory):
     }
 
     // 转换回数组
-    merged.children = Object.values(allChildrenMap).map(child => {
+    merged.children = Array.from(allChildrenMap.values()).map(child => {
         return _.cloneDeep(child); // 拷贝一份
     });
 
@@ -432,7 +469,7 @@ function findTopLevelPaths(paths: Set<string>): string[] {
     const result: string[] = [];
 
     for (const currentPath of uniquePaths) {
-        if (result.some((pathString: string) => currentPath.startsWith(pathString))) {
+        if (result.some(parent => currentPath.startsWith(parent.endsWith(sep) ? parent : `${parent}${sep}`))) {
             continue;
         }
         result.push(currentPath);
@@ -481,6 +518,9 @@ export const mergeProjects = (projectA: Project, projectB: Project): Project => 
 };
 
 export const deleteProjectDataPath = (project: Project, dataPath: string): void => {
+    if (hasNsysReport(project.children)) {
+        project.projectPath = project.projectPath.filter(path => path !== dataPath);
+    }
     recursiveSearchSomeProjectFileThen(project, (file) => file.path === dataPath, (__, foundIdx, files, parentInfo) => {
         if (files.length === 1 && parentInfo.parent !== null && parentInfo.grandParent !== null) {
             parentInfo.grandParent.children.splice(parentInfo.parentIndex, 1);

@@ -22,6 +22,7 @@ import styled from '@emotion/styled';
 import { StyledSelect } from './base/StyledSelect';
 import { observer } from 'mobx-react';
 import { ProjectType } from '../entity/insight';
+import type { ClockDomain } from '../utils/cardCapabilities';
 
 const ChildrenContainer = styled.div`
     color: ${(props): string => props.theme.fontColor};
@@ -63,6 +64,7 @@ export interface ImportCardInfo {
     host?: string;
     dataPathList: string[];
     projectType?: ProjectType;
+    clockDomain?: ClockDomain;
 }
 
 export default ImportModeSelect;

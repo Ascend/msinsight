@@ -20,6 +20,7 @@
 #include "PythonStackHelper.h"
 #include "TraceTime.h"
 #include "TrackInfoManager.h"
+#include "NsysQuery.h"
 #include "SearchSliceHandler.h"
 
 namespace Dic {
@@ -31,7 +32,7 @@ bool SearchSliceHandler::HandleRequest(std::unique_ptr<Protocol::Request> reques
     std::unique_ptr<SearchSliceResponse> responsePtr = std::make_unique<SearchSliceResponse>();
     SearchSliceResponse &response = *responsePtr.get();
     SetBaseResponse(request, response);
-    uint64_t minTimestamp = TraceTime::Instance().GetStartTime();
+    uint64_t minTimestamp = TraceTime::Instance().GetStartTime(request.params.rankId);
     std::string warnMsg;
     if (!request.params.CheckParams(minTimestamp, warnMsg)) {
         ServerLog::Warn(warnMsg);
@@ -61,7 +62,10 @@ bool SearchSliceHandler::HandleRequest(std::unique_ptr<Protocol::Request> reques
             trackQuery.threadId = metadata.tid;
             trackQuery.startTime = metadata.lockStartTime + minTimestamp; // 校验过，保证 lockStartTime < lockEndTime
             trackQuery.endTime = metadata.lockEndTime + minTimestamp; // 校验过，保证 lockEndTime + minTime < UINT64_MAX
-            trackQuery.trackId = TrackInfoManager::Instance().GetTrackId(metadata.rankId, metadata.pid, metadata.tid);
+            if (!IsNsysVirtualLane(metadata.metaType)) {
+                trackQuery.trackId =
+                    TrackInfoManager::Instance().GetTrackId(metadata.rankId, metadata.pid, metadata.tid);
+            }
             trackQuery.metaType = metadata.metaType;
             trackQuery.displayMetaType =
                 isPythonStack ? PythonStackHelper::GetPythonStackDisplayMetaType() : metadata.metaType;

@@ -58,6 +58,7 @@ export enum ProjectType {
     IE = 7,
     DB_NPUMONITOR = 8,
     OTHER = 9,
+    NSYS_REP = 15,
 }
 
 export const isGetChartConfig = <T extends ChartType>(config: ChartDesc<T>['config']): config is GetChartConfig<T> => {

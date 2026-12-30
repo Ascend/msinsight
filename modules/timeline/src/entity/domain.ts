@@ -40,9 +40,10 @@ interface ZoomCenterifyArgs {
     domain: [ TimeStamp, TimeStamp ];
     newDuration: number;
     upperBound: TimeStamp;
+    lowerBound: TimeStamp;
     point?: TimeStamp;
 };
-const zoomCenterify = ({ domain: [originStart, originEnd], newDuration, upperBound, point }: ZoomCenterifyArgs): [ number, number ] => {
+const zoomCenterify = ({ domain: [originStart, originEnd], newDuration, upperBound, lowerBound, point }: ZoomCenterifyArgs): [ number, number ] => {
     let start = originStart;
     let end = originEnd;
     const centerPoint = validNumber(point) ?? (start + end) / 2;
@@ -52,12 +53,12 @@ const zoomCenterify = ({ domain: [originStart, originEnd], newDuration, upperBou
         const leftDuration = leftRatio * newDuration;
         const rightRatio = (end - centerPoint) / prevDuration;
         const rightDuration = rightRatio * newDuration;
-        if (centerPoint - leftDuration < 0) {
-            start = 0;
-            end = Math.min(newDuration, upperBound);
+        if (centerPoint - leftDuration < lowerBound) {
+            start = lowerBound;
+            end = Math.min(lowerBound + newDuration, upperBound);
         } else if (centerPoint + rightDuration > upperBound) {
             end = upperBound;
-            start = Math.max(upperBound - newDuration, 0);
+            start = Math.max(upperBound - newDuration, lowerBound);
         } else {
             start = centerPoint - leftDuration;
             end = centerPoint + rightDuration;
@@ -67,6 +68,7 @@ const zoomCenterify = ({ domain: [originStart, originEnd], newDuration, upperBou
 };
 
 export class Domain {
+    startTimeAll: TimeStamp = 0;
     maxDuration: TimeStamp;
     readonly ZOOM_RATE: number = 1 + GOLDEN_RATE;
     readonly BOUNDARY_ZOOM_RATE: number = 1 + (GOLDEN_RATE * 10);
@@ -126,8 +128,9 @@ export class Domain {
 
     set endTimeAll(endTimeAll: TimeStamp) {
         this._endTimeAll = endTimeAll;
-        if (this._endTimeAll > 0 && this.maxDuration / this._endTimeAll < 2 * this.BOUNDARY_ZOOM_RATE) {
-            this.maxDuration = Math.min(this._UPPER_BOUND, this._endTimeAll * this.BOUNDARY_ZOOM_RATE);
+        const totalDuration = endTimeAll - this.startTimeAll;
+        if (totalDuration > 0 && this.maxDuration / totalDuration < 2 * this.BOUNDARY_ZOOM_RATE) {
+            this.maxDuration = Math.min(this._UPPER_BOUND, totalDuration * this.BOUNDARY_ZOOM_RATE);
         }
         if (this._endTimeAll > this._domainEnd) {
             this._realTimeUpdate && ([this._domainStart, this._domainEnd] = [endTimeAll - this.duration, endTimeAll]);
@@ -157,7 +160,8 @@ export class Domain {
         [this._domainStart, this._domainEnd] = zoomCenterify({
             domain: [this._domainStart, zoomEnd],
             newDuration,
-            upperBound: this.maxDuration,
+            upperBound: this.startTimeAll + this.maxDuration,
+            lowerBound: this.startTimeAll,
             point: zoomCenterLine,
         });
         if (this._domainEnd !== this._endTimeAll) {
@@ -172,21 +176,22 @@ export class Domain {
 
     set domainRange({ domainStart, domainEnd }: DomainRange) {
         if (domainStart === this._domainStart && domainEnd === this._domainEnd) { return; }
-        const positiveStart = Math.abs(domainStart);
-        const positiveEnd = Math.abs(domainEnd);
-        if (positiveStart === 0 && positiveEnd === 0) {
+        const start = this.startTimeAll < 0 ? Math.max(this.startTimeAll, domainStart) : Math.abs(domainStart);
+        const end = this.startTimeAll < 0 ? domainEnd : Math.abs(domainEnd);
+        if (start === 0 && end === 0) {
             // reset domainRange
             [this._domainStart, this._domainEnd] = [0, this._DEFAULT_DURATION];
-        } else if (positiveEnd - positiveStart < this._LOWER_BOUND || positiveEnd - positiveStart > this.maxDuration) {
+        } else if (end - start < this._LOWER_BOUND || end - start > this.maxDuration) {
             // when domain oversize, zoom adaptably.
             const newDuration = clamp(this.duration, this._LOWER_BOUND, this.maxDuration);
             [this._domainStart, this._domainEnd] = zoomCenterify({
-                domain: [positiveStart, positiveEnd],
+                domain: [start, end],
                 newDuration,
-                upperBound: this.maxDuration,
+                upperBound: this.startTimeAll + this.maxDuration,
+                lowerBound: this.startTimeAll,
             });
         } else {
-            [this._domainStart, this._domainEnd] = [domainStart, domainEnd];
+            [this._domainStart, this._domainEnd] = [this.startTimeAll < 0 ? start : domainStart, domainEnd];
         }
     }
 
@@ -212,7 +217,8 @@ export class Domain {
         [this._domainStart, this._domainEnd] = zoomCenterify({
             domain: [this._domainStart, this._domainEnd],
             newDuration: this.timePerPx * width,
-            upperBound: this.maxDuration,
+            upperBound: this.startTimeAll + this.maxDuration,
+            lowerBound: this.startTimeAll,
         });
         this._chartViewWidth = width;
     }

@@ -31,7 +31,7 @@ bool QueryOneKernelHandler::HandleRequest(std::unique_ptr<Protocol::Request> req
     std::unique_ptr<OneKernelResponse> responsePtr = std::make_unique<OneKernelResponse>();
     OneKernelResponse &response = *responsePtr.get();
     SetBaseResponse(request, response);
-    uint64_t minTimestamp = TraceTime::Instance().GetStartTime();
+    uint64_t minTimestamp = TraceTime::Instance().GetStartTime(request.params.rankId);
     std::string warnMsg;
     if (!request.params.CheckParams(minTimestamp, warnMsg)) {
         SetTimelineError(ErrorCode::PARAMS_ERROR);
@@ -49,7 +49,7 @@ bool QueryOneKernelHandler::HandleRequest(std::unique_ptr<Protocol::Request> req
         SendResponse(std::move(responsePtr), false);
         return false;
     }
-    if (!database->QueryKernelDepthAndThread(request.params, response.body, TraceTime::Instance().GetStartTime())) {
+    if (!database->QueryKernelDepthAndThread(request.params, response.body, minTimestamp)) {
         SetTimelineError(ErrorCode::QUERY_KERNEL_DEPTH_AND_THREAD_FAILED);
         SendResponse(std::move(responsePtr), false);
         return false;

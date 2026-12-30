@@ -207,3 +207,32 @@ TEST_F(TraceTimeTest, TestBaselineCardIdPrefersOwnRegisteredTimestamp) {
     EXPECT_EQ(TraceTime::Instance().GetOffsetByFileIdUsingMinTimestamp("rank0"), 0);
     EXPECT_EQ(TraceTime::Instance().GetOffsetByFileIdUsingMinTimestamp("Baseline_rank0"), baselineMin - originalMin);
 }
+
+TEST_F(TraceTimeTest, ReportClocksStayIndependentOfEachOtherAndOfAscendEpoch) {
+    auto &time = TraceTime::Instance();
+    constexpr uint64_t epoch = 1750000000000000000ULL;
+    for (bool gpuFirst : {true, false}) {
+        time.Reset();
+        if (!gpuFirst) {
+            time.UpdateCardTimeDuration("rank0", epoch, epoch + 100);
+        }
+        time.RegisterRelativeCard("nsys:a", 32000000, 32000200);
+        time.RegisterRelativeCard("nsys:b", 500, 560);
+        if (gpuFirst) {
+            EXPECT_EQ(time.GetStartTime(), 0u);
+            time.UpdateCardTimeDuration("rank0", epoch, epoch + 100);
+        }
+        EXPECT_EQ(time.GetStartTime(), epoch);
+        EXPECT_EQ(time.GetStartTime("rank0"), epoch);
+        EXPECT_EQ(time.GetStartTime("nsys:a"), 32000000u);
+        EXPECT_EQ(time.GetStartTime("nsys:b"), 500u);
+        EXPECT_EQ(time.GetDuration(), 200u);
+        EXPECT_EQ(time.GetOffsetByFileId("nsys:a"), 0u);
+        EXPECT_EQ(time.GetOffsetByFileId("rank0"), 0u);
+        time.RemoveCard("nsys:a");
+        EXPECT_EQ(time.GetDuration(), 100u);
+        time.RemoveCard("rank0");
+        EXPECT_EQ(time.GetStartTime(), 0u);
+        EXPECT_EQ(time.GetDuration(), 60u);
+    }
+}

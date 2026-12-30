@@ -21,13 +21,14 @@ import { runInAction } from 'mobx';
 import i18n from '@insight/lib/i18n';
 import connector from '@/connection';
 import { FileOrDirectory, GLOBAL_HOST } from '@/centralServer/websocket/defs';
-import { ClusterFile, File } from '@/entity/session';
+import type { ClusterFile, File, Session } from '@/entity/session';
 import { store } from '@/store';
 import { cancelBaseline, setBaseline } from '@/utils/Request';
 import { sendClusterBaselineStatus } from '@/connection/sendNotification';
 import { notNull } from '@insight/lib/utils';
 import { getRankInfo } from '@/utils/Rank';
 import { ProjectType } from '@/utils/enum';
+import { getProfilingImportRoot, hasNsysReport, hasOnlyNsysReports } from './nsysReports';
 
 export interface CompareData extends File {
     rankId: string;
@@ -64,6 +65,34 @@ export const sendTabRemoveBaseline = function(dataSource: any, singleDataPath: s
     });
 };
 
+const findSource = (files: FileOrDirectory[], target: File): FileOrDirectory | undefined => {
+    for (const file of files) {
+        if (file.path === target.filePath && (!target.rankId || file.rankId === target.rankId)) {
+            return file;
+        }
+        const child = findSource(file.children ?? [], target);
+        if (child) { return child; }
+    }
+    return undefined;
+};
+
+// The project tree keeps the first import path as its identity, even when a GPU report was added first.
+export function getComparisonSource(session: Session, target: File): { path: string; projectType?: ProjectType } | undefined {
+    const active = session.activeDataSource;
+    if (hasOnlyNsysReports(active.children)) { return undefined; }
+    const project = target.projectName === active.projectName ? active : session.getDataSourceByProjectName(target.projectName);
+    if (target.fileType === 'PROJECT') {
+        if (project && hasNsysReport(project.children)) {
+            const path = getProfilingImportRoot(project);
+            return path === undefined ? undefined : { path };
+        }
+        return { path: target.filePath };
+    }
+    const source = findSource(project?.children ?? [], target);
+    if (source?.projectType === ProjectType.NSYS_REP) { return undefined; }
+    return { path: target.filePath, projectType: source?.projectType };
+}
+
 /**
  * 设置基线数据，处理新版限制并在请求结束后释放版本切换锁。
  * @param params 基线工程、文件及当前集群上下文
@@ -71,6 +100,8 @@ export const sendTabRemoveBaseline = function(dataSource: any, singleDataPath: s
 export const setBaselineData = async (params: ClusterFile): Promise<void> => {
     const session = store.sessionStore.activeSession;
     const { fileType } = params;
+    const source = getComparisonSource(session, params);
+    if (!source) { return; }
     // Reject cluster comparisons before changing an existing baseline (rank comparisons stay available).
     if (clusterView.versionFor(session) === 'modern' && (fileType === 'PROJECT' || fileType === 'CLUSTER')) {
         Message.warning(i18n.t('clusterView.compareUnavailable', { ns: 'framework' }));
@@ -78,20 +109,28 @@ export const setBaselineData = async (params: ClusterFile): Promise<void> => {
     }
     clusterView.setComparisonPending(true);
     try {
-        await applyBaselineData(params);
+        await applyBaselineData(params, source.path);
     } finally {
         clusterView.setComparisonPending(false);
     }
 };
 
-const applyBaselineData = async ({ projectName, fileType, filePath, rankId, baselineClusterPath, currentClusterPath }: ClusterFile): Promise<void> => {
+const applyBaselineData = async ({ projectName, fileType, filePath, rankId, baselineClusterPath, currentClusterPath }: ClusterFile,
+    sourcePath: string): Promise<void> => {
     const session = store.sessionStore.activeSession;
     // 取消原来的基线数据
     await cancelBaselineData();
 
     // 设置新的基线
     // 通知后台
-    const result = await setBaseline({ projectName, fileType, filePath, rankId, baselineClusterPath, currentClusterPath });
+    const result = await setBaseline({
+        projectName,
+        fileType,
+        filePath: sourcePath,
+        rankId,
+        currentClusterPath,
+        baselineClusterPath: baselineClusterPath === filePath ? sourcePath : baselineClusterPath,
+    });
     // 基线是工程或者集群文件(cluster_analysis_output)，进入集群对比
     const isProject = projectName !== '' && fileType === 'PROJECT';
     const isClusterCompare = isProject || result.isCluster === true;
@@ -188,37 +227,26 @@ export const cancelBaselineData = async (): Promise<void> => {
     });
 };
 
-const getFtraceType = (files: FileOrDirectory[], filePath: string, rankId?: string): boolean | undefined => {
-    for (const file of files) {
-        if (file.path === filePath && (file.rankId ?? '') === (rankId ?? '')) {
-            switch (file.projectType) {
-                case ProjectType.DB_FTRACE:
-                    return true;
-                case ProjectType.DB:
-                case ProjectType.DB_CLUSTER:
-                case ProjectType.DB_NPUMONITOR:
-                    return false;
-                default:
-                    // JSON 的 projectType 无法区分 Ftrace 和 profiling，保留原有行为。
-                    return undefined;
-            }
-        }
-        const isFtrace = getFtraceType(file.children, filePath, rankId);
-        if (isFtrace !== undefined) {
-            return isFtrace;
-        }
+const getFtraceType = (projectType?: ProjectType): boolean | undefined => {
+    switch (projectType) {
+        case ProjectType.DB_FTRACE:
+            return true;
+        case ProjectType.DB:
+        case ProjectType.DB_CLUSTER:
+        case ProjectType.DB_NPUMONITOR:
+            return false;
+        default:
+            // JSON 的 projectType 无法区分 Ftrace 和 profiling，保留原有行为。
+            return undefined;
     }
-    return undefined;
 };
 
 /**
  * 设置对比数据
- * @param projectName 工程名
- * @param fileType 文件类型
- * @param filePath 路径
- * @param rankId 卡ID clusterId+host+realRankId+deviceId
+ * @param target 选中的工程或文件
  */
-export const setCompareData = ({ projectName, fileType, filePath, rankId }: File): void => {
+export const setCompareData = (target: File): void => {
+    const { projectName, fileType, filePath, rankId } = target;
     const session = store.sessionStore.activeSession;
     const { activeDataSource } = session;
     if (clusterView.versionFor(session) === 'modern' && (fileType === 'PROJECT' || fileType === 'CLUSTER')) {
@@ -229,6 +257,8 @@ export const setCompareData = ({ projectName, fileType, filePath, rankId }: File
         Message.warning(i18n.t('Set Comparsion Data Out Of Range', { ns: 'framework' }));
         return;
     };
+    const source = getComparisonSource(session, target);
+    if (!source) { return; }
     // 选中对比文件
     if (fileType === 'PROJECT' || fileType === 'CLUSTER') {
         runInAction(() => {
@@ -242,7 +272,7 @@ export const setCompareData = ({ projectName, fileType, filePath, rankId }: File
             };
         });
     } else {
-        const isFtrace = getFtraceType(activeDataSource.children, filePath, rankId);
+        const isFtrace = getFtraceType(source.projectType);
         const baselineIsFtrace = session.compareSet.baseline.isFtrace;
         if (isFtrace !== undefined && baselineIsFtrace !== undefined && isFtrace !== baselineIsFtrace) {
             Message.warning('Comparison is not allowed for different data types.');

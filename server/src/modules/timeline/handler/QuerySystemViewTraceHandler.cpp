@@ -30,7 +30,7 @@ bool QuerySystemViewTraceHandler::HandleRequest(std::unique_ptr<Protocol::Reques
     std::unique_ptr<SystemViewTraceResponse> responsePtr = std::make_unique<SystemViewTraceResponse>();
     SystemViewTraceResponse &response = *responsePtr.get();
     SetBaseResponse(request, response);
-    uint64_t minTimestamp = TraceTime::Instance().GetStartTime();
+    uint64_t minTimestamp = TraceTime::Instance().GetStartTime(request.params.rankId);
     std::string warnMsg;
     if (!request.params.CheckParams(minTimestamp, warnMsg)) {
         ServerLog::Warn(warnMsg);

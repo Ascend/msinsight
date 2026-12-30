@@ -20,21 +20,29 @@ import { runInAction } from 'mobx';
 import { register } from './register';
 import type { Session } from '../entity/session';
 import type { CardMetaData } from '../entity/data';
-import { getCardOffsetKey } from '../insight/units/offset';
+import { getCardOffsetKey, getTimeOffset } from '../insight/units/offset';
+import { cardCapabilities } from '../utils/cardCapabilities';
 
 export function recoverCardCategoryOffsets(session: Session): void {
     const nextOffsets: Record<string, number> = {};
+    const hasReport = session.units.some(unit => cardCapabilities(unit).singleClockOffset);
+    const selected = session.selectedData;
+    const selectedOffset = hasReport && selected !== undefined ? getTimeOffset(session, selected) : 0;
     session.units.forEach((unit) => {
         const cardId = (unit.metadata as CardMetaData)?.cardId;
         if (cardId === undefined) {
             return;
         }
-        nextOffsets[getCardOffsetKey(session, { cardId, side: 'host' })] = 0;
-        nextOffsets[getCardOffsetKey(session, { cardId, side: 'device' })] = 0;
+        const offset = hasReport ? unit.alignStartTimestamp ?? 0 : 0;
+        nextOffsets[getCardOffsetKey(session, { cardId, side: 'host' })] = offset;
+        nextOffsets[getCardOffsetKey(session, { cardId, side: 'device' })] = offset;
     });
     session.replaceTimestampOffsets(nextOffsets);
     session.setDomainWithoutHistory({ domainStart: 0, domainEnd: session.endTimeAll ?? session.domain.defaultDuration });
     runInAction(() => {
+        if (hasReport && selected !== undefined) {
+            selected.startTime += selectedOffset - getTimeOffset(session, selected);
+        }
         session.benchMarkData = undefined;
         session.alignSliceData = [];
         session.alignRender = !session.alignRender;

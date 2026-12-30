@@ -42,6 +42,7 @@ import type { TFunction } from 'i18next';
 import { StyledEmpty } from '@insight/lib/utils';
 import type { SelectContentViewProps } from './SystemView';
 import { getTimeOffset } from '../../insight/units/utils';
+import { resolveShiftedTimeRange } from '../../insight/units/offset';
 import { ResponseValidator } from '../../utils/response-validator';
 import { ClassificationRules, loadClassificationRules } from './ClassificationRules';
 import { OverallCategoryCell } from './OverallCategoryCell';
@@ -123,6 +124,7 @@ const OverallMetricsTable = observer(({
     const requestVersionRef = useRef(0);
     const requestAbortRef = useRef<AbortController>();
     const cardPhase = session.units.find((unit) => (unit.metadata as CardMetaData).cardId === card.cardId)?.phase;
+    const timestampOffset = getTimeOffset(session, { cardId: card.cardId, offsetSide: 'device' });
     const { t } = useTranslation('timeline', { keyPrefix: 'tableHead' });
     const { t: classificationT } = useTranslation('timeline', { keyPrefix: 'classificationRules' });
 
@@ -138,18 +140,19 @@ const OverallMetricsTable = observer(({
         try {
             const rankId = card.cardId;
             const dbPath = card.dbPath;
-            let startTime = session.timeAnalysisRange?.[0] ?? 0;
-            startTime = startTime < 0 ? 0 : startTime;
-            let endTime = session.timeAnalysisRange?.[1] ?? 0;
-            endTime = endTime < 0 ? 0 : endTime;
-            const timestampoffset = getTimeOffset(session, card);
+            const range = resolveShiftedTimeRange(session.timeAnalysisRange, timestampOffset);
+            if (range.kind === 'empty') {
+                setTableData([]);
+                setPage(defaultPage);
+                return;
+            }
             const { data, count: total, unmatchedCustomClassificationKeywords } = await getOverallMetrics({
                 rankId,
                 dbPath,
                 pageSize: page.pageSize,
                 current: page.current,
-                startTime: Math.floor(startTime + timestampoffset),
-                endTime: Math.ceil(endTime + timestampoffset),
+                startTime: range.startTime,
+                endTime: range.endTime,
                 customClassificationRules,
             }, requestController.signal);
             if (requestVersion !== requestVersionRef.current) {
@@ -175,13 +178,13 @@ const OverallMetricsTable = observer(({
     useEffect(() => {
         getOverallMetricsData();
         setSelectedRow(null);
-    }, [card.cardId, session.timeAnalysisRange, customClassificationRules]);
+    }, [card.cardId, card.dbPath, session.timeAnalysisRange, timestampOffset, customClassificationRules]);
 
     useEffect(() => {
         if (cardPhase === 'download') {
             getOverallMetricsData();
         }
-    }, [cardPhase, session.timeAnalysisRange]);
+    }, [cardPhase]);
 
     useEffect(() => () => {
         requestVersionRef.current++;
@@ -283,6 +286,7 @@ export type MetricsMoreUpdaterType = ({ session, card, selectedRow, customClassi
 });
 
 const useMetricsMoreUpdater: MetricsMoreUpdaterType = ({ session, card, selectedRow, customClassificationRules }) => {
+    const timestampOffset = getTimeOffset(session, { cardId: card.cardId, offsetSide: 'device' });
     const defaultPage = { current: 1, pageSize: 10, total: 0 };
     const defaultSorter: SorterResult<GetOverallMetricsMoreListResultItem> = { field: 'duration', order: 'descend' };
     const [page, setPage] = useState<PageType>(defaultPage);
@@ -299,12 +303,11 @@ const useMetricsMoreUpdater: MetricsMoreUpdaterType = ({ session, card, selected
         if (!card || card.cardId === '') {
             return null;
         }
+        const range = resolveShiftedTimeRange(session.timeAnalysisRange, timestampOffset);
+        if (range.kind === 'empty') {
+            return { page: defaultPage, data: [] };
+        }
         setLoading(true);
-        let startTime = session.timeAnalysisRange?.[0] ?? 0;
-        startTime = startTime < 0 ? 0 : startTime;
-        let endTime = session.timeAnalysisRange?.[1] ?? 0;
-        endTime = endTime < 0 ? 0 : endTime;
-        const timestampoffset = getTimeOffset(session, card);
         const { sameOperatorsDetails, count: total, pageSize, currentPage: current } = await getOverallMetricsMoreList({
             rankId: card.cardId,
             dbPath: card.dbPath,
@@ -314,17 +317,17 @@ const useMetricsMoreUpdater: MetricsMoreUpdaterType = ({ session, card, selected
             orderBy: sorter.field as keyof GetOverallMetricsMoreListResultItem,
             pageSize: page.pageSize,
             current: page.current,
-            startTime: Math.floor(startTime + timestampoffset),
-            endTime: Math.ceil(endTime + timestampoffset),
+            startTime: range.startTime,
+            endTime: range.endTime,
             customClassificationRules,
         }).finally(() => {
             setLoading(false);
         });
         return {
             page: { ...page, pageSize, current, total },
-            data: sameOperatorsDetails.map(item => ({ ...item, startTime: getDetailTimeDisplay(item.timestamp) })) ?? [],
+            data: sameOperatorsDetails.map(item => ({ ...item, startTime: getDetailTimeDisplay(item.timestamp - timestampOffset) })) ?? [],
         };
-    }, [card?.cardId, card?.dbPath, filters.name, sorter.order, sorter.field, page.pageSize, page.current, session.timeAnalysisRange, customClassificationRules]);
+    }, [card?.cardId, card?.dbPath, filters.name, sorter.order, sorter.field, page.pageSize, page.current, session.timeAnalysisRange, timestampOffset, customClassificationRules]);
 
     useEffect(() => {
         isMountedRef.current = true;

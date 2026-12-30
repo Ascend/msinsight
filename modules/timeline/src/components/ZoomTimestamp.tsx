@@ -65,8 +65,8 @@ export const ZoomTimestamp = observer(({ session }: { session: Session }) => {
         isLowerBound: session.domain.isLowerBound,
         isUpperBound: session.domain.isUpperBound,
         isResetDisabled: session.endTimeAll === undefined,
-        totalDuration: session.endTimeAll === undefined ? '-' : getDuration(session.endTimeAll, { maxChars: TEXT_WIDTH / FONT_SIZE }),
-    }), [session.domain.duration, session.endTimeAll]);
+        totalDuration: session.endTimeAll === undefined ? '-' : getDuration(session.endTimeAll - session.domain.startTimeAll, { maxChars: TEXT_WIDTH / FONT_SIZE }),
+    }), [session.domain.duration, session.domain.startTimeAll, session.endTimeAll]);
 
     return <Container>
         <Tooltip title={t('tooltip:reset')}><ResetIcon
@@ -74,7 +74,7 @@ export const ZoomTimestamp = observer(({ session }: { session: Session }) => {
             disabled={isResetDisabled}
             onClick={(): void => {
                 runInAction(() => {
-                    session.setDomainWithoutHistory({ domainStart: 0, domainEnd: session.endTimeAll ?? session.domain.defaultDuration });
+                    session.setDomainWithoutHistory({ domainStart: session.domain.startTimeAll, domainEnd: session.endTimeAll ?? session.domain.defaultDuration });
                     session.contextMenu.zoomHistory = [];
                 });
             }}

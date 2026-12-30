@@ -111,6 +111,9 @@ static void BuildImportActionJson(
         JsonUtil::AddMember(actionJson, "dbPath", action.fileId, allocator);
         JsonUtil::AddMember(actionJson, "cluster", action.cluster, allocator);
         JsonUtil::AddMember(actionJson, "projectType", action.projectType, allocator);
+        if (GetClockDomain(static_cast<ProjectTypeEnum>(action.projectType)) == ClockDomain::Relative) {
+            JsonUtil::AddMember(actionJson, "clockDomain", std::string("relative"), allocator);
+        }
         json_t dataPathList(kArrayType);
         for (const auto &item : action.dataPathList) {
             dataPathList.PushBack(json_t().SetString(item.c_str(), allocator), allocator);
@@ -1189,6 +1192,12 @@ json_t UnitTrackToJson(const UnitTrack &unitTrack, RAPIDJSON_DEFAULT_ALLOCATOR &
     JsonUtil::AddMember(metadata, "groupNameValue", unitTrack.metaData.groupNameValue, allocator);
     JsonUtil::AddMember(metadata, "rankList", unitTrack.metaData.rankList, allocator);
     JsonUtil::AddMember(metadata, "metaType", unitTrack.metaData.metaType, allocator);
+    if (!unitTrack.metaData.nsysTrackKind.empty()) {
+        JsonUtil::AddMember(metadata, "nsysTrackKind", unitTrack.metaData.nsysTrackKind, allocator);
+    }
+    if (!unitTrack.metaData.nsysSourceThreadId.empty()) {
+        JsonUtil::AddMember(metadata, "nsysSourceThreadId", unitTrack.metaData.nsysSourceThreadId, allocator);
+    }
     JsonUtil::AddMember(metadata, "metricGroup", unitTrack.metaData.metricGroup, allocator);
     JsonUtil::AddMember(metadata, "maxDepth", unitTrack.metaData.maxDepth, allocator);
     JsonUtil::AddMember(metadata, "bucketWidthNs", unitTrack.metaData.bucketWidthNs, allocator);

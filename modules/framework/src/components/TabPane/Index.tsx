@@ -37,6 +37,7 @@ import {
 } from '@/moduleConfig';
 import styled from '@emotion/styled';
 import { SessionAction } from '@/utils/enum';
+import { hasOnlyNsysReports } from '../../utils/nsysReports';
 import { useTranslation } from 'react-i18next';
 import { getModuleConfig } from '@/utils/Request';
 import { updateSession } from '@/connection/notificationHandler';
@@ -171,11 +172,14 @@ const Index = observer(({ session, onActiveModuleChange }: { session: Session; o
     const [mergedModulesConfig, setMergedModulesConfig] = useState(modulesConfig);
     const iframeLoadHandlersRef = useRef<Map<HTMLIFrameElement, () => void>>(new Map());
 
-    const availableModules = useMemo(() => getAvailableModules(mergedModulesConfig, scene, dataCompose, session.module, session.activeDataSource.selectedFilePath)
-        , [scene, dataCompose, mergedModulesConfig, session.module, session.activeDataSource.selectedFilePath]);
+    const timelineOnly = hasOnlyNsysReports(session.activeDataSource.children ?? []);
+    const availableModules = useMemo(() => timelineOnly
+        ? mergedModulesConfig.filter(config => config.name === 'Timeline')
+        : getAvailableModules(mergedModulesConfig, scene, dataCompose, session.module, session.activeDataSource.selectedFilePath)
+    , [timelineOnly, scene, dataCompose, mergedModulesConfig, session.module, session.activeDataSource.selectedFilePath]);
     const memoryApplication = availableModules.find(config => isMemoryApplication(config.name))?.name;
     // Memory data has one visible entry; hidden modules cannot override its activation.
-    const activeModule = memoryApplication ?? selectedModule;
+    const activeModule = timelineOnly ? 'Timeline' : memoryApplication ?? selectedModule;
     const isTriton = useMemo(() => availableModules.some(module => module.isTriton && module.name === ON_CHIP_MEMORY_MODULE_NAME)
         , [availableModules]);
     const getIcon = (tabTitle: string): React.ReactElement => {

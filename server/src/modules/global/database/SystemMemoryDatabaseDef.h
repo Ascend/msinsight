@@ -193,39 +193,35 @@ struct ProjectExplorerInfo {
     }
 
     std::vector<int64_t> GetFileIdsToDelete(std::shared_ptr<ParseFileInfo> fileInfo) {
-        std::set<int64_t> deleteFileId{fileInfo->id};
-        std::stack<std::shared_ptr<ParseFileInfo>> stack; // record the path
-        // tree search
-        auto curLevel = &projectFileTree;
-        while (!curLevel->empty()) {
-            bool flag = false;
-            for (const auto &file : *curLevel) {
-                if (fileInfo->subId == file->subId) {
-                    DeleteFileChildren(file, deleteFileId);
-                    flag = true;
-                    break;
-                }
-                if (IsSubFile(file, fileInfo)) {
-                    curLevel = &file->subParseFile;
-                    stack.push(file); // record the path node
-                }
-            }
-            if (flag) {
+        std::set<int64_t> deleteFileId;
+        for (const auto &root : projectFileTree) {
+            if (CollectFileIdsToDelete(root, fileInfo, deleteFileId)) {
                 break;
             }
         }
-        while (!stack.empty()) {
-            auto cur = stack.top();
-            stack.pop();
-            cur->subParseFile.erase(
-                std::remove_if(cur->subParseFile.begin(), cur->subParseFile.end(),
-                    [&deleteFileId](const auto &item) { return deleteFileId.count(item->id) != 0; }),
-                cur->subParseFile.end());
-            if (cur->subParseFile.empty()) {
-                deleteFileId.insert(cur->id);
-            }
-        }
         return std::vector<int64_t>{deleteFileId.begin(), deleteFileId.end()};
+    }
+
+    bool CollectFileIdsToDelete(const std::shared_ptr<ParseFileInfo> &node,
+        const std::shared_ptr<ParseFileInfo> &target, std::set<int64_t> &ids) {
+        if (node == target || (node->id == target->id && node->subId == target->subId)) {
+            ids.insert(node->id);
+            DeleteFileChildren(node, ids);
+            return true;
+        }
+        auto &children = node->subParseFile;
+        auto found = std::find_if(children.begin(), children.end(),
+            [&](const auto &child) { return CollectFileIdsToDelete(child, target, ids); });
+        if (found == children.end()) {
+            return false;
+        }
+        if (ids.count((*found)->id)) {
+            children.erase(found);
+        }
+        if (children.empty()) {
+            ids.insert(node->id);
+        }
+        return true;
     }
 
     static bool IsSubFile(std::shared_ptr<ParseFileInfo> parent, std::shared_ptr<ParseFileInfo> children) {

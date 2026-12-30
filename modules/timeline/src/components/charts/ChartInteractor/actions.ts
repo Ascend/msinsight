@@ -351,7 +351,7 @@ const moveDomainByDragging = throttle((session: Session, offset: number, canvasW
     const { domainRange: { domainStart, domainEnd } } = session;
     const timeDuration = domainEnd - domainStart;
     const timeOffset = offset * timeDuration / canvasWidth;
-    const newEnd = clamp(dragData.domainEnd + timeOffset, timeDuration, session.endTimeAll ?? session.domain.defaultDuration);
+    const newEnd = clamp(dragData.domainEnd + timeOffset, timeDuration + session.domain.startTimeAll, session.endTimeAll ?? session.domain.defaultDuration);
     runInAction(() => {
         session.domainRange = { domainStart: newEnd - timeDuration, domainEnd: newEnd };
     });

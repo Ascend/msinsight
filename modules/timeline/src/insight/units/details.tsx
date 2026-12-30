@@ -20,11 +20,13 @@ import { detail, SummaryFunction } from '../../entity/insight';
 import type { DetailDescriptor, InsightUnit } from '../../entity/insight';
 import { isEmpty } from 'lodash';
 import { runInAction } from 'mobx';
-import type { AscendMultiSliceList, ThreadMetaData, ThreadTrace } from '../../entity/data';
+import type { AscendMultiSliceList, SliceSelectionMetadata, ThreadMetaData, ThreadTrace } from '../../entity/data';
 import type { Session } from '../../entity/session';
 import { getSliceTimeDisplay } from './AscendUnit';
 import { getTimeOffset } from './utils';
+import { resolveShiftedTimeRange } from './offset';
 import { checkIsValidSlice } from '../../components/charts/ChartInteractor/draw';
+import { isNsysStreamOverview } from '../../utils/cardCapabilities';
 import { checkIsSameUnit } from '../../utils';
 import { GetUnitFlowsParams } from '../../api/interface';
 
@@ -81,18 +83,15 @@ export const slicesListDetail = detail<AscendMultiSliceList, any, any, ThreadMet
         ['Occurrences', (dataSource) => `${dataSource.reduce((acc, { occurrences }) => acc + (occurrences ?? 0), 0)}`],
     ]),
     fetchData: async (session: Session, metadata: ThreadMetaData) => {
-        let startTime = session.selectedRange?.[0] ?? 0;
-        startTime = startTime < 0 ? 0 : startTime;
-        let endTime = session.selectedRange?.[1] ?? 0;
-        endTime = endTime < 0 ? 0 : endTime;
         const { rangeOfLevels } = session.sliceSelection;
         const isValidSliceMode = checkIsValidSlice(session);
         const selectedUnits = isValidSliceMode ? getSelectedUnitsOfSliceMode(session) : [...session.selectedUnits];
-        const paramsOfDepth = isValidSliceMode ? { startDepth: Math.round(rangeOfLevels[0]).toString(), endDepth: Math.round(rangeOfLevels[1]).toString() } : {};
-        session.sliceSelection.searchOfSlice = isValidSliceMode;
+        const filterByDepth = isValidSliceMode && !isNsysStreamOverview(session.sliceSelection.targetUnit?.metadata.metaType);
+        const paramsOfDepth = filterByDepth ? { startDepth: Math.round(rangeOfLevels[0]).toString(), endDepth: Math.round(rangeOfLevels[1]).toString() } : {};
+        session.sliceSelection.searchOfSlice = filterByDepth;
         const pythonFunctionConfig = session.unitsConfig.filterConfig.pythonFunction;
 
-        const querySources = new Map<string, { metadata: ThreadMetaData; metadataList: Array<Record<string, unknown>> }>();
+        const querySources = new Map<string, { metadata: ThreadMetaData; metadataList: SliceSelectionMetadata[] }>();
         selectedUnits.forEach(selectUnit => {
             const sourceMetadata = selectUnit?.metadata as ThreadMetaData;
             const { cardId, dbPath, threadId, threadIdList, threadName, processId, metaType } = sourceMetadata;
@@ -100,9 +99,10 @@ export const slicesListDetail = detail<AscendMultiSliceList, any, any, ThreadMet
             const metadataList = Array.isArray(threadIdList)
                 ? threadIdList.map(tid => ({ tid, metaType, pid: processId, hidePythonFunction }))
                 : [{ tid: threadId, pid: processId, metaType, hidePythonFunction }];
-            const source = querySources.get(dbPath);
+            const key = `${dbPath}\0${cardId}\0${getTimeOffset(session, sourceMetadata)}`;
+            const source = querySources.get(key);
             if (source === undefined) {
-                querySources.set(dbPath, { metadata: sourceMetadata, metadataList });
+                querySources.set(key, { metadata: sourceMetadata, metadataList });
             } else {
                 source.metadataList.push(...metadataList);
             }
@@ -116,25 +116,27 @@ export const slicesListDetail = detail<AscendMultiSliceList, any, any, ThreadMet
             return [];
         }
         const responses = await Promise.all([...querySources.values()].map(async source => {
-            const timestampOffset = getTimeOffset(session, source.metadata);
+            const range = resolveShiftedTimeRange(session.selectedRange, getTimeOffset(session, source.metadata));
+            if (range.kind === 'empty' || source.metadata.cardId === undefined) {
+                return [];
+            }
             const params = {
                 rankId: source.metadata.cardId,
                 dbPath: source.metadata.dbPath,
-                startTime: Math.floor(startTime + timestampOffset),
-                endTime: Math.ceil(endTime + timestampOffset),
+                startTime: range.startTime,
+                endTime: range.endTime,
                 metadataList: source.metadataList,
                 ...paramsOfDepth,
             };
-            if (params.rankId === undefined) {
-                return [];
-            }
             const raw = await window.request(source.metadata.dataSource, { command: 'unit/threads', params });
+            const selectionMetadataList = source.metadataList.some(item => isNsysStreamOverview(item.metaType)) ? source.metadataList : undefined;
             return raw.data.map((element: AscendMultiSliceList) => ({
                 ...element,
                 rankId: source.metadata.cardId,
                 dbPath: source.metadata.dbPath,
                 startTime: params.startTime,
                 endTime: params.endTime,
+                selectionMetadataList,
             }));
         }));
         return responses.flat();
@@ -166,6 +168,7 @@ export const slicesListDetail = detail<AscendMultiSliceList, any, any, ThreadMet
             name: row.title,
             wallDuration: row.wallDuration,
             metaTypeList: row.metaTypeList,
+            selectionMetadataList: row.selectionMetadataList,
             count: row.occurrences,
         };
         runInAction(() => {

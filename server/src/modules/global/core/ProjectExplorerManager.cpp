@@ -26,6 +26,7 @@
 #include "ProjectExplorerManager.h"
 #include "ProjectParserJson.h"
 #include "MsprofFtraceImportService.h"
+#include "NsysImportService.h"
 
 namespace Dic::Module::Global {
 namespace {
@@ -45,19 +46,37 @@ bool IsDerivedFromNode(const std::shared_ptr<ParseFileInfo> &derived, const std:
             FileUtil::IsSubDir(source->parseFilePath, derived->parseFilePath));
 }
 
-void ExcludeReferencedFtraceSources(ProjectExplorerManager &manager, std::set<std::string> &removed) {
-    if (removed.empty()) {
-        return;
-    }
-    // Different projects can share the same physical DB and logical Ftrace identity.
-    for (const auto &project : manager.QueryProjectExplorer("", {})) {
-        for (const auto &file : project.subParseFileInfo) {
-            if (IsDerivedMsprofFtraceNode(file)) {
-                removed.erase(file->fileId);
-            }
+struct RemovedSources {
+    std::set<std::string> ftrace;
+    std::set<std::string> nsys;
+
+    void Collect(const std::shared_ptr<ParseFileInfo> &file) {
+        if (IsDerivedMsprofFtraceNode(file)) {
+            ftrace.insert(file->fileId);
+        } else if (file && file->projectType == static_cast<int64_t>(ProjectTypeEnum::NSYS_REP) &&
+            file->type == ParseFileType::RANK && !file->fileId.empty()) {
+            nsys.insert(file->fileId);
         }
     }
-}
+
+    // Called after commit, while no new project can add a reference.
+    void Prune(ProjectExplorerManager &manager) {
+        if (ftrace.empty() && nsys.empty()) {
+            return;
+        }
+        for (const auto &project : manager.QueryProjectExplorer("", {})) {
+            for (const auto &file : project.subParseFileInfo) {
+                if (file) {
+                    ftrace.erase(file->fileId);
+                    nsys.erase(file->fileId);
+                }
+            }
+        }
+        for (const auto &fileId : nsys) {
+            Timeline::NsysImportService::Instance().DeleteCache(fileId);
+        }
+    }
+};
 
 bool IsFtraceProfilingCompatible(ProjectTypeEnum importProjectType, const std::string &importFilePath,
     ProjectTypeEnum existedProjectType, const std::string &existedFilePath) {
@@ -142,26 +161,56 @@ std::vector<ProjectExplorerInfo> ProjectExplorerManager::QueryProjectExplorer(
 }
 
 bool ProjectExplorerManager::SaveProjectExplorer(const ProjectExplorerInfo &projectExplorerInfo, bool isConflict) {
+    return SaveProjectExplorers({projectExplorerInfo}, isConflict);
+}
+
+bool ProjectExplorerManager::SaveProjectExplorers(const std::vector<ProjectExplorerInfo> &projects, bool isConflict) {
+    if (projects.empty() || projects.front().projectName.empty()) {
+        return false;
+    }
     // db初始化
+    std::unique_lock<std::recursive_mutex> lock(mutex);
     if (!InitSystemMemoryDb()) {
         Server::ServerLog::Error("Failed to open database. path:", systemMemoryDbPath);
         return false;
     }
-    std::unique_lock<std::recursive_mutex> lock(mutex);
-    db->StartTransaction();
-    // 如果存在冲突，则需要清空老项目内容，如果处理失败，则事务回滚
-    if (isConflict && !db->DeleteFileMenu(std::vector<std::string>{projectExplorerInfo.projectName}, {})) {
-        db->RollbackTransaction();
+    if (!db->StartTransaction()) {
         return false;
+    }
+    // 如果存在冲突，则需要清空老项目内容，如果处理失败，则事务回滚
+    RemovedSources removed;
+    if (isConflict) {
+        const auto &name = projects.front().projectName;
+        std::vector<int64_t> oldIds;
+        for (const auto &old : QueryProjectExplorer(name, {})) {
+            oldIds.push_back(old.id);
+            for (const auto &file : old.subParseFileInfo) {
+                removed.Collect(file);
+            }
+        }
+        if ((!oldIds.empty() && !db->DeleteParsedFile(oldIds, {})) || !db->DeleteFileMenu({name}, {})) {
+            db->RollbackTransaction();
+            return false;
+        }
     }
 
     // 将导入数据进行落盘，如果失败则回滚
-    if (!SaveProjectExplorerToDb(projectExplorerInfo.projectName, projectExplorerInfo)) {
+    for (const auto &project : projects) {
+        if (!SaveProjectExplorerToDb(project.projectName, project)) {
+            db->RollbackTransaction();
+            return false;
+        }
+    }
+    // 提交事务
+    if (!db->EndTransaction()) {
         db->RollbackTransaction();
         return false;
     }
-    // 提交事务
-    db->EndTransaction();
+    removed.Prune(*this);
+    lock.unlock();
+    for (const auto &fileId : removed.ftrace) {
+        FullDb::MsprofFtraceImportService::Instance().Remove(fileId);
+    }
     return true;
 }
 
@@ -241,7 +290,7 @@ bool ProjectExplorerManager::DeleteProjectAndFilePath(
     std::vector<int64_t> projectIdList;
     std::vector<int64_t> needDeleteImportFileList;
     std::vector<int64_t> needDeleteParseFileIdList;
-    std::set<std::string> removedFtraceIds;
+    RemovedSources removed;
     for (auto &project : infos) {
         projectIdList.push_back(project.id);
         std::set<int64_t> selectedIds;
@@ -273,8 +322,8 @@ bool ProjectExplorerManager::DeleteProjectAndFilePath(
         }
         needDeleteParseFileIdList.insert(needDeleteParseFileIdList.end(), selectedIds.begin(), selectedIds.end());
         for (const auto &item : project.subParseFileInfo) {
-            if (selectedIds.count(item->id) != 0 && IsDerivedMsprofFtraceNode(item)) {
-                removedFtraceIds.insert(item->fileId);
+            if (selectedIds.count(item->id) != 0) {
+                removed.Collect(item);
             }
         }
     }
@@ -283,15 +332,17 @@ bool ProjectExplorerManager::DeleteProjectAndFilePath(
     if (!filePathList.empty() && needDeleteParseFileIdList.empty()) {
         return true;
     }
-    if (!needDeleteImportFileList.empty()) {
-        db->DeleteFileMenu(std::vector<std::string>{projectName}, needDeleteImportFileList);
-    }
-    if (!db->DeleteParsedFile(projectIdList, needDeleteParseFileIdList)) {
+    if (!db->StartTransaction()) {
         return false;
     }
-    ExcludeReferencedFtraceSources(*this, removedFtraceIds);
+    if ((!needDeleteImportFileList.empty() && !db->DeleteFileMenu({projectName}, needDeleteImportFileList)) ||
+        !db->DeleteParsedFile(projectIdList, needDeleteParseFileIdList) || !db->EndTransaction()) {
+        db->RollbackTransaction();
+        return false;
+    }
+    removed.Prune(*this);
     lock.unlock();
-    for (const auto &fileId : removedFtraceIds) {
+    for (const auto &fileId : removed.ftrace) {
         FullDb::MsprofFtraceImportService::Instance().Remove(fileId);
     }
     return true;
@@ -302,11 +353,6 @@ ProjectErrorType ProjectExplorerManager::CheckProjectConflict(
     if (projectName.empty() || filePath.empty()) {
         return ProjectErrorType::OTHER;
     }
-
-    std::pair<std::string, ParserType> parserType = ParserFactory::GetImportType(filePath);
-    ParserType allocType = parserType.second;
-    std::shared_ptr<ProjectParserBase> factory = ParserFactory::GetProjectParser(allocType);
-    ProjectTypeEnum projectTypeEnum = factory->GetProjectType(filePath);
 
     if (!InitSystemMemoryDb()) {
         Server::ServerLog::Error("Failed to open database. path:", systemMemoryDbPath);
@@ -326,22 +372,35 @@ ProjectErrorType ProjectExplorerManager::CheckProjectConflict(
     if (infos.empty()) {
         return ProjectErrorType::NO_ERRORS;
     }
-    if (infos[0].projectType < static_cast<int>(ProjectTypeEnum::DB) ||
-        infos[0].projectType > static_cast<int>(ProjectTypeEnum::OTHER)) {
-        Server::ServerLog::Error(
-            "Failed to cast project type. project type is: ", std::to_string(infos[0].projectType));
-        return ProjectErrorType::OTHER;
+    // Existing import compatibility rules compare against the first file. A mixed Nsight
+    // project must check every source so a report cannot bridge incompatible Ascend types.
+    const auto importTypes = ParserFactory::GetImportTypes(filePath);
+    std::vector<ProjectTypeEnum> projectTypes;
+    for (const auto type : importTypes) {
+        projectTypes.push_back(ParserFactory::GetProjectParser(type)->GetProjectType(filePath));
     }
-    if (infos[0].importType == "drag") {
-        return ProjectErrorType::PROJECT_NAME_CONFLICT;
-    }
-    ProjectTypeEnum existedProjectType = static_cast<ProjectTypeEnum>(infos[0].projectType);
-    if (IsFtraceProfilingCompatible(projectTypeEnum, filePath, existedProjectType, infos[0].fileName)) {
-        return ProjectErrorType::NO_ERRORS;
-    }
-    bool isConflict = isFileConflict(projectTypeEnum, existedProjectType);
-    if (isConflict) {
-        return ProjectErrorType::PROJECT_NAME_CONFLICT;
+    const bool mixedReport =
+        std::find(importTypes.begin(), importTypes.end(), ParserType::NSYS_REP) != importTypes.end() ||
+        std::any_of(infos.begin(), infos.end(),
+            [](const auto &entry) { return entry.projectType == static_cast<int>(ProjectTypeEnum::NSYS_REP); });
+    const size_t sourcesToCheck = mixedReport ? infos.size() : 1;
+    for (size_t index = 0; index < sourcesToCheck; ++index) {
+        const auto &existing = infos[index];
+        if (existing.projectType < static_cast<int>(ProjectTypeEnum::DB) ||
+            existing.projectType > static_cast<int>(ProjectTypeEnum::OTHER)) {
+            Server::ServerLog::Error("Invalid stored project type: ", existing.projectType);
+            return ProjectErrorType::OTHER;
+        }
+        if (existing.importType == "drag") {
+            return ProjectErrorType::PROJECT_NAME_CONFLICT;
+        }
+        const auto existingType = static_cast<ProjectTypeEnum>(existing.projectType);
+        if (std::any_of(projectTypes.begin(), projectTypes.end(), [&](ProjectTypeEnum type) {
+                return isFileConflict(type, existingType) && !IsNsysTimelineCompatible(type, existingType) &&
+                    !IsFtraceProfilingCompatible(type, filePath, existingType, existing.fileName);
+            })) {
+            return ProjectErrorType::PROJECT_NAME_CONFLICT;
+        }
     }
     return ProjectErrorType::NO_ERRORS;
 }
@@ -374,22 +433,14 @@ void ProjectExplorerManager::InitSystemMemoryDbPath(const std::string &filePath)
 }
 
 bool ProjectExplorerManager::IsClusterData(const std::string &projectName) {
-    std::vector<Global::ProjectExplorerInfo> projectExplorerInfo =
-        QueryProjectExplorer(projectName, std::vector<std::string>());
-    if (projectExplorerInfo.empty()) {
+    if (projectName.empty()) {
         return false;
     }
-    if (projectExplorerInfo[0].projectType < static_cast<int>(ProjectTypeEnum::DB) ||
-        projectExplorerInfo[0].projectType > static_cast<int>(ProjectTypeEnum::OTHER)) {
-        Server::ServerLog::Warn(
-            "Project type incorrect. project type is: ", std::to_string(projectExplorerInfo[0].projectType));
-        return false;
-    }
-    auto projectTypeEnum = static_cast<ProjectTypeEnum>(projectExplorerInfo[0].projectType);
-    if (projectTypeEnum == ProjectTypeEnum::TEXT_CLUSTER || projectTypeEnum == ProjectTypeEnum::DB_CLUSTER) {
-        return true;
-    }
-    return false;
+    const auto projects = QueryProjectExplorer(projectName, {});
+    return std::any_of(projects.begin(), projects.end(), [](const auto &project) {
+        const auto type = static_cast<ProjectTypeEnum>(project.projectType);
+        return type == ProjectTypeEnum::TEXT_CLUSTER || type == ProjectTypeEnum::DB_CLUSTER;
+    });
 }
 
 bool ProjectExplorerManager::ClearProjectExplorer(const std::vector<std::string> &projectNameList) {
@@ -398,29 +449,26 @@ bool ProjectExplorerManager::ClearProjectExplorer(const std::vector<std::string>
         Server::ServerLog::Warn("System db not init!");
         return true;
     }
-    std::set<std::string> removedFtraceIds;
-    if (!projectNameList.empty()) {
-        for (const auto &project : QueryProjectExplorer("", {})) {
+    RemovedSources removed;
+    std::vector<int64_t> projectIdList;
+    for (const auto &project : QueryProjectExplorer("", {})) {
+        if (!projectNameList.empty()) {
             if (std::find(projectNameList.begin(), projectNameList.end(), project.projectName) ==
                 projectNameList.end()) {
                 continue;
             }
-            for (const auto &file : project.subParseFileInfo) {
-                if (IsDerivedMsprofFtraceNode(file)) {
-                    removedFtraceIds.insert(file->fileId);
-                }
-            }
+            projectIdList.push_back(project.id);
+        }
+        for (const auto &file : project.subParseFileInfo) {
+            removed.Collect(file);
         }
     }
-    db->StartTransaction();
-    // 根据项目名获取对应的id,如果projectNameList为空，代表要清空所有内容，因此这里多个if条件可以减少一次sql查询
-    std::vector<int64_t> projectIdList;
-    if (!projectNameList.empty()) {
-        std::vector<ProjectExplorerInfo> projectInfos =
-            db->QueryProjectExplorerData(projectNameList, std::vector<std::string>{});
-        for (const auto &item : projectInfos) {
-            projectIdList.push_back(item.id);
-        }
+    // An empty ID filter means all rows in DeleteParsedFile.
+    if (!projectNameList.empty() && projectIdList.empty()) {
+        return db->DeleteFileMenu(projectNameList, {});
+    }
+    if (!db->StartTransaction()) {
+        return false;
     }
 
     // 删除两个表中对应的数据
@@ -431,13 +479,13 @@ bool ProjectExplorerManager::ClearProjectExplorer(const std::vector<std::string>
             Server::ServerLog::Error("Fail to commit project explorer cleanup.");
             return false;
         }
-        ExcludeReferencedFtraceSources(*this, removedFtraceIds);
+        removed.Prune(*this);
         lock.unlock();
         auto &ftrace = FullDb::MsprofFtraceImportService::Instance();
         if (projectNameList.empty()) {
             ftrace.Reset();
         } else {
-            for (const auto &fileId : removedFtraceIds) {
+            for (const auto &fileId : removed.ftrace) {
                 ftrace.Remove(fileId);
             }
         }
@@ -505,6 +553,13 @@ void ProjectExplorerManager::RebuildParseFileInfo(
     std::sort(parseFileInfos.begin(), parseFileInfos.end(),
         [](const auto &lh, const auto &rh) { return lh->type < rh->type; });
     std::for_each(parseFileInfos.begin(), parseFileInfos.end(), [&projectInfo](const auto &fileInfo) {
+        if (projectInfo.projectType == static_cast<int>(ProjectTypeEnum::NSYS_REP) &&
+            fileInfo->type == ParseFileType::RANK &&
+            projectInfo.GetSubParseFileInfo(projectInfo.fileName, ParseFileType::PROJECT)) {
+            fileInfo->curDirName = fileInfo->subId;
+            projectInfo.AddSubParseFileInfo(projectInfo.fileName, ParseFileType::PROJECT, fileInfo);
+            return;
+        }
         fileInfo->curDirName =
             IsDerivedMsprofFtraceNode(fileInfo) ? "Ftrace" : FileUtil::GetFileName(fileInfo->parseFilePath);
         projectInfo.AddSubParseFileInfo(fileInfo);
@@ -515,13 +570,11 @@ bool ProjectExplorerManager::IsTextMultiCluster(const std::string &projectName) 
     if (projectName.empty()) {
         return false;
     }
-    auto projectInfos = QueryProjectExplorer(projectName, {});
-    if (projectInfos.empty()) {
-        return false;
-    }
-    bool isText = projectInfos[0].projectType == static_cast<int>(ProjectTypeEnum::TEXT_CLUSTER);
-    bool isMultiCluster = projectInfos[0].GetClusterInfos().size() > 1;
-    return isText && isMultiCluster;
+    const auto projects = QueryProjectExplorer(projectName, {});
+    return std::any_of(projects.begin(), projects.end(), [](const auto &project) {
+        return project.projectType == static_cast<int>(ProjectTypeEnum::TEXT_CLUSTER) &&
+            project.GetClusterInfos().size() > 1;
+    });
 }
 
 bool ProjectExplorerManager::UpdateParseFileInfo(

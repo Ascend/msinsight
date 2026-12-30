@@ -12,6 +12,8 @@
     "Align to Start": "Align to Start",
     "Timestamp Offset": "Timestamp Offset",
     "Host Offset": "Host Offset",
+    "Report Offset": "Report Offset",
+    "noGpuActivities": "Only host thread activities are available for display in {{name}}.",
     "Device Offset": "Device Offset",
     "Slice Detail": "Slice Detail",
     "Slice List": "Slice List",
@@ -179,6 +181,7 @@
       "Duration(ms)": "Duration(ms)"
     },
     "systemView": {
+      "ChooseEventLane": "Right-click a timeline lane and choose Show in Events View to inspect its events.",
       "System View": "System View",
       "Stats System View": "Stats System View",
       "Expert System View": "Expert System View",
@@ -284,6 +287,7 @@
       }
     },
     "tableHead": {
+      "Lane": "Lane",
       "Name": "Name",
       "Type": "Type",
       "Time(%)": "Time(%)",
@@ -418,6 +422,7 @@
       "restoreBlockedByPinned": "one or more lanes are pinned",
       "restoreBlockedByIncomplete": "the automatically merged lane group is incomplete"
     },
+    "MergeNpuProfilingOnly": "Lane merging is only available for NPU Profiling data",
     "MergeStreamOnly": "Only Stream units can be merged",
     "InterceptedMaximum": "The loading time exceeds the maximum JS security value (5003 hours, 59 minutes, 58 seconds), and the system displays a message indicating that data has been intercepted.",
     "MergeInSameCardOnly": "Please select Stream units from the same card",

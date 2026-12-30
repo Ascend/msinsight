@@ -92,6 +92,28 @@ describe('jumpToUnitOperator', () => {
         (calculateDomainRange as jest.Mock).mockReturnValue([80, 140]);
     });
 
+    it.each(['TEXT', 'NSYS_ALL_STREAMS', undefined])('locates a %s physical result on its single-stream overview while retaining the source', metaType => {
+        const session = store.sessionStore.activeSession as Session;
+        const metadata = {
+            cardId: '0',
+            dbPath: 'trace.db',
+            processId: 'g:1:0:2',
+            metaType: 'NSYS_ALL_STREAMS',
+            threadId: 'all-streams',
+            nsysSourceThreadId: '3',
+        } as ThreadMetaData;
+        const target = new ThreadUnit(metadata) as InsightUnit;
+        jumpToUnitOperator({ ...OP_DETAIL, tid: '3', pid: metadata.processId as string, metaType });
+        expect(session.locateUnit?.target(target)).toBe(true);
+        for (const other of [{ dbPath: 'other.db' }, { cardId: '1' }, { processId: 'g:1:0:3' }, { nsysSourceThreadId: undefined }]) {
+            expect(session.locateUnit?.target(new ThreadUnit({ ...metadata, ...other }) as InsightUnit)).toBe(false);
+        }
+        session.locateUnit?.onSuccess(target);
+        expect(session.selectedDataUnit).toBe(target);
+        expect(session.selectedData).toMatchObject({ threadId: '3', processId: 'g:1:0:2', metaType: 'TEXT', id: '42' });
+        expect(session.foregroundTarget).toMatchObject({ tid: '3', pid: 'g:1:0:2', metaType: 'TEXT', id: '42' });
+    });
+
     it.each<{ metaType: string; offsetSide?: OffsetSide; expectedSide: OffsetSide; expectedStart: number }>([
         { metaType: 'TEXT', offsetSide: 'device', expectedSide: 'device', expectedStart: 50 },
         { metaType: 'TEXT', offsetSide: 'host', expectedSide: 'host', expectedStart: 90 },

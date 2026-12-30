@@ -40,6 +40,7 @@ import { updateDataScene } from '@/components/TabPane/Index';
 import { Session } from '@/entity/session';
 import { getMemSnapshotBootstrapState } from '../memSnapshotBootstrap';
 import { normalizeFilePath } from '../utils/filePath';
+import { hasOnlyNsysReports } from '../utils/nsysReports';
 import { updateSession } from '../connection/notificationHandler';
 import { errorCenter, RequestOptions, WsError } from '@insight/lib';
 import { getConnectHost, isVscodeEnv, setConnectRemoteFn } from '@/vscode-adapter';
@@ -102,7 +103,7 @@ export const addDataPath = async function(project: Project, action: ProjectActio
             projectAction: action,
             isConflict,
         };
-        const { body: result, error } = await importProject(params) as Response<ImportResultBody>;
+        const { body: result, result: succeeded, error } = await importProject(params) as Response<ImportResultBody>;
 
         if (error) {
             const { code, message } = error;
@@ -111,6 +112,9 @@ export const addDataPath = async function(project: Project, action: ProjectActio
 
         if (!result) {
             connector.send({ event: 'remote/reset', body: {}, target: 'plugin' }); // 由于发送时页签应该只有 时间线、内存、算子 存在，所以这个事件只能被这三个页签收到
+            return false;
+        }
+        if (succeeded === false) {
             return false;
         }
         const res = result;
@@ -138,7 +142,7 @@ export const addDataPath = async function(project: Project, action: ProjectActio
             body: { dataSource: transformTimelineDataSource(project), importResult: res, switchProject },
             target: 'plugin',
         }); // 由于发送时页签应该只有 时间线、内存、算子 存在，所以这个事件只能被这三个页签收到
-        afterImportProject(params, res);
+        afterImportProject(params, res, session);
         // Import may reset the session after early progress/completion. Restore only the selected file.
         if (pendingSnapshot && normalizeFilePath(snapshotFile) === normalizeFilePath(session.activeDataSource.selectedFilePath)) {
             updateSession(pendingSnapshot);
@@ -157,13 +161,14 @@ const transformTimelineDataSource = (project: Project): DataSource => {
  * 递归查找 rank 列表
  * @param children
  */
-const reduceImportRankInfoList = (children: ImportTreeInfo[] = []): Array<{ rankId: string; filePath: string }> => {
-    const reduceFunc = (item: ImportTreeInfo, depth: number): Array<{ rankId: string; filePath: string }> => {
+type ImportRank = Pick<ImportTreeInfo, 'filePath' | 'projectType'> & { rankId: string };
+const reduceImportRankInfoList = (children: ImportTreeInfo[] = []): ImportRank[] => {
+    const reduceFunc = (item: ImportTreeInfo, depth: number): ImportRank[] => {
         if (depth >= 5) { // 设置最大递归深度为 5
             return [];
         }
         if (item.type === 'RANK' || item.type === 'COMPUTE' || item.type === 'IPYNB') {
-            return [{ rankId: item.rankId ?? '', filePath: item.filePath }];
+            return [{ rankId: item.rankId ?? '', filePath: item.filePath, projectType: item.projectType }];
         } else {
             return item.children.flatMap((child) => reduceFunc(child, depth + 1));
         }
@@ -177,7 +182,7 @@ const reduceImportRankInfoList = (children: ImportTreeInfo[] = []): Array<{ rank
  * @param params 请求体
  * @param data 返回值
  */
-const afterImportProject = (params: ImportProjectParams, data: ImportResultBody): void => {
+const afterImportProject = (params: ImportProjectParams, data: ImportResultBody, session: Session): void => {
     try {
         const projectAction = params.projectAction as ProjectAction;
         const hasConflict = params.isConflict as boolean;
@@ -191,13 +196,20 @@ const afterImportProject = (params: ImportProjectParams, data: ImportResultBody)
             const subOfNotIE = data.children.filter(item => item.projectType !== ProjectType.IE);
             targetList = reduceImportRankInfoList(subOfNotIE);
         }
-        const selectedFilePath = params.selectedFilePath ?? targetList?.[0]?.filePath ?? '';
-        const selectedRankId = params.selectedRankId ?? targetList?.[0]?.rankId ?? '';
-        const selectedFileType: LayerType = params.selectedFileType ?? 'RANK'; // 此处暂时用 RANK，实际应该和 data.subdirectoryList[0] 中应该带有的类型相同
+        // Cluster and operator modules use this selection as their NPU request target.
+        const previous = session.activeDataSource;
+        const appendGpuOnly = projectAction === ProjectAction.ADD_FILE && !hasConflict && !data.reset &&
+            previous.projectName === projectName && previous.children?.length > 0 && hasOnlyNsysReports(data.children);
+        const firstTarget = targetList.find(rank => rank.projectType !== ProjectType.NSYS_REP) ?? targetList[0];
+        const selectedFilePath = params.selectedFilePath ?? (appendGpuOnly ? previous.selectedFilePath : firstTarget?.filePath) ?? '';
+        const selectedRankId = params.selectedRankId ?? (appendGpuOnly ? previous.selectedRankId : firstTarget?.rankId) ?? '';
+        const selectedFileType: LayerType = params.selectedFileType ?? (appendGpuOnly ? previous.selectedFileType : 'RANK');
         const children = data.children?.map((child) => transformFile(child, 0))
             ?.flat()?.filter((item) => item !== undefined) as FileOrDirectory[];
         // 更新场景
-        updateDataScene(data);
+        if (!appendGpuOnly) {
+            updateDataScene(data);
+        }
         // 更新rank信息
         updateRankMap(projectAction, projectName, importRankList);
         // 更新项目目录

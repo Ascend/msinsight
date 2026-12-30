@@ -23,6 +23,7 @@ MindStudio Insight支持导入性能数据文件，提供时间线视图、内�
 | 问题类型 | 推荐阅读路径                                                                                 |
 | --- |----------------------------------------------------------------------------------------|
 | 首次导入系统性能数据 | [数据说明](#数据说明) → [导入数据](../basic_operations.md#导入数据) → [时间线（Timeline）](timeline.md#timeline)        |
+| 查看GPU流水或对比NPU与GPU的执行耗时 | [导入和分析Nsight Systems报告](timeline.md#导入和分析nsight-systems报告) |
 | 单卡训练/推理性能慢 | [时间线（Timeline）](timeline.md#timeline) → [算子（Operator）](operator.md#operator) → [内存（Memory）](memory.md#memory)         |
 | 集群通信慢或存在快慢卡 | [新版集群概览（DB格式）](cluster_summary.md)或[旧版概览](summary.md#summary) → [通信（Communication）](communication.md#communication) → [时间线（Timeline）](timeline.md#timeline) |
 | 怀疑Host侧下发瓶颈 | [时间线（Timeline）](timeline.md#timeline) → [Host Bound问题分析案例](host_bound_case.md#host-bound-analysis-case)             |
@@ -32,7 +33,7 @@ MindStudio Insight支持导入性能数据文件，提供时间线视图、内�
 
 性能数据文件的采集方式请分别参见《性能调优工具指南》中的“PyTorch训练场景性能分析快速入门”、“TensorFlow训练场景性能分析快速入门”和“msprof采集通用命令”章节内容，以及《[MindSpore教程](https://www.mindspore.cn/tutorials/zh-CN/r2.7.0/index.html)》中的“调试调优 \> [Ascend性能调优](https://www.mindspore.cn/tutorials/zh-CN/r2.7.0/debug/profiler.html)”章节内容。
 
-性能数据分为单卡场景和集群场景，具体请参见[**表 1** 性能数据场景说明](#性能数据场景说明)。
+昇腾性能数据分为单卡场景和集群场景，具体请参见[**表 1** 性能数据场景说明](#性能数据场景说明)。
 
 **表 1** 性能数据场景说明<a id="性能数据场景说明"></a>
 
@@ -58,6 +59,7 @@ MindStudio Insight支持导入性能数据文件，提供时间线视图、内�
 - 支持profiling采集数据（.text格式和.db格式）与ftrace_tools转换的独立Ftrace数据（.json格式和.db格式）联合导入，先添加其中一个采集方式的数据工程，再从该工程中添加另一个采集方式的数据文件。
 - 支持随msprof profiling DB自动导入其中的Host Ftrace，无需额外转换或单独追加Ftrace文件。
 - 支持导入由PyTorch Profiler（基于msPTI + kineto插件）采集的NPU数据可视化展示，文件格式为`.pt.trace.json`。针对多卡场景，目前暂不支持将多个文件放入同一目录下批量导入，仅支持“单卡追加导入”，在已导入的单卡`.pt.trace.json`项目中追加导入其他卡的`.pt.trace.json`文件实现数据可视化。
+- 支持直接导入NVIDIA Nsight Systems采集的GPU性能报告（`.nsys-rep`）。报告仅在时间线（Timeline）中展示，可与昇腾Profiling数据联合导入并对齐查看，不支持设置为基线数据或对比数据。操作步骤和使用限制请参见[导入和分析Nsight Systems报告](timeline.md#导入和分析nsight-systems报告)。
 
 **采集配置与参数说明**
 

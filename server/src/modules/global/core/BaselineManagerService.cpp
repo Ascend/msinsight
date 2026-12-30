@@ -40,10 +40,15 @@ int64_t GetCompareDataType(int64_t projectType) {
     return projectType;
 }
 
-bool HasSingleCompareDataType(const std::vector<ProjectExplorerInfo> &projects) {
-    const auto projectType = GetCompareDataType(projects.front().projectType);
-    return std::all_of(projects.begin(), projects.end(),
-        [projectType](const auto &project) { return GetCompareDataType(project.projectType) == projectType; });
+bool IsComparisonSource(const ProjectExplorerInfo &project) {
+    return project.projectType != static_cast<int64_t>(ProjectTypeEnum::NSYS_REP);
+}
+
+bool HasSingleCompareDataType(const std::vector<ProjectExplorerInfo> &projects, int64_t selectedType) {
+    const auto projectType = GetCompareDataType(selectedType);
+    return std::all_of(projects.begin(), projects.end(), [projectType](const auto &project) {
+        return !IsComparisonSource(project) || GetCompareDataType(project.projectType) == projectType;
+    });
 }
 
 bool HasMemScopeData(const std::vector<ProjectExplorerInfo> &projects) {
@@ -129,7 +134,14 @@ bool BaselineManagerService::CheckIsSupportCompare(const std::vector<ProjectExpl
     }
 
     // 同类型数据追加导入会产生多条记录，记录数不代表数据类型数。
-    if (!HasSingleCompareDataType(baseline) || !HasSingleCompareDataType(cur)) {
+    // baseline.front() is the selected import. GPU reports can share a Timeline but not a baseline.
+    const auto current = std::find_if(cur.begin(), cur.end(), IsComparisonSource);
+    if (!IsComparisonSource(baseline.front()) || current == cur.end()) {
+        errorMsg = "Nsight reports support Timeline alignment only.";
+        return false;
+    }
+    if (!HasSingleCompareDataType(baseline, baseline.front().projectType) ||
+        !HasSingleCompareDataType(cur, current->projectType)) {
         errorMsg = "Multi data type sense not support compare yet.";
         return false;
     }
@@ -153,7 +165,7 @@ bool BaselineManagerService::CheckIsSupportCompare(const std::vector<ProjectExpl
         return false;
     }
 
-    auto curProjectTypeEnum = static_cast<ProjectTypeEnum>(cur[0].projectType);
+    auto curProjectTypeEnum = static_cast<ProjectTypeEnum>(current->projectType);
     if (!IsSupportCompareType(curProjectTypeEnum)) {
         errorMsg = "The current project type does not support comparison function.";
         return false;
@@ -202,10 +214,16 @@ bool BaselineManagerService::InitBaselineData(
         baselineInfo.errorMessage = "The baseline path does not exist in the project.";
         return true;
     }
-    if (std::find_if(baselineProject + 1, projectExplorerList.end(), matchesBaselinePath) !=
-        projectExplorerList.end()) {
-        baselineInfo.errorMessage = "The baseline path belongs to multiple imported records.";
-        return true;
+    // An NPU import can share its root with a Timeline-only Nsight report.
+    for (auto it = baselineProject + 1; it != projectExplorerList.end(); ++it) {
+        if (!IsComparisonSource(*it) || !matchesBaselinePath(*it)) {
+            continue;
+        }
+        if (IsComparisonSource(*baselineProject)) {
+            baselineInfo.errorMessage = "The baseline path belongs to multiple imported records.";
+            return true;
+        }
+        baselineProject = it;
     }
     // 将选中卡所属记录用于基线校验，同时保留全部记录检查混合类型。
     std::iter_swap(projectExplorerList.begin(), baselineProject);

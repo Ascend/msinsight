@@ -23,6 +23,7 @@
 #include <future>
 #include <map>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "ConstantDefs.h"
@@ -32,6 +33,7 @@
 #include "ImportArtifactStore.h"
 #include "ImportMemoryBudget.h"
 #include "LaneBlocks.h"
+#include "ParserStatusManager.h"
 #include "ServerLog.h"
 #include "TextTraceDatabase.h"
 
@@ -638,7 +640,49 @@ bool PersistTextLaneDepths(TextTraceDatabase &database, bool isPythonStack) {
     return !hasCurrentTrack || persistTrack();
 }
 
-bool PersistTextDepths(TextTraceDatabase &database) {
+bool PersistStreamingDepths(TextTraceDatabase &database, const std::string &rankId, bool hasPython) {
+    // New slice tables default to 0. Normalize older tables and retries in a sequential scan.
+    auto cancelled = [&rankId]() {
+        return ParserStatusManager::Instance().GetParserStatus(rankId) == ParserStatus::TERMINATE;
+    };
+    if (cancelled() || !database.ExecSql("UPDATE slice SET depth = 0 WHERE depth IS NOT 0")) {
+        return false;
+    }
+    // The existing (timestamp, end_time, track_id) index also contains id (rowid); SQLite
+    // reads this narrow covering index and only sorts timestamp ties, avoiding the args column.
+    std::string sql = "SELECT track_id, id, timestamp, end_time";
+    if (hasPython) {
+        sql += ", cat = 'python_function'";
+    }
+    auto query = database.CreatPreparedStatement(sql + " FROM slice ORDER BY timestamp, id");
+    auto update = database.CreatPreparedStatement("UPDATE slice SET depth = ? WHERE id = ?");
+    if (!query || !update) {
+        return false;
+    }
+    auto rows = query->ExecuteQuery();
+    if (!rows) {
+        return false;
+    }
+    std::unordered_map<uint64_t, LaneDepthAllocator> ordinaryTracks, pythonTracks;
+    uint64_t processed = 0;
+    while (rows->Next()) {
+        if (processed++ % 4096 == 0 && cancelled()) {
+            return false;
+        }
+        auto &tracks = hasPython && rows->GetUint64(4) != 0 ? pythonTracks : ordinaryTracks;
+        const int trackColumn = 0;
+        auto depth = tracks[rows->GetUint64(trackColumn)].Place(rows->GetUint64(2), rows->GetUint64(3));
+        if (depth != 0) {
+            update->Reset();
+            if (!update->Execute(depth, rows->GetUint64(1))) {
+                return false;
+            }
+        }
+    }
+    return rows->GetErrorCode() == SQLITE_DONE && !cancelled();
+}
+
+bool PersistTextDepths(TextTraceDatabase &database, const std::string &rankId, TextDepthLayout layout) {
     if (!database.ExecSql(
             "DROP TABLE IF EXISTS INSIGHT_IMPORT_TEXT_DEPTH; DROP TABLE IF EXISTS INSIGHT_IMPORT_TEXT_TIME")) {
         return false;
@@ -646,7 +690,22 @@ bool PersistTextDepths(TextTraceDatabase &database) {
     if (!database.CheckTableExist(TEXT_SLICE_TABLE)) {
         return true;
     }
-    return PersistTextLaneDepths(database, false) && PersistTextLaneDepths(database, true);
+    if (layout == TextDepthLayout::Plain) {
+        return PersistStreamingDepths(database, rankId, false);
+    }
+    auto probe = database.CreatPreparedStatement("SELECT EXISTS(SELECT 1 FROM slice WHERE group_id != ''), "
+                                                 "EXISTS(SELECT 1 FROM slice WHERE cat = 'python_function')");
+    auto rows = probe ? probe->ExecuteQuery() : nullptr;
+    if (!rows || !rows->Next()) {
+        return false;
+    }
+    const bool grouped = rows->GetUint64(static_cast<int>(0)) != 0;
+    const bool hasPython = rows->GetUint64(1) != 0;
+    rows.reset();
+    if (grouped) {
+        return PersistTextLaneDepths(database, false) && (!hasPython || PersistTextLaneDepths(database, true));
+    }
+    return PersistStreamingDepths(database, rankId, hasPython);
 }
 }
 
@@ -722,13 +781,13 @@ bool OperatorDepthPersistenceService::RunWithStatusAndTransaction(
 }
 
 bool OperatorDepthPersistenceService::CalculateAndPersistTextDepth(
-    TextTraceDatabase &database, const std::string &rankId) {
+    TextTraceDatabase &database, const std::string &rankId, TextDepthLayout layout) {
     if (!database.EnsureSliceGroupIdColumn()) {
         ServerLog::Error("Failed to prepare Text slice schema for operator depth. rankId: ", rankId);
         return false;
     }
-    return RunWithStatusAndTransaction(database, [&database, &rankId]() {
-        if (!PersistTextDepths(database)) {
+    return RunWithStatusAndTransaction(database, [&database, &rankId, layout]() {
+        if (!PersistTextDepths(database, rankId, layout)) {
             ServerLog::Error("Failed to persist Text operator depth. rankId: ", rankId);
             return false;
         }

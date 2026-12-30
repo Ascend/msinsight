@@ -19,6 +19,7 @@
 #include "TrackInfoManager.h"
 #include "TraceTime.h"
 #include "DataBaseManager.h"
+#include "NsysQuery.h"
 #include "PythonStackHelper.h"
 #include "QueryThreadTracesHandler.h"
 
@@ -40,7 +41,7 @@ bool QueryThreadTracesHandler::HandleRequest(std::unique_ptr<Protocol::Request> 
     std::unique_ptr<UnitThreadTracesResponse> responsePtr = std::make_unique<UnitThreadTracesResponse>();
     UnitThreadTracesResponse &response = *responsePtr.get();
     SetBaseResponse(request, response);
-    uint64_t minTimestamp = TraceTime::Instance().GetStartTime();
+    uint64_t minTimestamp = TraceTime::Instance().GetStartTime(request.params.cardId);
     std::string warnMsg;
     if (!request.params.CheckParams(minTimestamp, warnMsg)) {
         ServerLog::Warn(warnMsg);
@@ -62,6 +63,15 @@ bool QueryThreadTracesHandler::HandleRequest(std::unique_ptr<Protocol::Request> 
         SetTimelineError(ErrorCode::OVERLAP_ANALYSIS_PARSE_NOT_FINISH);
         SendResponse(std::move(responsePtr), false);
         return false;
+    }
+    if (request.params.metaType == NSYS_ALL_STREAMS || request.params.metaType == NSYS_GPU_NVTX) {
+        const bool ok = DataBaseManager::Instance().IsNsysReport(request.params.cardId) &&
+            QueryNsysStreamActivity(*database, request.params, minTimestamp, response.body);
+        if (!ok) {
+            SetTimelineError(ErrorCode::QUERY_THREAD_TRACES_FAILED);
+        }
+        SendResponse(std::move(responsePtr), ok);
+        return ok;
     }
     // 后续查询会自行借用连接，排序和绘制期间不额外占用校验连接。
     database.reset();

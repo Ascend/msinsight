@@ -26,6 +26,7 @@ import {
 } from '@/centralServer/websocket/defs';
 import type { CompareData } from '@/utils/Compare';
 import { SessionAction } from '@/utils/enum';
+import { getProfilingImportRoot, hasNsysReport } from '@/utils/nsysReports';
 import { deleteProjectDataPath } from '@/utils/Project';
 
 // Scene：数据场景：默认、集群、算子调优、Leaks、只trace.json文件
@@ -379,7 +380,16 @@ export class Session {
             }
             return '';
         };
-        return (selectedProject.selectedFileType === 'PROJECT' ? findFirstClusterPath : findClusterPath)(selectedProject.children, 0);
+        const path = (selectedProject.selectedFileType === 'PROJECT' ? findFirstClusterPath : findClusterPath)(selectedProject.children, 0);
+        if (path || !hasNsysReport(selectedProject.children)) {
+            return path;
+        }
+        // Selecting a report changes Timeline's target, but keeps the profiling cluster selected in Overview and Communication.
+        const current = this.clusterPageInfo.selectedClusterPath;
+        if (selectedProject.children.some(child => child.type === 'CLUSTER' && child.path === current)) {
+            return current;
+        }
+        return findFirstClusterPath(selectedProject.children, 0) || (getProfilingImportRoot(selectedProject) ?? '');
     }
 
     private getClusterInfoByPath(path: string): ClusterInfo | undefined {
@@ -391,7 +401,7 @@ export class Session {
             return;
         }
 
-        let clusterList = selectedProject.children.filter((child) => child.type === 'CLUSTER').map((child) => {
+        const clusterList = selectedProject.children.filter((child) => child.type === 'CLUSTER').map((child) => {
             const prev = this.getClusterInfoByPath(child.path);
             return {
                 name: child.name,
@@ -403,18 +413,20 @@ export class Session {
         let selectedClusterPath: string = this.getClusterPath(selectedProject);
         // 单集群场景
         if (clusterList.length === 0) {
-            // 当在项目中添加卡时，不会触发 session.reset(),所以clusterList是有值的，所以不需要更新
-            if (this.clusterPageInfo.clusterList.length !== 0) {
-                return;
+            if (!hasNsysReport(selectedProject.children)) {
+                // Preserve the existing single cluster when appending a profiling rank.
+                if (this.clusterPageInfo.clusterList.length !== 0) { return; }
+                selectedClusterPath = selectedProject.projectPath[0];
             }
-            const prev = this.getClusterInfoByPath(selectedProject.projectPath[0]);
-            clusterList = [{
-                name: selectedProject.projectName,
-                path: selectedProject.projectPath[0],
-                parsed: prev?.parsed ?? false,
-                durationParsed: prev?.durationParsed ?? false,
-            }];
-            selectedClusterPath = selectedProject.projectPath[0];
+            if (selectedClusterPath) {
+                const prev = this.getClusterInfoByPath(selectedClusterPath);
+                clusterList.push({
+                    name: selectedProject.projectName,
+                    path: selectedClusterPath,
+                    parsed: prev?.parsed ?? false,
+                    durationParsed: prev?.durationParsed ?? false,
+                });
+            }
         }
         this.clusterPageInfo.clusterList = clusterList;
         this.clusterPageInfo.selectedClusterPath = selectedClusterPath;

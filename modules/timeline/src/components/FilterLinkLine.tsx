@@ -30,7 +30,9 @@ import { action, runInAction } from 'mobx';
 import { type InsightUnit, type LinkLines, ProjectType } from '../entity/insight';
 import { buildSingleLinkLines, CardUnit, normalizeCategoryFlowEvent, ProcessUnit } from '../insight/units/AscendUnit';
 import { customDebounce } from '../utils/customDebounce';
+import { isGpuCard } from '../utils/cardCapabilities';
 import { getLinkLineColor, getTimeOffset } from '../insight/units/utils';
+import { resolveShiftedTimeRange } from '../insight/units/offset';
 import {
     CardMetaData,
     getCardFlowQueryDbPaths,
@@ -38,7 +40,6 @@ import {
     getCardFlowSourceDbPaths,
     type HostMetaData,
     ProcessMetaData,
-    ThreadMetaData,
 } from '../entity/data';
 import i18n from '@insight/lib/i18n';
 import { message, Spin } from 'antd';
@@ -46,7 +47,7 @@ import connector from '../connection/index';
 import { getUnitFlows } from '../api/request';
 import { FlowItem } from '../api/interface';
 import { isNotEmpty } from '@insight/lib';
-import { getTimeAnalysisFlowRanges, getTimeAnalysisRangeMetadataList, isTimeAnalysisRangeRestricted, type RangeMetadata } from '../utils/rangeMetadata';
+import { getTimeAnalysisFlowRanges, getSearchRangeMetadataList, isTimeAnalysisRangeRestricted, type RangeMetadata } from '../utils/rangeMetadata';
 
 const FilterContainer = styled.div`
     display: flex;
@@ -177,18 +178,6 @@ interface CategoryEvents {
 type FetchLinkLines = (session: Session) => Promise<CategoryEvents['flowDetailList']>;
 type UseFetchLinkLines = Map<string, FetchLinkLines>;
 
-const getLockRangeMetaList = (session: Session, cardId: string | undefined): any => {
-    return session.lockUnit.map(selectUnit => {
-        const { threadId, processId, metaType } = selectUnit?.metadata as ThreadMetaData ?? {};
-        return {
-            tid: threadId,
-            pid: processId,
-            metaType,
-            rankId: cardId,
-        };
-    });
-};
-
 interface QueryFlowLinesConfig extends Pick<ProcessMetaData, 'dataSource' | 'cardId' | 'dbPath'> {
     sourceDbPath?: string;
     isDbGraph?: boolean;
@@ -218,23 +207,13 @@ const fetchLinkLineForCard = async (viewedCardIdSet: Set<string>, session: Sessi
     if (!viewedCardIdSet.has(cardId)) {
         return [];
     }
-    const start = Math.floor(domainStart + timestampOffset);
-    const end = Math.ceil(domainEnd + timestampOffset);
-    const metadataList = getLockRangeMetaList(session, cardId);
-    const lockStartTime = session.lockRange === undefined ? 0 : Math.floor(session.lockRange[0] + timestampOffset);
-    const lockEndTime = session.lockRange === undefined ? 0 : Math.ceil(session.lockRange[1] + timestampOffset);
     const params = {
         rankId: cardId,
         dbPath,
-        startTime: start,
-        endTime: end,
         category,
         timePerPx,
         isSimulation: session.isSimulation,
         host,
-        metadataList,
-        lockStartTime,
-        lockEndTime,
     };
 
     try {
@@ -245,7 +224,12 @@ const fetchLinkLineForCard = async (viewedCardIdSet: Set<string>, session: Sessi
                 window.request(dataSource, { command: 'flow/categoryEvents', params: { ...params, ...queryRange } })));
             res = { flowDetailList: responses.flatMap(response => (response as CategoryEvents).flowDetailList) };
         } else {
-            res = await window.request(dataSource, { command: 'flow/categoryEvents', params });
+            const range = resolveShiftedTimeRange([domainStart, domainEnd], timestampOffset);
+            if (range.kind === 'empty') { return []; }
+            res = await window.request(dataSource, {
+                command: 'flow/categoryEvents',
+                params: { ...params, startTime: range.startTime, endTime: range.endTime, metadataList: [], lockStartTime: 0, lockEndTime: 0 },
+            });
         }
         return res.flowDetailList.map(data => ({
             ...normalizeCategoryFlowEvent(data, { rankId: cardId, dbPath: sourceDbPath }, config.isDbGraph),
@@ -315,8 +299,8 @@ const useFetchLinkLines = (displayCategories: string[], viewedCardIdSet: Set<str
                 const isTimeAnalysis = isTimeAnalysisRangeRestricted(session);
                 const timeAnalysisRange: [number, number] | undefined = isTimeAnalysis && session.timeAnalysisRange !== undefined
                     ? [session.timeAnalysisRange[0], session.timeAnalysisRange[1]]
-                    : undefined;
-                const rangeMetadata = isTimeAnalysis ? getTimeAnalysisRangeMetadataList(session) : [];
+                    : session.lockRange;
+                const rangeMetadata = getSearchRangeMetadataList(session);
                 let res: CategoryEvents['flowDetailList'] = [];
                 for (const unit of getCardUnits(session.units)) {
                     if (!unit.isExpanded) {
@@ -491,6 +475,13 @@ const LinkLineFilterBody = observer(({ session, isSuspend, checkedCategories, se
     let { categories: displayCategories, loading } = useGetCategories(session, isSuspend);
     const [inputValue, setInput] = React.useState<string>();
     const isEmptyData = displayCategories.length === 0;
+    const selectCategories: typeof setCheckedCategories = selection => {
+        // A slice click enables single-flow mode. An explicit category choice must take precedence.
+        if (session.units.some(isGpuCard)) {
+            runInAction(() => { session.drawLineMode = 'all'; });
+        }
+        setCheckedCategories(selection);
+    };
     const onInputChange = action((e: ChangeEvent<HTMLInputElement>): void => {
         const inputContent = e.target.value;
         const trimmedValue = inputContent.trim();
@@ -515,7 +506,7 @@ const LinkLineFilterBody = observer(({ session, isSuspend, checkedCategories, se
                             session={session}
                             category={category}
                             checkedCategories={checkedCategories}
-                            setCheckedCategories={setCheckedCategories}
+                            setCheckedCategories={selectCategories}
                         />)}
                 </FilterList>
                 {!isEmptyData && <FilterButtonLine>
@@ -529,7 +520,7 @@ const LinkLineFilterBody = observer(({ session, isSuspend, checkedCategories, se
                     }}>
                         {i18n.t('timeline:All')}
                     </Button>
-                    <Button onClick={((): void => setCheckedCategories([]))}>
+                    <Button onClick={((): void => selectCategories([]))}>
                         {i18n.t('timeline:None')}
                     </Button>
                 </FilterButtonLine>}

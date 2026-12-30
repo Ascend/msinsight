@@ -22,6 +22,7 @@
 #else
 #include <cstdlib>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <utime.h>
 #endif
 #include <filesystem>
@@ -84,6 +85,23 @@ TEST_F(GlobalHandlerTest, TestCheckProjectValidHandler) {
 }
 
 #ifndef _WIN32
+TEST_F(GlobalHandlerTest, NsightReportSizeLimitIgnoresExtensionCase) {
+    for (const std::string suffix : {".nsys-rep", ".NSYS-REP", ".NsYs-ReP"}) {
+        std::string path = (std::filesystem::temp_directory_path() / ("nsys-size-XXXXXX" + suffix)).string();
+        const int fd = mkstemps(path.data(), static_cast<int>(suffix.size()));
+        ASSERT_GE(fd, 0);
+        // A sparse file exercises the exact preflight limit without writing GiBs of test data.
+        const int resized = ftruncate(fd, Dic::MAX_FILE_SIZE_10G + 1);
+        close(fd);
+
+        const auto result = CheckProjectPaths({path});
+        EXPECT_EQ(unlink(path.c_str()), 0);
+        ASSERT_EQ(resized, 0);
+        ASSERT_TRUE(result.has_value()) << suffix;
+        EXPECT_EQ(result->error, ProjectErrorType::EXISTING_LARGE_FILES) << suffix;
+    }
+}
+
 TEST_F(GlobalHandlerTest, TestCheckProjectValidHandlerCollectsPathSecurityErrorsByLayer) {
     const std::string deleteFolderPath = Dic::FileUtil::SplicePath(
         Dic::FileUtil::GetCurrPath(), "../../../../test/data/check_project_valid_security_test");

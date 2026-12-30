@@ -46,6 +46,7 @@ enum class ParserType {
     TRITON_MEMORY = 9,
     DB_FTRACE = 10,
     PYTORCH_TRACE_JSON = 11,
+    NSYS_REP = 12,
     OTHER = 20
 };
 
@@ -59,6 +60,8 @@ inline std::string CastParserTypeToStr(ParserType type) {
         return "JSON";
     case ParserType::PYTORCH_TRACE_JSON:
         return "PYTORCH_TRACE_JSON";
+    case ParserType::NSYS_REP:
+        return "NSYS_REP";
     case ParserType::OTHER:
         return "OTHER";
     default:
@@ -82,6 +85,7 @@ enum class ProjectTypeEnum {
     TRITON = 12,
     DB_FTRACE = 13,
     PYTORCH_TRACE = 14,
+    NSYS_REP = 15,
     OTHER = 100
 };
 
@@ -108,7 +112,7 @@ static inline bool IsSupportCompareType(ProjectTypeEnum projectTypeEnum) {
 inline std::unordered_map<ProjectTypeEnum, uint8_t> projectTypeGroup = {{ProjectTypeEnum::DB, 1},
     {ProjectTypeEnum::TEXT_CLUSTER, 2}, {ProjectTypeEnum::SIMULATION, 3}, {ProjectTypeEnum::TRACE, 2},
     {ProjectTypeEnum::DB_CLUSTER, 1}, {ProjectTypeEnum::DB_NPUMONITOR, 1}, {ProjectTypeEnum::DB_FTRACE, 1},
-    {ProjectTypeEnum::PYTORCH_TRACE, 4}};
+    {ProjectTypeEnum::PYTORCH_TRACE, 4}, {ProjectTypeEnum::NSYS_REP, 5}};
 
 static inline ParserType coverProjectTypeToParserType(ProjectTypeEnum projectTypeEnum) {
     switch (projectTypeEnum) {
@@ -134,6 +138,8 @@ static inline ParserType coverProjectTypeToParserType(ProjectTypeEnum projectTyp
         return ParserType::DB_FTRACE;
     case ProjectTypeEnum::PYTORCH_TRACE:
         return ParserType::PYTORCH_TRACE_JSON;
+    case ProjectTypeEnum::NSYS_REP:
+        return ParserType::NSYS_REP;
     default:
         return ParserType::JSON;
     }
@@ -149,11 +155,28 @@ static inline bool isFileConflict(ProjectTypeEnum oldProjectType, ProjectTypeEnu
     return true;
 }
 
+// A shared Timeline can display independent Nsight and Ascend clocks. Project-level baseline
+// compatibility remains governed by IsComparable and the original type groups.
+inline bool IsNsysTimelineCompatible(ProjectTypeEnum left, ProjectTypeEnum right) {
+    if (left != ProjectTypeEnum::NSYS_REP && right != ProjectTypeEnum::NSYS_REP) {
+        return false;
+    }
+    const auto other = left == ProjectTypeEnum::NSYS_REP ? right : left;
+    return other == ProjectTypeEnum::DB || other == ProjectTypeEnum::DB_CLUSTER || other == ProjectTypeEnum::TRACE ||
+        other == ProjectTypeEnum::TEXT_CLUSTER;
+}
+
 static inline bool IsComparable(const ProjectTypeEnum &baselineProjectType, const ProjectTypeEnum &curProjectType) {
     if (baselineProjectType == curProjectType) {
         return true;
     }
     return !isFileConflict(baselineProjectType, curProjectType);
+}
+
+enum class ClockDomain { Epoch, Relative };
+
+inline ClockDomain GetClockDomain(ProjectTypeEnum sourceType) {
+    return sourceType == ProjectTypeEnum::NSYS_REP ? ClockDomain::Relative : ClockDomain::Epoch;
 }
 
 struct RankInfo {

@@ -31,6 +31,7 @@
 #include "ImportMemoryBudget.h"
 #include "OperatorDepthPersistenceService.h"
 #include "LaneBlocks.h"
+#include "ParserStatusManager.h"
 #include "TraceDatabaseHelper.h"
 #include "TextTraceDatabase.h"
 
@@ -487,6 +488,46 @@ TEST(OperatorDepthPersistenceServiceTest, TextSecondRunSkipsFinishedDepth) {
     ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistTextDepth(database, "0"));
 
     EXPECT_EQ(QueryTextDepth(db, 1), 42);
+}
+
+TEST(OperatorDepthPersistenceServiceTest, NsysStreamingMatchesTextDepthForTiesAndInterleavedTracks) {
+    std::recursive_mutex mutex;
+    TestTextDatabase database(mutex);
+    auto *db = OpenInMemoryDatabase();
+    database.SetDbPtr(db);
+    CreateTextSliceTable(database);
+    ASSERT_TRUE(database.ExecSql("INSERT INTO slice(id,track_id,timestamp,end_time,depth) VALUES "
+                                 "(1,3,0,8,0),(2,3,0,2,NULL),(3,4,0,2,0),(4,3,1,1,0),(5,3,2,6,0),"
+                                 "(6,4,2,6,NULL),(7,3,6,12,8),(8,3,8,8,0),(9,3,8,9,0),(10,3,12,11,0);"
+                                 "UPDATE slice SET group_id = 'one' WHERE id = 3;"
+                                 "CREATE INDEX depth_test_time ON slice(timestamp,end_time,track_id);"));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistTextDepth(database, "0"));
+    ASSERT_TRUE(database.ExecSql("CREATE TEMP TABLE expected AS SELECT id,depth FROM slice;"
+                                 "UPDATE slice SET group_id = NULL WHERE id = 3;"));
+    ASSERT_TRUE(database.UpdateValueIntoStatusInfoTable(OPERATOR_DEPTH, NOT_FINISH_STATUS));
+    ASSERT_TRUE(
+        database.ExecSql("UPDATE slice SET depth=CASE WHEN id IN (2,6) THEN NULL WHEN id=7 THEN 8 ELSE 0 END;"
+                         "CREATE TRIGGER forbid_noop BEFORE UPDATE OF depth ON slice WHEN OLD.depth=0 AND NEW.depth=0 "
+                         "BEGIN SELECT RAISE(ABORT,'redundant depth write'); END;"));
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistTextDepth(database, "nsys:stream-ut"));
+    EXPECT_EQ(QueryRowCount(db, "slice JOIN expected USING(id) WHERE slice.depth IS NOT expected.depth"), 0U);
+}
+
+TEST(OperatorDepthPersistenceServiceTest, NsysCancellationRollsBackDepthAndAllowsRetry) {
+    std::recursive_mutex mutex;
+    TestTextDatabase database(mutex);
+    auto *db = OpenInMemoryDatabase();
+    database.SetDbPtr(db);
+    CreateTextSliceTable(database);
+    InsertTextSlice(database, 1, 1, 5, 1);
+    const std::string rank = "nsys:cancel-depth-ut";
+    auto &status = ParserStatusManager::Instance();
+    status.SetParserStatus(rank, ParserStatus::TERMINATE);
+    EXPECT_FALSE(OperatorDepthPersistenceService::CalculateAndPersistTextDepth(database, rank));
+    EXPECT_EQ(QueryTextDepth(db, 1), 99U);
+    status.ClearParserStatus(rank);
+    ASSERT_TRUE(OperatorDepthPersistenceService::CalculateAndPersistTextDepth(database, rank));
+    EXPECT_EQ(QueryTextDepth(db, 1), 0U);
 }
 
 TEST(OperatorDepthPersistenceServiceTest, TaskSummaryReusesDepthAndFallsBackForAmbiguousModels) {

@@ -21,6 +21,7 @@ import { runInAction } from 'mobx';
 import type { Session } from '../entity/session';
 import type { CardMetaData, ThreadMetaData } from '../entity/data';
 import { ProjectType } from '../entity/insight';
+import { isNsysDisplayRow } from '../utils/cardCapabilities';
 
 const isEventMenuVisible = (session: Session): boolean => {
     // 必须只选中一个才能显示“跳转数据窗口事件视图”菜单项
@@ -28,7 +29,7 @@ const isEventMenuVisible = (session: Session): boolean => {
         return false;
     }
     const selectUnit = session.selectedUnits[0];
-    if (selectUnit === undefined || session.isSimulation) {
+    if (selectUnit === undefined || session.isSimulation || isNsysDisplayRow(selectUnit.metadata.metaType)) {
         return false;
     }
     if (['DPU', 'PMU_COUNTER'].includes((selectUnit.metadata as Partial<ThreadMetaData>).metaType ?? '')) {

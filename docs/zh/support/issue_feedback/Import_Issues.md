@@ -141,17 +141,17 @@ NPU无算子信息展示：
 
 ---
 
-## MindStudio Insight 如何查看GPU采集的profile的内存信息
+## 如何查看Nsight Systems报告中的GPU内存事件
 
 ### 问题描述
 
-希望查看GPU采集的内存数据
+导入`.nsys-rep`报告后，为什么可以看到内存拷贝事件，却看不到GPU显存占用曲线？
 
 ### 解决方法
 
-2025年 Insight 8 的版本，内存页签需要的数据文件是 memory_record.csv, npu_module_mem.csv, static_op_mem.csv 和 operator_memory.csv 文件。
+导入Nsight Systems报告（`.nsys-rep`）后，可在时间线（Timeline）中展开“CUDA Hardware”下的Stream泳道，查看内存拷贝（Memcpy）和内存填充（Memset）事件。单击事件色块可查看耗时等详情，具体操作请参见[导入和分析Nsight Systems报告](../../user_guide/system_tuning/timeline.md#导入和分析nsight-systems报告)。
 
-GPU 应该没有这些数据生成，因此不能查看 GPU 采集的内存数据。
+该报告不支持在内存（Memory）页签查看GPU显存占用曲线或分析显存分配与释放情况。
 
 ---
 

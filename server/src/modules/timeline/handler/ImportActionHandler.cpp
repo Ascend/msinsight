@@ -24,6 +24,7 @@
 #include "TimeUtil.h"
 #include "ClusterFileParser.h"
 #include "ProjectParserFactory.h"
+#include "ProjectParserNsys.h"
 #include "ProjectAnalyze.h"
 #include "BaselineManagerService.h"
 #include "ParserIE.h"
@@ -48,9 +49,6 @@ bool ImportActionHandler::HandleRequest(std::unique_ptr<Protocol::Request> reque
         SendResponse(std::move(responsePtr), false);
         return false;
     }
-    // 清理当前的基线缓存
-    BaselineManagerService::ResetBaseline(true);
-    ParserStatusManager::Instance().ResetParse();
     if (request.params.projectAction == ProjectActionEnum::ADD_FILE) {
         // ConvertToRealPath 调用 FileUtil::ConvertToRealPath 方法，其中 FileUtil::CheckDirValid 已做软链接检查
         if (!request.params.ConvertToRealPath(warnMsg)) {
@@ -110,50 +108,57 @@ bool ImportActionHandler::TransferProject(ImportActionRequest &request) {
         SetTimelineError(ErrorCode::PROJECT_TYPE_INVALID);
         return false;
     }
-    auto response = std::make_unique<ImportActionResponse>();
-    response->body.reset = IsNeedReset(request);
-    if (response->body.reset) {
-        ParserFactory::Reset();
-        // 解析器Reset过程中需要把条件变量设置为true，所以结束后需要复位
-        ParserStatusManager::Instance().ResetParse();
+    std::vector<ParserType> types;
+    for (const auto &project : projectExplorerInfo) {
+        types.emplace_back(coverProjectTypeToParserType(static_cast<ProjectTypeEnum>(project.projectType)));
     }
-    std::for_each(projectExplorerInfo.begin(), projectExplorerInfo.end(), [&request, &response](const auto &project) {
-        auto projectEnum = static_cast<ProjectTypeEnum>(project.projectType);
-        ParserType parserType = coverProjectTypeToParserType(projectEnum);
-        auto parser = ParserFactory::GetProjectParser(parserType);
-        parser->Parser({project}, request, *response);
-    });
-    ProjectParserBase::SendImportActionRes(std::move(response));
-    ParserStatusManager::Instance().NotifyStartParse();
-    return true;
+    return ParseProjects(request, projectExplorerInfo, types);
 }
 
 bool ImportActionHandler::ImportFile(ImportActionRequest &request, std::string &warnMsg) {
     // 如果入参的文件内容不为空，则通过文件判断文件类型获取工厂
     std::string importPath = request.params.path[0];
     auto parserList = GetParserTypeList(importPath);
-    // 联合导入，将不同类型的数据视为多个工程，降低改动成本
-    auto response = std::make_unique<ImportActionResponse>();
-    response->body.reset = IsNeedReset(request);
-    if (response->body.reset) {
-        ParserFactory::Reset();
-        // 解析器Reset过程中需要把条件变量设置为true，所以结束后需要复位
-        ParserStatusManager::Instance().ResetParse();
-    }
-    auto invalid = std::all_of(parserList.begin(), parserList.end(), [&request, &warnMsg, &response](ParserType type) {
+    std::vector<Global::ProjectExplorerInfo> projects;
+    for (const auto type : parserList) {
         auto project = BuildProjectInfo(type, request, warnMsg);
         if (!project) {
             return false;
         }
-        auto parser = ParserFactory::GetProjectParser(type);
-        if (parser) {
-            parser->Parser({project.value()}, request, *response);
+        projects.emplace_back(std::move(*project));
+    }
+    return ParseProjects(request, projects, parserList);
+}
+
+bool ImportActionHandler::ParseProjects(ImportActionRequest &request, const std::vector<ProjectExplorerInfo> &projects,
+    const std::vector<ParserType> &types) {
+    const bool reset = IsNeedReset(request);
+    const bool hasNsys = std::find(types.begin(), types.end(), ParserType::NSYS_REP) != types.end();
+    auto completion = hasNsys ? std::make_shared<std::atomic_bool>(false) : nullptr;
+    std::vector<std::shared_ptr<ProjectParserBase>> parsers;
+    for (size_t i = 0; i < types.size(); ++i) {
+        auto parser = ParserFactory::GetProjectParser(types[i]);
+        if (types[i] == ParserType::NSYS_REP &&
+            !std::static_pointer_cast<ProjectParserNsys>(parser)->Prepare({projects[i]}, !reset)) {
+            return false;
         }
-        return true;
-    });
-    if (!invalid) {
-        ServerLog::Warn("There is error occur when import");
+        parser->SetImportCompletion(completion);
+        parsers.push_back(std::move(parser));
+    }
+    // Until all report workers are ready, the old project and its running ranks are untouched.
+    if (request.params.projectAction == ProjectActionEnum::ADD_FILE &&
+        !Global::ProjectExplorerManager::Instance().SaveProjectExplorers(projects, request.params.isConflict)) {
         return false;
+    }
+    BaselineManagerService::ResetBaseline(true);
+    if (reset) {
+        ParserFactory::Reset();
+    }
+    ParserStatusManager::Instance().ResetParse();
+    auto response = std::make_unique<ImportActionResponse>();
+    response->body.reset = reset;
+    for (size_t i = 0; i < projects.size(); ++i) {
+        parsers[i]->Parser({projects[i]}, request, *response);
     }
     ProjectParserBase::SendImportActionRes(std::move(response));
     ParserStatusManager::Instance().NotifyStartParse();
@@ -167,12 +172,12 @@ std::vector<ParserType> ImportActionHandler::GetParserTypeList(const std::string
     if (existIE) {
         result.emplace_back(ParserType::IE);
     }
-    std::pair<std::string, ParserType> parserType = ParserFactory::GetImportType(importPath);
+    auto parserTypes = ParserFactory::GetImportTypes(importPath);
     // 只有IE文件时
-    if (parserType.second == ParserType::OTHER && existIE) {
+    if (parserTypes.front() == ParserType::OTHER && existIE) {
         return result;
     }
-    result.emplace_back(parserType.second);
+    result.insert(result.end(), parserTypes.begin(), parserTypes.end());
     // 对 result 根据 ParserType 的大小进行排序，保证 DB JSON 这种集群数据先于 IE 数据解析
     // 从而保证前端切换项目时，选中的第一个子项是集群而不是 IE 数据
     // C++ 中的枚举（enum\enum class）默认支持 < 运算符
@@ -190,7 +195,7 @@ std::optional<ProjectExplorerInfo> ImportActionHandler::BuildProjectInfo(
     std::vector<std::string> tempFiles = projectParser->GetParseFileByImportFile(importPath, warnMsg);
     // PT Trace解析器使用空列表表示拒绝多PT文件或PT与普通Trace混合导入。
     // 此处仅限定PT Trace类型，避免改变其他解析器既有的空列表语义。
-    if (allocType == ParserType::PYTORCH_TRACE_JSON && tempFiles.empty()) {
+    if ((allocType == ParserType::PYTORCH_TRACE_JSON || allocType == ParserType::NSYS_REP) && tempFiles.empty()) {
         ModuleRequestHandler::SetRequestContextError(
             {.code = static_cast<int>(Dic::Common::ErrorCode::IMPORT_FILE_OTHER_TYPE), .message = warnMsg});
         return std::nullopt;
@@ -209,9 +214,6 @@ std::optional<ProjectExplorerInfo> ImportActionHandler::BuildProjectInfo(
     project.importType = "import";
     project.accessTime = TimeUtil::Instance().NowStr();
     ProjectAnalyze::Instance().ProjectExportInfoBuild(allocType, parseFileList, project);
-    if (!Global::ProjectExplorerManager::Instance().SaveProjectExplorer({project}, request.params.isConflict)) {
-        return std::nullopt;
-    }
     LogIfFileNotExist(project);
     return project;
 }

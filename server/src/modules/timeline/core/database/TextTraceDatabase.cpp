@@ -25,6 +25,8 @@
 #include "AICoreFreqRange.h"
 #include "TrackInfoManager.h"
 #include "FullDbEnumUtil.h"
+#include "DataBaseManager.h"
+#include "NsysQuery.h"
 #include "TextTraceDatabase.h"
 #include "FileUtil.h"
 #include <type_traits>
@@ -341,7 +343,7 @@ bool TextTraceDatabase::DropTable() {
     std::unique_lock<std::recursive_mutex> lock(mutex);
     if (!UpdateParseStatus(NOT_FINISH_STATUS) || !ImportArtifactStore::Reset(*this) ||
         !DropSomeTables({sliceTable, threadTable, processTable, flowTable, counterTable,
-            "trace_task_summary", "trace_irq_detail"})) {
+            "trace_task_summary", "trace_irq_detail", "nsys_track_meta", "nsys_strings", "nsys_details"})) {
         return false;
     }
     for (const auto &unit : FTRACE_STATUS_LIST) {
@@ -824,6 +826,9 @@ std::unique_ptr<SqlitePreparedStatement> TextTraceDatabase::GetCounterStmt(uint6
 
 bool TextTraceDatabase::QueryThreadTracesSummary(const Protocol::UnitThreadTracesSummaryParams &requestParams,
     Protocol::UnitThreadTracesSummaryBody &responseBody, uint64_t minTimestamp) {
+    if (requestParams.metaType == "NSYS_GROUP" || requestParams.metaType == "NSYS_GPU") {
+        return QueryNsysGroupSummary(*this, requestParams, minTimestamp, responseBody);
+    }
     if (IsMetricsUnit(requestParams.processId, requestParams.metaType)) {
         return true;
     }
@@ -852,6 +857,9 @@ bool TextTraceDatabase::QueryThreadTracesSummary(const Protocol::UnitThreadTrace
 
 bool TextTraceDatabase::QueryThreads(const Protocol::UnitThreadsParams &requestParams,
     Protocol::UnitThreadsBody &responseBody, uint64_t minTimestamp, const std::vector<uint64_t> &trackIdList) {
+    if (HasNsysSelection(requestParams.metadataList) && DataBaseManager::Instance().IsNsysReport(requestParams.rankId)) {
+        return QueryNsysSelectedThreads(*this, requestParams, minTimestamp, responseBody);
+    }
     std::vector<CompeteSliceDomain> competeSliceVec;
     std::map<std::string, uint64_t> selfTimeKeyValue;
     SliceQuery sliceQuery;
@@ -944,6 +952,9 @@ std::map<uint64_t, std::pair<std::string, std::string>> TextTraceDatabase::Query
 
 bool TextTraceDatabase::QueryUnitFlows(const Protocol::UnitFlowsParams &requestParams,
     Protocol::UnitFlowsBody &responseBody, uint64_t minTimestamp, uint64_t trackId) {
+    if (DataBaseManager::Instance().IsNsysReport(requestParams.rankId)) {
+        return QueryNsysSliceFlows(*this, requestParams, minTimestamp, responseBody);
+    }
     if (requestParams.isSimulation) {
         QuerySimulationUintFlows(requestParams, responseBody, minTimestamp);
         return true;
@@ -1154,6 +1165,9 @@ std::vector<SimpleSlice> TextTraceDatabase::QuerySimpleSliceByFlagAndTrackId(
 
 bool TextTraceDatabase::QueryUnitsMetadata(
     const std::string &fileId, std::vector<std::unique_ptr<Protocol::UnitTrack>> &metaData) {
+    if (CheckTableExist("nsys_track_meta")) {
+        return QueryNsysTrackTree(*this, fileId, metaData);
+    }
     std::map<uint64_t, uint32_t> ordinaryDepths;
     std::unique_lock<std::recursive_mutex> lock(mutex);
     const auto depthQuery = [&](const std::string &name, const std::string &summary, const std::string &source) {
@@ -1385,6 +1399,8 @@ void TextTraceDatabase::AddThreadTrack(const std::string &fileId,
 
 std::vector<Process> TextTraceDatabase::QueryAllProcess() {
     std::vector<Process> res;
+    const bool verbatim = TraceTime::Instance().GetIsSimulation() ||
+        (CheckTableExist("status_info") && CheckValueFromStatusInfoTable("process_title_verbatim", "1"));
     std::string sql = "SELECT pid, process_name, label, process_sort_index, parentPid FROM process ORDER BY "
                       "process_sort_index ASC, process_name ASC";
     auto stmt = CreatPreparedStatement(sql);
@@ -1400,15 +1416,9 @@ std::vector<Process> TextTraceDatabase::QueryAllProcess() {
     while (resultSet->Next()) {
         Process process;
         process.pid = resultSet->GetString("pid");
-        if (TraceTime::Instance().GetIsSimulation()) {
-            process.name = resultSet->GetString("process_name");
-        } else {
-            std::string processName = resultSet->GetString("process_name");
-            if (processName != process.pid) {
-                process.name = resultSet->GetString("process_name") + " (" + process.pid + ")";
-            } else {
-                process.name = process.pid;
-            }
+        process.name = resultSet->GetString("process_name");
+        if (!verbatim && process.name != process.pid) {
+            process.name += " (" + process.pid + ")";
         }
         process.label = resultSet->GetString("label");
         process.sortIndex = resultSet->GetUint32("process_sort_index");
@@ -1627,6 +1637,9 @@ uint32_t TextTraceDatabase::SearchSliceNameCount(const Protocol::SearchCountPara
 
 uint32_t TextTraceDatabase::SearchSliceNameCount(
     const Protocol::SearchCountParams &params, const std::vector<TrackQuery> &trackQuery) {
+    if (HasNsysSearchSelection(params.rankId, trackQuery)) {
+        return CountNsysSearchSlices(*this, params, trackQuery);
+    }
     uint32_t result = 0;
     if (trackQuery.empty() && !params.metadataList.empty()) {
         return result;
@@ -1708,6 +1721,9 @@ bool TextTraceDatabase::SearchSliceNameWithOutLock(const Protocol::SearchSlicePa
 
 bool TextTraceDatabase::SearchSliceName(const Protocol::SearchSliceParams &params, int index, uint64_t minTimestamp,
     Protocol::SearchSliceBody &responseBody, const std::vector<TrackQuery> &trackQuery) {
+    if (HasNsysSearchSelection(params.rankId, trackQuery)) {
+        return FindNsysSearchSlice(*this, params, trackQuery, index, minTimestamp, responseBody);
+    }
     if (std::empty(trackQuery)) {
         return SearchSliceNameWithOutLock(params, index, minTimestamp, responseBody);
     }
@@ -1826,7 +1842,9 @@ bool TextTraceDatabase::QueryTextSlicesByName(const std::string &sliceName, cons
 }
 
 bool TextTraceDatabase::QueryFlowCategoryList(std::vector<std::string> &categories, const std::string &rankId) {
-    std::string sql = "SELECT cat FROM flow GROUP BY cat";
+    // A report has only async_gpu edges, or no edges at all.
+    std::string sql = DataBaseManager::Instance().IsNsysReport(rankId) ? "SELECT cat FROM flow LIMIT 1"
+                                                                       : "SELECT cat FROM flow GROUP BY cat";
     auto stmt = CreatPreparedStatement(sql);
     if (stmt == nullptr) {
         ServerLog::Error("Query flow category list failed!.");
@@ -2381,13 +2399,9 @@ bool TextTraceDatabase::QueryCommunicationKernelInfo(
         uint64_t id = resultSet->GetUint64("id");
         trackId = resultSet->GetUint64("track_id");
         uint64_t startTime = resultSet->GetUint64("timestamp");
-        SliceQuery sliceQuery;
-        sliceQuery.rankId = rankId;
-        sliceQuery.trackId = trackId;
         body.id = std::to_string(id);
-        body.startTime = startTime > Timeline::TraceTime::Instance().GetStartTime()
-            ? startTime - Timeline::TraceTime::Instance().GetStartTime()
-            : startTime;
+        const auto origin = TraceTime::Instance().GetStartTime(rankId);
+        body.startTime = startTime >= origin ? startTime - origin : startTime;
     }
     const OneKernelData &data = QueryKernelTid(trackId);
     body.threadId = data.threadId;
@@ -2461,6 +2475,10 @@ OneKernelData TextTraceDatabase::QueryKernelTid(const uint64_t trackId) {
 
 bool TextTraceDatabase::QueryThreadSameOperatorsDetails(const Protocol::UnitThreadsOperatorsParams &requestParams,
     Protocol::UnitThreadsOperatorsBody &responseBody, uint64_t minTimestamp, const std::vector<uint64_t> &trackIdList) {
+    if (HasNsysSelection(requestParams.selectionMetadataList) &&
+        DataBaseManager::Instance().IsNsysReport(requestParams.rankId)) {
+        return QueryNsysSelectedOperators(*this, requestParams, minTimestamp, responseBody);
+    }
     uint64_t startTime = requestParams.startTime + minTimestamp;
     uint64_t endTime = requestParams.endTime + minTimestamp;
     std::string pythonFunctionFilterSql = GetTextPythonFunctionFilterSql(requestParams.isPythonStack);
@@ -2620,6 +2638,9 @@ bool TextTraceDatabase::HasFinishedParseLastTime(const std::string &statuInfo) {
 
 bool TextTraceDatabase::SearchAllSlicesDetails(const Protocol::SearchAllSliceParams &params,
     Protocol::SearchAllSlicesBody &body, uint64_t minTimestamp, const std::vector<TrackQuery> &trackQueryVec) {
+    if (HasNsysSearchSelection(params.rankId, trackQueryVec)) {
+        return ListNsysSearchSlices(*this, params, trackQueryVec, minTimestamp, body);
+    }
     if (!params.metadataList.empty() && trackQueryVec.empty()) {
         body.currentPage = params.current;
         body.pageSize = params.pageSize;

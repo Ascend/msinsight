@@ -33,6 +33,6 @@ export function supportsModernCluster(context: ClusterDataContext): boolean {
     if (clusters.length && !cluster) { return false; }
     const isDb = (type?: ProjectType): boolean => type === ProjectType.DB || type === ProjectType.DB_CLUSTER;
     if (cluster?.projectType !== undefined) { return isDb(cluster.projectType); }
-    const ranks = (cluster?.children ?? children).filter(child => child.type === 'RANK');
+    const ranks = (cluster?.children ?? children).filter(child => child.type === 'RANK' && child.projectType !== ProjectType.NSYS_REP);
     return ranks.length > 0 && ranks.every(rank => isDb(rank.projectType));
 }

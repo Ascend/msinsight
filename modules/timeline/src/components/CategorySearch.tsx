@@ -29,11 +29,11 @@ import type { SvgType } from './base/rc-table/types';
 import { action, runInAction } from 'mobx';
 import { useTranslation } from 'react-i18next';
 import { LeftOutlined, RightOutlined } from '@ant-design/icons';
-import { getCardSourceDbPaths, type ProcessMetaData, type SliceData, type ThreadMetaData } from '../entity/data';
-import { getTimeOffset } from '../insight/units/utils';
+import { getCardSourceDbPaths, type SliceData } from '../entity/data';
+import { isGpuCard } from '../utils/cardCapabilities';
 import jumpToUnitOperator from '../utils/jumpToUnitOperator';
 import {
-    getTimeAnalysisRangeMetadataList,
+    getSearchRangeMetadataList,
     isTimeAnalysisRangeRestricted,
 } from '../utils/rangeMetadata';
 
@@ -103,16 +103,6 @@ interface SearchCriteria {
     rankId: string;
 }
 
-interface LockRangeMetadata {
-    tid?: string;
-    pid?: string;
-    metaType?: string;
-    rankId?: string;
-    dbPath?: string;
-    lockStartTime: number;
-    lockEndTime: number;
-}
-
 const isCurrentSearch = (session: Session, criteria: SearchCriteria): boolean => {
     const { searchData } = session;
     return searchData?.content === criteria.content &&
@@ -128,24 +118,6 @@ const clearForegroundTarget = action((session: Session, criteria?: SearchCriteri
     session.foregroundTarget = undefined;
 });
 
-const getLockRangeMetaList = (session: Session): LockRangeMetadata[] => {
-    return session.lockUnit.map(selectUnit => {
-        const { threadId, processId, metaType, cardId, dbPath } = selectUnit?.metadata as ThreadMetaData ?? {};
-        const timestampOffset = getTimeOffset(session, selectUnit?.metadata as ProcessMetaData);
-        const lockStartTime = session.lockRange === undefined ? 0 : Math.floor(session.lockRange[0] + timestampOffset);
-        const lockEndTime = session.lockRange === undefined ? 0 : Math.ceil(session.lockRange[1] + timestampOffset);
-        return {
-            tid: threadId,
-            pid: processId,
-            metaType,
-            rankId: cardId,
-            dbPath,
-            lockStartTime,
-            lockEndTime,
-        };
-    });
-};
-
 // 获取搜索的结果数量
 const queryDataCount = async (session: Session, searchContent: string, isMatchCase: boolean, isMatchExact: boolean, selectedRankId?: string): Promise<number> => {
     const rangeVersion = timeAnalysisSearchVersion;
@@ -154,10 +126,8 @@ const queryDataCount = async (session: Session, searchContent: string, isMatchCa
     }
     let totalCnt = 0;
     remoteCntArray = [];
-    const metadataList = isTimeAnalysisRangeRestricted(session)
-        ? getTimeAnalysisRangeMetadataList(session)
-        : getLockRangeMetaList(session);
-    const isTimeRangeRestricted = isTimeAnalysisRangeRestricted(session);
+    const metadataList = getSearchRangeMetadataList(session);
+    const isTimeRangeRestricted = isTimeAnalysisRangeRestricted(session) || session.lockRange !== undefined;
     // 时间范围分析开启但没有可检索的泳道时，范围内没有任何结果
     if (isTimeRangeRestricted && metadataList.length === 0) {
         return 0;
@@ -175,7 +145,7 @@ const queryDataCount = async (session: Session, searchContent: string, isMatchCa
         const queryDbPaths = sourceDbPaths.length > 0 ? sourceDbPaths : [metadata.dbPath];
         for (const dbPath of queryDbPaths) {
             const sourceMetadataList = metadataList.filter(item =>
-                (!isTimeRangeRestricted || item.rankId === metadata.cardId) &&
+                (item.rankId === undefined || item.rankId === metadata.cardId) &&
                 (item.dbPath === undefined || item.dbPath === dbPath));
             // 时间范围分析下空限制会被后端当作无限制查询，直接跳过该数据源
             if (isTimeRangeRestricted && sourceMetadataList.length === 0) {
@@ -232,11 +202,9 @@ const jumpSlice = async ({
             currentIndex -= rankCount.count;
         }
     }
-    const isTimeRangeRestricted = isTimeAnalysisRangeRestricted(session);
-    const metadataList = (isTimeRangeRestricted
-        ? getTimeAnalysisRangeMetadataList(session)
-        : getLockRangeMetaList(session))
-        .filter(item => (!isTimeRangeRestricted || item.rankId === finalRankId) &&
+    const isTimeRangeRestricted = isTimeAnalysisRangeRestricted(session) || session.lockRange !== undefined;
+    const metadataList = getSearchRangeMetadataList(session)
+        .filter(item => (item.rankId === undefined || item.rankId === finalRankId) &&
             (item.dbPath === undefined || item.dbPath === finalDbPath));
     if (isTimeRangeRestricted && (!flag || metadataList.length === 0)) { return; }
     setIsSearching(true);
@@ -265,7 +233,7 @@ const jumpSlice = async ({
 export const calculateDomainRange = (session: Session, startTime: number, duration: number): [ number, number ] => {
     const range = duration === 0 ? 1 : duration;
     let rangeStart = startTime - (range * (RANGE_MULTIPLE - 1));
-    rangeStart = rangeStart > 0 ? rangeStart : 0;
+    rangeStart = Math.max(session.domain?.startTimeAll ?? 0, rangeStart);
     const rangeEnd = Math.min(startTime + (range * RANGE_MULTIPLE), session.endTimeAll ?? Number.MAX_SAFE_INTEGER);
     return [rangeStart, rangeEnd];
 };
@@ -302,23 +270,25 @@ const CategorySearchContent = (session: Session): JSX.Element => {
     const [isSearching, setIsSearching] = useState(false);
 
     // 获取所有可用的 rankId 列表
-    const rankIdSet = new Set<string>();
+    const rankLabels = new Map<string, string>();
+    let hasGpu = false;
     for (const unit of session.units) {
         if (!unit.isDisplay || unit.isMultiDeviceHidden) {
             continue;
         }
         const metadata = unit.metadata as any;
         if (metadata.cardId !== undefined) {
-            rankIdSet.add(metadata.cardId);
+            const gpu = isGpuCard(unit);
+            hasGpu ||= gpu;
+            rankLabels.set(metadata.cardId, gpu ? `GPU · ${metadata.cardName}` : metadata.cardId);
         }
     }
-    const rankIdOptions = Array.from(rankIdSet);
+    const rankIdOptions = Array.from(rankLabels.keys());
     rankIdOptions.push(ALL_RANK_ID); // ALL 放在最后
 
     // 选中的 rankId，默认为第一个
-    const [selectedRankId, setSelectedRankId] = useState<string>(() => {
-        return rankIdOptions.length > 1 ? rankIdOptions[0] : ALL_RANK_ID;
-    });
+    const defaultRankId = rankLabels.size > 1 && hasGpu ? ALL_RANK_ID : rankIdOptions[0];
+    const [selectedRankId, setSelectedRankId] = useState<string>(defaultRankId);
 
     useEffect(action(() => {
         setSearchIconVisible(true); setSearchContent(''); setInputSearchContent(''); setIsMatchCase(false); setIsMatchExact(false);
@@ -326,8 +296,7 @@ const CategorySearchContent = (session: Session): JSX.Element => {
         session.searchData = undefined;
         session.foregroundTarget = undefined;
         // 切换数据源时，重置为新数据源的第一个 rankId
-        const newRankId = rankIdOptions.length > 1 ? rankIdOptions[0] : ALL_RANK_ID;
-        setSelectedRankId(newRankId);
+        setSelectedRankId(defaultRankId);
     }), [session, session.units]);
     const analysisRange = isTimeAnalysisRangeRestricted(session) ? session.timeAnalysisRange : undefined;
     const previousAnalysisRange = React.useRef(analysisRange);
@@ -472,7 +441,7 @@ const CategorySearchContent = (session: Session): JSX.Element => {
                 <Select
                     value={selectedRankId}
                     onChange={onRankIdChange}
-                    options={rankIdOptions.map(rankId => ({ value: rankId, label: rankId }))}
+                    options={rankIdOptions.map(rankId => ({ value: rankId, label: rankLabels.get(rankId) ?? rankId }))}
                     size="small"
                     style={{ minWidth: 100, marginRight: 8 }}
                     disabled={searchingStatus || isSearching}

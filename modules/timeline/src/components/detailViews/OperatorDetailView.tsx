@@ -23,6 +23,7 @@ import { getPageData, queryKernelDetails, useKernelDetails } from './Common';
 import { DETAIL_HEADER_HEIGHT_ETC_PX, type SelectContentViewProps } from './SystemView';
 import { ProjectType } from '../../entity/insight';
 import { getTimeOffset } from '../../insight/units/utils';
+import { resolveShiftedTimeRange } from '../../insight/units/offset';
 import { getDetailTimeDisplay } from '../../insight/units/AscendUnit';
 
 // ==================== Data Types ====================
@@ -91,7 +92,6 @@ interface OperatorSubTableProps {
     accCore?: string;
     inputShape?: string;
     session: SelectContentViewProps['session'];
-    card: SelectContentViewProps['card'];
 }
 
 // ==================== Pagination & Sorter Types ====================
@@ -154,7 +154,7 @@ const defaultFilters = {
     outputFormats: [],
 };
 
-const OperatorSubTable = observer(({ cardId, dbPath, opType, session, card }: OperatorSubTableProps) => {
+const OperatorSubTable = observer(({ cardId, dbPath, opType, session }: OperatorSubTableProps) => {
     const subDefaultPage = { current: 1, pageSize: 10, total: 0 };
     const subDefaultSorter = { field: 'duration', order: 'descend' };
     const columns = useKernelDetails();
@@ -163,9 +163,19 @@ const OperatorSubTable = observer(({ cardId, dbPath, opType, session, card }: Op
     const [subPage, setSubPage] = useState(subDefaultPage);
     const [subSorter, setSubSorter] = useState(subDefaultSorter);
     const [subFilters, setSubFilters] = useState(defaultFilters);
+    const timestampOffset = getTimeOffset(session, { cardId, offsetSide: 'device' });
+    const requestSeqRef = useRef(0);
 
     const updateSubData = async (pages: typeof subDefaultPage, sorters: typeof subDefaultSorter, filtersConditions: typeof defaultFilters): Promise<void> => {
+        const seq = ++requestSeqRef.current;
         if (!cardId || !dbPath) return;
+        const range = resolveShiftedTimeRange(session.timeAnalysisRange, timestampOffset);
+        if (range.kind === 'empty') {
+            setSubData([]);
+            setSubPage(subDefaultPage);
+            setSubLoading(false);
+            return;
+        }
         setSubLoading(true);
         const filterTypes: string[] = [];
         Object.keys(filtersConditions).forEach(key => {
@@ -180,11 +190,6 @@ const OperatorSubTable = observer(({ cardId, dbPath, opType, session, card }: Op
             filterTypes.push(JSON.stringify({ columnName: 'type', value: opType }));
         }
         const sortedField = sorters.field === 'startTimeLabel' ? 'startTime' : sorters.field;
-        let startTime = session.timeAnalysisRange?.[0] ?? 0;
-        startTime = startTime < 0 ? 0 : startTime;
-        let endTime = session.timeAnalysisRange?.[1] ?? 0;
-        endTime = endTime < 0 ? 0 : endTime;
-        const timestampOffset = getTimeOffset(session, card);
         queryKernelDetails({
             rankId: cardId,
             dbPath,
@@ -192,12 +197,13 @@ const OperatorSubTable = observer(({ cardId, dbPath, opType, session, card }: Op
             current: pages.current,
             orderBy: sorters.order ? sortedField : subDefaultSorter.field,
             order: sorters.order ?? subDefaultSorter.order,
-            startTime: Math.floor(startTime + timestampOffset),
-            endTime: Math.ceil(endTime + timestampOffset),
+            startTime: range.startTime,
+            endTime: range.endTime,
             coreType: '',
             computingOnly: true,
             filterCondition: filterTypes,
         }).then(res => {
+            if (seq !== requestSeqRef.current) { return; }
             const data: OpDetailRecord[] = res.kernelDetails ?? [];
             data.forEach((item: OpDetailRecord) => {
                 item.rowKey = `${item.name ?? item.type}_${item.startTime}_${item.accCore}`;
@@ -206,13 +212,13 @@ const OperatorSubTable = observer(({ cardId, dbPath, opType, session, card }: Op
             setSubData(data);
             setSubPage(prev => ({ ...prev, total: res.count }));
         }).finally(() => {
-            setSubLoading(false);
+            if (seq === requestSeqRef.current) { setSubLoading(false); }
         });
     };
 
     useEffect(() => {
         updateSubData(subPage, subSorter, subFilters);
-    }, [subPage.current, subPage.pageSize, subSorter, subFilters, cardId, dbPath, opType, session.timeAnalysisRange]);
+    }, [subPage.current, subPage.pageSize, subSorter, subFilters, cardId, dbPath, opType, session.timeAnalysisRange, timestampOffset]);
 
     return <ResizeTable
         size="small"
@@ -273,6 +279,7 @@ const OperatorDetailView = observer((props: SelectContentViewProps) => {
         },
     ];
 
+    const timestampOffset = getTimeOffset(props.session, { cardId: props.card.cardId, offsetSide: 'device' });
     // Request counter to discard stale responses.
     // Each effect invocation bumps the counter; after await, if the counter
     // has changed, the response is from an outdated request and is dropped.
@@ -286,17 +293,14 @@ const OperatorDetailView = observer((props: SelectContentViewProps) => {
     ): Promise<void> => {
         const targetInfo = props.session.units.find(unitItem =>
             (unitItem.metadata as CardMetaData | undefined)?.cardId === props.card?.cardId);
-        if (props.card === undefined || props.card.cardId === '' || targetInfo?.projectType === ProjectType.IE) {
+        const range = resolveShiftedTimeRange(props.session.timeAnalysisRange, timestampOffset);
+        if (range.kind === 'empty' || !props.card?.cardId || targetInfo?.projectType === ProjectType.IE) {
+            setLoading(false);
             setTableData([]);
-            setPage(prev => prev.current === 1 ? prev : { current: 1, pageSize: prev.pageSize, total: 0 });
+            setPage(prev => ({ current: 1, pageSize: prev.pageSize, total: 0 }));
             return;
         }
         setLoading(true);
-        let startTime = props.session.timeAnalysisRange?.[0] ?? 0;
-        startTime = startTime < 0 ? 0 : startTime;
-        let endTime = props.session.timeAnalysisRange?.[1] ?? 0;
-        endTime = endTime < 0 ? 0 : endTime;
-        const timestampOffset = getTimeOffset(props.session, props.card);
         const res = await queryOperatorStatistic({
             rankId: props.card.cardId,
             dbPath: props.card.dbPath,
@@ -309,10 +313,10 @@ const OperatorDetailView = observer((props: SelectContentViewProps) => {
             filterCondition: Object.entries(tableFilters)
                 .filter(([_, v]) => v != null)
                 .map(([key, value]) => JSON.stringify({ columnName: key, value: Array.isArray(value) ? value[0] : value })),
-            startTime: Math.floor(startTime + timestampOffset),
-            endTime: Math.ceil(endTime + timestampOffset),
+            startTime: range.startTime,
+            endTime: range.endTime,
         }).finally(() => {
-            setLoading(false);
+            if (seq === requestSeqRef.current) { setLoading(false); }
         });
 
         // Discard stale response if a newer request has been dispatched
@@ -339,7 +343,7 @@ const OperatorDetailView = observer((props: SelectContentViewProps) => {
     useEffect(() => {
         requestSeqRef.current += 1;
         fetchData(page, sorter, filters, requestSeqRef.current);
-    }, [page.current, page.pageSize, sorter.field, sorter.order, filters, props.card.cardId, props.session.timeAnalysisRange]);
+    }, [page.current, page.pageSize, sorter.field, sorter.order, filters, props.card.cardId, props.card.dbPath, props.session.timeAnalysisRange, timestampOffset]);
 
     useEffect(() => {
         const targetInfo = props.session.units.find(unitItem =>
@@ -383,7 +387,6 @@ const OperatorDetailView = observer((props: SelectContentViewProps) => {
                         opType={record.type}
                         inputShape={record.inputShape}
                         session={props.session}
-                        card={props.card}
                     />,
                     expandedRowKeys,
                     expandIcon: () => (<></>),

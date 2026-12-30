@@ -16,13 +16,14 @@
  * -------------------------------------------------------------------------
  */
 import type { ThreadTrace } from '../entity/data';
+import { isNsysStreamOverview } from '../utils/cardCapabilities';
 
 // Match PythonStackHelper::RestoreThreadIdAndMetaType, not cache-file suffixes.
 export function isTextTrace(params: { metaType?: unknown; threadId?: unknown }): boolean {
     if (typeof params.threadId === 'string' && params.threadId.startsWith('python_stack:')) {
         return params.threadId.startsWith('python_stack:text:') && params.threadId.length > 'python_stack:text:'.length;
     }
-    return params.metaType === 'TEXT';
+    return params.metaType === 'TEXT' || isNsysStreamOverview(params.metaType);
 }
 
 export function hasTextTraceSource(metadata: unknown): boolean {

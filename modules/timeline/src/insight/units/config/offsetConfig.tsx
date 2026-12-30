@@ -27,6 +27,7 @@ import { CustomButton } from '../../../components/base/StyledButton';
 import type { Session } from '../../../entity/session';
 import type { CardMetaData } from '../../../entity/data';
 import { getCardSideOffset, type OffsetSide } from '../offset';
+import { cardCapabilities, findCard } from '../../../utils/cardCapabilities';
 import type { SvgType } from '../../../components/base/rc-table/types';
 import { ReactComponent as AlignStartIcon } from '../../../assets/images/timeline/ic_align_start.svg';
 
@@ -91,6 +92,7 @@ interface OffsetInputRowProps {
     session: Session;
     cardId: string;
     side: OffsetSide;
+    reportOffset?: boolean;
     alignStartTimestamp?: number;
 }
 
@@ -99,13 +101,13 @@ function isValidOffset(value: string): boolean {
     return value.trim() !== '' && Number.isFinite(offset) && offset >= -MAX_OFFSET_TIME && offset <= MAX_OFFSET_TIME;
 }
 
-const OffsetInputRow = observer(({ session, cardId, side, alignStartTimestamp }: OffsetInputRowProps): JSX.Element => {
+const OffsetInputRow = observer(({ session, cardId, side, reportOffset, alignStartTimestamp }: OffsetInputRowProps): JSX.Element => {
     const currentOffset = getCardSideOffset(session, cardId, side);
     const [value, setValue] = useState(String(currentOffset));
     const [invalid, setInvalid] = useState(false);
     const inputRef = useRef<InputRef>(null);
     const { t } = useTranslation();
-    const label = side === 'host' ? 'Host Offset' : 'Device Offset';
+    const label = reportOffset ? 'Report Offset' : side === 'host' ? 'Host Offset' : 'Device Offset';
 
     useEffect(() => {
         setValue(String(currentOffset));
@@ -127,7 +129,7 @@ const OffsetInputRow = observer(({ session, cardId, side, alignStartTimestamp }:
         if (nextOffset !== currentOffset) {
             session.setCardSideOffset(cardId, side, nextOffset);
             session.setDomainWithoutHistory({
-                domainStart: 0,
+                domainStart: session.domain.startTimeAll,
                 domainEnd: session.endTimeAll ?? session.domain.defaultDuration,
             });
             session.renderTrigger = !session.renderTrigger;
@@ -152,7 +154,7 @@ const OffsetInputRow = observer(({ session, cardId, side, alignStartTimestamp }:
         if (alignStartTimestamp !== currentOffset) {
             session.setCardSideOffset(cardId, side, alignStartTimestamp);
             session.setDomainWithoutHistory({
-                domainStart: 0,
+                domainStart: session.domain.startTimeAll,
                 domainEnd: session.endTimeAll ?? session.domain.defaultDuration,
             });
             session.renderTrigger = !session.renderTrigger;
@@ -186,7 +188,7 @@ const OffsetInputRow = observer(({ session, cardId, side, alignStartTimestamp }:
             {invalid && <div>{t('headerButtonTooltip:TimeStampOffset')}</div>}
         </div>
         <CustomButton
-            aria-label={`Align ${side === 'host' ? 'Host' : 'Device'} to Start`}
+            aria-label={reportOffset ? 'Align Report to Start' : `Align ${side === 'host' ? 'Host' : 'Device'} to Start`}
             tooltip={t('Align to Start', { ns: 'timeline' })}
             icon={AlignIcon}
             type="primary"
@@ -215,7 +217,8 @@ export const CardOffsetConfig = observer(({
     const deviceOffset = getCardSideOffset(session, metadata.cardId, 'device');
     const hasOffset = hostOffset !== 0 || deviceOffset !== 0;
     const { t } = useTranslation();
-    const cardUnit = session.units.find(unit => (unit.metadata as CardMetaData)?.cardId === metadata.cardId);
+    const cardUnit = findCard(session, metadata.cardId);
+    const { singleClockOffset } = cardCapabilities(cardUnit);
     const alignStartTimestamp = cardUnit?.alignStartTimestamp;
 
     if (!hasOffset && !isHovered && !isSelected) {
@@ -225,9 +228,11 @@ export const CardOffsetConfig = observer(({
     return <Tooltip
         trigger="click"
         placement="bottom"
+        overlayStyle={{ maxWidth: 400 }}
         title={<InputContainer>
-            <OffsetInputRow session={session} cardId={metadata.cardId} side="host" alignStartTimestamp={alignStartTimestamp} />
-            <OffsetInputRow session={session} cardId={metadata.cardId} side="device" alignStartTimestamp={alignStartTimestamp} />
+            <OffsetInputRow session={session} cardId={metadata.cardId} side="host" reportOffset={singleClockOffset} alignStartTimestamp={alignStartTimestamp} />
+            {!singleClockOffset &&
+                <OffsetInputRow session={session} cardId={metadata.cardId} side="device" alignStartTimestamp={alignStartTimestamp} />}
         </InputContainer>}
         overlayInnerStyle={{ borderRadius: 2 }}
     >

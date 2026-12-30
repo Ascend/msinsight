@@ -41,6 +41,7 @@ import { calculateLinkLines, LinkLineData, checkIsValidArrow } from './calculate
 import { ThemeName } from '@insight/lib/theme';
 import { getClassNameByMetadata } from '../../ChartContainer/Units/Units';
 import type { ChartType, StackStatusConfig } from '../../../entity/chart';
+import { isNsysStreamOverview } from '../../../utils/cardCapabilities';
 
 const UP_LINE: number = 30;
 const DOWN_LINE: number = 45;
@@ -405,6 +406,11 @@ export function calcLevelsOfSlice(posY: number, session: Session): void {
         session.sliceSelection.rangeOfLevels = [0, -1];
         return;
     }
+    if (isNsysStreamOverview(session.sliceSelection.targetUnit?.metadata.metaType)) {
+        // Overview rows pack overlapping streams for the current zoom. Their vertical position is not a source depth.
+        session.sliceSelection.rangeOfLevels = [0, 0];
+        return;
+    }
     const rowHeight = getUnitRowHeight(session);
     if (!rowHeight) {
         return;
@@ -423,6 +429,9 @@ export function calcLevelsOfSlice(posY: number, session: Session): void {
  */
 function getUnitRowHeight(session: Session): number {
     const targetUnit = session.sliceSelection.targetUnit;
+    if (targetUnit && isNsysStreamOverview(targetUnit.metadata.metaType)) {
+        return targetUnit.height();
+    }
     const maxDepth = ((targetUnit?.chart as ChartDesc<ChartType>)?.config as any)?.maxDepth ?? 0;
     if (!maxDepth) {
         return 0;
@@ -548,6 +557,9 @@ const markUnitHidden = (unit: InsightUnit, metadata: ThreadMetaData): void => {
             key = getLaneThreadIdentity(metadata.cardId, metadata.processId ?? '', metadata.threadId, metadata.dbPath);
         }
         unitIsHidden.add(key);
+        if (metadata.nsysSourceThreadId) {
+            unitIsHidden.add(getLaneThreadIdentity(metadata.cardId, metadata.processId ?? '', metadata.nsysSourceThreadId, metadata.dbPath));
+        }
     }
 };
 
@@ -571,7 +583,7 @@ const recordCollapsedDescendantAnchors = (unit: InsightUnit, anchor: CollapsedAn
             ? metadata.threadIdList
             : metadata.threadId === undefined ? [] : [metadata.threadId];
         if (metadata.cardId !== undefined && metadata.processId !== undefined) {
-            for (const threadId of threadIds) {
+            for (const threadId of metadata.nsysSourceThreadId ? [...threadIds, metadata.nsysSourceThreadId] : threadIds) {
                 collapsedThreadAnchorMap.set(
                     getLaneThreadIdentity(metadata.cardId, metadata.processId, threadId, metadata.dbPath), anchor,
                 );
@@ -593,7 +605,7 @@ const recordUnitHeight = (unit: InsightUnit, height: number): void => {
         renderedDepthLimits.delete(key);
         const chart = unit.chart as ChartDesc<'stackStatus'> | undefined;
         // 显式合并来源会重新分配深度，不能直接用原始连线深度判断是否被截断。
-        if (unit.name === 'Thread' && unit.isExpanded && metadata.threadSourceList === undefined &&
+        if (unit.name === 'Thread' && (unit.isExpanded || metadata.nsysSourceThreadId) && metadata.threadSourceList === undefined &&
             chart?.type === 'stackStatus' && (chart.hiddenDepth ?? 0) > 0) {
             const maxDepth = (chart.config as StackStatusConfig).maxDepth;
             if (maxDepth !== undefined) { renderedDepthLimits.set(key, maxDepth); }
@@ -632,6 +644,10 @@ const recordUnitHeight = (unit: InsightUnit, height: number): void => {
         metadata.threadSourceList?.forEach(source => {
             recordThreadHeight(getLaneThreadIdentity(source.cardId, source.processId ?? '', source.threadId, source.dbPath));
         });
+        // Folding [All Streams] only hides its child projections. Launch endpoints stay on its visible rows.
+        if (metadata.nsysSourceThreadId) {
+            recordThreadHeight(getLaneThreadIdentity(metadata.cardId, metadata.processId, metadata.nsysSourceThreadId, metadata.dbPath));
+        }
 
         if (unit.collapsible && !unit.isExpanded) {
             markUnitCollapsed(metadata);
@@ -953,12 +969,14 @@ export const drawRectOfSlice = ({ interactorMouseState: { clickPos: { current: c
     const maskRange = getMaskRange({ session, xReverseScaleRef, selectedRange, clickPos, mousePosNow }) ?? [];
     drawTimeDiff({ ctx, maskRange, xScale, isNsMode, theme, selectedRange });
     drawSliceSelectedLine(ctx, maskRange);
-    const drawHeight = drawEndY - drawStartY;
+    const overview = isNsysStreamOverview(session.sliceSelection.targetUnit?.metadata.metaType);
+    const selectionTop = overview ? top : drawStartY;
+    const drawHeight = overview ? bottom - top : drawEndY - drawStartY;
 
     ctx.strokeStyle = '#5291FF';
     ctx.fillStyle = theme.mode === ThemeName.DARK ? 'rgba(255, 255, 255, 0.1)' : 'rgba(82, 145, 255, 0.1)';
-    ctx.strokeRect(startX, drawStartY, endX - startX, drawHeight);
-    ctx.fillRect(startX - 1, drawStartY - 1, endX - startX - 2, drawHeight - 2);
+    ctx.strokeRect(startX, selectionTop, endX - startX, drawHeight);
+    ctx.fillRect(startX - 1, selectionTop - 1, endX - startX - 2, drawHeight - 2);
 };
 
 /**

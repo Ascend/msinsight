@@ -67,6 +67,8 @@ struct UnitTrackMetaData {
     std::string headerTooltip;
     double maxValue = 0.;
     std::optional<PmuTrackMetaData> pmu;
+    std::string nsysTrackKind;
+    std::string nsysSourceThreadId; // Physical thread behind a single-stream overview.
 };
 
 struct UnitTrack {

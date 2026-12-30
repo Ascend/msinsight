@@ -32,8 +32,6 @@ import { getSelectedDataUnit } from '../../utils/selectionContext';
 interface HandleFetchDataParams {
     result: Array<Record<string, unknown>>;
     session: Session;
-    recentUnits: React.MutableRefObject<InsightUnit[]>;
-    recentRange: React.MutableRefObject<[number, number] | undefined>;
     tabState?: TabState;
     selectedUnit?: InsightUnit;
     detail: DetailDescriptor<unknown>;
@@ -42,13 +40,11 @@ interface HandleFetchDataParams {
 }
 
 const handleFetchedData = ({
-    result, session, recentUnits, recentRange, tabState, selectedUnit, detail, setState, onDataLoaded,
+    result, session, tabState, selectedUnit, detail, setState, onDataLoaded,
 }: HandleFetchDataParams): void => {
     runInAction(() => {
         session.selectedMultiSlice = '';
     }); // 更新表格后，More表格需要删除数据
-    const { selectedUnits, selectedRange } = session;
-    if (recentUnits.current !== selectedUnits || recentRange.current !== selectedRange) { return; }
     result.forEach(treeAttachInfo);
     if (tabState?.data !== undefined && tabState?.filter !== undefined) {
         runInAction(() => { tabState.data = result; });
@@ -79,33 +75,27 @@ export const useDetailUpdater = (session: Session, detail: DetailDescriptor<unkn
 
     const onDataFetched = React.useMemo(() => ([selectedUnits, selectedRange].filter(_.isEmpty).length === 0
         ? fetchData?.(session, selectedUnit?.metadata)
-        : undefined), [selectedUnitKeys, selectedRange, detail]);
+        : undefined), [selectedUnitKeys, selectedRange, detail, session.unitsConfig.offsetConfig.timestampOffset]);
 
-    const recentUnits = React.useRef(selectedUnits);
-    const recentRange = React.useRef(selectedRange);
-    recentUnits.current = selectedUnits;
-    recentRange.current = selectedRange;
-
-    const loadData = (): void => {
+    React.useEffect(() => {
+        if (session.selectedData?.showSelectedData === true) { return; }
+        let current = true;
         if (detail && onDataFetched && selectedRange !== undefined) {
             logger('DetailPanel', `[DetailPanel] calling ${selectedUnit?.name ?? ''}'s fetchData`);
             setState({ ...EMPTY_TABLE_STATE, loading: true });
-            onDataFetched?.then(result => {
-                handleFetchedData({ result, session, recentUnits, recentRange, tabState, selectedUnit, detail, setState, onDataLoaded });
+            onDataFetched.then(result => {
+                if (!current) { return; }
+                handleFetchedData({ result, session, tabState, selectedUnit, detail, setState, onDataLoaded });
             }).catch(() => {
+                if (!current) { return; }
                 setState(EMPTY_TABLE_STATE);
                 platform.dialog(i18n.t('error:4004'));
             });
         } else {
             setState(EMPTY_TABLE_STATE);
         }
-    };
-
-    React.useEffect(() => {
-        if (session.selectedData?.showSelectedData !== true) {
-            loadData();
-        }
-    }, [selectedUnitKeys, selectedRange, detail, ...trigger, ...depsList, session.language]);
+        return () => { current = false; };
+    }, [onDataFetched, selectedUnitKeys, selectedRange, detail, ...trigger, ...depsList, session.language]);
     // 需要进行多选过滤的才会执行下面的代码
     React.useEffect(() =>
         autorun(() => {

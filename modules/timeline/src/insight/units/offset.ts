@@ -13,6 +13,7 @@
 import type { CardMetaData } from '../../entity/data';
 import type { InsightUnit } from '../../entity/insight';
 import type { Session } from '../../entity/session';
+import { cardCapabilities } from '../../utils/cardCapabilities';
 
 export const OFFSET_SIDE = {
     HOST: 'host',
@@ -26,12 +27,13 @@ export interface OffsetTarget {
     side: OffsetSide;
 }
 
-export type CardIdIndex = Map<string, string>;
+export type CardIdIndex = Map<string, InsightUnit>;
 
 const DEVICE_META_TYPES = new Set([
     'Ascend Hardware',
     'HCCL',
     'OVERLAP_ANALYSIS',
+    'Overlap Analysis',
     'NPU_METRICS',
     'CCU',
 ]);
@@ -45,17 +47,17 @@ function containCardId(unit: InsightUnit, cardId: string): boolean {
 
 export function buildCardIdIndex(units: InsightUnit[]): CardIdIndex {
     const cardIdIndex: CardIdIndex = new Map();
-    const visit = (unit: InsightUnit, rootCardId: string): void => {
+    const visit = (unit: InsightUnit, rootCard: InsightUnit): void => {
         const cardId = (unit.metadata as CardMetaData)?.cardId;
         if (cardId !== undefined && !cardIdIndex.has(cardId)) {
-            cardIdIndex.set(cardId, rootCardId);
+            cardIdIndex.set(cardId, rootCard);
         }
-        unit.children?.forEach(child => visit(child, rootCardId));
+        unit.children?.forEach(child => visit(child, rootCard));
     };
     units.forEach(unit => {
         const rootCardId = (unit.metadata as CardMetaData)?.cardId;
         if (rootCardId !== undefined) {
-            visit(unit, rootCardId);
+            visit(unit, unit);
         }
     });
     return cardIdIndex;
@@ -74,9 +76,10 @@ export function getCardOffsetKey(
     const targetUnits = units.length === 0 ? session.units : units;
     const unit = cardIdIndex === undefined
         ? targetUnits.find(value => containCardId(value, target.cardId))
-        : undefined;
-    const realCardId = cardIdIndex?.get(target.cardId) ?? (unit ? (unit.metadata as CardMetaData).cardId : 'Host');
-    return `${realCardId}__${target.side}`;
+        : cardIdIndex.get(target.cardId);
+    const realCardId = (unit?.metadata as CardMetaData | undefined)?.cardId ?? 'Host';
+    const side = cardCapabilities(unit).singleClockOffset ? 'report' : target.side;
+    return `${realCardId}__${side}`;
 }
 
 export function getCardSideOffset(session: Session, cardId: string, side: OffsetSide): number {
@@ -103,10 +106,16 @@ export function getTimeOffset(
 
 export function initializeCardOffsets(
     current: Record<string, number>,
-    cardId: string,
+    card: InsightUnit,
     defaultOffset: number,
 ): Record<string, number> {
     const next = { ...current };
+    const { cardId } = card.metadata as CardMetaData;
+    if (cardCapabilities(card).singleClockOffset) {
+        const reportKey = `${cardId}__report`;
+        next[reportKey] ??= defaultOffset;
+        return next;
+    }
     const hostKey = `${cardId}__${OFFSET_SIDE.HOST}`;
     const deviceKey = `${cardId}__${OFFSET_SIDE.DEVICE}`;
     if (!Object.prototype.hasOwnProperty.call(next, hostKey)) {
@@ -116,4 +125,22 @@ export function initializeCardOffsets(
         next[deviceKey] = defaultOffset;
     }
     return next;
+}
+
+type ShiftedTimeRange =
+    | { kind: 'all'; startTime: 0; endTime: 0 }
+    | { kind: 'empty' }
+    | { kind: 'range'; startTime: number; endTime: number };
+
+/** Shift from display to source time before clipping. Equal bounds mean "all" to the server. */
+export function resolveShiftedTimeRange(range: [number, number] | undefined, offset: number): ShiftedTimeRange {
+    if (range === undefined) {
+        return { kind: 'all', startTime: 0, endTime: 0 };
+    }
+    const startTime = Math.max(0, Math.floor(range[0] + offset));
+    const endTime = Math.ceil(range[1] + offset);
+    if (range[0] >= range[1] || startTime >= endTime) {
+        return { kind: 'empty' };
+    }
+    return { kind: 'range', startTime, endTime };
 }

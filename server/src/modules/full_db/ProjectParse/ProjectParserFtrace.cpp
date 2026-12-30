@@ -89,7 +89,8 @@ void ProjectParserFtrace::Parser(const std::vector<Global::ProjectExplorerInfo> 
     }
     ModuleRequestHandler::SetResponseResult(response, true);
 
-    ThreadPool::Instance().AddTask(ProjectParserFtrace::ParserFtraceData, TraceIdManager::GetTraceId(), rankListMap);
+    ThreadPool::Instance().AddTask(
+        ProjectParserFtrace::ParserFtraceData, TraceIdManager::GetTraceId(), rankListMap, importCompletion);
 }
 
 void ProjectParserFtrace::FillBaseResponseInfo(const ImportActionRequest &request, ImportActionResponse &response,
@@ -136,10 +137,11 @@ void ProjectParserFtrace::ParserBaseline(
     SetParseCallBack();
     Timeline::JsonFileParserManager::GetTraceFileParser().Parse({file}, rankId, file, fileId);
     Timeline::EventNotifyThreadPoolExecutor::Instance().GetThreadPool()->AddTask(
-        SendAllParseSuccess, TraceIdManager::GetTraceId());
+        SendAllParseSuccess, TraceIdManager::GetTraceId(), nullptr);
 }
 
-void ProjectParserFtrace::ParserFtraceData(const std::unordered_map<std::string, std::string> &rankListMap) {
+void ProjectParserFtrace::ParserFtraceData(
+    const std::unordered_map<std::string, std::string> &rankListMap, const ImportCompletion &completion) {
     ParserStatusManager::Instance().WaitStartParse();
     bool isParseTraceJson = rankListMap.size() < PENDIND_CRITICAL_VALUE;
     for (const auto &rankEntry : rankListMap) {
@@ -152,7 +154,7 @@ void ProjectParserFtrace::ParserFtraceData(const std::unordered_map<std::string,
             {rankEntry.second}, rankEntry.first, rankEntry.second, rankEntry.second);
     }
     Timeline::EventNotifyThreadPoolExecutor::Instance().GetThreadPool()->AddTask(
-        SendAllParseSuccess, TraceIdManager::GetTraceId());
+        SendAllParseSuccess, TraceIdManager::GetTraceId(), completion);
 }
 
 ProjectTypeEnum ProjectParserFtrace::GetProjectType(const std::string &dataPath) { return ProjectTypeEnum::DB_FTRACE; }

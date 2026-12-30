@@ -20,6 +20,7 @@
 #include "DominQuery.h"
 #include "PythonStackHelper.h"
 #include "TrackInfoManager.h"
+#include "NsysQuery.h"
 #include "TraceTime.h"
 #include "SearchCountHandler.h"
 
@@ -32,7 +33,7 @@ bool SearchCountHandler::HandleRequest(std::unique_ptr<Protocol::Request> reques
     std::unique_ptr<SearchCountResponse> responsePtr = std::make_unique<SearchCountResponse>();
     SearchCountResponse &response = *responsePtr.get();
     SetBaseResponse(request, response);
-    uint64_t minTimestamp = TraceTime::Instance().GetStartTime();
+    uint64_t minTimestamp = TraceTime::Instance().GetStartTime(request.params.rankId);
     std::string warnMsg;
     if (!request.params.CheckParams(minTimestamp, warnMsg)) {
         ServerLog::Warn(warnMsg);
@@ -68,8 +69,10 @@ std::vector<TrackQuery> SearchCountHandler::GetTrackQueryVec(SearchCountRequest 
             trackQuery.rankId = metadata.rankId;
             trackQuery.processId = metadata.pid;
             trackQuery.threadId = metadata.tid;
-            trackQuery.trackId =
-                TrackInfoManager::Instance().GetTrackId(request.params.rankId, metadata.pid, metadata.tid);
+            if (!IsNsysVirtualLane(metadata.metaType)) {
+                trackQuery.trackId =
+                    TrackInfoManager::Instance().GetTrackId(request.params.rankId, metadata.pid, metadata.tid);
+            }
             trackQuery.startTime = metadata.lockStartTime + minTimestamp; // 校验过，保证 lockStartTime < lockEndTime
             trackQuery.endTime = metadata.lockEndTime + minTimestamp; // 校验过，保证 lockEndTime + minTime < UINT64_MAX
             trackQuery.metaType = metadata.metaType;

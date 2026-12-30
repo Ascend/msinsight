@@ -31,6 +31,7 @@
 #include "MemSnapshotStateCache.h"
 #include "RankLaneMergeCoordinator.h"
 #include "MsprofFtraceImportService.h"
+#include "NsysImportService.h"
 
 // clang-format off
 namespace Dic {
@@ -98,8 +99,16 @@ bool DataBaseManager::CreateDerivedTraceConnectionPool(
     return true;
 }
 
+ProjectTypeEnum DataBaseManager::GetDerivedSourceType(const std::string &rankId)
+{
+    std::lock_guard<std::recursive_mutex> lock(mutex);
+    const auto it = derivedSourceTypes.find(rankId);
+    return it == derivedSourceTypes.end() ? ProjectTypeEnum::OTHER : it->second;
+}
+
 bool DataBaseManager::PublishDerivedTextTraceConnectionPool(
-    const std::string &fileId, const std::string &rankId, const std::string &dbPath)
+    const std::string &fileId, const std::string &rankId, const std::string &dbPath,
+    const std::shared_ptr<void> &lease, ProjectTypeEnum sourceType)
 {
     if (fileId.empty() || rankId.empty() || dbPath.empty()) {
         return false;
@@ -109,7 +118,11 @@ bool DataBaseManager::PublishDerivedTextTraceConnectionPool(
         std::unique_lock<std::recursive_mutex> lock(mutex);
         auto dbMutex = GetDbMutexHandle(fileId);
         auto pool = std::make_shared<DBConnectionPool<VirtualTraceDatabase>>(dbPath,
-            [dbMutex]() { return new TextTraceDatabase(*dbMutex); });
+            [dbMutex, lease]() {
+                // Hold the cache's read lease until the pool and its connections are released.
+                static_cast<void>(lease);
+                return new TextTraceDatabase(*dbMutex);
+            });
         auto connection = pool->GetConnection();
         if (!connection) {
             return false;
@@ -126,6 +139,7 @@ bool DataBaseManager::PublishDerivedTextTraceConnectionPool(
         derivedTextFileIds.insert(fileId);
         databasePathSet.emplace(fileId);
         SetRankIdFileIdMapping(rankId, fileId);
+        derivedSourceTypes[rankId] = sourceType;
     }
     // A pool waits for leased connections in its destructor. Do not hold the manager lock here.
     previous.reset();
@@ -368,6 +382,7 @@ void DataBaseManager::ReleaseDatabaseByFileId(const std::string &fileId)
             if (sources->second.empty()) {
                 rankId2SourceFileIdsMap.erase(sources);
                 rankId2FileIdMap.erase(rankId);
+                derivedSourceTypes.erase(rankId);
             } else if (rankId2FileIdMap[rankId] == fileId || rankId2FileIdMap[rankId] == normalizedFileId) {
                 rankId2FileIdMap[rankId] = sources->second.begin()->second;
             }
@@ -499,6 +514,7 @@ std::vector<Platform::VirtualPlatformDataBase *> DataBaseManager::GetAllPlatform
 
 void DataBaseManager::Clear()
 {
+    NsysImportService::Instance().Reset();
     FullDb::MsprofFtraceImportService::Instance().Reset(true);
     std::vector<std::shared_ptr<DBConnectionPool<VirtualClusterDatabase>>> communicationDetailPools;
     std::vector<std::shared_ptr<FullDb::MemSnapshotDatabase>> memSnapshotDatabases;
@@ -525,6 +541,7 @@ void DataBaseManager::Clear()
     }
     memSnapshotDatabaseMap.clear();
     rankId2FileIdMap.clear();
+    derivedSourceTypes.clear();
     rankId2SourceFileIdsMap.clear();
     fileIdToRankIdMap.clear();
     dataTypeMap.clear();
@@ -540,6 +557,7 @@ void DataBaseManager::Clear()
 void DataBaseManager::Clear(DatabaseType type)
 {
     if (type == DatabaseType::TRACE) {
+        NsysImportService::Instance().Reset();
         FullDb::MsprofFtraceImportService::Instance().Reset(true);
     }
     std::vector<std::shared_ptr<DBConnectionPool<VirtualClusterDatabase>>> communicationDetailPools;
@@ -550,6 +568,7 @@ void DataBaseManager::Clear(DatabaseType type)
             traceDatabaseMap.clear();
             derivedTextFileIds.clear();
             rankId2FileIdMap.clear();
+            derivedSourceTypes.clear();
             rankId2SourceFileIdsMap.clear();
             fileIdToRankIdMap.clear();
             for (auto &item : communicationDetailDatabaseMap) {

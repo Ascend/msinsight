@@ -19,12 +19,13 @@
 import { runInAction } from 'mobx';
 import { register } from './register';
 import type { Session } from '../entity/session';
-import { ThreadMetaData, type ThreadSource } from '../entity/data';
+import { type CardMetaData, ThreadMetaData, type ThreadSource } from '../entity/data';
 import { type ChartDesc, InsightUnit, UnitHeight } from '../entity/insight';
 import { message } from 'antd';
 import type { StackStatusConfig } from '../entity/chart';
 import i18n from '@insight/lib/i18n';
 import { isStreamUnit } from '../utils';
+import { findCard, isGpuCard } from '../utils/cardCapabilities';
 import { ThreadGroup } from '../entity/mergedThreadData';
 import { isAncestorPinned, isPinned, switchPinned } from '../components/ChartContainer/unitPin';
 
@@ -221,6 +222,10 @@ const toThreadGroup = (mergedMeta: ThreadMetaData): ThreadGroup => ({
 const mergeUnits = (session: Session): void => {
     const selectedUnits = session.selectedUnits;
     if (selectedUnits.length === 0) { return; }
+    if (selectedUnits.some(unit => isGpuCard(findCard(session, unit.metadata.cardId)))) {
+        message.warning(i18n.t('timeline:MergeNpuProfilingOnly'));
+        return;
+    }
 
     const [firstUnit] = selectedUnits;
     const { cardId } = firstUnit.metadata as ThreadMetaData;
@@ -255,6 +260,8 @@ const mergeUnits = (session: Session): void => {
  * @param session
  */
 export const mergeUnitsWhenLoadProject = (session: Session): void => {
+    const gpuCardIds = session.units.filter(isGpuCard).map(card => (card.metadata as CardMetaData).cardId);
+    session.mergedThreadData.removeThreadGroupsByCardIds(gpuCardIds);
     const needMergeThreadLists = session.mergedThreadData.getNeedMergeThreadLists(session);
 
     runInAction(() => {

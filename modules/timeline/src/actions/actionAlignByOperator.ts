@@ -31,6 +31,7 @@ import {
     type OffsetSide,
 } from '../insight/units/offset';
 import { queryTimelineOffset } from '../api/request';
+import { cardCapabilities, findCard } from '../utils/cardCapabilities';
 import type {
     QueryTimelineOffsetParams,
     TimelineAlignmentType,
@@ -144,6 +145,9 @@ const isOperatorAlignVisible = (session: Session): boolean => {
         return false;
     }
     const selectedUnit = getSelectedUnit(session);
+    if (session.benchMarkData === undefined && !cardCapabilities(findCard(session, session.selectedData?.cardId)).supportsOperatorAlign) {
+        return false;
+    }
     const selectedMetaType = session.selectedData?.metaType ??
         (selectedUnit?.metadata as Partial<ThreadMetaData> | undefined)?.metaType;
     return selectedMetaType !== 'DPU' && Boolean(session.selectedData?.name) && selectedUnit !== undefined;

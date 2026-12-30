@@ -16,7 +16,9 @@
  * -------------------------------------------------------------------------
  */
 
-import type { InsightUnit } from '../../entity/insight';
+import { renderHook } from '@testing-library/react';
+import { pinnedUnitOrder } from '../ChartContainer/unitPin';
+import { ProjectType, type InsightUnit } from '../../entity/insight';
 import type { Session } from '../../entity/session';
 import {
     doUnitsFilter,
@@ -26,17 +28,19 @@ import {
     normalizeUnitFilterName,
     pruneSelectionByOptions,
     startFilter,
+    useApplyUnitFilters,
 } from '../UnitsFilter';
 
-const createUnit = (name: string, metadata: Record<string, unknown>, children?: InsightUnit[]): InsightUnit => ({
-    name,
-    metadata,
-    children,
-    isDisplay: true,
-    isExpanded: false,
-    collapsible: true,
-    isMultiDeviceHidden: false,
-} as Partial<InsightUnit> as InsightUnit);
+const createUnit = (name: string, metadata: Record<string, unknown>, children?: InsightUnit[]): InsightUnit => {
+    const unit = {
+        name, metadata, children, isDisplay: true, isUnitVisible: true, isExpanded: false, collapsible: true, isMultiDeviceHidden: false,
+    } as Partial<InsightUnit> as InsightUnit;
+    children?.forEach(child => { child.parent = unit; });
+    return unit;
+};
+
+const visiblePinnedUnits = (session: Session): InsightUnit[] =>
+    pinnedUnitOrder.preOrderFlatten(session.pinnedUnits, 0, pinnedUnitOrder.options);
 
 const createCard = (cardName: string, children: InsightUnit[]): InsightUnit => createUnit('Card', {
     cardName,
@@ -50,6 +54,181 @@ const optionValue = (options: Array<{ label: string; value: string }>, label: st
     }
     return option.value;
 };
+
+it('reapplies active filters to new lanes and restores visibility only once when cleared', () => {
+    const lanes = [createUnit('Thread', { threadName: 'PyTorch' })];
+    const card = createUnit('Card', { cardName: 'rank0' }, lanes);
+    const session = { units: [card] } as Partial<Session> as Session;
+    let visible = true;
+    const setDisplay = jest.fn((value: boolean) => { visible = value; });
+    Object.defineProperty(card, 'isDisplay', { get: () => visible, set: setDisplay });
+    const empty: string[] = [];
+    const { rerender } = renderHook(({ selection, count }) => {
+        useApplyUnitFilters(session, empty, selection, count);
+    }, { initialProps: { selection: empty, count: 2 } });
+
+    lanes.push(createUnit('Thread', { threadName: 'CANN' }));
+    rerender({ selection: empty, count: 3 });
+    expect(setDisplay).not.toHaveBeenCalled();
+
+    const selection = [optionValue(getUnitsFilterOptions(session).unitOptions, 'PyTorch')];
+    rerender({ selection, count: 3 });
+    expect(lanes[1].isDisplay).toBe(false);
+    lanes.push(createUnit('Thread', { threadName: 'CANN' }));
+    rerender({ selection, count: 4 });
+    expect(lanes[2].isDisplay).toBe(false);
+
+    setDisplay.mockClear();
+    rerender({ selection: empty, count: 4 });
+    expect(lanes.every(lane => lane.isDisplay)).toBe(true);
+    lanes.push(createUnit('Thread', { threadName: 'CANN' }));
+    rerender({ selection: empty, count: 5 });
+    expect(setDisplay.mock.calls).toEqual([[true]]);
+});
+
+const createCollapsedThread = (threadName: string, children?: InsightUnit[]): InsightUnit => {
+    const thread = createUnit('Thread', { threadName }, children);
+    const chart = {
+        type: 'stackStatus' as const,
+        mapFunc: async (): Promise<[]> => [],
+        height: 25,
+        config: { isCollapse: true, maxDepth: 3, rowHeight: 20 },
+    };
+    thread.chart = chart;
+    thread.collapseAction = jest.fn(() => {
+        chart.config.isCollapse = !chart.config.isCollapse;
+        chart.height = chart.config.isCollapse ? 25 : chart.config.maxDepth * chart.config.rowHeight;
+    });
+    return thread;
+};
+
+it('only reapplies lane filters inside selected cards when new lanes arrive', () => {
+    const selectedLanes = [createCollapsedThread('CANN')];
+    const selected = createUnit('Card', { cardName: 'rank0' }, selectedLanes);
+    const pinned = createCollapsedThread('CANN');
+    const excludedLanes = [pinned, createCollapsedThread('PyTorch')];
+    const excluded = createUnit('Card', { cardName: 'rank1' }, excludedLanes);
+    const session = { units: [selected, excluded], pinnedUnits: [pinned] } as Partial<Session> as Session;
+    const selection = ['rank0'];
+    const units = [optionValue(getUnitsFilterOptions(session).unitOptions, 'PyTorch')];
+    const { rerender } = renderHook(({ cards, count }) => {
+        useApplyUnitFilters(session, cards, units, count);
+    }, { initialProps: { cards: selection, count: 5 } });
+    expect(selected.isDisplay).toBe(false);
+    expect(visiblePinnedUnits(session)).toEqual([]);
+
+    const selectedMatch = createCollapsedThread('PyTorch');
+    const excludedMatch = excludedLanes[1];
+    const newMatch = createCollapsedThread('PyTorch');
+    const newCard = createUnit('Card', { cardName: 'rank2' }, [newMatch]);
+    selectedLanes.push(selectedMatch);
+    session.units.push(newCard);
+    rerender({ cards: selection, count: 8 });
+
+    expect(selected.isDisplay).toBe(true);
+    expect(selectedMatch.collapseAction).toHaveBeenCalledTimes(1);
+    expect(excluded.isDisplay).toBe(false);
+    expect(newCard.isDisplay).toBe(false);
+    expect(excludedMatch.collapseAction).not.toHaveBeenCalled();
+    expect(newMatch.collapseAction).not.toHaveBeenCalled();
+    expect(excluded.isExpanded).toBe(false);
+    expect(visiblePinnedUnits(session)).toEqual([]);
+
+    rerender({ cards: ['rank2'], count: 8 });
+    expect(newCard.isDisplay).toBe(true);
+    expect(newMatch.collapseAction).toHaveBeenCalledTimes(1);
+});
+
+describe('UnitsFilter thread expansion', () => {
+    it.each([undefined, []] as Array<InsightUnit[] | undefined>)('expands a matching leaf thread with children=%j', (children) => {
+        const thread = createCollapsedThread('PyTorch', children);
+        thread.onceExpand = false;
+        const hiddenThread = createCollapsedThread('CANN');
+        const process = createUnit('Process', { processName: 'process 1' }, [thread, hiddenThread]);
+        const card = createUnit('Card', { cardName: 'rank0' }, [process]);
+
+        const { unitOptions } = getUnitsFilterOptions({ units: [card] } as Session);
+        const selection = [optionValue(unitOptions, 'process 1 / PyTorch')];
+        doUnitsFilter([card], selection);
+        doUnitsFilter([card], selection);
+
+        expect(card.isExpanded).toBe(true);
+        expect(process.isExpanded).toBe(true);
+        expect(thread.isExpanded).toBe(true);
+        expect(thread.chart).toMatchObject({ height: 60, config: { isCollapse: false } });
+        expect(thread.collapseAction).toHaveBeenCalledTimes(1);
+        expect(thread.onceExpand).toBeUndefined();
+        expect(hiddenThread.isDisplay).toBe(false);
+        expect(hiddenThread.isExpanded).toBe(false);
+        expect(hiddenThread.collapseAction).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['CANN', 'acl'],
+        ['Ascend Hardware', 'Stream 1'],
+    ])('preserves child expansion states when filtering %s', (groupName, threadName) => {
+        const thread = createCollapsedThread(threadName);
+        thread.onceExpand = false;
+        const expandedThread = createCollapsedThread('Expanded thread');
+        expandedThread.collapseAction?.(expandedThread);
+        expandedThread.isExpanded = true;
+        const group = createUnit('Label', { processName: groupName }, [thread, expandedThread]);
+        const card = createUnit('Card', { cardName: 'rank0' }, [group]);
+
+        const { unitOptions } = getUnitsFilterOptions({ units: [card] } as Session);
+        doUnitsFilter([card], [optionValue(unitOptions, groupName)]);
+
+        expect(card.isExpanded).toBe(true);
+        expect(group.isExpanded).toBe(true);
+        expect(thread.isDisplay).toBe(true);
+        expect(thread.isExpanded).toBe(false);
+        expect(thread.chart).toMatchObject({ height: 25, config: { isCollapse: true } });
+        expect(thread.collapseAction).not.toHaveBeenCalled();
+        expect(thread.onceExpand).toBe(false);
+        expect(expandedThread.isDisplay).toBe(true);
+        expect(expandedThread.isExpanded).toBe(true);
+        expect(expandedThread.chart).toMatchObject({ height: 60, config: { isCollapse: false } });
+        expect(expandedThread.collapseAction).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('UnitsFilter metrics filtering', () => {
+    it('uses normalized label names when collecting options and filtering deep hardware metric children', () => {
+        const counter = createUnit('Counter', { threadName: 'LLC 0 Read/Hit Rate' });
+        const llc = createUnit('Label', { processName: 'LLC (14083671201)' }, [counter]);
+        const npuMetrics = createUnit('Label', { processName: 'NPU Metrics' }, [llc]);
+        const card = createUnit('Card', { cardName: 'rank0' }, [npuMetrics]);
+        const session = { units: [card] } as Partial<Session> as Session;
+
+        const { unitOptions } = getUnitsFilterOptions(session);
+        expect(getUnitFilterName(llc)).toBe('LLC');
+
+        doUnitsFilter(session.units, [optionValue(unitOptions, 'NPU Metrics / LLC')]);
+
+        expect(card.isDisplay).toBe(true);
+        expect(npuMetrics.isDisplay).toBe(true);
+        expect(llc.isDisplay).toBe(true);
+        expect(counter.isDisplay).toBe(true);
+        expect(card.isExpanded).toBe(true);
+        expect(npuMetrics.isExpanded).toBe(true);
+        expect(llc.isExpanded).toBe(true);
+        expect(counter.isExpanded).toBe(false);
+    });
+
+    it('hides the whole metrics branch when no selected name matches', () => {
+        const counter = createUnit('Counter', { threadName: 'HBM 0/Read' });
+        const hbm = createUnit('Label', { processName: 'HBM (14083671101)' }, [counter]);
+        const npuMetrics = createUnit('Label', { processName: 'NPU Metrics' }, [hbm]);
+        const card = createUnit('Card', { cardName: 'rank0' }, [npuMetrics]);
+
+        doUnitsFilter([card], ['Missing metric']);
+
+        expect(card.isDisplay).toBe(false);
+        expect(npuMetrics.isDisplay).toBe(false);
+        expect(hbm.isDisplay).toBe(false);
+        expect(counter.isDisplay).toBe(false);
+    });
+});
 
 describe('UnitsFilter fine-grained filtering', () => {
     it('normalizes process id suffix consistently', () => {
@@ -237,7 +416,7 @@ describe('UnitsFilter fine-grained filtering', () => {
     it('handles empty data without creating options or throwing', () => {
         const session = { units: [] } as Partial<Session> as Session;
 
-        expect(getUnitsFilterOptions(session)).toEqual({ cardOptions: [], unitOptions: [] });
+        expect(getUnitsFilterOptions(session)).toEqual({ cardOptions: [], unitOptions: [], unitCount: 0 });
         expect(() => doUnitsFilter(session.units, ['missing-key'])).not.toThrow();
     });
 
@@ -599,5 +778,117 @@ describe('PMU event filtering', () => {
                 expect(cpu.children?.filter(event => event.isDisplay).map(getUnitFilterName)).toEqual(['cycles', 'task-clock']);
             }
         }
+    });
+});
+
+describe('Nsight lane filtering', () => {
+    const report = (): Record<'card' | 'gpu' | 'otherGpu' | 'hidden' | 'placeholder' | 'threads' |
+    'api' | 'nvtx' | 'pytorch' | 'stream' | 'overview', InsightUnit> => {
+        const group = (processName: string, children: InsightUnit[], metaType = 'NSYS_GROUP'): InsightUnit =>
+            createUnit('Process', { processName, metaType }, children);
+        const api = createUnit('Thread', { threadName: 'CUDA API', nsysTrackKind: 'cuda_api' });
+        const nvtx = createUnit('Thread', { threadName: 'CUDA API', nsysTrackKind: 'nvtx' });
+        const pytorch = createUnit('Thread', { threadName: 'PyTorch', nsysTrackKind: 'nvtx' });
+        const threads = group('Threads', [group('[432] python', [api, nvtx, pytorch])]);
+        const stream = createUnit('Thread', { threadName: 'Stream 7', nsysTrackKind: 'gpu_stream' });
+        const overview = createUnit('Thread', { threadName: '[All Streams]', metaType: 'NSYS_ALL_STREAMS' });
+        const gpu = group('CUDA Hardware (GPU 0)', [group('Context 1', [overview, stream])], 'NSYS_GPU');
+        const otherGpu = group('CUDA Hardware (GPU 1)', [], 'NSYS_GPU');
+        const hidden = group('[433] worker', []);
+        hidden.isUnitVisible = false;
+        const placeholder = createUnit('Empty', { count: 1 });
+        const processes = group('Processes', [group('[432] python', [gpu, otherGpu, threads]), hidden, placeholder]);
+        const card = createUnit('Card', { cardName: 'GPU report' }, [processes]);
+        card.projectType = ProjectType.NSYS_REP;
+        return { card, gpu, otherGpu, hidden, placeholder, threads, api, nvtx, pytorch, stream, overview };
+    };
+
+    it('only offers categories present in the imported report', () => {
+        const { card, gpu, nvtx, api } = report();
+        const session = { units: [card] } as Session;
+        card.children = [nvtx];
+        expect(getUnitsFilterOptions(session).unitOptions.map(option => option.label)).toEqual([]);
+        card.children = [nvtx, gpu];
+        expect(getUnitsFilterOptions(session).unitOptions.map(option => option.label)).toEqual(['CUDA Hardware']);
+        card.children = [nvtx, api];
+        expect(getUnitsFilterOptions(session).unitOptions.map(option => option.label)).toEqual(['CUDA API']);
+    });
+
+    it('filters all GPU devices or real API tracks while retaining hidden process state', () => {
+        const { card, gpu, otherGpu, hidden, placeholder, threads, api, nvtx, stream, overview } = report();
+        const session = { units: [card] } as Session;
+        const { unitOptions } = getUnitsFilterOptions(session);
+        expect(unitOptions.map(option => option.label)).toEqual(['CUDA Hardware', 'CUDA API']);
+        const hardware = optionValue(unitOptions, 'CUDA Hardware');
+        const cudaApi = optionValue(unitOptions, 'CUDA API');
+
+        startFilter(session, [], [hardware]);
+        expect([gpu, otherGpu, stream, overview].every(unit => unit.isDisplay)).toBe(true);
+        expect(threads.isDisplay).toBe(false);
+        startFilter(session, [], [cudaApi]);
+        expect([card, threads, api].every(unit => unit.isDisplay)).toBe(true);
+        expect([gpu, otherGpu, nvtx].every(unit => !unit.isDisplay)).toBe(true);
+        startFilter(session, [], [hardware, cudaApi]);
+        expect([gpu, otherGpu, api, placeholder].every(unit => unit.isDisplay)).toBe(true);
+        expect(hidden.isUnitVisible).toBe(false);
+        startFilter(session, [], []);
+        expect(nvtx.isDisplay).toBe(true);
+        expect(placeholder.isDisplay).toBe(true);
+        expect(hidden.isUnitVisible).toBe(false);
+    });
+
+    it('keeps profiling choices scoped to their source on mixed imports', () => {
+        const { card, pytorch, gpu, api } = report();
+        const torch = createCollapsedThread('PyTorch');
+        const npu = createUnit('Card', { cardName: 'rank0' }, [createUnit('Process', { processName: 'Process 1' }, [torch])]);
+        const session = { units: [card, npu] } as Session;
+        const { unitOptions } = getUnitsFilterOptions(session);
+        expect(unitOptions.map(option => option.label)).toEqual(['CUDA Hardware', 'CUDA API', 'Process 1', 'Process 1 / PyTorch']);
+        const hardware = optionValue(unitOptions, 'CUDA Hardware');
+        const profiling = optionValue(unitOptions, 'Process 1 / PyTorch');
+        startFilter(session, [], [profiling]);
+        expect(npu.isDisplay && torch.isDisplay).toBe(true);
+        expect(card.isDisplay || pytorch.isDisplay).toBe(false);
+        startFilter(session, [], [hardware, profiling]);
+        expect([npu, torch, card, gpu].every(unit => unit.isDisplay)).toBe(true);
+        expect(pytorch.isDisplay || api.isDisplay).toBe(false);
+        startFilter(session, ['rank0'], [hardware, profiling]);
+        expect(card.isDisplay).toBe(false);
+        expect(npu.isDisplay).toBe(true);
+    });
+
+    it('distinguishes an identically named profiling lane from the CUDA API category', () => {
+        const { card, api, nvtx } = report();
+        const thread = createCollapsedThread('CUDA API');
+        const npu = createCard('rank0', [thread]);
+        const session = { units: [card, npu] } as Session;
+        const { unitOptions } = getUnitsFilterOptions(session);
+
+        startFilter(session, [], [optionValue(unitOptions, 'CUDA API [1]')]);
+        expect(api.isDisplay).toBe(true);
+        expect(nvtx.isDisplay || npu.isDisplay).toBe(false);
+        startFilter(session, [], [optionValue(unitOptions, 'CUDA API [2]')]);
+        expect(thread.isDisplay && npu.isDisplay).toBe(true);
+        expect(card.isDisplay).toBe(false);
+    });
+
+    it('keeps a pinned GPU stream scoped to the selected cards', () => {
+        const { card, gpu, stream } = report();
+        const torch = createCollapsedThread('PyTorch');
+        const npu = createUnit('Card', { cardName: 'rank0' }, [torch]);
+        const session = { units: [card, npu], pinnedUnits: [stream, torch] } as Session;
+        const { unitOptions } = getUnitsFilterOptions(session);
+        const categories = [optionValue(unitOptions, 'CUDA Hardware'), optionValue(unitOptions, 'PyTorch')];
+        expect(visiblePinnedUnits(session)).toEqual([stream, torch]);
+
+        startFilter(session, ['rank0'], categories);
+        expect(visiblePinnedUnits(session)).toEqual([torch]);
+        expect(gpu.isExpanded).toBe(false);
+        startFilter(session, ['GPU report'], categories);
+        expect(visiblePinnedUnits(session)).toEqual([stream]);
+        startFilter(session, ['rank0'], []);
+        expect(visiblePinnedUnits(session)).toEqual([torch]);
+        startFilter(session, [], []);
+        expect(visiblePinnedUnits(session)).toEqual([stream, torch]);
     });
 });

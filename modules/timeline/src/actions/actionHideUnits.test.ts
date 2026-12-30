@@ -20,17 +20,17 @@ import { renderHook } from '@testing-library/react';
 import { message } from 'antd';
 import { runInAction } from 'mobx';
 import { useSelectUnits } from '../components/ChartContainer/Units/hooks/useSelectUnit';
+import { useJumpTarget } from '../components/ChartContainer/Units/hooks/useLocate';
+import { pinnedUnitOrder } from '../components/ChartContainer/unitPin';
+import { preOrderFlatten } from '../entity/common';
 import type { ThreadMetaData } from '../entity/data';
-import { chart, unit, UnitHeight, type InsightUnit } from '../entity/insight';
+import { chart, unit, UnitHeight, ProjectType, type InsightUnit } from '../entity/insight';
 import { Session } from '../entity/session';
+import { hideSiblingUnits } from '../insight/units/hiddenUnits';
+import { hasOnlyEventCards } from '../utils/cardCapabilities';
 import { getAutoKey } from '../utils/dataAutoKey';
 import { actionHideUnits, actionShowHiddenUnits } from './actionHideUnits';
 import { actionMergeUnits } from './actionMergeUnits';
-
-jest.mock('../components/ContextMenu', () => {
-    const { unit } = jest.requireActual<typeof import('../entity/insight')>('../entity/insight');
-    return { EmptyUnit: unit({ name: 'Empty', pinType: 'copied' }) };
-});
 
 const dataSource: DataSource = {
     remote: '', port: 0, projectName: '', dataPath: [], projectPath: [], children: [],
@@ -72,6 +72,64 @@ const select = (session: Session, selectedUnit: InsightUnit): void => {
 
 describe('restoring hidden lanes', () => {
     afterEach(() => jest.restoreAllMocks());
+
+    it('reveals the matching default-hidden process on jump and preserves manual hiding', () => {
+        const root = new ParentUnit({ dataSource });
+        const processes = [new ParentUnit({ dataSource }), new ParentUnit({ dataSource })];
+        const targets = processes.map((process, index) => {
+            const stream = createStream(String(index));
+            process.children = [stream];
+            return stream;
+        });
+        root.children = processes;
+        const session = new Session({ units: [root] });
+        hideSiblingUnits(root.children, processes, 'initial');
+        const placeholder = root.children[2];
+        const jump = (target: InsightUnit): boolean => {
+            const onSuccess = jest.fn();
+            runInAction(() => { session.locateUnit = { target: lane => lane === target, onSuccess }; });
+            const dom = document.createElement('div');
+            dom.scrollTo = jest.fn();
+            const { unmount } = renderHook(() => useJumpTarget(session, session.units, true, { preOrderFlatten, options: {} }, dom));
+            unmount();
+            return onSuccess.mock.calls.length > 0;
+        };
+
+        expect(jump(targets[1])).toBe(true);
+        expect(session.selectedUnits).toEqual([targets[1]]);
+        expect(processes[1].isExpanded).toBe(true);
+        expect(targets[1].isUnitVisible).toBe(true);
+        expect(targets[0].isUnitVisible).toBe(false);
+        expect(placeholder.metadata.count).toBe(1);
+        expect(jump(targets[0])).toBe(true);
+        expect(root.children).not.toContain(placeholder);
+        select(session, processes[0]);
+        actionHideUnits.perform(session);
+        jest.spyOn(message, 'warn').mockImplementation((() => () => {}) as any);
+        expect(jump(targets[0])).toBe(false);
+        expect(targets[0].isUnitVisible).toBe(false);
+    });
+
+    it('keeps hidden processes out of an expanded pinned parent while retaining its placeholder', () => {
+        const { parent, streams } = createLanes();
+        parent.isExpanded = true;
+        hideSiblingUnits(parent.children as InsightUnit[], [streams[1]], 'initial');
+        const pinned = pinnedUnitOrder.preOrderFlatten([parent], 0, pinnedUnitOrder.options);
+        expect(pinned.map(lane => lane.name)).toEqual(['Process', 'Thread', 'Empty']);
+        expect(pinned[1]).toBe(streams[0]);
+    });
+
+    it('keeps Events View as the only option when hiding a GPU report adds a root placeholder', () => {
+        const Card = unit({ name: 'Card' });
+        const cards = [new Card({ dataSource }, ProjectType.NSYS_REP), new Card({ dataSource }, ProjectType.NSYS_REP)];
+        const session = new Session({ units: cards });
+        select(session, cards[0]);
+        actionHideUnits.perform(session);
+        expect(session.units.some(lane => lane.name === 'Empty')).toBe(true);
+        expect(hasOnlyEventCards(session.units)).toBe(true);
+        expect(hasOnlyEventCards([...session.units, new Card({ dataSource }, ProjectType.DB)])).toBe(false);
+        expect(hasOnlyEventCards([])).toBe(false);
+    });
 
     it.each([0, 1])('allows hiding and merging after checking stream %i first', (firstIndex) => {
         const { session, parent, streams } = createLanes();
@@ -132,5 +190,18 @@ describe('restoring hidden lanes', () => {
         expect(streams[0].isUnitVisible).toBe(true);
         expect(session.selectedUnits).toEqual([parent]);
         expect(session.selectedUnitKeys).toEqual([getAutoKey(parent)]);
+    });
+
+    it('retains lanes added after the hidden placeholder', () => {
+        const { session, parent, streams } = createLanes();
+        select(session, streams[0]);
+        actionHideUnits.perform(session);
+        const lateLane = createStream('3');
+        runInAction(() => { parent.children?.push(lateLane); });
+        select(session, parent);
+        actionShowHiddenUnits.perform(session);
+
+        expect(parent.children).toEqual([...streams, lateLane]);
+        expect(streams[0].isUnitVisible).toBe(true);
     });
 });

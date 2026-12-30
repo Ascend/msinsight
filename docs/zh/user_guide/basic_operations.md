@@ -26,7 +26,7 @@ MindStudio Insight工具支持三种数据导入方式，本节主要介绍数�
 
 | 调优场景 | 常见导入数据 | 详细说明 |
 | --- | --- | --- |
-| 系统调优 | `json`、`db`、`csv`、集群分析目录 | 参见[系统调优数据说明](./system_tuning/system_tuning_overview.md#数据说明)。 |
+| 系统调优 | `json`、`db`、`csv`、集群分析目录、`.nsys-rep` | [系统调优数据说明](./system_tuning/system_tuning_overview.md#数据说明)、[导入和分析Nsight Systems报告](./system_tuning/timeline.md#导入和分析nsight-systems报告) |
 | 算子调优 | `trace.json`、`visualize_data.bin` | 参见[算子调优数据说明](./operator_tuning/operator_tuning_overview.md#数据说明)。 |
 | 内存调优 | `memscope_dump_*.db`、`pickle` | 参见[内存调优数据说明](./memory_tuning/memscope_memory_tuning.md#数据说明)。 |
 | 服务化调优 | `profiler.db`、`chrome_tracing.json`、`ms_service_*.db` | 参见[服务化调优数据说明](./service_optimization.md#数据说明)。 |
@@ -98,7 +98,11 @@ MindStudio Insight工具导入数据后，在数据管理器下会将当次导�
 
 **数据对比**
 
-MindStudio Insight工具支持单卡数据间的性能对比，也支持集群数据间的性能对比，需要设置基线数据和对比数据进行对比。
+MindStudio Insight支持单卡数据间或集群数据间的性能对比。以下基线对比操作适用于昇腾Profiling数据。
+
+> [!NOTE]
+>
+> Nsight Systems报告（`.nsys-rep`）不支持“设置为基线数据”或“设置为对比数据”。如需对比NPU和GPU的流水，请将两份数据导入**同一工程**，在时间线中对齐同一阶段的事件，具体操作请参见[导入和分析Nsight Systems报告](./system_tuning/timeline.md#导入和分析nsight-systems报告)。
 
 - 设置单卡对比
     1. 选择需要设置为基线的卡目录，单击鼠标右键，选择“设置为基线数据”，设置当前选中卡为基线卡，如[**图 1** 设置基线数据](#设置基线数据)所示。

@@ -226,6 +226,10 @@ class FileUtil {
         return path.substr(pos + 1);
     }
 
+    static bool HasNsysReportSuffix(const std::string &fileName) {
+        return StringUtil::EndWith(StringUtil::ToLower(fileName), NSYS_REPORT_SUFFIX);
+    }
+
 #ifdef _WIN32
     static inline bool FindFolders(const std::string &path, std::vector<std::string> &folders,
         std::vector<std::string> &files, bool strict = true) {

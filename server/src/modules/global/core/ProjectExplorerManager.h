@@ -38,6 +38,7 @@ class ProjectExplorerManager {
     std::vector<ProjectExplorerInfo> QueryProjectExplorer(
         const std::string &projectName, const std::vector<std::string> &dataPathList);
     bool SaveProjectExplorer(const ProjectExplorerInfo &projectExplorerInfo, bool isConflict);
+    bool SaveProjectExplorers(const std::vector<ProjectExplorerInfo> &projects, bool isConflict);
     bool DeleteProjectAndFilePath(const std::string &projectName, const std::vector<std::string> &filePathList);
     Dic::Protocol::ProjectErrorType CheckProjectConflict(const std::string &projectName, const std::string &filePath);
     void UpdateProjectDbPath(

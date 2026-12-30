@@ -22,7 +22,7 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react';
-import { setBaselineData, setCompareData, cancelBaselineData, cancelCompareData } from '@/utils/Compare';
+import { setBaselineData, setCompareData, cancelBaselineData, cancelCompareData, getComparisonSource } from '@/utils/Compare';
 import type { DataSource, LayerType } from '@/centralServer/websocket/defs';
 
 interface Position {
@@ -118,6 +118,7 @@ const getMenuItems = ({ session }: IProps, t: TFunction): MenuItemModel[] => {
         isBaseline, isComparison, hasBaseline, isComparable, isCanBeBaseline, selectedClusterPath,
     } = getClusterIsComparableAndSelectedClusterPath(baseline, comparison, selectedFile, session);
 
+    const canCompare = getComparisonSource(session, selectedFile) !== undefined;
     const currentClusterPath = session.getClusterPath(activeDataSource);
 
     const allMenuItems: MenuItemModel[] = [
@@ -126,7 +127,7 @@ const getMenuItems = ({ session }: IProps, t: TFunction): MenuItemModel[] => {
             key: 'setAsBaselineData',
             action: (): void => { setBaselineData({ ...selectedFile, baselineClusterPath: selectedClusterPath, currentClusterPath }); },
             // 可设置为基线
-            visible: isCanBeBaseline,
+            visible: canCompare && isCanBeBaseline,
         },
         {
             label: t('Unset as Baseline Data'),
@@ -140,7 +141,8 @@ const getMenuItems = ({ session }: IProps, t: TFunction): MenuItemModel[] => {
             key: 'setAsComparisonData',
             action: (): void => { setCompareData(selectedFile); },
             // 有基线，自己类型不是 PROJECT 或 CLUSTER, 且自己不是基线也不是比对，且基线和自己是可比较的
-            visible: selectedFile.fileType !== 'PROJECT' && selectedFile.fileType !== 'CLUSTER' && hasBaseline && !isBaseline && !isComparison && isComparable,
+            visible: canCompare && selectedFile.fileType !== 'PROJECT' && selectedFile.fileType !== 'CLUSTER' &&
+                hasBaseline && !isBaseline && !isComparison && isComparable,
             // 选中的内容所属的 projectName 必须是激活的数据源
             disabled: activeDataSource.projectName !== selectedFile.projectName,
         },

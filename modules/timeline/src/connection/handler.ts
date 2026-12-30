@@ -43,6 +43,7 @@ import { mergeUnitsWhenLoadProject } from '../actions/actionMergeUnits';
 import { buildBaselineCardMetadata, type TimelineCard } from './baseline';
 import { normalizeFtraceCapabilities } from '../utils/ftraceCapabilities';
 import { isMsprofFtraceCard } from '../utils/msprofFtraceLayout';
+import { cardCapabilities, findCard, getImportedSourcePath, hasGpuActivity, isGpuCard } from '../utils/cardCapabilities';
 
 const DEFAULT_EXPAND_UNIT_NUMBER = 1;
 const MAX_PARSE_SIZE = 32;
@@ -95,7 +96,7 @@ function updateRankDbPathMap(rankList: RankInfo[], dbPath: string, isFtrace?: bo
         rankList.forEach((rankInfo) => {
             const key = isMsprofFtraceCard(rankInfo)
                 ? JSON.stringify(['msprof-ftrace', rankInfo.rankId, dbPath])
-                : getRankInfoKey(rankInfo);
+                : isGpuCard(findCard(session, rankInfo.rankId)) ? rankInfo.rankId : getRankInfoKey(rankInfo);
             session.rankCardInfoMap.set(key, { rankInfo, dbPath, isFtrace, ftraceCapabilities, isFullDb });
         });
     });
@@ -160,20 +161,26 @@ export const parseSuccessHandler: NotificationHandler = (data): void => {
         const isFullDb = unitData.isFullDb === true;
         const ftraceCapabilities = normalizeFtraceCapabilities(unitData.ftraceCapabilities);
         // 更新排名数据库路径映射
+        const parsedUnit = findCard(session, unitData.unit.metadata.cardId);
+        const { singleClockOffset, eventsOnly } = cardCapabilities(parsedUnit);
         updateRankDbPathMap(unitData.rankList ?? [], unitData.dbPath, isFtrace, ftraceCapabilities, isFullDb);
+        if (isGpuCard(parsedUnit) && !hasGpuActivity(unitData.unit)) {
+            message.warning(i18n.t('timeline:noGpuActivities', { name: parsedUnit?.metadata.cardName }));
+        }
         runInAction(() => {
             // 更新会话的 isFullDb 和 startTime 属性
             session.isFullDb = Array.from(session.rankCardInfoMap.values()).some(info => info.isFullDb === true);
-            session.startTime = unitData.startTime;
+            if (!singleClockOffset) {
+                session.startTime = unitData.startTime;
+            }
             if (isFtrace) {
                 session.hasFtraceData = true;
-            } else {
+            } else if (!eventsOnly) {
                 session.hasNonFtraceData = true;
             }
             // 判断是否为全局解析模式
             const isGlobal = session.modeOfParse === 'global_parse';
             // 卡片结果已返回，退出等待状态并关闭进度条
-            const parsedUnit = session.units.find(unit => unit.metadata.cardId === unitData.unit.metadata.cardId);
             if (parsedUnit) {
                 parsedUnit.isWaitingParseSuccessEvent = false;
             }
@@ -190,7 +197,7 @@ export const parseSuccessHandler: NotificationHandler = (data): void => {
                     unit.alignStartTimestamp = unitData.offset as number;
                     const nextOffset = initializeCardOffsets(
                         session.unitsConfig.offsetConfig.timestampOffset,
-                        (unit.metadata as CardMetaData).cardId,
+                        unit,
                         unit.alignStartTimestamp,
                     );
                     session.replaceTimestampOffsets(nextOffset);
@@ -212,7 +219,7 @@ export const parseSuccessHandler: NotificationHandler = (data): void => {
                 session.isOverflowMaxSafeNumber = true;
             }
             // 更新会话的 endTimeAll 属性
-            session.endTimeAll = session.endTimeAll === undefined ? defaultEndTimeAll : Math.max(session.endTimeAll, defaultEndTimeAll);
+            session.includeCaptureEndTime(defaultEndTimeAll);
             // 更新远程属性
             const remoteAttrs = session.remoteAttrs.get(dataSource.remote);
             if (remoteAttrs === undefined) {
@@ -316,17 +323,25 @@ const getRootUnit = (session: Session, host: string, dataSource: DataSource): In
     return insightUnit !== undefined ? insightUnit : new ROOT_UNIT({ dataSource, host });
 };
 
-const initUnitSessionInfo = (session: Session, result: ImportResult, dataSource: DataSource): void => {
+const initUnitSessionInfo = (session: Session, result: ImportResult, dataSource: DataSource, switchProject: boolean): void => {
+    const append = !switchProject && !result.reset && session.units.length > 0;
+    const hasReport = session.units.some(isGpuCard);
+    const incomingReport = result.result.some(isGpuCard);
     session.projectName = dataSource.projectName;
     session.phase = 'download';
-    session.endTimeAll = undefined;
+    if (!append || (!hasReport && !incomingReport)) {
+        session.endTimeAll = undefined;
+    }
     session.isPending = result.isPending as boolean;
     session.isParserLoading = !(result.isPending as boolean);
+    if (append && incomingReport && result.result.every(isGpuCard)) {
+        return;
+    }
     session.isSimulation = result.isSimulation;
     session.isIE = result.isIE;
     session.isIpynb = result.isIpynb;
     session.isCluster = result.isCluster;
-    session.isMultiCluster = new Set(result.result.map(({ cluster }) => cluster)).size > 1;
+    session.isMultiCluster = new Set(result.result.filter(card => !isGpuCard(card)).map(({ cluster }) => cluster)).size > 1;
     session.isMultiDevice = result.isMultiDevice;
 };
 
@@ -352,9 +367,10 @@ const initUnitInfo = (session: Session | undefined, result: ImportResult, dataSo
     if (!session.units.length) {
         session.threadsToFetch.clear();
     }
-    initUnitSessionInfo(session, result, dataSource);
+    initUnitSessionInfo(session, result, dataSource, isNeedResetRankId);
     // 更新 units
-    const hostInfo = groupBy(result.result, (item: ImportCardInfo) => isMsprofFtraceCard(item) ? '' : item.host ?? '');
+    const hostInfo = groupBy(result.result, (item: ImportCardInfo) =>
+        isMsprofFtraceCard(item) || isGpuCard(item) ? '' : item.host ?? '');
     forEach(hostInfo, (cards, host) => {
         const unit = getRootUnit(session, host, dataSource);
         const cardUnits: InsightUnit[] = [];
@@ -362,8 +378,9 @@ const initUnitInfo = (session: Session | undefined, result: ImportResult, dataSo
             cardUnits.push(...unit.children);
         }
         forEach(cards, (item: ImportCardInfo) => {
-            const oldUnit = session.units.find(unitItem => (unitItem.metadata as CardMetaData)?.cardId === item.rankId);
+            const oldUnit = findCard(session, item.rankId);
             if (oldUnit !== undefined) {
+                oldUnit.metadata.clockDomain = item.clockDomain;
                 if (isMsprofFtraceCard(item)) {
                     oldUnit.metadata.host = item.host;
                 }
@@ -375,10 +392,12 @@ const initUnitInfo = (session: Session | undefined, result: ImportResult, dataSo
             const cardUnit = new CardUnit({
                 dataSource: curDataSource,
                 cardId: rankId,
+                clockDomain: item.clockDomain,
                 dbPath,
                 cluster,
                 cardName,
                 cardPath,
+                importedSourcePath: getImportedSourcePath(dataSource.projectPath ?? [], [dbPath ?? '', ...(item.dataPathList ?? [])]),
                 host: item.host,
             }, item.projectType);
             if (item.result as boolean) {
@@ -406,11 +425,18 @@ const initUnitInfo = (session: Session | undefined, result: ImportResult, dataSo
     if (session?.units?.[0]) {
         const firstUnit = session.units[0];
         firstUnit.isExpanded = true;
-        const rootUnit = firstUnit.parent ?? (isMsprofFtraceCard(firstUnit.metadata)
+        const rootUnit = firstUnit.parent ?? (isMsprofFtraceCard(firstUnit.metadata) || isGpuCard(firstUnit)
             ? session.units.find(unit => unit.parent !== undefined)?.parent
             : undefined);
         if (rootUnit) {
             rootUnit.isExpanded = true;
+        }
+        if (session.units.some(isGpuCard)) {
+            session.units.filter(isGpuCard).forEach(unit => { unit.isExpanded = true; });
+            const firstProfilingCard = session.units.find(unit => !isGpuCard(unit) && !isMsprofFtraceCard(unit.metadata));
+            if (firstProfilingCard !== undefined) {
+                firstProfilingCard.isExpanded = true;
+            }
         }
     }
     session.updateUnitsForMultiDevice();
@@ -435,12 +461,13 @@ export const createBaselineCard = (session: Session | undefined, result: Timelin
         });
     if (isSamePath) { return; }
     session.phase = 'download';
-    const hostInfo = groupBy(result, (item: TimelineCard) => isMsprofFtraceCard(item) ? '' : item.host ?? '');
+    const hostInfo = groupBy(result, (item: TimelineCard) =>
+        isMsprofFtraceCard(item) ? '' : item.host ?? '');
     forEach(hostInfo, (cards, host) => {
         const unit = isEmpty(host) ? undefined : new ROOT_UNIT({ dataSource, host });
         const cardUnits: InsightUnit[] = [];
         forEach(cards, (item: TimelineCard) => {
-            const cardUnit = new CardUnit(buildBaselineCardMetadata(item, dataSource));
+            const cardUnit = new CardUnit(buildBaselineCardMetadata(item, dataSource), item.projectType);
             if (item.result as boolean) {
                 cardUnit.isParseLoading = true;
                 cardUnit.shouldParse = true;
@@ -597,13 +624,13 @@ const sendSessionUpdate = (result: any, session: any): void => {
     connector.send({
         event: 'updateSession',
         body: {
-            isCluster: result.isCluster,
+            isCluster: session.isCluster,
             isReset: result.reset,
-            isIpynb: result.isIpynb,
+            isIpynb: session.isIpynb,
             ipynbUrl: '',
             startTime: 0,
             endTimeAll: session?.endTimeAll,
-            unitcount: result.result?.length ?? 0,
+            unitcount: session.units.length,
             isBinary: result.isBinary,
             coreList: result.coreList,
             sourceList: result.sourceList,
@@ -1174,14 +1201,15 @@ export const allSuccessHandler: NotificationHandler = async (data): Promise<void
                 if (offset === undefined) { return; }
                 const previous = unit.alignStartTimestamp;
                 // An early JSON rank can publish before all overlapping time ranges have been merged.
-                if (data.isAllPageParsed && isFullDb === false && !isFtrace && previous !== undefined && previous !== offset) {
+                const isJsonRank = isFullDb === false && !isFtrace && !cardCapabilities(unit).singleClockOffset;
+                if (data.isAllPageParsed && isJsonRank && previous !== undefined && previous !== offset) {
                     for (const side of ['host', 'device']) {
                         const key = `${cardId}__${side}`;
                         if (nextOffsets[key] === previous) { nextOffsets[key] = offset; }
                     }
                 }
                 unit.alignStartTimestamp = offset;
-                nextOffsets = initializeCardOffsets(nextOffsets, cardId, offset);
+                nextOffsets = initializeCardOffsets(nextOffsets, unit, offset);
             });
             session.replaceTimestampOffsets(nextOffsets);
         });

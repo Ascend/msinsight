@@ -66,5 +66,6 @@ export enum ProjectType {
     IE = 7,
     DB_NPUMONITOR = 8,
     DB_FTRACE = 13,
+    NSYS_REP = 15,
     OTHER = 9,
 }

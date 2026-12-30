@@ -357,7 +357,7 @@ void ProjectParserJson::ParserJsonData(const std::map<std::string, RankEntry> &r
     };
     std::for_each(clusterInfos.begin(), clusterInfos.end(), clusterParse);
     Timeline::EventNotifyThreadPoolExecutor::Instance().GetThreadPool()->AddTask(
-        ParsePostProcess, TraceIdManager::GetTraceId(), clusterInfos);
+        ParsePostProcess, TraceIdManager::GetTraceId(), clusterInfos, importCompletion);
 }
 
 bool ProjectParserJson::isSimulation(std::string filePath) {
@@ -726,7 +726,7 @@ void ProjectParserJson::ParseBaselineTraceFile(const std::vector<std::string> &j
         ServerLog::Warn("Failed to parse baseline memory files.");
     }
     Timeline::EventNotifyThreadPoolExecutor::Instance().GetThreadPool()->AddTask(
-        SendAllParseSuccess, TraceIdManager::GetTraceId());
+        SendAllParseSuccess, TraceIdManager::GetTraceId(), nullptr);
 }
 
 void ProjectParserJson::ParserBaseline(

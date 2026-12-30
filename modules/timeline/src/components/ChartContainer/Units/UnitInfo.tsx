@@ -56,6 +56,7 @@ import type { ParseCardsParam } from '../../../api/interface';
 import { useComplexMouseEvent } from './mouseEvent';
 import { CardMetaData, ThreadMetaData } from '../../../entity/data';
 import { getTimeOffset, bigSubtract } from '../../../insight/units/utils';
+import { cardCapabilities } from '../../../utils/cardCapabilities';
 import connector from '../../../connection/index';
 import { useEffect } from 'react';
 import { updateThreadsToFetch } from '../../../actions/actionExpandUnits';
@@ -516,7 +517,9 @@ const UnitInfoContent = observer(({ unit, session, ...props }: UnitInfoContentPr
             overlayStyle={{ pointerEvents: 'none' }}
             title={getLaneInfoTooltipContent(unit, undefined, <>
                 <div>{(unit.metadata as CardMetaData).cardPath}</div>
-                <div>Timestamp Counter value at t=0: { bigSubtract(session.startTime, getTimeOffset(session, unit.metadata as CardMetaData)) } ns</div>
+                {cardCapabilities(unit).singleClockOffset
+                    ? <div>{t('Report Offset')}: {getTimeOffset(session, unit.metadata as CardMetaData)} ns</div>
+                    : <div>Timestamp Counter value at t=0: { bigSubtract(session.startTime, getTimeOffset(session, unit.metadata as CardMetaData)) } ns</div>}
             </>, t)}
         >{children}</Tooltip>
         : children;

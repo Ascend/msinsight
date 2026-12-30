@@ -16,6 +16,8 @@
  * -------------------------------------------------------------------------
  */
 
+import type { SliceSelectionMetadata } from '../entity/data';
+
 // common
 export interface PaginationParams {
     pageSize: number;
@@ -323,6 +325,7 @@ export interface QueryAllSameOperatorsDurationParams {
     name: string;
     wallDuration: number;
     metaTypeList: string[];
+    selectionMetadataList?: SliceSelectionMetadata[];
     count: number;
     field: string;
     order: string;

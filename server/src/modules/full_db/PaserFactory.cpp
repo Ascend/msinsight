@@ -54,6 +54,8 @@
 #include "ProjectParserTriton.h"
 #include "ProjectParserFtrace.h"
 #include "ProjectParserPytorchTrace.h"
+#include "ProjectParserNsys.h"
+#include "NsysImportService.h"
 #include "DbPlatformDataBase.h"
 #include "MsprofFtraceImportService.h"
 
@@ -126,6 +128,9 @@ std::pair<std::string, ParserType> ParserFactory::GetImportType(const std::strin
         return std::make_pair(path, ParserType::OTHER);
     }
     std::string error;
+    if (ProjectParserNsys::IsReportFile(path)) {
+        return std::make_pair(path, ParserType::NSYS_REP);
+    }
     if (!ProjectParserTriton().GetParseFileByImportFile(path, error).empty()) {
         return std::make_pair(path, ParserType::TRITON_MEMORY);
     }
@@ -177,7 +182,20 @@ std::pair<std::string, ParserType> ParserFactory::GetImportType(const std::strin
     if (ProjectParserPytorchTrace::HasPytorchTraceFile(path)) {
         return std::make_pair(path, ParserType::PYTORCH_TRACE_JSON);
     }
+    if (FileUtil::IsFolder(path) && !ProjectParserNsys::FindReports(path).empty()) {
+        return std::make_pair(path, ParserType::NSYS_REP);
+    }
     return std::make_pair(path, ParserType::OTHER);
+}
+
+std::vector<ParserType> ParserFactory::GetImportTypes(const std::string &path) {
+    const auto primary = GetImportType(path).second;
+    if ((primary == ParserType::DB || primary == ParserType::JSON) && FileUtil::IsFolder(path) &&
+        !ProjectParserNsys::FindReports(path).empty() &&
+        IsNsysTimelineCompatible(GetProjectParser(primary)->GetProjectType(path), ProjectTypeEnum::NSYS_REP)) {
+        return {primary, ParserType::NSYS_REP};
+    }
+    return {primary};
 }
 
 std::shared_ptr<ProjectParserBase> ParserFactory::GetProjectParser(ParserType allocType) {
@@ -213,6 +231,9 @@ std::shared_ptr<ProjectParserBase> ParserFactory::GetProjectParser(ParserType al
     case ParserType::DB_FTRACE:
         alloc = std::make_shared<ProjectParserFtrace>();
         break;
+    case ParserType::NSYS_REP:
+        alloc = std::make_shared<ProjectParserNsys>();
+        break;
     case ParserType::PYTORCH_TRACE_JSON:
         alloc = std::make_shared<ProjectParserPytorchTrace>();
         break;
@@ -231,6 +252,7 @@ void ParserFactory::Reset() {
     ParserStatusManager::Instance().NotifyStartParse();
     std::shared_ptr<IE::ServitizationOpenApi> openApi = std::make_shared<IE::ServitizationOpenApi>();
     openApi->Reset();
+    Timeline::NsysImportService::Instance().Reset();
     JsonFileParserManager::Instance().ResetAll();
     Summary::KernelParse::Instance().Reset();
     Memory::MemoryParse::Instance().Reset();
@@ -338,8 +360,9 @@ void ProjectParserBase::SendParseSuccessEvent(const std::string &rankId, const s
         event->body.startTimeUpdated = false;
     } else {
         event->body.startTimeUpdated = true;
-        TraceTime::Instance().UpdateTime(min, max);
-        if (!RestorePmuSourceTimeRanges(rankId, fileId, successfulSources)) {
+        if (RestorePmuSourceTimeRanges(rankId, fileId, successfulSources)) {
+            TraceTime::Instance().UpdateTime(min, max);
+        } else {
             TraceTime::Instance().UpdateCardTimeDuration(rankId, min, max);
         }
     }
@@ -348,18 +371,19 @@ void ProjectParserBase::SendParseSuccessEvent(const std::string &rankId, const s
     event->body.offset = TraceTime::Instance().GetOffsetByFileId(rankId);
     event->body.fileId = fileId;
     event->body.isFullDb = Timeline::DataBaseManager::Instance().GetDataType(fileId) == DataType::DB;
-    std::vector<std::string> taskNameList = RL::RLMstxConfigManager::Instance().GetMstxTaskNameList();
-    auto mstxSliceList = FullDb::RenderEngine::Instance()->QueryMstxRLDetail(
-        rankId, Timeline::DataBaseManager::Instance().GetDataType(fileId), taskNameList);
-    event->body.isRl = !mstxSliceList.empty();
     event->body.rankList = TrackInfoManager::Instance().GetRankListByFileId(fileId, rankId);
     SearchMetaData(rankId, fileId, event->body.unit.children);
-    const bool msprofFtrace = FullDb::MsprofFtraceImportService::Instance().IsResource(fileId);
-    event->body.isFtrace = msprofFtrace || IsFtraceDbPath(fileId) || IsFtraceUnit(event->body.unit);
-    if (msprofFtrace) {
-        event->body.ftraceCapabilities = FullDb::MsprofFtraceImportService::Instance().GetCapabilities(fileId);
+    if (!DataBaseManager::Instance().IsNsysReport(rankId)) {
+        const auto taskNames = RL::RLMstxConfigManager::Instance().GetMstxTaskNameList();
+        event->body.isRl = !FullDb::RenderEngine::Instance()->QueryMstxRLDetail(
+            rankId, Timeline::DataBaseManager::Instance().GetDataType(fileId), taskNames).empty();
+        const bool msprofFtrace = FullDb::MsprofFtraceImportService::Instance().IsResource(fileId);
+        event->body.isFtrace = msprofFtrace || IsFtraceDbPath(fileId) || IsFtraceUnit(event->body.unit);
+        if (msprofFtrace) {
+            event->body.ftraceCapabilities = FullDb::MsprofFtraceImportService::Instance().GetCapabilities(fileId);
+        }
+        SearchGroupedAscendHardwareThreads(fileId, event->body.unit, event->body.threadGroupList);
     }
-    SearchGroupedAscendHardwareThreads(fileId, event->body.unit, event->body.threadGroupList);
     SendEvent(std::move(event));
 }
 
@@ -776,7 +800,8 @@ bool ProjectParserBase::ParseHeatMapToCluster(const std::vector<std::shared_ptr<
     return res;
 }
 
-void ProjectParserBase::ParsePostProcess(const std::vector<std::shared_ptr<ParseFileInfo>> &clusterInfos) {
+void ProjectParserBase::ParsePostProcess(
+    const std::vector<std::shared_ptr<ParseFileInfo>> &clusterInfos, const ImportCompletion &completion) {
     ParserStatusManager::Instance().WaitStartParse();
     // 全量db和json场景需要存储集群和单卡的映射关系
     for (const auto &cluster : clusterInfos) {
@@ -786,7 +811,7 @@ void ProjectParserBase::ParsePostProcess(const std::vector<std::shared_ptr<Parse
     }
 
     // 发送解析成功消息
-    SendAllParseSuccess();
+    SendAllParseSuccess(completion);
     if (ParserStatusManager::Instance().IsResetting()) {
         return;
     }
@@ -806,7 +831,7 @@ void ProjectParserBase::ParsePostProcess(const std::vector<std::shared_ptr<Parse
     SendEvent(std::move(event));
 }
 
-void ProjectParserBase::SendAllParseSuccess() {
+void ProjectParserBase::SendAllParseSuccess(const ImportCompletion &completion) {
     ParserStatusManager::Instance().WaitStartParse();
     std::string notFinishTask = "";
     const int maxSleepTimeMs = 2000;
@@ -820,13 +845,13 @@ void ProjectParserBase::SendAllParseSuccess() {
             return;
         }
     }
-    SendAllParseSuccessIfReady();
+    SendAllParseSuccessIfReady(completion);
 }
 
-void ProjectParserBase::SendAllParseSuccessIfReady() {
+void ProjectParserBase::SendAllParseSuccessIfReady(const ImportCompletion &completion) {
     std::string notFinishTask;
     auto &status = ParserStatusManager::Instance();
-    if (!status.IsAllFinished(notFinishTask) || status.IsResetting()) {
+    if (!status.IsAllFinished(notFinishTask) || status.IsResetting() || (completion && completion->exchange(true))) {
         return;
     }
     ServerLog::Info("Send all parse finished");

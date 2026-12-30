@@ -55,7 +55,8 @@ void ParserIE::Parser(const std::vector<Global::ProjectExplorerInfo> &projectInf
     response.body.isIE = true;
     ModuleRequestHandler::SetResponseResult(response, true);
 
-    ThreadPool::Instance().AddTask(ParserIE::ParserTraceData, TraceIdManager::GetTraceId(), rankListMap);
+    ThreadPool::Instance().AddTask(
+        ParserIE::ParserTraceData, TraceIdManager::GetTraceId(), rankListMap, importCompletion);
 }
 
 void ParserIE::FillBaseResponseInfo(const ImportActionRequest &request, ImportActionResponse &response,
@@ -102,7 +103,8 @@ std::unordered_map<std::string, std::string> ParserIE::GetRankListMap(
     return rankToTraceMap;
 }
 
-void ParserIE::ParserTraceData(const std::unordered_map<std::string, std::string> &rankListMap) {
+void ParserIE::ParserTraceData(
+    const std::unordered_map<std::string, std::string> &rankListMap, const ImportCompletion &completion) {
     // 对metadata数据进行解析
     ParserStatusManager::Instance().WaitStartParse();
     auto serverApi = std::make_shared<IE::ServitizationOpenApi>();
@@ -118,7 +120,7 @@ void ParserIE::ParserTraceData(const std::unordered_map<std::string, std::string
             {rankEntry.second}, rankEntry.first, rankEntry.second, rankEntry.second);
     }
     Timeline::EventNotifyThreadPoolExecutor::Instance().GetThreadPool()->AddTask(
-        SendAllParseSuccess, TraceIdManager::GetTraceId());
+        SendAllParseSuccess, TraceIdManager::GetTraceId(), completion);
 }
 
 void ParserIE::SetParseCallBack(FileParser &fileParser) {

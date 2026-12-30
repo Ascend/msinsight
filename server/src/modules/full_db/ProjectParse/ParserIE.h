@@ -42,7 +42,8 @@ class ParserIE : public ProjectParserBase {
     void SetParseCallBack(FileParser &fileParser);
     std::unordered_map<std::string, std::string> GetRankListMap(
         const std::vector<Global::ProjectExplorerInfo> &projectInfos);
-    static void ParserTraceData(const std::unordered_map<std::string, std::string> &rankListMap);
+    static void ParserTraceData(
+        const std::unordered_map<std::string, std::string> &rankListMap, const ImportCompletion &completion);
     static void FillBaseResponseInfo(const ImportActionRequest &request, ImportActionResponse &response,
         const std::vector<ProjectExplorerInfo> &projectInfos);
 };

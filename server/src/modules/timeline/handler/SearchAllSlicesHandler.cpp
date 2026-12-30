@@ -20,6 +20,7 @@
 #include "PythonStackHelper.h"
 #include "TraceTime.h"
 #include "TrackInfoManager.h"
+#include "NsysQuery.h"
 #include "SearchAllSlicesHandler.h"
 #include "SearchSliceCacheManager.h"
 
@@ -42,7 +43,9 @@ std::vector<TrackQuery> SearchAllSlicesHandler::BuildTrackQueryVec(
             trackQuery.rankId = params.rankId;
             trackQuery.processId = metadata.pid;
             trackQuery.threadId = metadata.tid;
-            trackQuery.trackId = TrackInfoManager::Instance().GetTrackId(params.rankId, metadata.pid, metadata.tid);
+            if (!IsNsysVirtualLane(metadata.metaType)) {
+                trackQuery.trackId = TrackInfoManager::Instance().GetTrackId(params.rankId, metadata.pid, metadata.tid);
+            }
             trackQuery.startTime = metadata.lockStartTime + minTimestamp;
             trackQuery.endTime = metadata.lockEndTime + minTimestamp;
             trackQuery.metaType = metadata.metaType;
@@ -136,7 +139,7 @@ bool SearchAllSlicesHandler::HandleRequest(std::unique_ptr<Protocol::Request> re
     SetBaseResponse(request, response);
 
     std::string warnMsg;
-    uint64_t minTimestamp = TraceTime::Instance().GetStartTime();
+    uint64_t minTimestamp = TraceTime::Instance().GetStartTime(request.params.rankId);
     if (!request.params.CheckParams(minTimestamp, warnMsg)) {
         ServerLog::Warn(warnMsg);
         SetTimelineError(ErrorCode::PARAMS_ERROR);

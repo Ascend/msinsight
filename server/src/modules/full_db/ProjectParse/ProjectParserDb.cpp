@@ -259,6 +259,9 @@ void ProjectParserDb::Parser(const std::vector<Global::ProjectExplorerInfo> &pro
         for (const auto &ranks : hostInfo.second) {
             const auto resource = FullDb::MsprofFtraceImportService::Instance().GetResource(
                 FullDb::MsprofFtraceImportService::ResourceId(ranks.first));
+            if (resource) {
+                FullDb::MsprofFtraceImportService::Instance().SetImportCompletion(resource->fileId, importCompletion);
+            }
             if (isPending) {
                 if (!ranks.second.empty()) {
                     ParserStatusManager::Instance().SetPendingStatus(
@@ -828,7 +831,7 @@ void ProjectParserDb::ParseClusterInfo(
     };
     std::for_each(clusterFilePath.begin(), clusterFilePath.end(), clusterParse);
     Timeline::EventNotifyThreadPoolExecutor::Instance().GetThreadPool()->AddTask(
-        ParsePostProcess, TraceIdManager::GetTraceId(), clusterFilePath);
+        ParsePostProcess, TraceIdManager::GetTraceId(), clusterFilePath, importCompletion);
 }
 // LCOV_EXCL_BR_STOP
 

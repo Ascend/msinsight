@@ -6,6 +6,8 @@
 
 通过观察时间线视图各个层级上的耗时长短、间隙等判断对应组件和算子是否存在性能问题，如算子下发是否存在瓶颈、是否存在高耗时的kernel以及是否存在冗余的转换类算子。
 
+如需查看NVIDIA GPU流水或对比NPU与GPU的执行耗时，请参见[导入和分析Nsight Systems报告](#导入和分析nsight-systems报告)。
+
 > [!NOTE]
 >
 > 时间线（Timeline）初始最多显示 5 分钟的数据。缩小视图可扩大可见时间范围，最多同时显示 30 分钟的数据。可左右平移查看当前视图之外的时段。
@@ -637,6 +639,76 @@ MindStudio Insight在时间线（Timeline）界面支持算子、API等名称的
       |时长(ns)|Duration(ns)|算子运行总耗时。|
       |点击跳转Timeline|Click To Timeline|单击“点击”跳转到算子或API在时间线视图上的具体位置。|
 
+### 导入和分析Nsight Systems报告<a id="导入和分析nsight-systems报告"></a>
+
+MindStudio Insight可直接读取NVIDIA Nsight Systems生成的`.nsys-rep`原始报告。分析时无需安装Nsight Systems，也无需将报告转换为SQLite或JSON文件。
+
+MindStudio Insight当前支持的`.nsys-rep`报告最高兼容至Nsight Systems 2026.6.1（2026年12月最新版本）。
+
+**导入报告**
+
+如需对比NPU与GPU流水，请同时准备DB格式或Text格式（如`trace_view.json`）的昇腾Profiling数据。两份数据可以分别导入同一工程，也可以一次导入。
+
+| 场景 | 操作 |
+| --- | --- |
+| 单独查看GPU流水 | 单击左上角“导入数据”，在[路径选择窗口](../basic_operations.md#选择路径)中选择`.nsys-rep`文件，单击“确认”。如需查看多份报告，可选择包含这些报告的目录。 |
+| 向已有工程追加数据 | 在左侧“数据管理”中，将鼠标移至NPU工程名称上，单击**工程行末**的![工程内导入数据](../figures/basic_operations/zh-cn_image_0000002532061303.png)（导入数据），选择`.nsys-rep`文件并确认。也可先导入GPU报告，再按相同步骤追加NPU数据。 |
+| 同时导入NPU与GPU数据 | 单击左上角“导入数据”，选择同时包含NPU性能数据和`.nsys-rep`报告的目录，单击“确认”。 |
+
+**查看GPU流水**
+
+在时间线树状图中，展开“GPU · 报告名”下的“Processes”，找到目标进程。“Processes”仅列出包含可展示事件的进程，默认最多显示5个。右键单击“Processes”，选择“显示全部泳道”可查看其余进程。
+
+以`resnet18.nsys-rep`为例，展开“[1020] Process”下的“CUDA Hardware (GPU 0)”，如[**图 1** GPU流水总览](#GPU流水总览)所示。在“[All Streams]”中查看所有流的活动，在“Stream 7”和“Stream 13”等泳道中查看各条流上的任务。
+
+**图 1** GPU流水总览<a id="GPU流水总览"></a>
+
+![resnet18.nsys-rep中CUDA Hardware下的All Streams、Kernels、Memory和各条Stream泳道](../figures/system_tuning/nsys_gpu_timeline_1.png "GPU流水总览")
+
+| 查看内容 | 操作 |
+| --- | --- |
+| GPU执行情况 | 只有一条Stream执行GPU任务时，直接在“CUDA Hardware”或对应的Context下查看Kernels和Memory等泳道。有多条活跃Stream时，可分别查看各条Stream上的任务。仅包含同步事件的Stream不计入活跃Stream。 |
+| 同步事件 | 有GPU任务时，默认隐藏同步泳道。右键单击“CUDA Hardware”或对应的Context，选择“显示全部泳道”，可在“Synchronization”及带有Stream编号的同步泳道中查看同步事件。 |
+| 各类活动的耗时占比 | 单条活跃Stream的耗时占比直接显示在分类泳道上。多条活跃Stream时，展开“[All Streams]”查看Graphs、Kernels和Memory的耗时占比。计算占比时，以当前CUDA上下文中这三类活动的累计总时长为分母。图1中Kernels占99.7%，Memory占0.3%，这些比例不代表GPU利用率。 |
+| CPU调用与GPU执行的关系 | 展开“Threads”下的目标线程，在“CUDA API”泳道查看CPU发起的调用。选中GPU上的Kernel后，若有匹配的调用，可沿连线定位发起该任务的CUDA API。 |
+| 单个事件的耗时和参数 | 在工具栏的搜索框中选择目标报告，输入Kernel或API名称进行查找。单击事件色块，在“选中详情”中查看开始时间、持续时间和参数。 |
+| 整条泳道的事件列表 | 右键单击一条Stream或CUDA API泳道，选择“在事件视图中显示”，在“系统视图”中查看该泳道的事件列表。 |
+
+展开“Stream 7”，将鼠标移至目标时间段并按W键放大，单击“Kernel2”色块。如[**图 2** 查看Stream 7中的Kernel2事件详情](#GPU事件详情)所示，三条泳道中黑框标出的色块对应同一次执行。在“选中详情”中可以看到该事件的持续时间为274.175 μs，参数`streamId`为7。
+
+**图 2** 查看Stream 7中的Kernel2事件详情<a id="GPU事件详情"></a>
+
+![选中Stream 7中的Kernel2后，汇总泳道同步高亮，下方选中详情显示持续时间和streamId](../figures/system_tuning/nsys_kernel_detail_1.png "查看Stream 7中的Kernel2事件详情")
+
+实际显示的泳道取决于采集内容。“Threads”下的线程按CPU活动和跟踪事件占比排序，默认优先展示与分析相关的线程。右键单击“Threads”，选择“显示全部泳道”可查看其余线程。线程下还可显示NVTX标记、系统运行库调用（OS runtime libraries）和采集开销（Profiler overhead）。若提示报告仅包含可展示的主机线程活动，请检查采集时是否记录了GPU上的CUDA活动。
+
+**对比NPU与GPU流水**
+
+`.nsys-rep`报告不支持在“数据管理”中设置为基线数据或对比数据。请将两份数据导入**同一工程**，在时间线中**设置基准算子**并手动对齐。不同采集任务的时间起点相互独立，默认显示在同一时刻的事件不一定对应同一执行阶段。
+
+1. 在两份数据中找到同一执行阶段。例如，对比模型推理耗时时，可分别定位预热结束后第一轮推理的首个计算任务。
+2. 在“Ascend Hardware”下选中NPU侧的算子，单击鼠标右键，选择“设置基准算子”，如[**图 26** 设置基准算子](#设置基准算子)所示。
+3. 在“CUDA Hardware”下选中对应的Kernel，单击鼠标右键，选择“与基准算子时间对齐”，如[**图 3** GPU任务与基准算子时间对齐](#GPU与基准算子时间对齐)所示。选择“左对齐”（快捷键L）对齐开始时间，或选择“右对齐”（快捷键R）对齐结束时间。
+
+    **图 3** GPU任务与基准算子时间对齐<a id="GPU与基准算子时间对齐"></a>
+
+    ![Stream 7右键菜单中展开“与基准算子时间对齐”，可选择左对齐或右对齐](../figures/system_tuning/nsys_time_alignment_1.png "与基准算子时间对齐")
+
+4. 对齐后，比较两侧的任务时长和相邻任务之间的空隙。若要还原，在泳道上单击鼠标右键，选择“恢复所有卡的默认偏移量”。
+
+对齐时，GPU报告内的CPU和GPU泳道整体平移，事件时长和相对位置保持不变。如果已知偏移量，也可将鼠标移至报告名称上，单击“偏移量”，在“报告偏移量”中输入数值（单位为ns），按“Enter”键生效。
+
+**使用限制**
+
+| 功能 | 支持范围 |
+| --- | --- |
+| 基线对比 | `.nsys-rep`报告不支持“设置为基线数据”或“设置为对比数据”。同一工程中符合对比条件的NPU数据仍可进行基线对比。 |
+| 时间对齐 | 支持按基准算子对齐或调整整份报告的偏移量。不支持自动匹配同名算子或单独移动报告内的某一条泳道。 |
+| 分析页签 | 仅导入`.nsys-rep`报告时，只展示时间线（Timeline）。联合导入后，内存（Memory）、算子（Operator）、概览（Summary）和通信（Communication）等页签的展示取决于NPU数据，不包含GPU报告的分析结果。 |
+| 泳道展示 | 时间线仅展示“Processes”下的进程流水，包括“CUDA Hardware”下的GPU活动和“Threads”下的主机线程活动。暂不展示CPU和GPU的性能指标（Metrics）泳道。 |
+| 系统视图 | GPU报告仅支持“事件视图”，不支持“统计系统视图”和“专家系统视图”。 |
+| 泳道过滤与合并 | GPU报告的“泳道过滤”仅支持“CUDA Hardware”和“CUDA API”。不支持合并GPU的Stream泳道，可通过“[All Streams]”查看总览。 |
+
 ### 性能数据展示
 
 **支持界面预览**
@@ -751,6 +823,8 @@ MindStudio Insight支持导入和展示集群场景数据，无需手动合并�
     ![](../figures/system_tuning/single_card_time_adjustment_1.png "设置偏移量")
 
 **支持时间对齐**
+
+对于Nsight Systems报告，请先设置基准算子，再选择“与基准算子时间对齐”，具体操作请参见[导入和分析Nsight Systems报告](#导入和分析nsight-systems报告)。
 
 为方便数据查看对比更直观，支持多泳道算子的时间对齐，选择想要对齐的泳道算子，单击右键，在功能菜单中选择“**时间对齐**”功能右侧的“**左对齐**”或者“**右对齐**”即可实现。如[**图 12 时间对齐**](#时间对齐)所示。
 
@@ -1053,7 +1127,7 @@ MindStudio Insight工具支持使用快捷键将选中算子进行时间对齐�
 
 **支持合并Stream泳道**
 
-在时间线（Timeline）界面，支持对多个Stream泳道进行合并，便于分析数据。
+在时间线（Timeline）界面，仅支持合并NPU Profiling数据中的Stream泳道。
 
 - 合并泳道
 
@@ -1166,11 +1240,15 @@ MindStudio Insight支持算子统计信息和单个算子详情信息查看。
 
 **系统视图**
 
-在“系统视图”页签，包含“统计系统视图”、“专家系统视图”和“事件视图”。
+对于昇腾Profiling数据，“系统视图”页签包含“统计系统视图”、“专家系统视图”和“事件视图”。
 
 - 统计系统视图：展示综合指标信息、内存总览信息、API类型信息以及算子详情等信息，具体请参见[统计系统视图](#统计系统视图)。
 - 专家系统视图：展示泳道中的异常指标信息，以及各类API和算子的专家建议详情，具体请参见[专家系统视图](#专家系统视图)。
 - 事件视图：展示所选泳道的所有算子详情，具体操作与展示信息请参见[事件视图](#事件视图)。
+
+> [!NOTE]
+>
+> Nsight Systems报告仅支持“事件视图”。
 
 “系统视图”页签下的信息支持仅展示选中区域的信息，具体操作如下：
 

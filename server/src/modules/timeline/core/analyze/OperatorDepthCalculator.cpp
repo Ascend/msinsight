@@ -21,11 +21,26 @@
 #include <algorithm>
 #include <functional>
 #include <limits>
-#include <queue>
 #include <string>
 #include <unordered_map>
 
 namespace Dic::Module::Timeline {
+uint32_t LaneDepthAllocator::Place(uint64_t start, uint64_t end) {
+    while (!busy.empty() && busy.top().first <= start) {
+        free.push(busy.top().second);
+        busy.pop();
+    }
+    uint32_t depth;
+    if (free.empty()) {
+        depth = next++;
+    } else {
+        depth = free.top();
+        free.pop();
+    }
+    busy.emplace(std::max(start, end), depth);
+    return depth;
+}
+
 namespace {
 const size_t INVALID_UNIT_INDEX = std::numeric_limits<size_t>::max();
 
@@ -73,27 +88,12 @@ uint32_t AssignUnitDepthsByIntervalScan(const std::vector<SliceDepthUnit> &units
 
 template <typename IntervalAt, typename Store>
 uint32_t AssignOrderedDepths(size_t count, IntervalAt intervalAt, Store store) {
-    using BusyDepth = std::pair<uint64_t, uint32_t>;
-    std::priority_queue<BusyDepth, std::vector<BusyDepth>, std::greater<BusyDepth>> busyDepths;
-    std::priority_queue<uint32_t, std::vector<uint32_t>, std::greater<uint32_t>> reusableDepths;
-    uint32_t nextDepth = 0;
+    LaneDepthAllocator depths;
     for (size_t i = 0; i < count; ++i) {
         const SliceInterval interval = intervalAt(i);
-        while (!busyDepths.empty() && busyDepths.top().first <= interval.startTime) {
-            reusableDepths.push(busyDepths.top().second);
-            busyDepths.pop();
-        }
-        uint32_t depth = 0;
-        if (reusableDepths.empty()) {
-            depth = nextDepth++;
-        } else {
-            depth = reusableDepths.top();
-            reusableDepths.pop();
-        }
-        store(i, depth);
-        busyDepths.emplace(interval.endTime, depth);
+        store(i, depths.Place(interval.startTime, interval.endTime));
     }
-    return nextDepth;
+    return depths.Count();
 }
 
 void BackfillSliceDepths(

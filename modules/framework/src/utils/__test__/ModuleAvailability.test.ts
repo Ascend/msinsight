@@ -61,6 +61,23 @@ describe('NUMA module availability', () => {
     );
 });
 
+it('shows only Timeline for Nsight reports and restores NPU module availability for a mixed project', () => {
+    const rank = (name: string, projectType: ProjectType) => ({ type: 'RANK', name, path: name, projectType, children: [] });
+    const gpu = rank('model.nsys-rep', ProjectType.NSYS_REP);
+    const npu = rank('ascend.db', ProjectType.DB);
+    const session = (children: Array<typeof gpu>): Session => ({
+        scene: 'Default', hasNumaData: true, actionListener: {},
+        activeDataSource: { selectedFilePath: children[0].path, projectName: 'training', children },
+    } as unknown as Session);
+    const view = render(React.createElement(TabPane, { session: session([gpu]) }));
+    expect(Array.from(view.container.querySelectorAll('iframe'), frame => frame.name)).toEqual(['Timeline']);
+    view.rerender(React.createElement(TabPane, { session: session([gpu, npu]) }));
+    expect(view.container.querySelector('iframe[name="Operator"]')).not.toBeNull();
+    expect(view.container.querySelector('iframe[name="NUMA"]')).not.toBeNull();
+    view.rerender(React.createElement(TabPane, { session: session([gpu]) }));
+    expect(Array.from(view.container.querySelectorAll('iframe'), frame => frame.name)).toEqual(['Timeline']);
+});
+
 describe('independent memory entry availability', () => {
     it.each([
         ['leaks', 'D:/data/scope.db', 'MemScope'],

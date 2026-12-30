@@ -257,6 +257,56 @@ TEST_F(BaselineManagerTest, AppendedDbCardUsesSelectedImport) {
     ExpectSingleDbBaseline(CreateBaselineRequest(projectName, projectName, filePath));
 }
 
+TEST_F(BaselineManagerTest, NsysFirstDoesNotBlockDbBaseline) {
+    const std::string projectName = "gpuAndDbBaseline";
+    const std::string dbPath = TestSuit::GetTestDataFile("full_db", "ascend_pytorch_profiler.db");
+    const std::string gpuPath = TestSuit::GetTestDataFile("full_db", "0_gpu.nsys-rep");
+    ASSERT_TRUE(SaveTemporaryProject(
+        CreateProjectData(projectName, gpuPath, "import", Dic::ProjectTypeEnum::NSYS_REP, {gpuPath})));
+    ASSERT_TRUE(
+        SaveTemporaryProject(CreateProjectData(projectName, dbPath, "import", Dic::ProjectTypeEnum::DB, {dbPath})));
+    ExpectSingleDbBaseline(CreateBaselineRequest(projectName, projectName, dbPath));
+}
+
+TEST_F(BaselineManagerTest, MixedImportDirectorySelectsTextRankAndRejectsExplicitNsysReport) {
+    const std::string projectName = "sharedDirectoryBaseline";
+    const auto directory = TestSuit::GetTestDataFile("test_rank_0", "ASCEND_PROFILER_OUTPUT");
+    const auto report = Dic::FileUtil::SplicePath(directory, "report.nsys-rep");
+    ASSERT_TRUE(SaveTemporaryProject(
+        CreateProjectData(projectName, directory, "import", Dic::ProjectTypeEnum::NSYS_REP, {report})));
+    ASSERT_TRUE(SaveTemporaryProject(
+        CreateProjectData(projectName, directory, "import", Dic::ProjectTypeEnum::TRACE, {directory})));
+
+    BaselineInfo baseline;
+    baseline.parsedFilePath = directory;
+    const auto rankRequest = CreateBaselineRequest(projectName, projectName, directory);
+    ASSERT_TRUE(BaselineManagerService::InitBaselineData(rankRequest, baseline));
+    EXPECT_TRUE(baseline.errorMessage.empty()) << baseline.errorMessage;
+    EXPECT_FALSE(baseline.isCluster);
+    EXPECT_EQ(baseline.fileId, Dic::FileUtil::GetDbPath(Dic::FileUtil::SplicePath(directory, "trace_view.json")));
+
+    BaselineInfo gpu;
+    gpu.parsedFilePath = report;
+    ASSERT_TRUE(BaselineManagerService::InitBaselineData(CreateBaselineRequest(projectName, projectName, report), gpu));
+    EXPECT_EQ(gpu.errorMessage, "Nsight reports support Timeline alignment only.");
+}
+
+TEST_F(BaselineManagerTest, MixedImportDirectorySelectsClusterBaseline) {
+    const std::string projectName = "sharedClusterDirectoryBaseline";
+    const auto directory = TestSuit::GetTestDataFile("baseline_cluster");
+    ASSERT_TRUE(
+        SaveTemporaryProject(CreateMultiClusterProject(projectName, directory, Dic::ProjectTypeEnum::DB_CLUSTER, 1)));
+    ASSERT_TRUE(SaveTemporaryProject(CreateProjectData(projectName, directory, "import", Dic::ProjectTypeEnum::NSYS_REP,
+        {Dic::FileUtil::SplicePath(directory, "report.nsys-rep")})));
+
+    BaselineInfo baseline;
+    baseline.parsedFilePath = directory;
+    const auto clusterRequest = CreateBaselineRequest(projectName, projectName, directory);
+    ASSERT_TRUE(BaselineManagerService::InitBaselineData(clusterRequest, baseline));
+    EXPECT_TRUE(baseline.errorMessage.empty()) << baseline.errorMessage;
+    EXPECT_TRUE(baseline.isCluster);
+}
+
 TEST_F(BaselineManagerTest, AppendedDbCardInClusterProjectRemainsSingleCard) {
     const std::string projectName = "baselineClusterWithAppendedDb";
     const std::string filePath = TestSuit::GetTestDataFile("full_db", "ascend_pytorch_profiler.db");

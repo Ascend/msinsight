@@ -145,8 +145,8 @@ void SliceAnalyzer::SortByTimestampASC(std::vector<SliceDomain> &cacheSlices) {
  * @param rows 所有算子
  * @param selfTimeKeyValue 计算结果
  */
-void SliceAnalyzer::CalculateSelfTime(
-    std::vector<CompeteSliceDomain> &rows, std::map<std::string, uint64_t> &selfTimeKeyValue) {
+template <typename Slice>
+static void AccumulateSelfTime(const std::vector<Slice> &rows, std::map<std::string, uint64_t> &selfTimeKeyValue) {
     size_t length = rows.size();
     // offset变量用来优化性能
     uint64_t offset = 0;
@@ -181,8 +181,13 @@ void SliceAnalyzer::CalculateSelfTime(
             }
             offset = j;
         }
-        AddData(selfTimeKeyValue, rows[i].name, selfTime);
+        selfTimeKeyValue[rows[i].name] += selfTime;
     }
+}
+
+void SliceAnalyzer::CalculateSelfTime(
+    const std::vector<Protocol::SimpleSlice> &rows, std::map<std::string, uint64_t> &selfTimeKeyValue) {
+    AccumulateSelfTime(rows, selfTimeKeyValue);
 }
 
 void SliceAnalyzer::ComputeScreenSliceIds(
@@ -331,7 +336,7 @@ void SliceAnalyzer::ComputeSliceDomainVecAndSelfTimeByTimeRange(const SliceQuery
     }
     // 需要先排序再计算SelfTime
     std::sort(competeSliceVec.begin(), competeSliceVec.end(), std::less<CompeteSliceDomain>());
-    CalculateSelfTime(competeSliceVec, selfTimeKeyValue);
+    AccumulateSelfTime(competeSliceVec, selfTimeKeyValue);
     uint64_t end = AddTimestampOffset(sliceQuery.endTime, sliceQuery.minTimestamp);
     uint64_t start = AddTimestampOffset(sliceQuery.startTime, sliceQuery.minTimestamp);
     uint32_t startDepth = NumberUtil::StringToUint32(sliceQuery.startDepth);
@@ -418,15 +423,6 @@ void SliceAnalyzer::QueryPythonFuncFromDBAndUpdateCache(
         pythonFuncRepo->QuerySliceIdsByCat(slicePagedQuery, pythonFunctionIds);
     }
     sliceCache.PutPythonFunctionIdVec(key, pythonFunctionIds, slicePagedQuery);
-}
-
-void SliceAnalyzer::AddData(
-    std::map<std::string, uint64_t> &selfTimeKeyValue, const std::string &name, uint64_t tmpSelfTime) {
-    if (selfTimeKeyValue.find(name) != selfTimeKeyValue.end()) {
-        selfTimeKeyValue.at(name) = selfTimeKeyValue.at(name) + tmpSelfTime;
-    } else {
-        selfTimeKeyValue.emplace(name, tmpSelfTime);
-    }
 }
 
 bool SliceAnalyzer::CompareTimestampASC(const SliceDomain &first, const SliceDomain &second) {

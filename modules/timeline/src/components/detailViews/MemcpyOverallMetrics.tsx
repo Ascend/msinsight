@@ -41,6 +41,7 @@ import jumpToUnitOperator from '../../utils/jumpToUnitOperator';
 import { getDetailTimeDisplay } from '../../insight/units/AscendUnit';
 import type { SelectContentViewProps } from './SystemView';
 import { getTimeOffset } from '../../insight/units/utils';
+import { resolveShiftedTimeRange } from '../../insight/units/offset';
 import { ResponseValidator } from '../../utils/response-validator';
 
 export const memcpyOverallColumns = (t: TFunction): ColumnsType<GetMemcpyOverallResultItem> => [
@@ -95,9 +96,10 @@ const MemcpyOverallMetricsTable = observer(({ bottomHeight, card, session, selec
         return session.units.find((unit) => (unit.metadata as CardMetaData).cardId === card.cardId)?.phase;
     }, [session.units, card.cardId]);
 
+    const timestampOffset = getTimeOffset(session, { cardId: card.cardId, offsetSide: 'device' });
     const getMemcpyOverallMetricsData = React.useCallback(async ({
-        startTime, endTime, timestampoffset,
-    }: { startTime: number; endTime: number; timestampoffset: number }): Promise<void> => {
+        startTime, endTime, isCurrent,
+    }: { startTime: number; endTime: number; isCurrent: () => boolean }): Promise<void> => {
         if (!card || card.cardId === '') {
             return;
         }
@@ -108,20 +110,21 @@ const MemcpyOverallMetricsTable = observer(({ bottomHeight, card, session, selec
                 dbPath: card.dbPath,
                 pageSize: page.pageSize,
                 current: page.current,
-                startTime: Math.floor(startTime + timestampoffset),
-                endTime: Math.ceil(endTime + timestampoffset),
+                startTime,
+                endTime,
             };
             const res = await getMemcpyOverallMetrics(params);
-            if (res !== undefined) {
+            if (res !== undefined && isCurrent()) {
                 const { data, count: total } = res;
                 setPage({ ...page, total });
                 setTableData(data ?? []);
             }
         } catch (e) {
+            if (!isCurrent()) { return; }
             setTableData([]);
             setPage(DEFAULT_PAGE);
         } finally {
-            setLoading(false);
+            if (isCurrent()) { setLoading(false); }
         }
     }, [card.cardId, card.dbPath, page.pageSize, page.current]);
 
@@ -149,17 +152,22 @@ const MemcpyOverallMetricsTable = observer(({ bottomHeight, card, session, selec
             return;
         }
 
-        // 参数计算（保持原逻辑）
-        const startTime = Math.max(session.timeAnalysisRange?.[0] ?? 0, 0);
-        const endTime = Math.max(session.timeAnalysisRange?.[1] ?? 0, 0);
-        const timestampoffset = getTimeOffset(session, card);
-
-        debouncedFetch({ startTime, endTime, timestampoffset });
+        const range = resolveShiftedTimeRange(session.timeAnalysisRange, timestampOffset);
+        if (range.kind === 'empty') {
+            setTableData([]);
+            setPage(DEFAULT_PAGE);
+            setSelectedRow(null);
+            setLoading(false);
+            return;
+        }
+        let current = true;
+        debouncedFetch({ startTime: range.startTime, endTime: range.endTime, isCurrent: () => current });
 
         return () => {
+            current = false;
             debouncedFetch.cancel(); // 清理：取消待执行请求，避免内存泄漏/无效 setState
         };
-    }, [cardPhase, session.timeAnalysisRange, debouncedFetch, card]);
+    }, [cardPhase, session.timeAnalysisRange, timestampOffset, debouncedFetch, card.cardId, card.dbPath]);
 
     return <ResizeTable
         rowKey={'rowKey'}
@@ -258,6 +266,7 @@ const useMetricsMoreUpdater: MetricsMoreUpdaterType = ({ session, card, selected
     const [loading, setLoading] = useState(false);
     const [tableData, setTableData] = useState<GetOverallMetricsMoreListResultItem[]>([]);
     const validatorRef = useRef(new ResponseValidator());
+    const timestampOffset = getTimeOffset(session, { cardId: card.cardId, offsetSide: 'device' });
     const isMountedRef = useRef(true); // 防止卸载后 setState
 
     const getMoreListData = React.useCallback(async (selectedRow: GetMemcpyOverallResultItem | null): Promise<{
@@ -266,12 +275,11 @@ const useMetricsMoreUpdater: MetricsMoreUpdaterType = ({ session, card, selected
         if (!card || card.cardId === '') {
             return null;
         }
+        const range = resolveShiftedTimeRange(session.timeAnalysisRange, timestampOffset);
+        if (range.kind === 'empty') {
+            return { page: defaultPage, data: [] };
+        }
         setLoading(true);
-        let startTime = session.timeAnalysisRange?.[0] ?? 0;
-        startTime = startTime < 0 ? 0 : startTime;
-        let endTime = session.timeAnalysisRange?.[1] ?? 0;
-        endTime = endTime < 0 ? 0 : endTime;
-        const timestampoffset = getTimeOffset(session, card);
         const { sameOperatorsDetails, count: total, pageSize, currentPage: current } = await getMemcpyOverallMetricsMoreList({
             rankId: card.cardId,
             dbPath: card.dbPath,
@@ -281,16 +289,16 @@ const useMetricsMoreUpdater: MetricsMoreUpdaterType = ({ session, card, selected
             orderBy: sorter.field as keyof GetOverallMetricsMoreListResultItem,
             pageSize: page.pageSize,
             current: page.current,
-            startTime: Math.floor(startTime + timestampoffset),
-            endTime: Math.ceil(endTime + timestampoffset),
+            startTime: range.startTime,
+            endTime: range.endTime,
         }).finally(() => {
             setLoading(false);
         });
         return {
             page: { ...page, pageSize, current, total },
-            data: sameOperatorsDetails.map(item => ({ ...item, startTime: getDetailTimeDisplay(item.timestamp) })) ?? [],
+            data: sameOperatorsDetails.map(item => ({ ...item, startTime: getDetailTimeDisplay(item.timestamp - timestampOffset) })) ?? [],
         };
-    }, [card?.cardId, card?.dbPath, filters.name, sorter.order, sorter.field, page.pageSize, page.current, session.timeAnalysisRange]);
+    }, [card?.cardId, card?.dbPath, filters.name, sorter.order, sorter.field, page.pageSize, page.current, session.timeAnalysisRange, timestampOffset]);
 
     useEffect((): () => void => {
         isMountedRef.current = true;

@@ -32,7 +32,7 @@ const moveDomain = (session: Session, direction: number): void => {
     const { domainRange: { domainStart, domainEnd } } = session;
     const timeDuration = domainEnd - domainStart;
     const timeOffset = direction * PAN_RATE * timeDuration;
-    const newEnd = clamp(domainEnd + timeOffset, timeDuration, session.endTimeAll ?? session.domain.defaultDuration);
+    const newEnd = clamp(domainEnd + timeOffset, timeDuration + session.domain.startTimeAll, session.endTimeAll ?? session.domain.defaultDuration);
     runInAction(() => {
         session.domainRange = { domainStart: newEnd - timeDuration, domainEnd: newEnd };
     });

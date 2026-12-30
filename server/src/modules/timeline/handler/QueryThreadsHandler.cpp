@@ -17,6 +17,7 @@
  */
 #include "WsSessionManager.h"
 #include "DataBaseManager.h"
+#include "NsysQuery.h"
 #include "PythonStackHelper.h"
 #include "TrackInfoManager.h"
 #include "TraceTime.h"
@@ -32,7 +33,7 @@ bool QueryThreadsHandler::HandleRequest(std::unique_ptr<Protocol::Request> reque
     std::unique_ptr<UnitThreadsResponse> responsePtr = std::make_unique<UnitThreadsResponse>();
     UnitThreadsResponse &response = *responsePtr.get();
     SetBaseResponse(request, response);
-    uint64_t minTimestamp = TraceTime::Instance().GetStartTime();
+    uint64_t minTimestamp = TraceTime::Instance().GetStartTime(request.params.rankId);
     std::string warnMsg;
     if (!request.params.CheckParams(minTimestamp, warnMsg)) {
         ServerLog::Warn(warnMsg);
@@ -53,6 +54,10 @@ bool QueryThreadsHandler::HandleRequest(std::unique_ptr<Protocol::Request> reque
     std::vector<uint64_t> trackIdList;
     trackIdList.reserve(queryParams.metadataList.size());
     for (auto &metadata : queryParams.metadataList) {
+        if (metadata.metaType == NSYS_ALL_STREAMS || metadata.metaType == NSYS_GPU_NVTX) {
+            trackIdList.push_back(0);
+            continue;
+        }
         PythonStackHelper::RestoreMetadata(metadata);
         if (!metadata.isPythonStack && metadata.tid == Protocol::PYTHON_API_THREAD_ID &&
             metadata.metaType == ENUM_TO_STR(PROCESS_TYPE::API).value_or("")) {

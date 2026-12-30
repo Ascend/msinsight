@@ -18,7 +18,7 @@
 
 import { message } from 'antd';
 import i18n from '@insight/lib/i18n';
-import type { InsightUnit } from '../entity/insight';
+import { ProjectType, type InsightUnit } from '../entity/insight';
 import type { OffsetSide } from '../insight/units/offset';
 import { Session, type SelectedDataType } from '../entity/session';
 import {
@@ -28,6 +28,8 @@ import {
     applyAlignmentResult,
 } from './actionAlignByOperator';
 import { queryTimelineOffset } from '../api/request';
+import { getTimeOffset } from '../insight/units/offset';
+import { recoverCardCategoryOffsets } from './actionRecoverDefaultOffset';
 import type { QueryTimelineOffsetResult } from '../api/interface';
 import {
     actionAlignToBenchmarkLeft,
@@ -515,4 +517,64 @@ describe('TEXT benchmark source category', () => {
 
         expect(currentSession.benchMarkData).toEqual(expect.objectContaining({ metaType: 'TEXT', offsetSide: side }));
     });
+});
+
+describe('Nsight report alignment', () => {
+    const gpu = 'reportA';
+    const gpuSlice = { cardId: gpu, processId: 'gpu', threadId: '7', name: 'kernel', id: '1', startTime: 350, duration: 50 };
+    const npuSlice = { cardId: 'base', processId: 'npu', threadId: '7', name: 'op', id: '1', startTime: 100, duration: 20 };
+    const makeSession = (): Session => {
+        const units = [createCard('base'), createCard('rank1'), createCard('unrelated'), createCard(gpu)];
+        units[0].metadata.importedSourcePath = '/capture';
+        units[1].metadata.importedSourcePath = '/capture';
+        units[2].metadata.importedSourcePath = '/another';
+        units[3].projectType = ProjectType.NSYS_REP;
+        units[3].metadata.clockDomain = 'relative';
+        const session = new Session({ units, isNsMode: true });
+        session.endTimeAll = 1000;
+        return session;
+    };
+
+    it.each([{ action: actionAlignToBenchmarkLeft, delta: 250 }, { action: actionAlignToBenchmarkRight, delta: 280 }])(
+        'moves every report lane by $delta ns and restores the displayed slice on reset', ({ action, delta }) => {
+            const session = makeSession();
+            session.selectedData = { ...npuSlice };
+            actionSetBenchmarkSlice.perform(session);
+            session.selectedData = { ...gpuSlice };
+            expect(actionSetBenchmarkSlice.visible?.(session)).toBe(true);
+            action.perform(session);
+            for (const side of ['host', 'device'] as const) {
+                expect(getTimeOffset(session, { cardId: gpu, offsetSide: side })).toBe(delta);
+                expect(getTimeOffset(session, { cardId: 'base', offsetSide: side })).toBe(0);
+            }
+            expect(session.domain.startTimeAll).toBe(-delta);
+            session.domainRange = { domainStart: -100, domainEnd: -50 };
+            expect(session.domainRange).toEqual({ domainStart: -100, domainEnd: -50 });
+            expect(session.selectedData.startTime).toBe(350 - delta);
+            expect(session.selectedData.duration).toBe(gpuSlice.duration);
+            recoverCardCategoryOffsets(session);
+            expect(session.domain.startTimeAll).toBe(0);
+            expect(session.selectedData.startTime).toBe(350);
+            expect(session.benchMarkData).toBeUndefined();
+            expect(queryTimelineOffsetMock).not.toHaveBeenCalled();
+        });
+
+    it.each([{ action: actionAlignToBenchmarkLeft, delta: -250 }, { action: actionAlignToBenchmarkRight, delta: -280 }])(
+        'moves only the target NPU capture by $delta ns when the GPU is the benchmark', ({ action, delta }) => {
+            const session = makeSession();
+            session.setCardSideOffset('rank1', 'device', 12);
+            session.selectedData = { ...gpuSlice };
+            actionSetBenchmarkSlice.perform(session);
+            session.selectedData = { ...npuSlice };
+            action.perform(session);
+            expect(session.selectedData.startTime).toBe(npuSlice.startTime - delta);
+            expect(session.selectedData.duration).toBe(npuSlice.duration);
+            expect(getTimeOffset(session, { cardId: 'base', offsetSide: 'host' })).toBe(delta);
+            expect(getTimeOffset(session, { cardId: 'rank1', offsetSide: 'device' })).toBe(delta + 12);
+            expect(getTimeOffset(session, { cardId: 'rank1', offsetSide: 'host' })).toBe(delta);
+            expect(getTimeOffset(session, { cardId: 'unrelated' })).toBe(0);
+            expect(getTimeOffset(session, { cardId: gpu })).toBe(0);
+            recoverCardCategoryOffsets(session);
+            expect(session.selectedData.startTime).toBe(npuSlice.startTime);
+        });
 });

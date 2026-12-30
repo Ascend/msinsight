@@ -118,7 +118,14 @@ class Sha256 {
 };
 }
 
-std::string CalculateFileSha256(const std::string &filePath, std::string_view salt) {
+std::string CalculateSha256(std::string_view value) {
+    Sha256 hash;
+    hash.Update(value.data(), value.size());
+    return hash.Final();
+}
+
+std::string CalculateFileSha256(
+    const std::string &filePath, std::string_view salt, const std::function<bool()> &cancelled) {
     std::ifstream file = Dic::FileUtil::OpenRead(filePath, std::ios::binary);
     if (!file.is_open()) {
         return "";
@@ -127,6 +134,9 @@ std::string CalculateFileSha256(const std::string &filePath, std::string_view sa
     hash.Update(salt.data(), salt.size());
     std::vector<char> buffer(HASH_BUFFER_SIZE);
     while (file.read(buffer.data(), static_cast<std::streamsize>(buffer.size())) || file.gcount() > 0) {
+        if (cancelled && cancelled()) {
+            return "";
+        }
         hash.Update(buffer.data(), static_cast<size_t>(file.gcount()));
     }
     if (!file.eof()) {

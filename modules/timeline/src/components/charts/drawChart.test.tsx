@@ -24,6 +24,7 @@ import type { Session } from '../../entity/session';
 import { Chart } from './drawChart';
 import { StatusChart } from './StatusChart';
 import { useData } from './hooks';
+import { NSYS_GPU, NSYS_GROUP } from '../../utils/cardCapabilities';
 
 jest.mock('./EventChart', () => ({ EventChart: (): null => null }));
 jest.mock('./FilledLineChart', () => ({ FilledLineChart: (): null => null }));
@@ -38,6 +39,26 @@ const StatusChartProbe = (props: ChartProps<'status'>): JSX.Element => {
     const data = useData(props);
     return <div data-testid="chart-data">{data.map(item => item.name).join(',')}</div>;
 };
+
+it.each([NSYS_GROUP, NSYS_GPU])('mounts the %s summary only while collapsed and preserves row height', (metaType) => {
+    (StatusChart as jest.Mock).mockImplementation(() => <div data-testid="group-summary"/>);
+    const session = { id: 'nsys', phase: 'download' } as Session;
+    const desc: ChartDesc<'status'> = {
+        type: 'status', height: UnitHeight.UPPER, mapFunc: jest.fn(), config: { rowHeight: UnitHeight.STANDARD },
+    };
+    const view = (isExpanded: boolean): JSX.Element => {
+        const unit = { metadata: { metaType }, isExpanded } as unknown as InsightUnit;
+        return <Chart unit={unit} desc={desc} serial="group" title="group" metadata={unit.metadata}
+            session={session} width={100} phase="download"/>;
+    };
+    const { container, getByTestId, queryByTestId, rerender } = render(view(true));
+    expect(container.querySelector('.chart-empty')).toHaveStyle({ height: `${UnitHeight.UPPER}px` });
+    expect(queryByTestId('group-summary')).toBeNull();
+    rerender(view(false));
+    expect(getByTestId('group-summary')).toBeInTheDocument();
+    rerender(view(true));
+    expect(queryByTestId('group-summary')).toBeNull();
+});
 
 describe('Chart requests during resize', () => {
     it('coalesces rapid width changes and loads the final viewport', async () => {

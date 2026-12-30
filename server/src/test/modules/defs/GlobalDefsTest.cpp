@@ -42,3 +42,16 @@ TEST_F(GlobalDefsTest, PytorchTraceComparisonCompatibility) {
     EXPECT_TRUE(isFileConflict(ProjectTypeEnum::PYTORCH_TRACE, ProjectTypeEnum::TRACE));
     EXPECT_FALSE(IsComparable(ProjectTypeEnum::PYTORCH_TRACE, ProjectTypeEnum::TRACE));
 }
+
+TEST_F(GlobalDefsTest, NsysCanShareATimelineWithoutEnablingCrossTypeBaseline) {
+    auto report = ProjectTypeEnum::NSYS_REP;
+    EXPECT_FALSE(IsSupportCompareType(report));
+    for (auto source :
+        {ProjectTypeEnum::TRACE, ProjectTypeEnum::TEXT_CLUSTER, ProjectTypeEnum::DB, ProjectTypeEnum::DB_CLUSTER}) {
+        EXPECT_TRUE(IsNsysTimelineCompatible(report, source));
+        EXPECT_TRUE(IsNsysTimelineCompatible(source, report));
+        EXPECT_FALSE(IsComparable(report, source));
+    }
+    EXPECT_FALSE(IsNsysTimelineCompatible(ProjectTypeEnum::PYTORCH_TRACE, report));
+    EXPECT_FALSE(IsNsysTimelineCompatible(ProjectTypeEnum::TRACE, ProjectTypeEnum::DB));
+}

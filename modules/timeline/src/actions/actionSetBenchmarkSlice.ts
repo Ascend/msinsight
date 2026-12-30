@@ -22,8 +22,9 @@ import { runInAction } from 'mobx';
 import { KEYS } from '@insight/lib/utils';
 import { register } from './register';
 import type { Session } from '../entity/session';
-import type { SliceData, SliceMeta, ThreadMetaData, ThreadTrace } from '../entity/data';
-import { getCardSideOffset, getOffsetSide, type OffsetSide } from '../insight/units/offset';
+import type { CardMetaData, SliceData, SliceMeta, ThreadMetaData, ThreadTrace } from '../entity/data';
+import { getCardOffsetKey, getCardSideOffset, getOffsetSide, OFFSET_SIDE, type OffsetSide } from '../insight/units/offset';
+import { cardCapabilities, findCard } from '../utils/cardCapabilities';
 
 function getSelectedOffsetSide(session: Session): OffsetSide {
     const selected = session.selectedData;
@@ -54,7 +55,9 @@ const isSetBaseSliceMenuVisible = (session: Session): boolean => {
     }
     const selectedData = session.selectedData;
     const benchMarkData = session.benchMarkData as ThreadTrace;
-    return selectedData.id !== benchMarkData.id || selectedData.threadId !== benchMarkData.threadId;
+    return selectedData.cardId !== benchMarkData.cardId || selectedData.dbPath !== benchMarkData.dbPath ||
+        selectedData.processId !== benchMarkData.processId || selectedData.threadId !== benchMarkData.threadId ||
+        selectedData.id !== benchMarkData.id;
 };
 
 export function canAlignToBenchmark(session: Session): boolean {
@@ -63,8 +66,28 @@ export function canAlignToBenchmark(session: Session): boolean {
     }
     const selected = session.selectedData as unknown as SliceMeta;
     const benchmark = session.benchMarkData as SliceMeta;
-    return selected.cardId !== benchmark.cardId ||
-        getSelectedOffsetSide(session) !== getOffsetSide(benchmark.metaType as string, benchmark.offsetSide);
+    return selected.cardId !== benchmark.cardId || (!cardCapabilities(findCard(session, selected.cardId)).singleClockOffset &&
+        getSelectedOffsetSide(session) !== getOffsetSide(benchmark.metaType as string, benchmark.offsetSide));
+}
+
+/** Move all ranks from the same imported NPU capture, preserving their relative Host/Device offsets. */
+function shiftNpuSource(session: Session, cardId: string, delta: number): void {
+    const target = findCard(session, cardId)?.metadata as CardMetaData | undefined;
+    const offsets = session.unitsConfig.offsetConfig.timestampOffset;
+    const next = { ...offsets };
+    for (const unit of session.units) {
+        const metadata = unit.metadata as CardMetaData;
+        const sameSource = target?.importedSourcePath !== undefined && metadata.importedSourcePath === target.importedSourcePath &&
+            metadata.dataSource?.remote === target.dataSource?.remote && metadata.dataSource?.port === target.dataSource?.port;
+        if (cardCapabilities(unit).singleClockOffset || (metadata.cardId !== cardId && !sameSource)) {
+            continue;
+        }
+        for (const side of Object.values(OFFSET_SIDE)) {
+            const key = getCardOffsetKey(session, { cardId: metadata.cardId, side });
+            next[key] = (offsets[key] ?? 0) + delta;
+        }
+    }
+    session.replaceTimestampOffsets(next);
 }
 
 export function alignToBenchmark(session: Session, isLeft: boolean): void {
@@ -81,8 +104,14 @@ export function alignToBenchmark(session: Session, isLeft: boolean): void {
     const offsetDiff = isLeft
         ? selected.startTime - benchmark.startTime
         : selected.startTime + selected.duration - benchmark.startTime - benchmark.duration;
-    const currentOffset = getCardSideOffset(session, selected.cardId, selectedSide);
-    session.setCardSideOffset(selected.cardId, selectedSide, currentOffset + offsetDiff);
+    const reference = cardCapabilities(findCard(session, benchmark.cardId));
+    const target = cardCapabilities(findCard(session, selected.cardId));
+    if (reference.singleClockOffset && !target.singleClockOffset) {
+        shiftNpuSource(session, selected.cardId, offsetDiff);
+    } else {
+        const currentOffset = getCardSideOffset(session, selected.cardId, selectedSide);
+        session.setCardSideOffset(selected.cardId, selectedSide, currentOffset + offsetDiff);
+    }
 
     runInAction(() => {
         if (session.selectedData === undefined) {

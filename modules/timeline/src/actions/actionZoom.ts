@@ -38,7 +38,7 @@ function undoZoom(session: Session): void {
         const zoomHistoryLength = session.contextMenu.zoomHistory.length;
         if (zoomHistoryLength === 0) {
             session.setDomainWithoutHistory(
-                { domainStart: 0, domainEnd: session.endTimeAll ?? session.domain.defaultDuration },
+                { domainStart: session.domain.startTimeAll, domainEnd: session.endTimeAll ?? session.domain.defaultDuration },
             );
         } else {
             session.setDomainWithoutHistory(
@@ -54,7 +54,7 @@ function resetZoom(session: Session): void {
     }
     runInAction(() => {
         session.setDomainWithoutHistory(
-            { domainStart: 0, domainEnd: session.endTimeAll ?? session.domain.defaultDuration },
+            { domainStart: session.domain.startTimeAll, domainEnd: session.endTimeAll ?? session.domain.defaultDuration },
         );
         session.contextMenu.zoomHistory = [];
     });

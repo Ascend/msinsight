@@ -12,6 +12,8 @@
     "Align to Start": "对齐到起始位置",
     "Timestamp Offset": "时间戳偏移",
     "Host Offset": "Host偏移量",
+    "Report Offset": "报告偏移量",
+    "noGpuActivities": "{{name}} 仅包含可展示的主机线程活动。",
     "Device Offset": "Device偏移量",
     "Slice Detail": "选中详情",
     "Slice List": "选中列表",
@@ -179,6 +181,7 @@
       "Duration(ms)": "时长(ms)"
     },
     "systemView": {
+      "ChooseEventLane": "右键单击时间线泳道，选择“在事件视图中显示”以查看该泳道的事件。",
       "System View": "系统视图",
       "Stats System View": "统计系统视图",
       "Expert System View": "专家系统视图",
@@ -284,6 +287,7 @@
       }
     },
     "tableHead": {
+      "Lane": "泳道",
       "Name": "名称",
       "Type": "类型",
       "Time(%)": "时间(%)",
@@ -418,6 +422,7 @@
       "restoreBlockedByPinned": "组内存在已置顶的泳道",
       "restoreBlockedByIncomplete": "自动合并泳道组数据不完整"
     },
+    "MergeNpuProfilingOnly": "泳道合并仅支持 NPU Profiling 数据",
     "MergeStreamOnly": "只允许合并 Stream 泳道",
     "InterceptedMaximum": "加载时间超过JS最大安全值(5003小时 59分 58秒), 显示数据已截取",
     "MergeInSameCardOnly": "请选择同一张卡内的 Stream 泳道",

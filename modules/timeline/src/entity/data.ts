@@ -17,6 +17,7 @@
  */
 import type { OffsetSide } from '../insight/units/offset';
 import type { PmuMetadata } from './pmuCounter';
+import type { ClockDomain } from '../utils/cardCapabilities';
 
 // #region cputime
 export interface ThreadInfo {
@@ -691,6 +692,7 @@ export type MetaDataBase = { dataSource: DataSource } & Record<string, unknown>;
 
 export interface MetaDataInnerBase extends MetaDataBase {
     cardId: string;
+    nsysTrackKind?: string;
     dbPath: string; // 卡对应信息所在 DB 的文件路径
     metaType: string; // db 格式数据下有效, text 格式数据下始终是 TEXT
     offsetSide?: OffsetSide;
@@ -728,6 +730,8 @@ export interface ThreadSource {
 }
 
 export interface ThreadMetaData extends MetaDataInnerBase {
+    // Physical track represented by [All Streams] when the context has just one active stream.
+    nsysSourceThreadId?: string;
     processId?: string;
     processName?: string;
     threadId: string;
@@ -874,6 +878,8 @@ export interface CardMetaData extends MetaDataBase {
     cluster: string;
     cardName: string;
     cardPath: string;
+    importedSourcePath?: string;
+    clockDomain?: ClockDomain;
     host?: string;
     label?: string;
     isFtrace?: boolean;
@@ -1001,6 +1007,13 @@ export interface SimpleProcessItem {
     tidList: string[];
 }
 
+export interface SliceSelectionMetadata {
+    pid?: string;
+    tid: string;
+    metaType?: string;
+    hidePythonFunction: boolean;
+}
+
 export interface AscendMultiSliceList extends Record<string, unknown> {
     title?: string;
     wallDuration?: number;
@@ -1015,4 +1028,5 @@ export interface AscendMultiSliceList extends Record<string, unknown> {
     startTime?: number;
     endTime?: number;
     metaTypeList?: string[];
+    selectionMetadataList?: SliceSelectionMetadata[];
 }

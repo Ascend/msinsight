@@ -20,6 +20,7 @@ import { observer } from 'mobx-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getTimeOffset } from '../../insight/units/utils';
+import { resolveShiftedTimeRange } from '../../insight/units/offset';
 import { ResizeTable, fetchColumnFilterProps } from '@insight/lib/resize';
 import { StyledEmpty } from '@insight/lib/utils';
 import { DragDirection, useDraggableContainer, createSmartDebounceRequestFunc } from '@insight/lib';
@@ -58,10 +59,11 @@ interface HighlightSlicesDetailProps {
     cardId: string;
     dbPath: string;
     timestampOffset: number;
+    deviceOffset: number;
     bottomHeight: number;
 }
 
-const HighlightSlicesDetail = ({ record, cardId, dbPath, timestampOffset, bottomHeight }: HighlightSlicesDetailProps): JSX.Element => {
+const HighlightSlicesDetail = ({ record, cardId, dbPath, timestampOffset, deviceOffset, bottomHeight }: HighlightSlicesDetailProps): JSX.Element => {
     const { t } = useTranslation('timeline', { keyPrefix: 'tableHead' });
     const [selectedSliceKey, setSelectedSliceKey] = useState<string | undefined>();
 
@@ -129,7 +131,8 @@ const HighlightSlicesDetail = ({ record, cardId, dbPath, timestampOffset, bottom
             title: t('Start Time'),
             dataIndex: 'startTime',
             width: 80,
-            render: (val: number): string => getDetailTimeDisplay(Math.max(0, val - timestampOffset)) || '--',
+            render: (val: number, slice: KernelE2EHighlightSlice): string =>
+                getDetailTimeDisplay(val - (slice.role === KernelE2ERole.HARDWARE_TASK ? deviceOffset : timestampOffset)) || '--',
         },
         {
             title: t('Duration'),
@@ -214,15 +217,15 @@ interface FetchParams {
 
 const debouncedFetch = createSmartDebounceRequestFunc(
     async (params: FetchParams) => {
-        let startTime = params.timeAnalysisRange?.[0] ?? 0;
-        startTime = startTime < 0 ? 0 : startTime;
-        let endTime = params.timeAnalysisRange?.[1] ?? 0;
-        endTime = endTime < 0 ? 0 : endTime;
+        const range = resolveShiftedTimeRange(params.timeAnalysisRange, params.timestampOffset);
+        if (range.kind === 'empty') {
+            return { records: [], ...EMPTY_SUMMARY };
+        }
         return queryKernelE2ETime({
             rankId: params.cardId,
             dbPath: params.dbPath,
-            startTime: Math.floor(startTime + params.timestampOffset),
-            endTime: Math.ceil(endTime + params.timestampOffset),
+            startTime: range.startTime,
+            endTime: range.endTime,
             current: params.current,
             pageSize: params.pageSize,
             pathType: params.pathType,
@@ -277,6 +280,7 @@ export const KernelE2ETimeTable = observer((props: SelectContentViewProps) => {
     const status = props.session.units.find((unit: any) => (unit.metadata as CardMetaData).cardId === props.card.cardId)?.phase;
     const targetInfo = props.session.units.find(unitItem => (unitItem.metadata as CardMetaData)?.cardId === props.card?.cardId);
     const timestampOffset = getTimeOffset(props.session, { cardId: props.card.cardId });
+    const deviceOffset = getTimeOffset(props.session, { cardId: props.card.cardId, offsetSide: 'device' });
 
     const isDisabled = !props.card?.cardId || targetInfo?.projectType === ProjectType.IE;
 
@@ -534,6 +538,7 @@ export const KernelE2ETimeTable = observer((props: SelectContentViewProps) => {
                         cardId={props.card.cardId}
                         dbPath={props.card.dbPath}
                         timestampOffset={timestampOffset}
+                        deviceOffset={deviceOffset}
                         bottomHeight={props.bottomHeight}
                     />
                 </MoreContainer>

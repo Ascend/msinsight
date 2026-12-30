@@ -339,7 +339,7 @@ const handleJump = (item: TimelineAxisFlag, session: Session): void => {
             return;
         };
         runInAction(() => {
-            const start = Math.max(0, item.timeStamp - (domain.duration / 2));
+            const start = Math.max(domain.startTimeAll, item.timeStamp - (domain.duration / 2));
             const end = Math.min(session.endTimeAll ?? 0, item.timeStamp + (domain.duration / 2));
             session.domainRange = { domainStart: start, domainEnd: end };
         });
@@ -354,10 +354,10 @@ const handleJump = (item: TimelineAxisFlag, session: Session): void => {
         } else {
             if (item.timeStamp < domain.domainRange.domainStart || item.anotherTimeStamp > domain.domainRange.domainEnd) {
                 const middlePointTimestamp = (item.anotherTimeStamp + item.timeStamp) / 2;
-                const start = Math.max(0, middlePointTimestamp - (domain.duration / 2));
+                const start = Math.max(domain.startTimeAll, middlePointTimestamp - (domain.duration / 2));
                 const end = Math.min(session.endTimeAll ?? 0, middlePointTimestamp + (domain.duration / 2));
                 domainStart = end === session.endTimeAll ? end - domain.duration : start;
-                domainEnd = start === 0 ? start + domain.duration : end;
+                domainEnd = start === domain.startTimeAll ? start + domain.duration : end;
             }
         }
         runInAction(() => {

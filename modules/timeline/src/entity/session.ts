@@ -36,6 +36,7 @@ import { CardMetaData, SliceData, SliceMeta, ThreadMetaData, ThreadTrace } from 
 import type { CardRankInfo } from '../api/interface';
 import { getRootUnit } from '../utils';
 import { isMsprofFtraceCard } from '../utils/msprofFtraceLayout';
+import { cardCapabilities, isGpuCard } from '../utils/cardCapabilities';
 import { getAutoKey } from '../utils/dataAutoKey';
 import type { FlowPoint } from '../insight/units/AscendUnit';
 import { MergedThreadData } from './mergedThreadData';
@@ -443,6 +444,10 @@ export class Session {
         this.updateEndTimeAll();
     }
 
+    includeCaptureEndTime(end: TimeStamp): void {
+        this.endTimeAll = Math.max(this._initEndTimeAll ?? 0, end);
+    }
+
     get name(): string | null {
         return this._name;
     }
@@ -596,8 +601,12 @@ export class Session {
     }
 
     updateEndTimeAll(): void {
-        this._endTimeAll = this._initEndTimeAll === undefined ? undefined : (this._initEndTimeAll + this.getMaxRelativeOffset());
-        this._domain !== undefined && (this._domain.endTimeAll = this._endTimeAll ?? this.domain.maxDuration);
+        const [minOffset, maxOffset] = this.getRelativeOffsetRange();
+        this._endTimeAll = this._initEndTimeAll === undefined ? undefined : this._initEndTimeAll + maxOffset;
+        if (this._domain !== undefined) {
+            this._domain.startTimeAll = minOffset;
+            this._domain.endTimeAll = this._endTimeAll ?? this.domain.maxDuration;
+        }
     }
 
     setCardSideOffset(cardId: string, side: OffsetSide, value: number): void {
@@ -630,8 +639,9 @@ export class Session {
     // 对于 Text 的单 Host 多 Device 场景，只保留一个卡，对于 db 的单 Host 多 Device 场景，只保留一个 host
     updateUnitsForMultiDevice(): void {
         const roots = getRootUnit(this._units); // db 情况 this._units 不是根泳道，因此需要先获取根泳道
-        const rootUnits = roots.filter(unit => !isMsprofFtraceCard(unit.metadata));
-        roots.filter(unit => isMsprofFtraceCard(unit.metadata)).forEach(unit => this.setUnitMultiDeviceHidden(unit, false));
+        const independent = (unit: InsightUnit): boolean => isMsprofFtraceCard(unit.metadata) || isGpuCard(unit);
+        const rootUnits = roots.filter(unit => !independent(unit));
+        roots.filter(independent).forEach(unit => this.setUnitMultiDeviceHidden(unit, false));
         if (!this.isMultiDevice) {
             return;
         }
@@ -699,20 +709,22 @@ export class Session {
         setUnitDisplayable(unit);
     }
 
-    private getMaxRelativeOffset(): number {
-        if (!Array.isArray(this._units) || this._units.length === 0) {
-            return 0;
-        }
-
-        return this._units.reduce((maxOffset, unit) => {
+    private getRelativeOffsetRange(): [number, number] {
+        let minOffset = 0;
+        let maxOffset = 0;
+        let hasReport = false;
+        for (const unit of this._units ?? []) {
             const cardId = (unit.metadata as CardMetaData)?.cardId;
             if (cardId === undefined) {
-                return maxOffset;
+                continue;
             }
+            hasReport ||= cardCapabilities(unit).singleClockOffset;
             const initTimeOffset = unit.alignStartTimestamp ?? 0;
-            const hostRelativeOffset = Math.max(0, initTimeOffset - getCardSideOffset(this, cardId, 'host'));
-            const deviceRelativeOffset = Math.max(0, initTimeOffset - getCardSideOffset(this, cardId, 'device'));
-            return Math.max(maxOffset, hostRelativeOffset, deviceRelativeOffset);
-        }, 0);
+            const hostOffset = initTimeOffset - getCardSideOffset(this, cardId, 'host');
+            const deviceOffset = initTimeOffset - getCardSideOffset(this, cardId, 'device');
+            minOffset = Math.min(minOffset, hostOffset, deviceOffset);
+            maxOffset = Math.max(maxOffset, hostOffset, deviceOffset);
+        }
+        return [hasReport ? minOffset : 0, maxOffset];
     }
 }

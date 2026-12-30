@@ -24,10 +24,12 @@ import { getDetailTimeDisplay } from '../../insight/units/AscendUnit';
 import type { ThreadMetaData } from '../../entity/data';
 import { Button } from '@insight/lib/components';
 import { getTimeOffset } from '../../insight/units/utils';
+import { resolveShiftedTimeRange } from '../../insight/units/offset';
 import { useTranslation } from 'react-i18next';
 import i18n from '@insight/lib/i18n';
 import { DETAIL_HEADER_HEIGHT_ETC_PX, SelectContentViewProps } from './SystemView';
 import jumpToUnitOperator from '../../utils/jumpToUnitOperator';
+import { findCard, isGpuCard, NSYS_ALL_STREAMS } from '../../utils/cardCapabilities';
 export interface EventTableData {
     eventDetails: EventDetails[];
     columnList: EventTableColumn[];
@@ -58,6 +60,8 @@ interface UpdateDatas {
     sorters: { field: string; order: string };
     filters: any;
     props: any;
+    timestampOffset: number;
+    isCurrent: () => boolean;
     setLoading: React.Dispatch<React.SetStateAction<boolean>>;
     setDataSource: React.Dispatch<React.SetStateAction<any[]>>;
     setPage: React.Dispatch<React.SetStateAction<any>>;
@@ -94,12 +98,16 @@ export const EventDetail = observer((props: SelectContentViewProps & { request: 
     const [eventColum, setEventColum] = useState<string[]>([]);
     const [rowData, setRowData] = useState<any>({});
     const [allCondition, setAllCondition] = useState({ showEvent: props.session.showEvent, page, sorter, filters });
+    const lane = props.session.eventUnits?.[0]?.metadata as ThreadMetaData | undefined;
+    const timestampOffset = lane === undefined ? 0 : getTimeOffset(props.session, lane);
     const { t } = useTranslation();
 
     useEffect(() => {
         setAllCondition({ ...allCondition, page, sorter, filters });
     }, [sorter, filters, page.current, page.pageSize]);
     useEffect(() => {
+        // GPU projections reuse the host NVTX slice ID. Selection belongs to the previous event list.
+        setRowData({});
         setPage(defaultPage);
         setSorter(defaultSorter);
         setFilters(defaultFilters);
@@ -108,6 +116,7 @@ export const EventDetail = observer((props: SelectContentViewProps & { request: 
 
     useEffect(() => {
         if (props.session.eventUnits === undefined || props.session.eventUnits.length === 0) {
+            setLoading(false);
             setDataSource([]);
             setPage(defaultPage);
             setSorter(defaultSorter);
@@ -116,9 +125,22 @@ export const EventDetail = observer((props: SelectContentViewProps & { request: 
             setAllCondition({ ...allCondition, page: defaultPage, sorter: defaultSorter, filters: defaultFilters });
             return;
         }
-        updateData({ pages: allCondition.page, sorters: allCondition.sorter, filters: allCondition.filters, props, setLoading, setDataSource, setPage, setEventColum });
+        let current = true;
+        updateData({
+            pages: allCondition.page,
+            sorters: allCondition.sorter,
+            filters: allCondition.filters,
+            props,
+            timestampOffset,
+            isCurrent: () => current,
+            setLoading,
+            setDataSource,
+            setPage,
+            setEventColum,
+        });
+        return () => { current = false; };
     }, [props.session.timeAnalysisRange, allCondition.showEvent, allCondition.page.current, allCondition.page.pageSize,
-        allCondition.sorter.field, allCondition.sorter.order, allCondition.filters, props.session.doReset, t]);
+        allCondition.sorter.field, allCondition.sorter.order, allCondition.filters, props.session.doReset, timestampOffset, t]);
 
     useEffect(() => {
         if (rowData.name !== null && rowData.name !== undefined) {
@@ -154,6 +176,8 @@ const updateData = async ({
     sorters,
     filters,
     props,
+    timestampOffset,
+    isCurrent,
     setLoading,
     setDataSource,
     setPage,
@@ -169,13 +193,11 @@ const updateData = async ({
         }
     });
     setLoading(true);
-    const res = await searchData(pages, sorters, filterTypes, props).finally(() => setLoading(false));
-    const requestData = props.session.eventUnits?.[0]?.metadata as ThreadMetaData;
-    const timestampoffset = getTimeOffset(props.session, requestData);
-    const data = res.eventDetails.map((item: any) => {
-        item.startTime = getDetailTimeDisplay(item.start - timestampoffset);
-        return item;
+    const res = await searchData(pages, sorters, filterTypes, props, timestampOffset).finally(() => {
+        if (isCurrent()) { setLoading(false); }
     });
+    if (!isCurrent()) { return; }
+    const data = res.eventDetails.map(item => ({ ...item, startTime: getDetailTimeDisplay(item.start - timestampOffset) }));
     setEventColum(getColumns(res.columnList, filters));
     setDataSource(data);
     setPage((prevPage: any) => ({ ...pages, total: res.count }));
@@ -207,13 +229,24 @@ const handleSelected = async(rowData: any, props: SelectContentViewProps): Promi
     if (!Array.isArray(props.session.eventUnits) || props.session.eventUnits.length <= 0) { return; }
     const rankId = props.session.eventUnits[0].metadata.cardId as string;
     const dbPath = props.session.eventUnits[0].metadata.dbPath as string;
-    const res = await queryOneKernel({
-        rankId,
-        dbPath,
-        name: rowData.name,
-        timestamp: rowData.start,
-        duration: rowData.duration,
-    });
+    const metaType = props.session.eventUnits[0].metadata.metaType;
+    const res = isGpuCard(findCard(props.session, rankId))
+        ? {
+            id: rowData.id,
+            pid: rowData.processId,
+            threadId: rowData.threadId,
+            depth: rowData.depth,
+            metaType: metaType === NSYS_ALL_STREAMS ? 'TEXT' : metaType,
+        }
+        : await queryOneKernel({
+            rankId,
+            dbPath,
+            name: rowData.name,
+            timestamp: rowData.start,
+            duration: rowData.duration,
+            processId: rowData.processId,
+            threadId: rowData.threadId,
+        });
     const depth = rowData.depth > res.depth ? rowData.depth : res.depth;
     jumpToUnitOperator({
         ...rowData,
@@ -228,13 +261,12 @@ const handleSelected = async(rowData: any, props: SelectContentViewProps): Promi
     });
 };
 
-const searchData = async(pages: any, sorters: {field: string;order: string}, filters: string[], prop: any): Promise<EventTableData> => {
+const searchData = async(pages: any, sorters: {field: string;order: string}, filters: string[], prop: any, timestampOffset: number): Promise<EventTableData> => {
     const requestData = prop.session.eventUnits?.[0]?.metadata as ThreadMetaData;
-    let startTime = prop.session.timeAnalysisRange?.[0] ?? 0;
-    startTime = startTime < 0 ? 0 : startTime;
-    let endTime = prop.session.timeAnalysisRange?.[1] ?? 0;
-    endTime = endTime < 0 ? 0 : endTime;
-    const timestampoffset = getTimeOffset(prop.session, prop.card);
+    const range = resolveShiftedTimeRange(prop.session.timeAnalysisRange, timestampOffset);
+    if (range.kind === 'empty') {
+        return { count: 0, eventDetails: [], columnList: [] };
+    }
     return await eventViewData({
         rankId: requestData.cardId as string,
         dbPath: requestData.dbPath as string,
@@ -249,8 +281,8 @@ const searchData = async(pages: any, sorters: {field: string;order: string}, fil
         processName: requestData.processName as string,
         metaType: requestData.metaType as string,
         filterCondition: filters,
-        startTime: Math.floor(startTime + timestampoffset),
-        endTime: Math.ceil(endTime + timestampoffset),
+        startTime: range.startTime,
+        endTime: range.endTime,
     });
 };
 

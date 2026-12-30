@@ -29,7 +29,7 @@ import { useBatchedRender, useClick, useData, useHoverPos, useRangeAndDomain } f
 import { TooltipComponent, type TooltipProps } from './TooltipComp';
 import type { ThreadMetaData } from '../../entity/data';
 import { Spin } from 'antd';
-import { getSelectedThreadId } from '../../utils/selectionContext';
+import { getSliceSelection, getSliceSourceUnit } from '../../utils/selectionContext';
 import { getOffsetSide } from '../../insight/units/offset';
 
 type StackStatusChartProps = ChartProps<'stackStatus'>;
@@ -276,26 +276,24 @@ interface MouseUpFuncParams {
 }
 const mouseUpFunc = ({ e, datasState, rangeAndDomain, rowHeight, session, unit, metadata, onClick }: MouseUpFuncParams): void => {
     const clickedData = findDataByXY({ x: e.offsetX, y: e.offsetY }, datasState, rangeAndDomain, rowHeight, session.endTimeAll ?? 0);
-    const unitMetadata = unit.metadata as ThreadMetaData;
+    const sourceUnit = clickedData === undefined ? undefined : getSliceSourceUnit(unit, clickedData);
+    const unitMetadata = (sourceUnit ?? unit).metadata as ThreadMetaData;
     if (clickedData !== undefined) {
         clickedData.showSelectedData = true; // 强制设置优先显示“选中详情”
     }
     runInAction(() => {
         session.selectedData = clickedData
             ? {
-                ...clickedData,
-                threadId: getSelectedThreadId(metadata as ThreadMetaData, clickedData.threadId),
-                processId: (metadata as ThreadMetaData).processId ?? '',
+                ...getSliceSelection(metadata as ThreadMetaData, clickedData),
                 timestamp: clickedData.originalStartTime as number,
-                metaType: (metadata as ThreadMetaData).metaType ?? '',
                 offsetSide: getOffsetSide(unitMetadata.metaType, unitMetadata.offsetSide),
             }
             : undefined;
-        session.selectedDataUnit = clickedData === undefined ? undefined : unit;
+        session.selectedDataUnit = sourceUnit;
         if (!session.selectedData) {
             session.drawLineMode = 'all';
         }
-        onClick?.(clickedData, session, metadata);
+        onClick?.(clickedData, session, clickedData?.source === undefined ? metadata : { ...unitMetadata, ...clickedData.source });
         session.selectedRangeData = undefined;
     });
 };
@@ -306,12 +304,9 @@ const mouseMoveUpFunc = ([downX, upX]: number[], datasState: StackStatusData[][]
     const threadMetaData = metadata as ThreadMetaData;
     runInAction(() => {
         session.selectedRangeData = selectedRangeData?.map(item => ({
-            ...item,
-            threadId: threadMetaData.threadId ?? item.threadId,
-            processId: threadMetaData.processId ?? '',
+            ...getSliceSelection(threadMetaData, item),
             cardId: threadMetaData.cardId,
             dbPath: threadMetaData.dbPath,
-            metaType: threadMetaData.metaType ?? '',
         }));
     });
 };

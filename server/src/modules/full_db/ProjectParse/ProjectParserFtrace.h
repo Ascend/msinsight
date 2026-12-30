@@ -45,7 +45,8 @@ class ProjectParserFtrace : public ProjectParserBase {
     static void FillBaseResponseInfo(const ImportActionRequest &request, ImportActionResponse &response,
         const std::vector<ProjectExplorerInfo> &projectInfos);
 
-    static void ParserFtraceData(const std::unordered_map<std::string, std::string> &rankListMap);
+    static void ParserFtraceData(
+        const std::unordered_map<std::string, std::string> &rankListMap, const ImportCompletion &completion);
 
     void SetParseCallBack();
 };

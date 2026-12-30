@@ -31,10 +31,12 @@ class DbTraceDataBase;
 
 namespace Timeline {
 class TextTraceDatabase;
+enum class TextDepthLayout { Detect, Plain };
 
 class OperatorDepthPersistenceService {
   public:
-    static bool CalculateAndPersistTextDepth(TextTraceDatabase &database, const std::string &rankId);
+    static bool CalculateAndPersistTextDepth(
+        TextTraceDatabase &database, const std::string &rankId, TextDepthLayout layout = TextDepthLayout::Detect);
     static bool CalculateAndPersistDbDepth(FullDb::DbTraceDataBase &database, const std::string &dbId);
     static bool CanOverwriteDepth(Database &database, const std::string &table);
 

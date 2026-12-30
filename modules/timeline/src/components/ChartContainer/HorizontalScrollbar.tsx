@@ -60,13 +60,13 @@ const useWatchDomainChange = (props: WatchDomainChangeProps): void => {
         scrollerRef, isManualHandleRef,
         session, domainStart, domainEnd, totalTime,
     } = props;
-    const bias = Math.max(0, (session.endTimeAll ?? 0) - session.maxDuration);
+    const bias = Math.max(session.domain.startTimeAll, (session.endTimeAll ?? 0) - session.maxDuration);
     React.useEffect(() => {
         // upadte scroller position when user is not handling and session is recording
         if (scrollerRef.current && !isManualHandleRef.current && totalTime > 0) {
             scrollerRef.current.scrollLeft = ((domainStart - bias) / totalTime) * scrollerRef.current.scrollWidth;
         }
-    }, [session.endTimeAll, domainStart, domainEnd]);
+    }, [totalTime, bias, domainStart, domainEnd]);
 };
 
 interface WatchScrollEventProps {
@@ -103,7 +103,7 @@ const useWatchScrollEvent = (props: WatchScrollEventProps): void => {
                     const timeDuration = domainEnd - domainStart;
                     const timeOffset = accumulativeShiftRef.current *
                         PAN_RATE * timeDuration;
-                    const newEnd = clamp(domainEnd + timeOffset, timeDuration, session.endTimeAll ?? session.domain.defaultDuration);
+                    const newEnd = clamp(domainEnd + timeOffset, timeDuration + session.domain.startTimeAll, session.endTimeAll ?? session.domain.defaultDuration);
                     runInAction(() => {
                         session.realTimeUpdate = newEnd === (session.endTimeAll ?? 0) && session.phase === 'recording';
                         session.domainRange = { domainStart: newEnd - timeDuration, domainEnd: newEnd };
@@ -121,7 +121,7 @@ const useWatchScrollEvent = (props: WatchScrollEventProps): void => {
 const HorizontalScroller = observer((props: ScrollBarProps) => {
     const { containerDom, leftLaneInfoWidth, session, scrollerRef } = props;
     const { domainRange: { domainStart, domainEnd } } = session;
-    const totalTime = Math.min(session.endTimeAll ?? session.domain.defaultDuration, session.maxDuration);
+    const totalTime = Math.min((session.endTimeAll ?? session.domain.defaultDuration) - session.domain.startTimeAll, session.maxDuration);
 
     const prevPaddingWidthRef = React.useRef(0);
     const paddingWidth = React.useMemo(() => {
@@ -147,7 +147,7 @@ const HorizontalScroller = observer((props: ScrollBarProps) => {
         runInAction(() => {
             if (scrollerRef.current && isManualHandleRef.current && currentTarget.scrollWidth !== 0) {
                 traceStart('dragLane', { action: 'dragLane' });
-                const bias = Math.max(0, (session.endTimeAll ?? 0) - session.maxDuration);
+                const bias = Math.max(session.domain.startTimeAll, (session.endTimeAll ?? 0) - session.maxDuration);
                 const start = (totalTime * (currentTarget.scrollLeft / currentTarget.scrollWidth)) + bias;
                 const end = start + domainEnd - domainStart;
                 // when calculate end value is within 50ms below than endTimeAll value,

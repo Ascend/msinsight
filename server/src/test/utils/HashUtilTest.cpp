@@ -24,5 +24,7 @@ TEST(HashUtilTest, CalculateFileSha256WithSalt) {
     }
     EXPECT_EQ("811046db6def4f1c5e2ede99b96c23b47221722af51c0484d2251c38bc8f3718",
         HashUtil::CalculateFileSha256(path, "mem_snapshot_parser_v1"));
+    EXPECT_EQ(HashUtil::CalculateSha256("snapshot-content"), HashUtil::CalculateFileSha256(path));
+    EXPECT_TRUE(HashUtil::CalculateFileSha256(path, "", [] { return true; }).empty());
     FileUtil::RemoveFile(path);
 }

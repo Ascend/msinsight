@@ -20,16 +20,13 @@ import * as React from 'react';
 import { useEffect, useRef } from 'react';
 import { computed, runInAction } from 'mobx';
 import { observer } from 'mobx-react';
-import { preOrderPinnedFlatten } from '../../entity/common';
-import type { TreeNode } from '../../entity/common';
-import type { InsightUnit } from '../../entity/insight';
 import styled from '@emotion/styled';
 // support utils/types
 import type { Session } from '../../entity/session';
 import { getAutoKey } from '../../utils/dataAutoKey';
 // same level infer
 import { Unit, Scroller } from './Units';
-import { isAncestorPinned, isPinned, isSonPinned } from './unitPin';
+import { isAncestorPinned, isPinned, isSonPinned, pinnedUnitOrder } from './unitPin';
 import { EventType, useEventBus } from '../../utils/eventBus';
 import { PINNED_UNIT_WRAPPER_SCROLLER_ID } from './Units/Units';
 import { buildUnitOffsets, computeVisibleRange } from './Units/unitLayout';
@@ -49,23 +46,13 @@ const handleWheel = (event: WheelEvent): void => {
 
 const INVISIBLE_UNITS_PLACEHOLDER = 'invisible-units-placeholder';
 
-const orderOptions = {
-    preOrderFlatten: preOrderPinnedFlatten,
-    options: {
-        when: (unit: TreeNode<InsightUnit>): boolean => unit.isExpanded,
-        bypass: (unit: TreeNode<InsightUnit>): boolean => unit.type === 'transparent',
-        exclude: (unit: TreeNode<InsightUnit>): boolean => !unit.isDisplay || unit.isMultiDeviceHidden,
-        excludeEx: (unit: TreeNode<InsightUnit>): boolean => isSonPinned(unit),
-    },
-};
-
 const FlattenUnits = observer(({ session, height, laneInfoWidth, eventType }:
 { session: Session; laneInfoWidth: number; height: number; eventType: string }, ref: React.ForwardedRef<HTMLDivElement>): JSX.Element => {
     const [scrollTop, setScrollTop] = React.useState(0);
     const [nextUnitTop, setNextUnitTop] = React.useState(0);
     useEventBus(eventType, (value) => setScrollTop(value as number));
     const layout = React.useMemo(() => computed(() => {
-        const units = preOrderPinnedFlatten(session.pinnedUnits, 0, orderOptions.options);
+        const units = pinnedUnitOrder.preOrderFlatten(session.pinnedUnits, 0, pinnedUnitOrder.options);
         return { units, offsets: buildUnitOffsets(units) };
     }), [session]);
     const { units: flattenUnits, offsets } = layout.get();
@@ -205,7 +192,7 @@ const FlattenUnits = observer(({ session, height, laneInfoWidth, eventType }:
 const PUnits = ({ session, height, laneInfoWidth }:
 { session: Session; height: number; laneInfoWidth: number }, ref: React.ForwardedRef<HTMLDivElement>): JSX.Element => {
     return <Scroller id={PINNED_UNIT_WRAPPER_SCROLLER_ID} session={session} unitsArea={session.pinnedUnits} supportJump={false}
-        ref={ref} orderOptions={orderOptions} eventType={EventType.PINNEDUNITWRAPPERSCROLL}>
+        ref={ref} orderOptions={pinnedUnitOrder} eventType={EventType.PINNEDUNITWRAPPERSCROLL}>
         <FlattenUnits
             session={session}
             height={height}

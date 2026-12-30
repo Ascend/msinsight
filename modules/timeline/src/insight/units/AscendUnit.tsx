@@ -39,6 +39,7 @@ import type {
     HostMetaData, SliceMeta, SliceData, LabelMetaData,
 } from '../../entity/data';
 import { getFlowPointIdentity, getLaneIdentity } from '../../entity/data';
+import { isGpuCard, isNsysStreamOverview, NSYS_ALL_STREAMS, NSYS_GPU_NVTX } from '../../utils/cardCapabilities';
 import {
     convertSummaryProcessData, createCounterParam, createStatusParam,
     getHardwareSummaryDbPaths, mergeSummaryStatusData,
@@ -70,7 +71,7 @@ import { getDefaultColumData, getPageData, PageType } from '../../components/det
 import { safeJSONParse } from '@insight/lib/utils';
 import { SorterResult } from 'antd/lib/table/interface';
 import jumpToUnitOperator from '../../utils/jumpToUnitOperator';
-import { findOperatorUnit } from '../../utils/operatorUnit';
+import { findOperatorUnit, matchesNsysSource } from '../../utils/operatorUnit';
 import { getSelectedThreadId } from '../../utils/selectionContext';
 import { getUnitFlows, queryAllSameOperatorsDuration } from '../../api/request';
 import { type FlowItem, GetUnitFlowsParams, OpData } from '../../api/interface';
@@ -128,59 +129,21 @@ const nsToMs = (ns: number): number => {
     return ns / 1000000;
 };
 
-const nsToNs = (ns: string | bigint): string => {
-    if (typeof BigInt === 'undefined') {
-        const nsNumber = Number(ns);
-        if (Number.isNaN(nsNumber)) {
-            return '-';
-        }
-        const ms = Math.floor(nsNumber / 1000000);
-        const us = Math.floor((nsNumber - (ms * 1000000)) / 1000);
-        const nsRemainder = nsNumber - (ms * 1000000) - (us * 1000);
-        if (ms === 0 && us === 0) {
-            return `${nsRemainder}ns`;
-        }
-        if (ms === 0) {
-            return `${us}us${nsRemainder}ns`;
-        }
-        return `${ms}ms${us}us${nsRemainder}ns`;
+const nsToNs = (ns: number | string | bigint): string => {
+    const value = typeof ns === 'number' ? String(Math.trunc(ns)) : ns.toString().trim().split('.')[0];
+    if (!/^-?\d+$/.test(value)) {
+        return '-';
     }
-    let nsBig: bigint;
-    if (typeof ns === 'bigint') {
-        // 已经是纳秒
-        nsBig = ns;
-    } else {
-        const s = ns.trim();
-
-        if (s.includes('.')) {
-            let [intPart] = s.split('.');
-            // 仅取数字，防杂字符
-            intPart = intPart.replace(/[^-\d]/g, '');
-            // 舍弃小数位
-            nsBig = BigInt(intPart);
-        } else {
-            // 纯整数：直接按纳秒
-            const intNs = s.replace(/[^-\d]/g, '');
-            nsBig = BigInt(intNs);
-        }
+    const sign = value.startsWith('-') && value !== '-0' ? '-' : '';
+    const digits = value.replace(/^-/, '');
+    // Split decimal digits without converting the full timestamp to a Number.
+    const ms = digits.slice(0, -6);
+    const us = Number(digits.slice(-6, -3));
+    const remainder = Number(digits.slice(-3));
+    if (ms !== '') {
+        return `${sign}${ms}ms${us}us${remainder}ns`;
     }
-
-    const MS = BigInt(1_000_000); // 1 ms = 1,000,000 ns
-    const US = BigInt(1_000); // 1 us = 1,000 ns
-
-    const ms = nsBig / MS;
-    const nsAfterMs = nsBig % MS;
-
-    const us = nsAfterMs / US;
-    const nsRemainder = nsAfterMs % US;
-
-    if (ms === BigInt(0) && us === BigInt(0)) {
-        return `${nsRemainder}ns`;
-    }
-    if (ms === BigInt(0)) {
-        return `${us}us${nsRemainder}ns`;
-    }
-    return `${ms}ms${us}us${nsRemainder}ns`;
+    return us > 0 ? `${sign}${us}us${remainder}ns` : `${sign}${remainder}ns`;
 };
 
 export const getSliceTimeDisplay = (startTime: number | undefined): string => {
@@ -194,7 +157,7 @@ export const getDetailTimeDisplay = (startTime: number | undefined): string => {
     if (startTime === undefined) {
         return '';
     }
-    return nsToNs(startTime.toString());
+    return nsToNs(startTime);
 };
 
 export const getDisplay = (val: string | undefined): string => {
@@ -351,8 +314,13 @@ function isSameThreadId(selectedThreadId: string, currentMeta: ThreadMetaData): 
     return currentPythonStackThreadId !== undefined && currentPythonStackThreadId === selectedPythonStackThreadId;
 }
 
+const matchesSliceLane = (metadata: ThreadMetaData, slice: SliceMeta): boolean =>
+    (slice.metaType === metadata.metaType && isSameThreadId(slice.threadId, metadata)) ||
+    matchesNsysSource(metadata, slice.threadId, slice.metaType);
+
 interface DrawBorderArgs {
     item?: SliceData;
+    handle: ChartHandle<'stackStatus'>;
     threadMetaData: ThreadMetaData;
     session: Session;
     xScale: (num: number) => number;
@@ -360,7 +328,10 @@ interface DrawBorderArgs {
     ctx: CanvasRenderingContext2D;
 };
 
-const drawSingleAlignSlice = ({ item, threadMetaData, session, xScale, yScale, ctx }: DrawBorderArgs): void => {
+const getVisibleSlice = (handle: ChartHandle<'stackStatus'>, id?: string, threadId?: string): StackStatusData | undefined =>
+    id === undefined ? undefined : handle.findAll(item => item.id === id && item.threadId === threadId).find(row => row.length > 0)?.[0];
+
+const drawSingleAlignSlice = ({ item, threadMetaData, session, xScale, yScale, ctx, handle }: DrawBorderArgs): void => {
     const singleSliceData = item;
     if (singleSliceData === undefined) {
         return;
@@ -369,10 +340,10 @@ const drawSingleAlignSlice = ({ item, threadMetaData, session, xScale, yScale, c
     const alignCheck = singleMeta.cardId === threadMetaData.cardId &&
         (singleMeta.dbPath === undefined || singleMeta.dbPath === threadMetaData.dbPath) &&
         singleMeta.processId === threadMetaData.processId &&
-        singleMeta.metaType === threadMetaData.metaType &&
-        isSameThreadId(singleMeta.threadId, threadMetaData);
+        matchesSliceLane(threadMetaData, singleMeta);
     if (alignCheck) {
-        drawRectBorder(singleSliceData, session, xScale, yScale, ctx);
+        const aligned = threadMetaData.metaType === NSYS_GPU_NVTX ? getVisibleSlice(handle, item?.id, singleMeta.threadId) : singleSliceData;
+        if (aligned !== undefined) { drawRectBorder(aligned, session, xScale, yScale, ctx); }
     }
 };
 
@@ -388,8 +359,8 @@ const getThreadTracesRequestParams = (session: Session, threadMetaData: ThreadMe
         threadId: threadMetaData.threadId,
         threadIdList: threadMetaData.threadIdList,
         metaType: threadMetaData.metaType,
-        startTime: Math.floor(session.domainRange.domainStart + timestampOffset),
-        endTime: Math.ceil(session.domainRange.domainEnd + timestampOffset),
+        startTime: Math.max(0, Math.floor(session.domainRange.domainStart + timestampOffset)),
+        endTime: Math.max(0, Math.ceil(session.domainRange.domainEnd + timestampOffset)),
         dataSource: threadMetaData.dataSource,
         timePerPx: session.domain.timePerPx,
         isFilterPythonFunction,
@@ -504,7 +475,7 @@ const ThreadingStateChart: ChartDesc<ChartType> = chart({
             threadId: threadingMetadata.threadId ?? '',
             metaType: threadingMetadata.metaType,
             metricGroup: threadingMetadata.metricGroup,
-            startTime: Math.floor(Math.max(0, timestampOffset)),
+            startTime: Math.floor(Math.max(0, (session.domain?.startTimeAll ?? 0) + timestampOffset)),
             endTime: Math.ceil(Math.max(0, (session.endTimeAll ?? 0) + timestampOffset)),
             dataSource: threadingMetadata.dataSource,
             timePerPx: session.domain.timePerPx,
@@ -542,7 +513,7 @@ const LlcCacheChart: ChartDesc<ChartType> = chart({
             threadId: llcMetadata.threadId ?? '',
             metaType: llcMetadata.metaType,
             metricGroup: llcMetadata.metricGroup,
-            startTime: Math.floor(Math.max(0, timestampOffset)),
+            startTime: Math.floor(Math.max(0, (session.domain?.startTimeAll ?? 0) + timestampOffset)),
             endTime: Math.ceil(Math.max(0, (session.endTimeAll ?? 0) + timestampOffset)),
             dataSource: llcMetadata.dataSource,
             timePerPx: session.domain.timePerPx,
@@ -684,33 +655,55 @@ export const ThreadUnit = unit<ThreadMetaData>({
                     (thisUnit.chart as ChartDesc<'stackStatus'>).hiddenDepth = 0;
                     return [];
                 }
-                // Single lanes use the backend's canonical depths for call stacks, flows and jumps.
-                // Only explicit merged sources need a shared frontend layout.
                 let { data: threadTraceList, maxDepth, currentMaxDepth, havePythonFunction } = validRequests[0].request;
-                if (threadMetaData.threadSourceList !== undefined) {
+                const overview = isNsysStreamOverview(threadMetaData.metaType);
+                const projection = threadMetaData.metaType === NSYS_GPU_NVTX;
+                // Events from different streams can overlap even when their source depths are identical.
+                if (overview || threadMetaData.threadSourceList !== undefined) {
                     const sourceData = validRequests.flatMap(item => (item.request.data ?? []).flatMap((row: any[]) => row.map((data: any) => ({
                         ...data,
                         dbPath: sources[item.index].dbPath,
-                        threadId: data.threadId ?? sources[item.index].threadId,
+                        threadId: data.threadId || sources[item.index].threadId,
+                        source: overview
+                            ? {
+                                processId: threadMetaData.processId,
+                                threadId: projection ? threadMetaData.threadId : data.threadId,
+                                metaType: projection ? NSYS_GPU_NVTX : 'TEXT',
+                                depth: data.depth,
+                            }
+                            : undefined,
                     }))));
-                    const sortedData = sourceData.sort((first: any, second: any) => {
+                    sourceData.sort((first: any, second: any) => {
                         if (first.startTime !== second.startTime) { return first.startTime - second.startTime; }
+                        if (projection) { return first.depth - second.depth || second.duration - first.duration; }
                         return (first.duration ?? 0) - (second.duration ?? 0);
                     });
                     const depthEndTimes: number[] = [];
-                    const rows: Array<typeof sourceData> = [];
-                    sortedData.forEach(data => {
+                    threadTraceList = [];
+                    sourceData.forEach(data => {
+                        // The sole stream has no separate row. Keep its physical depths for launch arrows
+                        // even when a zoomed or sampled viewport omits events at shallower depths.
+                        if (threadMetaData.nsysSourceThreadId) {
+                            const depth = Math.min(data.depth, MAX_UNIT_DEPTH);
+                            while (threadTraceList.length <= depth) { threadTraceList.push([]); }
+                            threadTraceList[depth].push(data);
+                            return;
+                        }
                         const endTime = data.startTime + data.duration;
                         let depth = depthEndTimes.findIndex(end => end <= data.startTime);
-                        if (depth === -1) { depth = depthEndTimes.length; }
+                        if (depth === -1) {
+                            depth = depthEndTimes.length;
+                            threadTraceList.push([]);
+                        }
                         depthEndTimes[depth] = endTime;
                         data.depth = depth;
-                        (rows[depth] ??= []).push(data);
+                        threadTraceList[depth].push(data);
                     });
-                    currentMaxDepth = depthEndTimes.length;
-                    maxDepth = Math.min(MAX_UNIT_DEPTH, Math.max(currentMaxDepth, validRequests.reduce((total, item) => total + (item.request.maxDepth ?? 0), 0)));
+                    currentMaxDepth = overview ? Math.max(1, threadTraceList.length) : threadTraceList.length;
+                    maxDepth = overview
+                        ? Math.max(currentMaxDepth, maxDepth ?? 1)
+                        : Math.min(MAX_UNIT_DEPTH, Math.max(currentMaxDepth, validRequests.reduce((total, item) => total + (item.request.maxDepth ?? 0), 0)));
                     havePythonFunction = validRequests.some(item => item.request.havePythonFunction);
-                    threadTraceList = rows;
                 }
 
                 // 画布高度渲染上限 50_000 像素左右，超过 MAX_UNIT_DEPTH 层时只绘制前 MAX_UNIT_DEPTH 层，并提示未显示的层数
@@ -735,7 +728,8 @@ export const ThreadUnit = unit<ThreadMetaData>({
                         type: data.name,
                         color: uintColor,
                         depth: data.depth,
-                        threadId: getSelectedThreadId(threadMetaData, data.threadId),
+                        threadId: data.source?.threadId ?? getSelectedThreadId(threadMetaData, data.threadId),
+                        source: data.source,
                         cardId: threadMetaData.cardId,
                         dbPath: threadMetaData.dbPath,
                         cname: data.cname,
@@ -780,8 +774,16 @@ export const ThreadUnit = unit<ThreadMetaData>({
                         selectedData?.startTime === foregroundTargetData.startTime &&
                         selectedData.duration === foregroundTargetData.duration &&
                         selectedData.depth === foregroundTargetData.depth;
-                    if (check && !isSameForegroundRect) {
+                    if (check && threadMetaData.metaType !== NSYS_GPU_NVTX && !isSameForegroundRect) {
                         drawRectBorder(selectedData, session, xScale, yScale, ctx);
+                    }
+                    const overviewSelection = threadMetaData.metaType === NSYS_ALL_STREAMS && selectedUnitMetaData?.metaType === 'TEXT';
+                    const projectionSelection = threadMetaData.metaType === NSYS_GPU_NVTX && check;
+                    if ((overviewSelection || projectionSelection) && selectedData?.id && !foregroundTargetData &&
+                        selectedUnitMetaData?.cardId === threadMetaData.cardId && selectedUnitMetaData?.dbPath === threadMetaData.dbPath &&
+                        selectedUnitMetaData?.processId === threadMetaData.processId) {
+                        const projected = getVisibleSlice(handle, selectedData.id, selectedUnitMetaData?.threadId);
+                        if (projected !== undefined) { drawRectBorder(projected, session, xScale, yScale, ctx); }
                     }
                     const benchMarkData = session.benchMarkData as SliceData | undefined;
                     if (benchMarkData === undefined) {
@@ -789,17 +791,18 @@ export const ThreadUnit = unit<ThreadMetaData>({
                     }
                     const benchMarkMeta = session.benchMarkData as SliceMeta;
                     const benchCheck = benchMarkMeta.cardId === threadMetaData.cardId &&
+                        (benchMarkMeta.dbPath === undefined || benchMarkMeta.dbPath === threadMetaData.dbPath) &&
                         benchMarkMeta.processId === threadMetaData.processId &&
-                        benchMarkMeta.metaType === threadMetaData.metaType &&
-                        isSameThreadId(benchMarkMeta.threadId, threadMetaData);
+                        matchesSliceLane(threadMetaData, benchMarkMeta);
                     if (benchCheck) {
-                        drawRectBorder(benchMarkData, session, xScale, yScale, ctx);
+                        const benchmark = threadMetaData.metaType === NSYS_GPU_NVTX ? getVisibleSlice(handle, benchMarkData.id, benchMarkMeta.threadId) : benchMarkData;
+                        if (benchmark !== undefined) { drawRectBorder(benchmark, session, xScale, yScale, ctx); }
                     }
                     if (session.alignSliceData === undefined) {
                         return;
                     }
                     session.alignSliceData.forEach((item: SliceData) => {
-                        drawSingleAlignSlice({ item, threadMetaData, session, xScale, yScale, ctx });
+                        drawSingleAlignSlice({ item, threadMetaData, session, xScale, yScale, ctx, handle });
                     });
                 },
                 triggers: [
@@ -818,8 +821,10 @@ export const ThreadUnit = unit<ThreadMetaData>({
             const timestampOffset = getTimeOffset(session, metadata as ThreadMetaData);
             linkFlow.startTime = timestampOffset + (linkFlow.startTime as number);
             linkFlow.endTime = timestampOffset + (linkFlow.endTime as number);
-            const raw = await getUnitFlows(linkFlow as GetUnitFlowsParams);
-            const categoryFlowEvents = raw.unitAllFlows as FlowItem[] ?? [];
+            // Projected NVTX ranges describe multiple GPU activities and have no single launch flow.
+            const categoryFlowEvents = (metadata as ThreadMetaData).metaType === NSYS_GPU_NVTX
+                ? []
+                : (await getUnitFlows(linkFlow as GetUnitFlowsParams)).unitAllFlows as FlowItem[] ?? [];
             const newLines = buildSingleLinkLines(session, categoryFlowEvents, {
                 rankId: linkFlow.rankId as string,
                 dbPath: linkFlow.dbPath as string,
@@ -891,7 +896,7 @@ const updateUnitData = (currentUnit: InsightUnit, threadTraceMaxDepth: number, h
     runInAction(() => {
         if (threadTraceMaxDepth) {
             // 根据该接口返回的最大深度重新渲染泳道高度
-            if (threadTraceMaxDepth > 1 && !currentUnit.collapsible) {
+            if (threadTraceMaxDepth > 1 && !currentUnit.collapsible && !isNsysStreamOverview(currentUnit.metadata.metaType)) {
                 currentUnit.collapsible = true;
                 currentUnit.isExpanded = true;
             }
@@ -945,8 +950,7 @@ function isForegroundTargetInUnit(target: ForegroundTarget, threadMetaData: Thre
     return target.rankId === threadMetaData.cardId &&
         target.pid === threadMetaData.processId &&
         isSameDbPath &&
-        isSameMetaType &&
-        isSameThreadId(target.tid, threadMetaData);
+        ((isSameMetaType && isSameThreadId(target.tid, threadMetaData)) || matchesNsysSource(threadMetaData, target.tid, target.metaType));
 }
 
 export function drawSearchResultLayers(searchData: SearchData | undefined, handle: ChartHandle<'stackStatus'>,
@@ -1001,7 +1005,7 @@ async function createSummaryChart<T extends ProcessMetaData | LabelMetaData>(
         processId: metaData.processId,
         metaType: metaData.metaType,
         unitType,
-        startTime: Math.floor(Math.max(0, timestampOffset)),
+        startTime: Math.floor(Math.max(0, (session.domain?.startTimeAll ?? 0) + timestampOffset)),
         endTime: Math.ceil(Math.max(0, (session.endTimeAll ?? 0) + timestampOffset)),
         dataSource: metaData.dataSource,
         timePerPx: session.domain.timePerPx,
@@ -1119,8 +1123,9 @@ export const CardUnit = unit<CardMetaData>({
     name: 'Card',
     configBar: cardOffsetConfig,
     pinType: 'copied',
-    renderInfo: (session: Session, metadata: { cardName: string; cluster?: string; cardPath: string }) =>
+    renderInfo: (session: Session, metadata: CardMetaData, thisUnit) =>
         <span style={{ marginLeft: 6 }}>
+            {isGpuCard(thisUnit) && 'GPU · '}
             {(session.isMultiCluster && metadata.cluster !== undefined ? `${metadata.cluster} ` : '') + metadata.cardName}
         </span>,
     spreadUnits: on(
@@ -1162,7 +1167,7 @@ export const CounterUnit = unit<CounterMetaData>({
                 threadName: countMetaData.threadName,
                 threadId: countMetaData.threadId,
                 metaType: countMetaData.metaType,
-                startTime: Math.floor(Math.max(0, timestampOffset)),
+                startTime: Math.floor(Math.max(0, (session.domain?.startTimeAll ?? 0) + timestampOffset)),
                 endTime: Math.ceil(Math.max(0, (session.endTimeAll ?? 0) + timestampOffset)),
                 dataSource: countMetaData.dataSource,
                 timePerPx: session.domain.timePerPx,
@@ -1237,6 +1242,8 @@ const useSliceListMoreUpdater: SameOperatorsUpdaterType = (session) => {
     return { page, setPage, sorter, setSorter, slice, defaultPage, defaultSorter };
 };
 
+const getOperatorRowKey = ({ pid, tid, id }: OpData): string => JSON.stringify([pid, tid, id]);
+
 export const SameOperatorsList = observer(({ session, metadata, updater }: { session: Session; metadata: unknown; updater: SameOperatorsUpdaterType }) => {
     const { page, setPage, sorter, setSorter, slice, defaultPage, defaultSorter } = updater(session, metadata);
     const [selectedRowKey, setSelectedRowKey] = useState('');
@@ -1289,6 +1296,7 @@ export const SameOperatorsList = observer(({ session, metadata, updater }: { ses
 
     return <div style={{ height: '100%', overflow: 'auto', padding: '5px 5px 15px 5px' }}>
         <ResizeTable<OpData>
+            rowKey={getOperatorRowKey}
             onChange={(pagination, filters, newSorter, extra): void => {
                 if (extra.action === 'sort') {
                     setSorter(newSorter as SorterResult<OpData>);
@@ -1317,12 +1325,12 @@ export const SameOperatorsList = observer(({ session, metadata, updater }: { ses
                             dbPath: sourceMetadata?.dbPath ?? slice?.dbPath ?? fallbackMetadata.dbPath,
                             metaType: sourceMetadata?.metaType ?? record.metaType,
                         });
-                        setSelectedRowKey(record.id);
+                        setSelectedRowKey(getOperatorRowKey(record));
                     },
                 };
             }}
             rowClassName={(record: OpData): string => {
-                return record.id === selectedRowKey ? 'selected-row' : 'click-able';
+                return getOperatorRowKey(record) === selectedRowKey ? 'selected-row' : 'click-able';
             }}
         />
     </div>;

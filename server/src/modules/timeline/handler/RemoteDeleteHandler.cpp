@@ -26,32 +26,34 @@
 #include "RemoteDeleteHandler.h"
 #include "RankLaneMergeCoordinator.h"
 #include "MsprofFtraceImportService.h"
+#include "NsysImportService.h"
 
 namespace Dic {
 namespace Module {
 namespace Timeline {
 using namespace Dic::Server;
 namespace {
-bool RestorePmuSourceTimeRanges(const std::string &rankId, RemoteDeleteBody &body) {
+bool RestoreFullDbSourceTimeRanges(const std::string &rankId, RemoteDeleteBody &body) {
     auto &manager = DataBaseManager::Instance();
     auto sources = RankLaneMergeCoordinator::Instance().GetSuccessfulSources(rankId);
     if (sources.empty()) {
         sources = manager.GetSourceFileIdsByRankId(rankId);
     }
     std::vector<std::shared_ptr<VirtualTraceDatabase>> databases;
-    bool hasPmuSource = false;
+    bool hasFullDbSource = false;
     for (const auto &source : sources) {
         auto database = manager.GetTraceDatabaseByFileId(source);
         auto fullDb = std::dynamic_pointer_cast<FullDb::DbTraceDataBase>(database);
-        hasPmuSource = hasPmuSource || (fullDb != nullptr && fullDb->CheckTableExist("HOST_PMU_COUNTER_DATA"));
+        hasFullDbSource = hasFullDbSource || fullDb != nullptr;
         databases.emplace_back(std::move(database));
     }
-    if (!hasPmuSource) {
+    if (!hasFullDbSource) {
         return false;
     }
     for (const auto &database : databases) {
         auto fullDb = std::dynamic_pointer_cast<FullDb::DbTraceDataBase>(database);
         if (fullDb != nullptr) {
+            // Ordinary FullDb reports register their session intervals and host epoch here during import.
             fullDb->UpdateStartTime(rankId);
             body.startTimeUpdated = body.startTimeUpdated || TraceTime::Instance().GetStartTime() != UINT64_MAX;
             continue;
@@ -77,7 +79,8 @@ bool RemoteDeleteHandler::HandleRequest(std::unique_ptr<Protocol::Request> reque
     SetBaseResponse(request, response);
     std::vector<std::string> legacyRankIds;
     for (const auto &rankId : request.params.rankId) {
-        if (!FullDb::MsprofFtraceImportService::Instance().Remove(rankId)) {
+        if (!NsysImportService::Instance().Remove(rankId) &&
+            !FullDb::MsprofFtraceImportService::Instance().Remove(rankId)) {
             legacyRankIds.push_back(rankId);
         }
     }
@@ -97,22 +100,24 @@ void RemoteDeleteHandler::GetUpdateTime(RemoteDeleteBody &body) {
     for (const auto &fileId : fileIdList) {
         const auto status = parseStatusInstance.GetParserStatus(fileId);
         if (status == ParserStatus::FINISH || status == ParserStatus::FINISH_ALL) {
-            if (RestorePmuSourceTimeRanges(fileId, body)) {
+            if (RestoreFullDbSourceTimeRanges(fileId, body)) {
                 continue;
             }
             uint64_t min = UINT64_MAX;
             uint64_t max = 0;
             auto database = DataBaseManager::Instance().GetTraceDatabaseByRankId(fileId);
             if (database == nullptr) {
-                ServerLog::Error("Remote delete failed to get connection.");
-                return;
+                ServerLog::Warn("Skipping unavailable Timeline while restoring the remaining sources: ", fileId);
+                continue;
             }
-            if (!database->QueryExtremumTimestamp(min, max)) {
-                return;
+            if (!database->QueryExtremumTimestamp(min, max) || min > max) {
+                continue;
             }
-            if (min != max || max != 0) {
+            if (GetClockDomain(DataBaseManager::Instance().GetDerivedSourceType(fileId)) == ClockDomain::Relative) {
+                TraceTime::Instance().RegisterRelativeCard(fileId, min, max);
                 body.startTimeUpdated = true;
-                TraceTime::Instance().UpdateTime(min, max);
+            } else if (min != max || max != 0) {
+                body.startTimeUpdated = true;
                 TraceTime::Instance().UpdateCardTimeDuration(fileId, min, max);
                 TraceTime::Instance().UpdateCardMinTimestamp(fileId, min);
             }

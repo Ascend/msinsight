@@ -37,6 +37,7 @@ import type { CardMetaData } from '../../entity/data';
 import { canShowFtraceTaskSummary } from '../../utils/ftraceCapabilities';
 import { ChartErrorBoundary } from '../error/ChartErrorBoundary';
 import { getTimeOffset } from '../../insight/units/utils';
+import { resolveShiftedTimeRange } from '../../insight/units/offset';
 import { getDetailTimeDisplay } from '../../insight/units/AscendUnit';
 import { HelpIcon } from '@insight/lib/icon';
 import { StatsSystemView } from './StatsSystemView';
@@ -46,6 +47,7 @@ import { TableDataView } from './TableDataView';
 import { Session } from '../../entity/session';
 import type { BaseSummaryRowItemType, CardRankInfo } from '../../api/interface';
 import { ProjectType } from '../../entity/insight';
+import { cardCapabilities, findCard, hasOnlyEventCards, isGpuCard } from '../../utils/cardCapabilities';
 
 export const DETAIL_HEADER_HEIGHT_ETC_PX = 146;
 const Container = styled.div`
@@ -167,12 +169,16 @@ const isRequestCardTypeMismatch = (session: Session, card: SelectedCardInfo, isF
     if (isFtrace) {
         return !canShowFtraceTaskSummary(rankCardInfo);
     }
-    return rankCardInfo?.isFtrace === true;
+    return rankCardInfo?.isFtrace === true || cardCapabilities(findCard(session, card.cardId)).eventsOnly;
 };
 
 export const SystemView = observer((props: any) => {
-    const [viewOption, setViewOption] = useState(0);
-    const [key, setKey] = useState(0);
+    const session: Session = props.session;
+    const eventsOnly = hasOnlyEventCards(session.units);
+    const [preferredView, setViewOption] = useState(0);
+    const [selectedKey, setKey] = useState(0);
+    const viewOption = eventsOnly ? 2 : preferredView;
+    const key = viewOption === 2 ? 0 : selectedKey;
     const isFtraceStatsItem = viewOption === 0 && ftraceTypes.includes(statsSystemViewItems[key]?.name ?? '');
     // eslint-disable-next-line camelcase
     const SelectContent = useMemo(() => {
@@ -194,6 +200,7 @@ export const SystemView = observer((props: any) => {
         setViewOption(value);
         setKey(0);
     };
+    const { t } = useTranslation('timeline');
     useEffect(() => {
         if (props.session.showEvent !== undefined) {
             setViewOption(2);
@@ -203,7 +210,7 @@ export const SystemView = observer((props: any) => {
     return (<Container>
         <AsideSelectContainer>
             {viewOption !== 3 && (<TimeRangeInfo session={props.session}></TimeRangeInfo>)}
-            <ViewSelect viewOption={viewOption} handleViewChange={handleViewChange}/>
+            <ViewSelect viewOption={viewOption} handleViewChange={handleViewChange} eventsOnly={eventsOnly}/>
             {viewOption !== 2 && (
                 <RankFilter
                     key={isFtraceStatsItem ? 'ftrace' : 'profiling'}
@@ -218,11 +225,13 @@ export const SystemView = observer((props: any) => {
         </AsideSelectContainer>
         <ChartErrorBoundary>
             <SelectContentContainer>
-                {viewOption === 0 && key >= statsSystemViewItems.length
-                    ? <TableDataView key={key - statsSystemViewItems.length} selectKey={key - statsSystemViewItems.length} card={conditions} session={props.session}
-                        bottomHeight={props.bottomHeight}></TableDataView>
-                    : SelectContent && (<SelectContent key={key} card={contentCard} session={props.session}
-                        bottomHeight={props.bottomHeight}></SelectContent>)}
+                {eventsOnly && !session.eventUnits?.length
+                    ? <StyledEmpty descriptor={t('systemView.ChooseEventLane')} />
+                    : viewOption === 0 && key >= statsSystemViewItems.length
+                        ? <TableDataView key={key - statsSystemViewItems.length} selectKey={key - statsSystemViewItems.length} card={conditions} session={props.session}
+                            bottomHeight={props.bottomHeight}></TableDataView>
+                        : SelectContent && (<SelectContent key={key} card={contentCard} session={props.session}
+                            bottomHeight={props.bottomHeight}></SelectContent>)}
             </SelectContentContainer>
         </ChartErrorBoundary>
     </Container>);
@@ -246,13 +255,14 @@ const TimeRangeInfo = observer((props: { session: Session }) => {
     );
 });
 
-const ViewSelect = observer((props: any) => {
-    const { viewOption, handleViewChange } = props;
+const ViewSelect = observer((props: { viewOption: number; handleViewChange: (view: number) => void; eventsOnly: boolean }) => {
+    const { viewOption, handleViewChange, eventsOnly } = props;
     const { t } = useTranslation('timeline', { keyPrefix: 'systemView' });
     const options = [{ label: t('Stats System View'), value: 0 }, { label: t('Expert System View'), value: 1 }, { label: t('Events View'), value: 2 }];
     return (
         <div className={'view-select'}>
-            <Select id={'select-system-view'} width={'100%'} value={viewOption} onChange={handleViewChange} options={options}/>
+            <Select id={'select-system-view'} width={'100%'} value={viewOption} onChange={handleViewChange}
+                options={eventsOnly ? options.filter(option => option.value === 2) : options}/>
         </div>
     );
 });
@@ -275,7 +285,7 @@ export const RankFilter = observer((props: {
     useEffect(() => {
         const cardList: CardRankInfo[] = [];
         for (const v of props.session.rankCardInfoMap.values()) {
-            if (v.rankInfo.rankId.endsWith('Host')) {
+            if (v.rankInfo.rankId.endsWith('Host') || (props.viewOption !== undefined && cardCapabilities(findCard(props.session, v.rankInfo.rankId)).eventsOnly)) {
                 continue;
             }
             if (props.isFtraceRankOnly && !canShowFtraceTaskSummary(v)) {
@@ -291,6 +301,9 @@ export const RankFilter = observer((props: {
             return;
         }
         const { hosts, cardsMap }: { hosts: string[]; cardsMap: Map<string, CardRankInfo[]> } = GroupCardRankInfosByHost(cardList);
+        if (hosts.length > 0 && cardsMap.get('')?.some(card => isGpuCard(findCard(props.session, card.rankInfo.rankId)))) {
+            hosts.push('');
+        }
 
         // 如果有 defaultRankId，找到对应的 host
         let initialHost = hosts[0] ?? '';
@@ -303,7 +316,7 @@ export const RankFilter = observer((props: {
             }
         }
         setHostCondition({ options: hosts, value: initialHost, cardsMap });
-    }, [rankCardSignature, props.defaultRankId, props.isFtraceRankOnly, excludeFtraceRank]);
+    }, [rankCardSignature, props.defaultRankId, props.viewOption, props.isFtraceRankOnly, excludeFtraceRank]);
 
     useEffect(() => {
         const rankOptions = hostCondition.cardsMap?.get(hostCondition.value) ?? [];
@@ -342,7 +355,7 @@ export const RankFilter = observer((props: {
                     value={hostCondition.value}
                     width={'100%'}
                     onChange={(value: string): void => setHostCondition({ ...hostCondition, value })}
-                    options={hostCondition.options.map((host) => ({ value: host, label: host }))}
+                    options={hostCondition.options.map((host) => ({ value: host, label: host || 'Nsight Systems' }))}
                 />
             </FormItem>
             : <></>
@@ -510,6 +523,8 @@ export const BaseSummary = observer((props: BaseSummaryProps) => {
     const [searchedColumn, setSearchedColumn] = useState('');
     const [rowData, setRowData] = useState<Partial<BaseSummaryRowItemType>>({});
     const [exporting, setExporting] = useState(false);
+    const timestampOffset = getTimeOffset(props.session, { cardId: props.card.cardId, metaType: props.layerType });
+    const range = resolveShiftedTimeRange(props.session.timeAnalysisRange, timestampOffset);
     const { t } = useTranslation('timeline', { keyPrefix: 'tableHead' });
     const status = props.session.units.find((unit: any) => (unit.metadata as CardMetaData).cardId === props.card.cardId)?.phase;
     let columns = props.columns?.map((col: any) => ({
@@ -537,60 +552,49 @@ export const BaseSummary = observer((props: BaseSummaryProps) => {
         }];
     }
 
-    const updateData = async(searchName: string, pages: any, sorters: {field: string;order: string}, prop: BaseSummaryProps): Promise<void> => {
-        const _isStats = prop.isStats as boolean;
-        const _isFtrace = prop.isFtrace as boolean;
-        const _isTrace = prop.isTrace as boolean;
+    const updateData = async (isCurrent: () => boolean): Promise<void> => {
         const targetInfo = props.session.units.find(unitItem => (unitItem.metadata as CardMetaData)?.cardId === props.card?.cardId);
-        if (props.card === undefined || props.card.cardId === '' || targetInfo?.projectType === ProjectType.IE) {
-            setDataSource([]);
-            setPage(defaultPage);
-            return;
-        }
-        if (isRequestCardTypeMismatch(prop.session, prop.card, _isFtrace)) {
+        if (range.kind === 'empty' || !props.card?.cardId || targetInfo?.projectType === ProjectType.IE ||
+            isRequestCardTypeMismatch(props.session, props.card, isFtrace)) {
+            setLoading(false);
             setDataSource([]);
             setPage(defaultPage);
             return;
         }
         setLoading(true);
-        let startTime = prop.session.timeAnalysisRange?.[0] ?? 0;
-        startTime = startTime < 0 ? 0 : startTime;
-        let endTime = prop.session.timeAnalysisRange?.[1] ?? 0;
-        endTime = endTime < 0 ? 0 : endTime;
-        const timestampOffset = getTimeOffset(prop.session, { cardId: prop.card.cardId });
-        const sortedField = sorters.field === 'startTimeLabel' ? 'startTime' : sorters.field;
+        const sortedField = sorter.field === 'startTimeLabel' ? 'startTime' : sorter.field;
         let params: IQueryCondition = {
-            rankId: prop.card.cardId,
-            dbPath: prop.card.dbPath,
-            pageSize: pages.pageSize,
-            current: pages.current,
-            orderBy: sorters.order ? sortedField : defaultSorter.field,
-            order: sorters.order ?? defaultSorter.order,
-            startTime: Math.floor(startTime + timestampOffset),
-            endTime: Math.ceil(endTime + timestampOffset),
+            rankId: props.card.cardId,
+            dbPath: props.card.dbPath,
+            pageSize: page.pageSize,
+            current: page.current,
+            orderBy: sorter.order ? sortedField : defaultSorter.field,
+            order: sorter.order ?? defaultSorter.order,
+            startTime: range.startTime,
+            endTime: range.endTime,
         };
-        if (_isStats || _isTrace) {
-            params = { isQueryTotal: true, layer: prop.layerType, searchName, ...params };
+        if (isStats || isTrace) {
+            params = { isQueryTotal: true, layer: props.layerType, searchName: searchText, ...params };
         }
-        if (_isFtrace) {
-            params = { layer: prop.layerType, ...params };
+        if (isFtrace) {
+            params = { layer: props.layerType, ...params };
         }
 
         try {
             const res = await props.request(params);
-            if (_isStats) {
+            if (!isCurrent()) { return; }
+            if (isStats) {
                 setDataSource(res.systemViewDetails);
-            } else if (_isTrace) {
+            } else if (isTrace) {
                 const data = res.systemViewDetails.map((item: any) => ({
                     ...item,
                     startTimeLabel: getDetailTimeDisplay(item.startTime - timestampOffset),
                 }));
                 setDataSource(data);
             } else {
-                const timestampoffset = getTimeOffset(props.session, props.card);
                 const dbPath = res.dbPath;
                 const data = res.data.map((item: any) => {
-                    item.startTimeLabel = getDetailTimeDisplay(item.startTime - timestampoffset);
+                    item.startTimeLabel = getDetailTimeDisplay(item.startTime - timestampOffset);
                     item.dbPath = dbPath;
                     return item;
                 });
@@ -598,10 +602,11 @@ export const BaseSummary = observer((props: BaseSummaryProps) => {
             }
             setPage({ ...page, total: res.count });
         } catch (err) {
+            if (!isCurrent()) { return; }
             setDataSource([]);
             setPage(defaultPage);
         } finally {
-            setLoading(false);
+            if (isCurrent()) { setLoading(false); }
         }
     };
 
@@ -609,19 +614,18 @@ export const BaseSummary = observer((props: BaseSummaryProps) => {
         if (!props.exportRequest) {
             return;
         }
+        if (range.kind === 'empty') {
+            message.info(t('No Export Data', { keyPrefix: '' }));
+            return;
+        }
         setExporting(true);
         try {
-            let startTime = props.session.timeAnalysisRange?.[0] ?? 0;
-            startTime = startTime < 0 ? 0 : startTime;
-            let endTime = props.session.timeAnalysisRange?.[1] ?? 0;
-            endTime = endTime < 0 ? 0 : endTime;
-            const timestampOffset = getTimeOffset(props.session, { cardId: props.card.cardId });
             const res = await props.exportRequest({
                 rankId: props.card.cardId,
                 orderBy: sorter.field === 'startTimeLabel' ? 'startTime' : sorter.field,
                 order: sorter.order ?? 'descend',
-                startTime: Math.floor(startTime + timestampOffset),
-                endTime: Math.ceil(endTime + timestampOffset),
+                startTime: range.startTime,
+                endTime: range.endTime,
             });
             if (res?.count === 0 && res.filePath === '') {
                 message.info(t('No Export Data', { keyPrefix: '' }));
@@ -643,10 +647,11 @@ export const BaseSummary = observer((props: BaseSummaryProps) => {
     };
 
     useEffect(() => {
-        if (status === 'download') {
-            updateData(searchText, page, sorter, props);
-        }
-    }, [sorter, props.card.cardId, status, props.session.timeAnalysisRange]);
+        if (status !== 'download') { return; }
+        let current = true;
+        updateData(() => current);
+        return () => { current = false; };
+    }, [sorter, props.card.cardId, props.card.dbPath, props.layerType, status, props.session.timeAnalysisRange, timestampOffset]);
     useEffect(() => {
         if (rowData.name === null || rowData.name === undefined) {
             return;

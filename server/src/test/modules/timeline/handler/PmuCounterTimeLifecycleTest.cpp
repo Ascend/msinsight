@@ -153,3 +153,12 @@ TEST_F(PmuCounterTimeLifecycleTest, MixedRankRetainsOrdinaryFullDbDuringDeleteRe
     EXPECT_EQ(response->body.maxTimeStamp, 400u);
     EXPECT_EQ(TraceTime::Instance().GetStartTime(), 1000u);
 }
+
+TEST_F(PmuCounterTimeLifecycleTest, DeleteRebuildPreservesSessionTimeWithoutPmu) {
+    AddSource("standard", "(1000,1100),(5000,5400)", false);
+    const auto *response = RebuildAfterDelete();
+    ASSERT_NE(response, nullptr);
+    EXPECT_TRUE(response->body.startTimeUpdated);
+    EXPECT_EQ(response->body.maxTimeStamp, 400u);
+    EXPECT_EQ(TraceTime::Instance().GetStartTime(rankId), 1000u);
+}

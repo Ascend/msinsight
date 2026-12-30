@@ -48,6 +48,9 @@ class ImportActionHandler : public TimelineRequestHandler {
 
     static bool ImportFile(ImportActionRequest &request, std::string &warnMsg);
 
+    static bool ParseProjects(ImportActionRequest &request, const std::vector<ProjectExplorerInfo> &projects,
+        const std::vector<ParserType> &types);
+
     static std::vector<ParserType> GetParserTypeList(const std::string &importPath);
 
     /**

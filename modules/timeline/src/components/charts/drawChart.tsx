@@ -29,6 +29,7 @@ import { StatusChart } from './StatusChart';
 import { ChartErrorBoundary } from '../error/ChartErrorBoundary';
 import { Mask } from './Mask';
 import { customDebounce } from '../../utils/customDebounce';
+import { isNsysDisplayRow } from '../../utils/cardCapabilities';
 import { useTranslation } from 'react-i18next';
 import styled from '@emotion/styled';
 
@@ -75,6 +76,9 @@ export const Chart = observer(<T extends ChartType>(props: {
             <div className="chart-offline" style={{ width, height: desc.height }}/>
         </ChartErrorBoundary>;
     }, [width, desc.height, phase]);
+    if (desc.type === 'status' && isNsysDisplayRow(unit.metadata.metaType) && unit.isExpanded) {
+        return <div className="chart-empty" style={{ width, height: desc.height }}/>;
+    }
     if (session.phase !== 'download' && desc.offline === true) {
         return <Mask unitPhase={phase} isShowMask={isShowMask(session, phase)}>{offlinePlaceholder}</Mask>;
     }

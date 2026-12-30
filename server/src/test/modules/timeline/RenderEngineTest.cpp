@@ -18,6 +18,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <set>
+#include <tuple>
+#include <utility>
 #include <gtest/gtest.h>
 #include "DataEngine.h"
 #include "TrackInfoManager.h"
@@ -27,6 +30,10 @@
 #include "BaselineManager.h"
 #include "TestSuit.h"
 #include "TextTraceDatabase.h"
+#include "TextRepository.h"
+#include "NsysQuery.h"
+#include "NsysTraceDbWriter.h"
+#include "core/parser/NsysReportFixture.h"
 
 using namespace Dic::Module::Timeline;
 class RenderEngineTest : public ::testing::Test {
@@ -199,6 +206,868 @@ TEST_F(RenderEngineTest, QueryFlowCategoryEventsKeepsDbRepositoryDepth) {
     ASSERT_EQ(flowDetailList.size(), 1);
     EXPECT_EQ(flowDetailList[0]->from.depth, 4);
     EXPECT_EQ(flowDetailList[0]->to.depth, 7);
+}
+
+class NsysRenderTest : public NsysTest::NsysReportFileFixture {
+  protected:
+    const std::string rank = "report";
+    const std::string file = "report-file";
+    void Publish(const std::string &events) {
+        using namespace NsysTest;
+        Write(Report(NsysTest::Block(Message(events))));
+        std::recursive_mutex mutex;
+        TextTraceDatabase db(mutex);
+        std::string error;
+        ASSERT_TRUE(db.OpenDb(databasePath.u8string(), true));
+        ASSERT_TRUE(NsysTraceDbWriter::Write(report.u8string(), db, {}, error)) << error;
+        TrackInfoManager::Instance().UpdateTrackIdMap(rank, db.QueryAllThreadMap());
+        db.CloseDb();
+        ASSERT_TRUE(DataBaseManager::Instance().PublishDerivedTextTraceConnectionPool(
+            file, rank, databasePath.u8string(), {}, Dic::ProjectTypeEnum::NSYS_REP));
+    }
+    Dic::document_t SliceArgs(const std::string &id) const {
+        TextRepository repo;
+        SliceQuery query;
+        query.rankId = rank;
+        query.sliceId = id;
+        CompeteSliceDomain detail;
+        EXPECT_TRUE(repo.QuerySliceDetailInfo(query, detail));
+        Dic::document_t doc;
+        doc.Parse(detail.args.c_str());
+        EXPECT_TRUE(doc.IsObject());
+        return doc;
+    }
+    void TearDown() override {
+        DataBaseManager::Instance().Clear();
+        TrackInfoManager::Instance().Reset();
+        NsysReportFileFixture::TearDown();
+    }
+};
+
+TEST_F(NsysRenderTest, GroupsHardwareAndThreadsByOwnerWithoutChangingLeafQueryIds) {
+    using namespace NsysTest;
+    ASSERT_NO_FATAL_FAILURE(Publish(Events()));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    ASSERT_TRUE(db->ExecSql("UPDATE nsys_track_meta SET process_name='python3';"
+                            "UPDATE nsys_track_meta SET thread_name='worker' WHERE track_id=1;"));
+    std::vector<std::unique_ptr<Dic::Protocol::UnitTrack>> tree;
+    ASSERT_TRUE(db->QueryUnitsMetadata(rank, tree));
+    ASSERT_EQ(tree.size(), 1u);
+    EXPECT_EQ(tree[0]->metaData.processName, "Processes");
+    ASSERT_EQ(tree[0]->children.size(), 1u);
+    const auto &owner = *tree[0]->children[0];
+    EXPECT_EQ(owner.metaData.processName, "[161] python3");
+    ASSERT_EQ(owner.children.size(), 2u);
+    const auto &gpu = *owner.children[0];
+    EXPECT_EQ(gpu.metaData.processName, "CUDA Hardware (GPU 0)");
+    EXPECT_EQ(gpu.metaData.label, "GPU");
+    ASSERT_EQ(gpu.children.size(), 4u);
+    const auto &overview = *gpu.children[0];
+    EXPECT_EQ(overview.metaData.threadName, "[All Streams]");
+    EXPECT_EQ(overview.metaData.metaType, NSYS_ALL_STREAMS);
+    EXPECT_EQ(overview.metaData.threadId, "all-streams");
+    EXPECT_TRUE(overview.children.empty());
+    EXPECT_EQ(overview.metaData.nsysSourceThreadId, "2");
+    EXPECT_EQ(overview.metaData.processId, "g:" + std::to_string(PID) + ":0:1");
+    EXPECT_EQ(gpu.children[1]->metaData.threadId, "all-kernels");
+    EXPECT_EQ(gpu.children[2]->metaData.threadId, "all-memory");
+    const auto &sync = gpu.children[3]->metaData;
+    EXPECT_EQ(sync.nsysTrackKind, "gpu_sync_source");
+    EXPECT_EQ(sync.threadName, "Synchronization (Stream 7)");
+    EXPECT_EQ(sync.threadId, "3");
+    EXPECT_EQ(sync.processId, overview.metaData.processId);
+    const auto &threads = *owner.children[1];
+    EXPECT_EQ(threads.metaData.processName, "Threads");
+    ASSERT_EQ(threads.children.size(), 1u);
+    const auto &thread = *threads.children[0];
+    EXPECT_EQ(thread.metaData.processName, "[161] worker");
+    ASSERT_EQ(thread.children.size(), 1u);
+    const auto &api = thread.children[0]->metaData;
+    EXPECT_EQ(api.threadName, "CUDA API");
+    EXPECT_EQ(api.processId, "h:" + std::to_string(PID));
+    EXPECT_EQ(api.threadId, "1");
+}
+
+TEST_F(NsysRenderTest, OrdersExistingProcessesByCpuAndTraceShare) {
+    using namespace NsysTest;
+    const auto host = [](uint64_t owner, uint64_t apiClass, uint64_t start) {
+        return Envelope(48, 108,
+            Number(1, start) + Number(2, start + 1) + Number(6, apiClass) + Number(7, 0) +
+                Number(13, (owner << 24) + owner));
+    };
+    const auto metadata = [](uint64_t owner, uint64_t type) {
+        return Envelope(type, 102, Number(1, type) + Number(2, 10) + Number(9, (owner << 24) + owner) + Number(13, 1));
+    };
+    const auto sync = Envelope(106, 107,
+        Number(1, 10) + Number(2, 20) + Number(4, 0) + Number(5, 1) + Number(6, 7) + Number(8, 162ULL << 24) +
+            Blob(105, Number(4, 3)));
+    // 163 has all CPU activity. 164 has three trace events including NVTX names, 161 has two.
+    // Synchronizations do not increase 162's trace share. Metadata alone does not create a process.
+    ASSERT_NO_FATAL_FAILURE(Publish(host(161, 1, 1) + host(161, 1, 5) + sync + sync + sync + sync + host(163, 27, 50) +
+        host(163, 27, 5) + host(164, 1, 10) + metadata(164, 75) + metadata(164, 76) + metadata(165, 75)));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    std::vector<std::unique_ptr<Dic::Protocol::UnitTrack>> tree;
+    ASSERT_TRUE(db->QueryUnitsMetadata(rank, tree));
+    ASSERT_EQ(tree.size(), 1u);
+    std::vector<std::string> processes;
+    for (const auto &owner : tree.front()->children) {
+        processes.push_back(owner->metaData.processName);
+    }
+    const std::vector<std::string> expected{"[163] Process", "[164] Process", "[161] Process", "[162] Process"};
+    EXPECT_EQ(processes, expected);
+}
+
+namespace {
+std::string MixedHostActivities() {
+    using namespace NsysTest;
+    const auto api = [](uint64_t kind, uint64_t tid, uint64_t start, uint64_t end) {
+        return Envelope(48, 108, Number(1, start) + Number(2, end) + Number(6, kind) + Number(7, 0) + Number(13, tid));
+    };
+    const auto range = [](uint64_t domain, uint64_t start, uint64_t end) {
+        return Envelope(59, 102,
+            Number(1, 59) + Number(2, start) + Blob(7, "phase") + Number(9, TID) + Number(10, end) +
+                Number(13, domain));
+    };
+    const auto domainName = [](uint64_t domain, const char *name) {
+        return Envelope(75, 102, Number(1, 75) + Number(2, 80) + Blob(7, name) + Number(9, TID) + Number(13, domain));
+    };
+    const auto kernel = Envelope(79, 107,
+        Number(1, 210) + Number(2, 220) + Number(4, 0) + Number(5, 1) + Number(6, 7) + Number(8, PID) +
+            Blob(101, Number(1, 2) + Number(2, 1)));
+    return api(1, TID, 100, 115) + api(27, TID, 112, 130) + range(0, 126, 148) + range(1, 160, 165) +
+        range(2, 161, 170) + range(17, 164, 171) + api(27, TID + 1, 186, 195) + domainName(1, "NCCL") +
+        domainName(2, "CCCL") + kernel + api(27, TID + (1ULL << 24), 230, 235) + api(27, PID, 102, 110);
+}
+
+std::string MultiContextEvents() {
+    using namespace NsysTest;
+    const auto sync = [](uint64_t pid, uint32_t device, uint32_t context, uint32_t stream, uint64_t start) {
+        return Envelope(106, 107,
+            Number(1, start) + Number(2, start + 5) + Number(4, device) + Number(5, context) + Number(6, stream) +
+                Number(8, pid) + Blob(105, Number(4, 3)));
+    };
+    return sync(PID, 0, 1, 7, 100) + sync(PID, 0, 2, 7, 120) + sync(PID, 0, 1, UINT32_MAX, 140) +
+        sync(PID, 1, 1, 7, 160) + sync(PID + (1u << 24), 0, 1, 7, 180);
+}
+} // namespace
+
+TEST_F(NsysRenderTest, KeepsHostLanesUnderTheOriginatingThreadAndOrdersNamedDomains) {
+    ASSERT_NO_FATAL_FAILURE(Publish(MixedHostActivities()));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    std::vector<std::unique_ptr<Dic::Protocol::UnitTrack>> tree;
+    ASSERT_TRUE(db->QueryUnitsMetadata(rank, tree));
+    ASSERT_EQ(tree.size(), 1u);
+    ASSERT_EQ(tree[0]->children.size(), 2u);
+    const auto &owner = *tree[0]->children.front();
+    ASSERT_EQ(owner.children.size(), 2u);
+    const auto &threads = *owner.children.back();
+    ASSERT_EQ(threads.metaData.processName, "Threads");
+    ASSERT_EQ(threads.children.size(), 3u);
+    const auto &main = *threads.children.front();
+    EXPECT_EQ(main.metaData.processName, "[161] Thread");
+    std::vector<std::string> names;
+    std::set<std::string> laneIds;
+    for (const auto &lane : main.children) {
+        names.push_back(lane->metaData.threadName);
+        laneIds.insert(lane->metaData.threadId);
+        EXPECT_EQ(lane->metaData.nsysTrackKind == "cuda_api", lane->metaData.threadName == "CUDA API");
+        EXPECT_EQ(lane->metaData.processId, "h:" + std::to_string(NsysTest::PID));
+    }
+    EXPECT_EQ(laneIds.size(), 6u);
+    EXPECT_EQ(names,
+        (std::vector<std::string>{"OS runtime libraries", "NVTX", "CCCL", "NCCL", "NVTX (Domain 17)", "CUDA API"}));
+    const auto &worker = *threads.children[1];
+    EXPECT_EQ(worker.metaData.processName, "[162] Thread");
+    ASSERT_EQ(worker.children.size(), 1u);
+    EXPECT_EQ(worker.children[0]->metaData.threadName, "OS runtime libraries");
+    EXPECT_EQ(laneIds.count(worker.children[0]->metaData.threadId), 0u);
+    EXPECT_EQ(threads.children.back()->metaData.processName, "[0] Thread");
+}
+
+TEST_F(NsysRenderTest, RanksThreadsByActivityWithinTheProcessBeforeTid) {
+    using namespace NsysTest;
+    const auto host = [](uint64_t tid, uint64_t apiClass, uint64_t start) {
+        return Envelope(
+            48, 108, Number(1, start) + Number(2, start + 1) + Number(6, apiClass) + Number(7, 0) + Number(13, tid));
+    };
+    // The worker owns two of three API calls. A second worker owns the only CPU running interval.
+    ASSERT_NO_FATAL_FAILURE(Publish(host(TID, 1, 10) + host(TID + 1, 27, 10) + host(TID + 2, 1, 20) +
+        host(TID + 2, 1, 30) + host(TID + 3, 27, 10) + host(TID + 3, 27, 40)));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    std::vector<std::unique_ptr<Dic::Protocol::UnitTrack>> tree;
+    ASSERT_TRUE(db->QueryUnitsMetadata(rank, tree));
+    const auto &threads = tree.at(0)->children.at(0)->children.at(0)->children;
+    ASSERT_EQ(threads.size(), 4u);
+    EXPECT_EQ(threads[0]->metaData.processName, "[164] Thread");
+    EXPECT_EQ(threads[1]->metaData.processName, "[163] Thread");
+    EXPECT_EQ(threads[2]->metaData.processName, "[161] Thread");
+    EXPECT_EQ(threads[3]->metaData.processName, "[162] Thread");
+}
+
+TEST_F(NsysRenderTest, ProcessRuntimeBoundariesDoNotCreateAnEmptyThread) {
+    using namespace NsysTest;
+    const auto marker = [](uint64_t kind, uint64_t time) {
+        return Envelope(48, 108, Number(1, time) + Number(2, time) + Number(6, kind) + Number(7, 0) + Number(13, PID));
+    };
+    ASSERT_NO_FATAL_FAILURE(Publish(marker(31, 10) + Events() + marker(32, KERNEL_END + 100)));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    std::vector<std::unique_ptr<Dic::Protocol::UnitTrack>> tree;
+    ASSERT_TRUE(db->QueryUnitsMetadata(rank, tree));
+    ASSERT_EQ(tree.size(), 1u);
+    ASSERT_EQ(tree.front()->children.size(), 1u);
+    const auto &owner = *tree.front()->children.front();
+    ASSERT_EQ(owner.children.size(), 2u);
+    const auto &threads = *owner.children.back();
+    ASSERT_EQ(threads.metaData.processName, "Threads");
+    ASSERT_EQ(threads.children.size(), 1u);
+    EXPECT_EQ(threads.children.front()->metaData.processName, "[161] Thread");
+    uint64_t start = 0;
+    uint64_t end = 0;
+    ASSERT_TRUE(db->QueryExtremumTimestamp(start, end));
+    EXPECT_EQ(start, 10u);
+    EXPECT_EQ(end, KERNEL_END + 100);
+}
+
+TEST_F(NsysRenderTest, HostSliceDetailsUseThreadIdentityAndResolveNvtxDomains) {
+    ASSERT_NO_FATAL_FAILURE(Publish(MixedHostActivities()));
+    auto os = SliceArgs("2");
+    ASSERT_TRUE(os.HasMember("globalTid"));
+    EXPECT_EQ(os["globalTid"].GetUint64(), NsysTest::TID);
+    ASSERT_TRUE(os.HasMember("eventClass"));
+    EXPECT_EQ(os["eventClass"].GetUint64(), 27u);
+    EXPECT_FALSE(os.HasMember("streamId"));
+    auto namedRange = SliceArgs("4");
+    ASSERT_TRUE(namedRange.HasMember("domainId"));
+    EXPECT_EQ(namedRange["domainId"].GetUint64(), 1u);
+    EXPECT_EQ(Dic::JsonUtil::GetString(namedRange, "domainName"), "NCCL");
+    EXPECT_FALSE(namedRange.HasMember("streamId"));
+    auto defaultRange = SliceArgs("3");
+    ASSERT_TRUE(defaultRange.HasMember("domainId"));
+    EXPECT_EQ(defaultRange["domainId"].GetUint64(), 0u);
+    EXPECT_FALSE(defaultRange.HasMember("domainName"));
+}
+
+TEST_F(NsysRenderTest, SummariesMergeOverlappingChildIntervalsAndRespectTheGroupAndTimeWindow) {
+    using namespace NsysTest;
+    ASSERT_NO_FATAL_FAILURE(Publish(MixedHostActivities()));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    const auto pid = std::to_string(PID);
+    using Intervals = std::vector<std::pair<uint64_t, uint64_t>>;
+    const auto check = [&](const std::string &group, const char *type, uint64_t from, uint64_t to,
+                           const Intervals &expected) {
+        SCOPED_TRACE(group);
+        Dic::Protocol::UnitThreadTracesSummaryParams params;
+        params.cardId = rank;
+        params.processId = group;
+        params.metaType = type;
+        params.startTime = from;
+        params.endTime = to;
+        Dic::Protocol::UnitThreadTracesSummaryBody body;
+        ASSERT_TRUE(db->QueryThreadTracesSummary(params, body, 90));
+        Intervals intervals;
+        for (const auto &item : body.data) {
+            intervals.emplace_back(item.startTime, item.duration);
+        }
+        EXPECT_EQ(intervals, expected);
+    };
+    check("processes", "NSYS_GROUP", 0, 150, {{10, 48}, {70, 11}, {96, 9}, {120, 10}, {140, 5}});
+    check("process:" + pid, "NSYS_GROUP", 0, 150, {{10, 48}, {70, 11}, {96, 9}, {120, 10}});
+    check("threads:" + pid, "NSYS_GROUP", 0, 150, {{10, 48}, {70, 11}, {96, 9}});
+    check("thread:" + std::to_string(TID), "NSYS_GROUP", 65, 85, {{70, 11}});
+    check("thread:" + std::to_string(TID), "NSYS_GROUP", 25, 75, {{25, 33}, {70, 5}});
+    check("gpu:" + pid + ":0", "NSYS_GPU", 0, 150, {{120, 10}});
+}
+
+TEST_F(NsysRenderTest, DisambiguatesEqualStreamIdsAcrossContextsAndSeparatesSynchronization) {
+    ASSERT_NO_FATAL_FAILURE(Publish(MultiContextEvents()));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    std::vector<std::unique_ptr<Dic::Protocol::UnitTrack>> tree;
+    ASSERT_TRUE(db->QueryUnitsMetadata(rank, tree));
+    ASSERT_EQ(tree.size(), 1u);
+    ASSERT_EQ(tree[0]->children.size(), 2u);
+    const auto &owner = *tree[0]->children[0];
+    EXPECT_EQ(owner.metaData.processName, "[161] Process");
+    ASSERT_EQ(owner.children.size(), 2u);
+    const auto &contexts = owner.children[0]->children;
+    ASSERT_EQ(contexts.size(), 2u);
+    EXPECT_EQ(contexts[0]->metaData.processName, "Context 1");
+    EXPECT_EQ(contexts[1]->metaData.processName, "Context 2");
+    ASSERT_EQ(contexts[0]->children.size(), 2u);
+    ASSERT_EQ(contexts[1]->children.size(), 1u);
+    EXPECT_EQ(contexts[0]->children[0]->metaData.threadName, "Synchronization (Stream 7)");
+    EXPECT_EQ(contexts[1]->children[0]->metaData.threadName, "Synchronization (Stream 7)");
+    EXPECT_EQ(contexts[0]->children[0]->metaData.nsysTrackKind, "gpu_sync");
+    EXPECT_EQ(contexts[0]->children[1]->metaData.threadName, "Synchronization");
+}
+
+TEST_F(NsysRenderTest, CountsOnlyStreamsWithGpuWorkPerContext) {
+    using namespace NsysTest;
+    const auto work = [](uint64_t context, uint64_t stream) {
+        return Envelope(79, 107,
+            Number(1, 180) + Number(2, 200) + Number(4, 0) + Number(5, context) + Number(6, stream) + Number(8, PID) +
+                Blob(101, Number(1, 2)));
+    };
+    // Context 1 also has a wait-only stream and a context fence. Neither should create a visible stream.
+    ASSERT_NO_FATAL_FAILURE(Publish(MultiContextEvents() + work(1, 8) + work(2, 7) + work(2, 12)));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    std::vector<std::unique_ptr<Dic::Protocol::UnitTrack>> tree;
+    ASSERT_TRUE(db->QueryUnitsMetadata(rank, tree));
+    const auto &contexts = tree.at(0)->children.at(0)->children.at(0)->children;
+    ASSERT_EQ(contexts.size(), 2u);
+    const auto &single = contexts[0]->children;
+    ASSERT_EQ(single.size(), 4u);
+    EXPECT_EQ(single[0]->metaData.nsysSourceThreadId, "6");
+    EXPECT_EQ(single[1]->metaData.threadId, "all-kernels");
+    EXPECT_EQ(single[2]->metaData.nsysTrackKind, "gpu_sync_source");
+    EXPECT_EQ(single[3]->metaData.nsysTrackKind, "gpu_sync_source");
+    const auto &multi = contexts[1]->children;
+    ASSERT_EQ(multi.size(), 4u);
+    EXPECT_TRUE(multi[0]->metaData.nsysSourceThreadId.empty());
+    ASSERT_EQ(multi[0]->children.size(), 1u);
+    EXPECT_EQ(multi[0]->children[0]->metaData.threadId, "all-kernels");
+    EXPECT_EQ(multi[1]->metaData.threadName, "Stream 7");
+    EXPECT_EQ(multi[2]->metaData.threadName, "Stream 12");
+    EXPECT_EQ(multi[3]->metaData.nsysTrackKind, "gpu_sync_source");
+}
+
+TEST_F(NsysRenderTest, AllStreamsProjectsOnlyTheRequestedContextAndCategoryWithRealEventIdentities) {
+    using namespace NsysTest;
+    const auto kernel = [](uint64_t pid, int device, int context, int stream) {
+        return Envelope(79, 107,
+            Number(1, 180) + Number(2, 200) + Number(4, device) + Number(5, context) + Number(6, stream) +
+                Number(8, pid) + Blob(101, Number(1, 2) + Number(2, 1)));
+    };
+    const auto copy = Envelope(80, 107,
+        Number(1, 190) + Number(2, 205) + Number(4, 0) + Number(5, 1) + Number(6, 8) + Number(8, PID) +
+            Blob(102, Number(1, 64) + Number(2, 1)));
+    ASSERT_NO_FATAL_FAILURE(Publish(MultiContextEvents() + kernel(PID, 0, 1, 7) + copy + kernel(PID, 0, 2, 7) +
+        kernel(PID, 1, 1, 7) + kernel(PID + (1u << 24), 0, 1, 7)));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    Dic::Protocol::UnitThreadTracesParams params;
+    params.metaType = NSYS_ALL_STREAMS;
+    params.processId = "g:" + std::to_string(PID) + ":0:1";
+    params.endTime = 110;
+    const auto check = [&](const char *scope, const std::vector<std::string> &ids) {
+        SCOPED_TRACE(scope);
+        params.threadId = scope;
+        Dic::Protocol::UnitThreadTracesBody traces;
+        ASSERT_TRUE(QueryNsysStreamActivity(*db, params, 100, traces));
+        ASSERT_EQ(traces.data.size(), 1u);
+        ASSERT_EQ(traces.data[0].size(), ids.size());
+        EXPECT_EQ(traces.maxDepth, params.threadId == "all-streams" ? 2u : 1u);
+        EXPECT_EQ(traces.currentMaxDepth, ids.size());
+        Dic::Protocol::EventsViewParams events;
+        events.rankId = rank;
+        events.pid = params.processId;
+        events.metaType = NSYS_ALL_STREAMS;
+        events.tid = scope;
+        events.currentPage = 1;
+        events.pageSize = 10;
+        events.startTime = params.startTime;
+        events.endTime = params.endTime;
+        Dic::Protocol::EventsViewBody page;
+        ASSERT_TRUE(db->QueryEventsViewData(events, page, 100));
+        EXPECT_EQ(page.count, ids.size());
+        ASSERT_EQ(page.eventDetailList.size(), ids.size());
+        for (size_t i = 0; i < ids.size(); ++i) {
+            const auto &slice = traces.data[0][i];
+            const auto &detail = *page.eventDetailList[i];
+            EXPECT_EQ(slice.id, ids[i]);
+            EXPECT_EQ(slice.id, detail.id);
+            EXPECT_EQ(slice.pid, params.processId);
+            EXPECT_EQ(slice.threadId, detail.threadId);
+            EXPECT_EQ(slice.depth, detail.depth);
+            EXPECT_EQ(slice.startTime, detail.startTime);
+        }
+    };
+    check("all-streams", {"6", "7"});
+    check("all-kernels", {"6"});
+    check("all-memory", {"7"});
+    params.startTime = 102; // The copy began before the visible range and remains active.
+    check("all-streams", {"7"});
+    params.startTime = 106;
+    check("all-streams", {});
+}
+
+TEST_F(NsysRenderTest, MeasuresOverviewDepthBeforeSamplingDenseActivities) {
+    using namespace NsysTest;
+    std::string events;
+    constexpr uint64_t count = 2049;
+    for (uint64_t i = 0; i < count; ++i) {
+        events += Envelope(79, 107,
+            Number(1, 100) + Number(2, 120) + Number(4, 0) + Number(5, 1) + Number(6, i + 1) + Number(8, PID) +
+                Blob(101, Number(1, 2)));
+    }
+    ASSERT_NO_FATAL_FAILURE(Publish(events));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    Dic::Protocol::UnitThreadTracesParams params;
+    params.processId = "g:" + std::to_string(PID) + ":0:1";
+    params.metaType = NSYS_ALL_STREAMS;
+    params.threadId = "all-kernels";
+    params.endTime = 120;
+    Dic::Protocol::UnitThreadTracesBody traces;
+    ASSERT_TRUE(QueryNsysStreamActivity(*db, params, 0, traces));
+    EXPECT_EQ(traces.maxDepth, count);
+    EXPECT_EQ(traces.currentMaxDepth, 1u);
+}
+
+TEST_F(NsysRenderTest, KeepsTheFullGpuProjectionDepthWhenTheViewportIsEmpty) {
+    using namespace NsysTest;
+    constexpr uint64_t domain = UINT64_MAX - 7;
+    const auto range = [](uint64_t start) {
+        return Envelope(59, 102,
+            Number(1, 59) + Number(2, start) + Blob(7, "range") + Number(9, TID) + Number(10, KERNEL_END + 10) +
+                Number(13, domain));
+    };
+    ASSERT_NO_FATAL_FAILURE(Publish(Events() + range(KERNEL_START - 150) + range(KERNEL_START - 120)));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    Dic::Protocol::UnitThreadTracesParams params;
+    params.processId = "g:" + std::to_string(PID) + ":0:1";
+    params.metaType = NSYS_GPU_NVTX;
+    params.threadId = "all-nvtx:" + std::to_string(domain);
+    params.endTime = KERNEL_END;
+    Dic::Protocol::UnitThreadTracesBody full;
+    ASSERT_TRUE(QueryNsysStreamActivity(*db, params, 0, full));
+    EXPECT_EQ(full.maxDepth, 2u);
+    EXPECT_EQ(full.currentMaxDepth, 2u);
+    params.threadId = "stream-nvtx:" + std::to_string(domain);
+    Dic::Protocol::UnitThreadTracesBody single;
+    ASSERT_TRUE(QueryNsysStreamActivity(*db, params, 0, single));
+    ASSERT_EQ(single.data.size(), 1u);
+    ASSERT_EQ(single.data[0].size(), 2u);
+    EXPECT_EQ(single.data[0][0].threadId, params.threadId);
+    EXPECT_EQ(single.data[0][0].id, full.data[0][0].id);
+    params.endTime = KERNEL_START - 1;
+    Dic::Protocol::UnitThreadTracesBody empty;
+    ASSERT_TRUE(QueryNsysStreamActivity(*db, params, 0, empty));
+    EXPECT_EQ(empty.maxDepth, 2u);
+    EXPECT_EQ(empty.currentMaxDepth, 0u);
+}
+
+TEST_F(NsysRenderTest, DenseStreamOverviewRetainsLongEventsEachActivityKindAndBothViewportEdges) {
+    ASSERT_NO_FATAL_FAILURE(Publish(NsysTest::Events()));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    ASSERT_TRUE(db->ExecSql(
+        "WITH RECURSIVE seq(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM seq WHERE i<2047)"
+        " INSERT INTO slice(id,track_id,kind,timestamp,duration) SELECT 10000+i,2,1,2001,1 FROM seq;"
+        " INSERT INTO slice(id,track_id,kind,timestamp,duration) VALUES"
+        " (9001,2,1,2001,500),(9002,2,1,2002,500),(9003,2,2,2002,0),(9004,2,1,102000,1),(9005,2,7,2002,8);"));
+    Dic::Protocol::UnitThreadTracesParams params;
+    params.threadId = "all-streams";
+    params.processId = "g:" + std::to_string(NsysTest::PID) + ":0:1";
+    const auto check = [&](uint64_t from, uint64_t to, const std::vector<std::string> &expected) {
+        params.startTime = from;
+        params.endTime = to;
+        Dic::Protocol::UnitThreadTracesBody body;
+        ASSERT_TRUE(QueryNsysStreamActivity(*db, params, 0, body));
+        ASSERT_EQ(body.data.size(), 1u);
+        std::vector<std::string> ids;
+        for (const auto &row : body.data[0]) {
+            ids.push_back(row.id);
+        }
+        EXPECT_EQ(ids, expected);
+    };
+    check(2000, 102000, {"9001", "9003", "9005", "9004"});
+    check(2501, 2501, {"9001", "9002"});
+    params.threadId = "all-graphs";
+    check(2000, 102000, {"9005"});
+    params.threadId = "all-streams";
+    // Imported reports already in the cache do not have the activity index or duration bound.
+    ASSERT_TRUE(db->ExecSql("DROP INDEX nsys_gpu_window; DELETE FROM status_info WHERE key='nsys_gpu_max_duration';"));
+    check(2501, 2501, {"9001", "9002"});
+}
+
+TEST_F(NsysRenderTest, GpuNvtxQueryKeepsTheHostSliceIdentityAndUsesTheSelectedContextAndDomainTimes) {
+    ASSERT_NO_FATAL_FAILURE(Publish(MixedHostActivities()));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    ASSERT_TRUE(
+        db->ExecSql("UPDATE slice SET depth=3 WHERE id=4;"
+                    " INSERT INTO nsys_gpu_projection(context_pid,domain_id,host_slice_id,gpu_start,gpu_end) VALUES"
+                    " ('gpu-a',1,4,500,550),('gpu-a',2,5,515,590),('gpu-b',1,4,510,555);"
+                    " INSERT INTO nsys_gpu_projection_domain(context_pid,domain_id,sample_id,max_duration) VALUES"
+                    " ('gpu-a',1,4,50),('gpu-a',2,5,75),('gpu-b',1,4,45);"));
+    Dic::Protocol::UnitThreadTracesParams params;
+    params.metaType = NSYS_GPU_NVTX;
+    params.threadId = "all-nvtx:1";
+    params.startTime = 34;
+    params.endTime = 35;
+    const auto check = [&](const char *context, uint64_t expectedStart, uint64_t expectedDuration) {
+        params.processId = context;
+        Dic::Protocol::UnitThreadTracesBody body;
+        ASSERT_TRUE(QueryNsysStreamActivity(*db, params, 500, body));
+        ASSERT_EQ(body.data.size(), 1u);
+        ASSERT_EQ(body.data[0].size(), 1u);
+        const auto &slice = body.data[0][0];
+        EXPECT_EQ(slice.id, "4");
+        EXPECT_EQ(slice.name, "phase");
+        EXPECT_EQ(slice.depth, 3u);
+        EXPECT_EQ(slice.pid, context);
+        EXPECT_EQ(slice.threadId, params.threadId);
+        EXPECT_EQ(slice.startTime, expectedStart);
+        EXPECT_EQ(slice.duration, expectedDuration);
+    };
+    check("gpu-a", 0, 50);
+    check("gpu-b", 10, 45);
+}
+
+TEST_F(NsysRenderTest, StreamEventsStayInTheRequestedContext) {
+    ASSERT_NO_FATAL_FAILURE(Publish(MultiContextEvents()));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    Dic::Protocol::EventsViewParams params;
+    params.rankId = rank;
+    params.pid = "g:" + std::to_string(NsysTest::PID) + ":0:1";
+    params.threadIdList = {"1", "2"};
+    params.currentPage = 1;
+    params.pageSize = 1;
+    params.orderBy = "start";
+    Dic::Protocol::EventsViewBody body;
+    ASSERT_TRUE(db->QueryEventsViewData(params, body, 100));
+    EXPECT_EQ(body.count, 1u);
+    ASSERT_EQ(body.eventDetailList.size(), 1u);
+    const auto &row = body.eventDetailList.front();
+    EXPECT_EQ(row->startTime, 0u);
+    EXPECT_EQ(row->threadId, "1");
+    EXPECT_EQ(row->processId, params.pid);
+}
+
+TEST_F(NsysRenderTest, NsightEventsPageKeepsReportClockAndSliceIdentity) {
+    ASSERT_NO_FATAL_FAILURE(Publish(NsysTest::Events()));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    ASSERT_TRUE(db->ExecSql("INSERT INTO thread(track_id,tid,pid,thread_name) VALUES(99,'7','gpu','Stream 7');"));
+    ASSERT_TRUE(db->ExecSql("INSERT INTO slice(id,timestamp,duration,short_name,depth,track_id) VALUES "
+                            "(12,5030,10,'MatMul',2,99),(13,5030,20,'MatMul',1,99);"));
+    Dic::Protocol::EventsViewParams params;
+    params.rankId = rank;
+    params.processName = "GPU 0";
+    params.pid = "gpu";
+    params.threadIdList = {"7"};
+    params.currentPage = 2;
+    params.pageSize = 1;
+    params.startTime = 30;
+    params.endTime = 31;
+    Dic::Protocol::EventsViewBody body;
+    ASSERT_TRUE(db->QueryEventsViewData(params, body, 5000));
+    EXPECT_EQ(body.count, 2u);
+    ASSERT_EQ(body.eventDetailList.size(), 1u);
+    const auto &row = body.eventDetailList.front();
+    EXPECT_EQ(row->id, "13");
+    EXPECT_EQ(row->startTime, 30u);
+    EXPECT_EQ(row->duration, 20u);
+    EXPECT_EQ(row->depth, 1u);
+    EXPECT_EQ(row->threadId, "7");
+    EXPECT_EQ(row->processId, "gpu");
+}
+
+TEST_F(NsysRenderTest, LocksEitherEndpointOfSpanningFlowsAndPreservesExactSliceIdentity) {
+    using namespace NsysTest;
+    const auto extra = Number(1, KERNEL_START) + Number(2, KERNEL_END) + Number(3, 146) + Number(4, 0) + Number(5, 1) +
+        Number(6, 7) + Number(8, PID) + Blob(101, Number(1, 2));
+    ASSERT_NO_FATAL_FAILURE(Publish(Events() + Envelope(79, 107, extra)));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    ASSERT_TRUE(db->ExecSql("UPDATE slice SET depth=3 WHERE id=6"));
+
+    const uint64_t origin = KERNEL_START - 120;
+    UnitFlowsParams slice;
+    slice.rankId = rank;
+    slice.id = "1";
+    UnitFlowsBody clicked;
+    ASSERT_TRUE(db->QueryUnitFlows(slice, clicked, origin, 1));
+    ASSERT_EQ(clicked.unitAllFlows.size(), 1u);
+    ASSERT_EQ(clicked.unitAllFlows.front().flows.size(), 2u);
+    slice.id = "6";
+    clicked.unitAllFlows.clear();
+    ASSERT_TRUE(db->QueryUnitFlows(slice, clicked, origin, 2));
+    ASSERT_EQ(clicked.unitAllFlows.size(), 1u);
+    ASSERT_EQ(clicked.unitAllFlows.front().flows.size(), 1u);
+    EXPECT_EQ(clicked.unitAllFlows.front().flows.front().to.depth, 3u);
+
+    FlowCategoryEventsParams params;
+    params.rankId = rank;
+    params.dbPath = file;
+    params.category = "async_gpu";
+    params.startTime = 40;
+    params.endTime = 90;
+    Protocol::Metadata selected;
+    selected.pid = "g:" + std::to_string(PID) + ":0:1";
+    selected.tid = "2";
+    params.metadataList.push_back(selected);
+    params.lockStartTime = params.lockEndTime = 120;
+    RenderEngine engine;
+    std::vector<std::unique_ptr<UnitSingleFlow>> result;
+    ASSERT_TRUE(engine.QueryFlowCategoryEvents(params, origin, result));
+    ASSERT_EQ(result.size(), 2u);
+    EXPECT_EQ(result.front()->from.timestamp, 20u);
+    EXPECT_EQ(result.front()->to.timestamp, 120u);
+    EXPECT_EQ(result.front()->from.rankId, rank);
+    EXPECT_EQ(result.front()->to.dbPath, file);
+    EXPECT_NE(result.front()->to.depth, result.back()->to.depth);
+    result.clear();
+    params.lockStartTime = params.lockEndTime = 20;
+    ASSERT_TRUE(engine.QueryFlowCategoryEvents(params, origin, result));
+    EXPECT_TRUE(result.empty());
+    params.metadataList.front().pid = "h:" + std::to_string(PID);
+    params.metadataList.front().tid = "1";
+    ASSERT_TRUE(engine.QueryFlowCategoryEvents(params, origin, result));
+    EXPECT_EQ(result.size(), 2u);
+}
+
+TEST_F(NsysRenderTest, LockedStreamOverviewFiltersFlowsByContextAndActivity) {
+    using namespace NsysTest;
+    const auto activity =
+        Number(1, KERNEL_START) + Number(2, KERNEL_END) + Number(3, 146) + Number(4, 0) + Number(6, 7) + Number(8, PID);
+    ASSERT_NO_FATAL_FAILURE(Publish(Events() + Envelope(80, 107, activity + Number(5, 1) + Blob(102, Number(1, 64))) +
+        Envelope(79, 107, activity + Number(5, 2) + Blob(101, Number(1, 2)))));
+    const auto gpu = "g:" + std::to_string(PID) + ":0:1";
+    FlowCategoryEventsParams params;
+    params.rankId = rank;
+    params.dbPath = file;
+    params.category = "async_gpu";
+    params.startTime = 40;
+    params.endTime = 90;
+    params.lockStartTime = params.lockEndTime = 120;
+    RenderEngine engine;
+    const auto check = [&](std::vector<Protocol::Metadata> lanes, const std::set<std::string> &expected) {
+        params.metadataList = std::move(lanes);
+        std::vector<std::unique_ptr<UnitSingleFlow>> result;
+        ASSERT_TRUE(engine.QueryFlowCategoryEvents(params, KERNEL_START - 120, result));
+        std::set<std::string> ids;
+        for (const auto &flow : result) {
+            EXPECT_EQ(flow->to.pid, gpu);
+            EXPECT_EQ(flow->to.tid, "2");
+            ids.insert(flow->to.id);
+        }
+        EXPECT_EQ(result.size(), expected.size());
+        EXPECT_EQ(ids, expected);
+    };
+    check({{"all-streams", gpu, NSYS_ALL_STREAMS}}, {"2", "6"});
+    check({{"all-kernels", gpu, NSYS_ALL_STREAMS}}, {"2"});
+    check({{"all-memory", gpu, NSYS_ALL_STREAMS}}, {"6"});
+    check({{"all-kernels", gpu, NSYS_ALL_STREAMS}, {"2", gpu, "TEXT"}}, {"2", "6"});
+    params.lockStartTime = params.lockEndTime = 20;
+    check({{"all-streams", gpu, NSYS_ALL_STREAMS}}, {});
+}
+
+TEST_F(NsysRenderTest, ExpandsOnlyRequestedDetailsAndPreservesWideIdsAndRawEnums) {
+    using namespace NsysTest;
+    const auto legacySync = Number(1, KERNEL_START) + Number(2, KERNEL_END) + Number(4, 0) + Number(5, 1) +
+        Number(6, UINT32_MAX) + Number(8, PID) + Blob(105, Number(2, 0));
+    ASSERT_NO_FATAL_FAILURE(Publish(Events() + Envelope(106, 107, legacySync)));
+    auto db = std::dynamic_pointer_cast<TextTraceDatabase>(DataBaseManager::Instance().GetTraceDatabaseByRankId(rank));
+    ASSERT_NE(db, nullptr);
+    const auto processes = db->QueryAllProcess();
+    ASSERT_EQ(processes.size(), 2u);
+    EXPECT_EQ(processes.front().name, "CUDA API · PID 161");
+    ASSERT_TRUE(db->ExecSql("UPDATE nsys_track_meta SET global_tid=-1 WHERE track_id=1"));
+    EXPECT_EQ(Dic::JsonUtil::GetString(SliceArgs("1"), "globalTid"), "18446744073709551615");
+    auto kernel = SliceArgs("2");
+    EXPECT_EQ(Dic::JsonUtil::GetString(kernel, "demangledName"), "full kernel name");
+    EXPECT_FALSE(kernel.HasMember("dn"));
+    EXPECT_FALSE(kernel.HasMember("corr"));
+    ASSERT_TRUE(kernel.HasMember("correlationId"));
+    EXPECT_EQ(kernel["correlationId"].GetUint(), 146u);
+    EXPECT_EQ(Dic::JsonUtil::GetString(SliceArgs("3"), "direction"), "Host-to-Device");
+    EXPECT_EQ(Dic::JsonUtil::GetString(SliceArgs("5"), "syncTypeLabel"), "Stream sync");
+    auto sync = SliceArgs("6");
+    EXPECT_EQ(Dic::JsonUtil::GetString(sync, "deprecatedSyncTypeLabel"), "Context sync");
+    ASSERT_TRUE(sync.HasMember("deprecatedSyncType"));
+    EXPECT_EQ(sync["deprecatedSyncType"].GetUint(), 0u);
+    EXPECT_EQ(sync["streamId"].GetUint(), UINT32_MAX);
+    ASSERT_TRUE(db->DropTable());
+    EXPECT_FALSE(db->CheckTableExist("nsys_track_meta"));
+    EXPECT_FALSE(db->CheckTableExist("nsys_strings"));
+    EXPECT_FALSE(db->CheckTableExist("nsys_details"));
+}
+
+TEST_F(NsysRenderTest, SamplesDenseCategoriesButDoesNotTruncateExplicitSliceLinks) {
+    using namespace NsysTest;
+    auto events = Events();
+    constexpr int extra = 2100;
+    for (int i = 1; i <= extra; ++i) {
+        const auto start = KERNEL_START + i;
+        events += Envelope(79, 107,
+            Number(1, start) + Number(2, start + 1) + Number(3, 146) + Number(4, 0) + Number(5, 1) + Number(6, 7) +
+                Number(8, PID) + Blob(101, Number(1, 2)));
+    }
+    ASSERT_NO_FATAL_FAILURE(Publish(events));
+    FlowCategoryEventsParams params;
+    params.rankId = rank;
+    params.category = "async_gpu";
+    params.endTime = extra + 100;
+    RenderEngine engine;
+    std::vector<std::unique_ptr<UnitSingleFlow>> result;
+    ASSERT_TRUE(engine.QueryFlowCategoryEvents(params, KERNEL_START - 100, result));
+    EXPECT_FALSE(result.empty());
+    EXPECT_LE(result.size(), 2048u);
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    UnitFlowsParams slice;
+    slice.rankId = rank;
+    slice.id = "1";
+    UnitFlowsBody clicked;
+    ASSERT_TRUE(db->QueryUnitFlows(slice, clicked, KERNEL_START - 100, 1));
+    ASSERT_EQ(clicked.unitAllFlows.size(), 1u);
+    EXPECT_EQ(clicked.unitAllFlows.front().flows.size(), extra + 1u);
+}
+
+TEST_F(NsysRenderTest, ProjectsOnlyFullyContainedLaunchesToEachGpuContextAndNvtxRange) {
+    using namespace NsysTest;
+    const auto range = [](uint64_t kind, uint64_t start, uint64_t end, uint64_t domain, uint64_t endTid) {
+        return Envelope(kind, 102,
+            Number(1, kind) + Number(2, start) + Blob(7, "range") + Number(9, TID) + Number(10, end) +
+                Number(11, endTid) + Number(13, domain));
+    };
+    const auto api = [](uint64_t start, uint64_t correlation) {
+        return Envelope(48, 108,
+            Number(1, start) + Number(2, start + 10) + Number(3, correlation) + Number(6, 1) + Number(7, 0) +
+                Number(13, TID));
+    };
+    const auto work = [](uint64_t context, uint64_t start, uint64_t end, uint64_t correlation) {
+        return Envelope(79, 107,
+            Number(1, start) + Number(2, end) + Number(3, correlation) + Number(4, 0) + Number(5, context) +
+                Number(6, 7) + Number(8, PID) + Blob(101, Number(1, 2)));
+    };
+    // The outer range contains all three API calls. Its GPU work may run later, out of order, or on two contexts.
+    constexpr uint64_t domain = UINT64_MAX - 7;
+    ASSERT_NO_FATAL_FAILURE(Publish(range(59, 100, 400, 0, 0) + range(60, 100, 150, domain, TID) +
+        range(59, 140, 170, domain, 0) + range(59, 105, 115, 0, 0) + range(60, 100, 500, domain, TID + 1) +
+        range(34, 110, 110, 0, 0) + api(110, 10) + api(150, 20) + api(200, 30) + work(1, 400, 420, 10) +
+        work(2, 421, 430, 10) + work(1, 270, 272, 20) + work(1, 450, 480, 30)));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    const auto stmt = db->CreatPreparedStatement(
+        "SELECT context_pid,host_slice_id,gpu_start,gpu_end,sample_id,max_duration FROM nsys_gpu_projection"
+        " JOIN nsys_gpu_projection_domain USING(context_pid,domain_id) WHERE domain_id IN (0,-8)"
+        " ORDER BY context_pid,host_slice_id");
+    ASSERT_NE(stmt, nullptr);
+    auto rows = stmt->ExecuteQuery();
+    ASSERT_NE(rows, nullptr);
+    using Projection = std::tuple<std::string, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t>;
+    std::vector<Projection> result;
+    while (rows->Next()) {
+        result.emplace_back(rows->GetString("context_pid"), rows->GetUint64(1), rows->GetUint64(2), rows->GetUint64(3),
+            rows->GetUint64(4), rows->GetUint64(5));
+    }
+    const auto prefix = "g:" + std::to_string(PID) + ":0:";
+    EXPECT_EQ(result,
+        (std::vector<Projection>{{prefix + "1", 1, 270, 480, 1, 210}, {prefix + "1", 2, 400, 420, 2, 20},
+            {prefix + "1", 3, 270, 272, 2, 20}, {prefix + "2", 1, 421, 430, 1, 9}, {prefix + "2", 2, 421, 430, 2, 9}}));
+    std::vector<std::unique_ptr<Dic::Protocol::UnitTrack>> tree;
+    ASSERT_TRUE(db->QueryUnitsMetadata(rank, tree));
+    const auto &contexts = tree.at(0)->children.at(0)->children.at(0)->children;
+    ASSERT_EQ(contexts.size(), 2u);
+    for (const auto &context : contexts) {
+        ASSERT_EQ(context->children.size(), 4u);
+        const auto &overview = context->children.at(0);
+        ASSERT_EQ(overview->children.size(), 2u);
+        EXPECT_EQ(overview->children[0]->metaData.threadName, "NVTX");
+        EXPECT_EQ(overview->children[1]->metaData.threadId, "all-nvtx:" + std::to_string(domain));
+        EXPECT_EQ(context->children[1]->metaData.threadName, "100.0% Kernels");
+        EXPECT_EQ(context->children[2]->metaData.threadName, "NVTX");
+        EXPECT_EQ(context->children[3]->metaData.threadName, "[Domain " + std::to_string(domain) + "]");
+        EXPECT_EQ(context->children[3]->metaData.threadId, "stream-nvtx:" + std::to_string(domain));
+        EXPECT_EQ(context->children[3]->metaData.metaType, NSYS_GPU_NVTX);
+    }
+    const auto counts = db->CreatPreparedStatement("SELECT (SELECT COUNT(*) FROM slice) AS slices,"
+                                                   "(SELECT COUNT(*) FROM flow) AS endpoints");
+    ASSERT_NE(counts, nullptr);
+    const auto totals = counts->ExecuteQuery();
+    ASSERT_TRUE(totals && totals->Next());
+    EXPECT_EQ(totals->GetUint64("slices"), 13u);
+    EXPECT_EQ(totals->GetUint64("endpoints"), 8u);
+}
+
+TEST_F(NsysRenderTest, AllStreamsEventsViewPagesAndFiltersOriginalEvents) {
+    using namespace NsysTest;
+    ASSERT_NO_FATAL_FAILURE(Publish(Events()));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    Dic::Protocol::EventsViewParams params;
+    params.rankId = rank;
+    params.pid = "g:" + std::to_string(PID) + ":0:1";
+    params.tid = "all-streams";
+    params.metaType = NSYS_ALL_STREAMS;
+    params.pageSize = 1;
+    const auto check = [&](uint64_t page, uint64_t total, const std::vector<std::string> &expectedIds) {
+        SCOPED_TRACE(page);
+        params.currentPage = page;
+        Dic::Protocol::EventsViewBody body;
+        ASSERT_TRUE(db->QueryEventsViewData(params, body, KERNEL_START - 100));
+        EXPECT_EQ(body.count, total);
+        EXPECT_EQ(body.currentPage, page);
+        std::vector<std::string> ids;
+        for (const auto &event : body.eventDetailList) {
+            ids.push_back(event->id);
+        }
+        EXPECT_EQ(ids, expectedIds);
+    };
+    // All three activities start together. The original IDs break ties across page boundaries.
+    check(1, 3, {"2"});
+    check(2, 3, {"3"});
+    check(4, 3, {});
+    params.filters = {{"name", "VECTORIZED"}};
+    check(1, 1, {"2"});
+    check(2, 1, {});
+}
+
+TEST_F(NsysRenderTest, AllStreamsCategoryPercentagesUseContextActivityDurations) {
+    using namespace NsysTest;
+    const auto device = [](uint64_t context, uint64_t duration) {
+        return Number(1, KERNEL_START) + Number(2, KERNEL_START + duration) + Number(4, 0) + Number(5, context) +
+            Number(6, 7) + Number(8, PID);
+    };
+    const auto kernel = [](const std::string &fields) { return Envelope(79, 107, fields + Blob(101, Number(1, 2))); };
+    const auto copy = [](const std::string &fields) { return Envelope(80, 107, fields + Blob(102, Number(1, 64))); };
+    const auto graph = [](const std::string &fields) {
+        return Envelope(130, 107, fields + Blob(107, Number(1, 11) + Number(2, 12)));
+    };
+    ASSERT_NO_FATAL_FAILURE(Publish(Events() + kernel(device(2, 10)) + copy(device(2, 0)) + copy(device(3, 10)) +
+        kernel(device(4, 0)) + graph(device(5, 2)) + kernel(device(5, 8)) + graph(device(6, 1))));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    std::vector<std::unique_ptr<Dic::Protocol::UnitTrack>> tree;
+    ASSERT_TRUE(db->QueryUnitsMetadata(rank, tree));
+    ASSERT_EQ(tree.size(), 1u);
+    ASSERT_EQ(tree.front()->children.size(), 1u);
+    const auto &process = tree.front()->children.front();
+    ASSERT_FALSE(process->children.empty());
+    const auto &contexts = process->children.front()->children;
+    ASSERT_EQ(contexts.size(), 6u);
+    const auto check = [&](size_t index, const std::vector<std::string> &expected) {
+        SCOPED_TRACE(contexts[index]->metaData.processName);
+        ASSERT_FALSE(contexts[index]->children.empty());
+        const auto &overview = contexts[index]->children.front();
+        ASSERT_EQ(overview->metaData.threadName, "[All Streams]");
+        std::vector<std::string> names;
+        for (const auto &category : contexts[index]->children) {
+            if (category != overview && category->metaData.metaType == NSYS_ALL_STREAMS) {
+                names.emplace_back(category->metaData.threadName);
+            }
+        }
+        EXPECT_EQ(names, expected);
+    };
+    // Events() contains a kernel, memcpy, memset and sync with identical intervals.
+    check(0, {"33.3% Kernels", "66.7% Memory"});
+    check(1, {"100.0% Kernels", "0.0% Memory"});
+    check(2, {"100.0% Memory"});
+    check(3, {"0.0% Kernels"});
+    check(4, {"20.0% Graphs", "80.0% Kernels"});
+    check(5, {"100.0% Graphs"});
 }
 
 TEST_F(RenderEngineTest, QueryFlowCategoryEventsResolvesTextDepthAfterSampling) {
@@ -885,4 +1754,113 @@ TEST_F(RenderEngineTest, ResetBaselineReleasesSingleCardCommunicationDetailDatab
         fileId, analysisDbPath, Dic::Module::CommunicationDetailSourceMode::RANK_LOCAL, true));
     EXPECT_FALSE(databaseManager.GetCommunicationDetailDatabaseHandleByFileId(fileId).has_value());
     Dic::Module::Global::BaselineManager::Instance().Reset();
+}
+
+TEST_F(NsysRenderTest, AllStreamsSliceListAndDetailsUseOneUnionOfSourceEvents) {
+    using namespace Dic::Protocol;
+    using namespace NsysTest;
+    ASSERT_NO_FATAL_FAILURE(Publish(Events()));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    ASSERT_TRUE(db->ExecSql("UPDATE slice SET timestamp=100,duration=id,short_name='shared';"
+                            "INSERT INTO thread(track_id,pid,tid,thread_name) SELECT 90,pid,'90','Stream 12'"
+                            " FROM thread WHERE track_id=2;"
+                            "INSERT INTO slice(id,timestamp,duration,short_name,kind,track_id)"
+                            " VALUES(90,100,10,'shared',7,90);"));
+    const std::string gpu = "g:" + std::to_string(PID) + ":0:1";
+    const std::string host = "h:" + std::to_string(PID);
+    UnitThreadsParams selection;
+    selection.rankId = rank;
+    selection.endTime = 25;
+    selection.metadataList = {{"all-streams", gpu, NSYS_ALL_STREAMS}, {"all-kernels", gpu, NSYS_ALL_STREAMS},
+        {"all-memory", gpu, NSYS_ALL_STREAMS}, {"2", gpu, "TEXT"}, {"3", gpu, "TEXT"}, {"1", host, "TEXT"},
+        {"1", host, "TEXT"}};
+    UnitThreadsBody aggregate;
+    ASSERT_TRUE(db->QueryThreads(selection, aggregate, 95, {0, 0, 0, 2, 3, 1, 1}));
+    ASSERT_EQ(aggregate.data.size(), 1u);
+    const auto &group = aggregate.data.front();
+    EXPECT_EQ(group.occurrences, 6u);
+    EXPECT_EQ(group.wallDuration, 25u);
+    EXPECT_EQ(group.selfTime, 25u);
+    EXPECT_EQ(group.processMap.at(gpu), (std::set<std::string>{"2", "3", "90"}));
+    EXPECT_EQ(group.processMap.at(host), (std::set<std::string>{"1"}));
+    EXPECT_EQ(group.metaTypeList, (std::set<std::string>{"TEXT"}));
+    selection.metadataList = {{"all-graphs", gpu, NSYS_ALL_STREAMS}};
+    UnitThreadsBody graphs;
+    ASSERT_TRUE(db->QueryThreads(selection, graphs, 95, {0}));
+    ASSERT_EQ(graphs.data.size(), 1u);
+    EXPECT_EQ(graphs.data.front().occurrences, 1u);
+    EXPECT_EQ(graphs.data.front().wallDuration, 10u);
+
+    UnitThreadsOperatorsParams details;
+    details.rankId = rank;
+    details.endTime = selection.endTime;
+    details.selectionMetadataList = {{"all-memory", gpu, NSYS_ALL_STREAMS}, {"all-memory", gpu, NSYS_ALL_STREAMS}};
+    details.name = "shared";
+    details.orderBy = "duration";
+    details.order = "descend";
+    details.current = 1;
+    details.pageSize = 1;
+    UnitThreadsOperatorsBody page;
+    ASSERT_TRUE(db->QueryThreadSameOperatorsDetails(details, page, 95, {}));
+    ASSERT_EQ(page.count, 2u);
+    ASSERT_EQ(page.sameOperatorsDetails.size(), 1u);
+    EXPECT_EQ(page.sameOperatorsDetails.front().id, "4");
+    EXPECT_EQ(page.sameOperatorsDetails.front().pid, gpu);
+    EXPECT_EQ(page.sameOperatorsDetails.front().tid, "2");
+}
+
+TEST_F(NsysRenderTest, ProjectedSliceListUsesGpuTimeAndKeepsHostAndProjectionDistinct) {
+    using namespace Dic::Protocol;
+    ASSERT_NO_FATAL_FAILURE(Publish(MixedHostActivities()));
+    auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(rank);
+    ASSERT_NE(db, nullptr);
+    ASSERT_TRUE(
+        db->ExecSql("INSERT INTO slice(id,timestamp,duration,short_name,kind,track_id,depth)"
+                    " SELECT 90,127,2,'phase',6,track_id,1 FROM slice WHERE id=3;"
+                    "INSERT OR REPLACE INTO nsys_gpu_projection VALUES('gpu',0,3,145,200),('gpu',0,90,150,160)"));
+    auto stmt =
+        db->CreatPreparedStatement("SELECT t.pid,t.tid FROM slice s JOIN thread t USING(track_id) WHERE s.id=3");
+    auto host = stmt ? stmt->ExecuteQuery() : nullptr;
+    ASSERT_TRUE(host && host->Next());
+    UnitThreadsParams selection;
+    selection.rankId = rank;
+    selection.startTime = 45;
+    selection.endTime = 46;
+    selection.metadataList = {{"all-nvtx:0", "gpu", NSYS_GPU_NVTX}, {"stream-nvtx:0", "gpu", NSYS_GPU_NVTX},
+        {host->GetString("tid"), host->GetString("pid"), "TEXT"}};
+    UnitThreadsBody aggregate;
+    ASSERT_TRUE(db->QueryThreads(selection, aggregate, 100, {}));
+    ASSERT_EQ(aggregate.data.size(), 1u);
+    EXPECT_EQ(aggregate.data[0].title, "phase");
+    EXPECT_EQ(aggregate.data[0].occurrences, 2u);
+    EXPECT_EQ(aggregate.data[0].wallDuration, 77u);
+    EXPECT_EQ(aggregate.data[0].metaTypeList, (std::set<std::string>{"TEXT", NSYS_GPU_NVTX}));
+    UnitThreadsOperatorsParams details;
+    details.rankId = rank;
+    details.startTime = 80;
+    details.endTime = 85;
+    details.selectionMetadataList = selection.metadataList;
+    details.name = "phase";
+    details.current = 1;
+    details.pageSize = 5;
+    UnitThreadsOperatorsBody page;
+    ASSERT_TRUE(db->QueryThreadSameOperatorsDetails(details, page, 100, {}));
+    ASSERT_EQ(page.count, 1u);
+    ASSERT_EQ(page.sameOperatorsDetails.size(), 1u);
+    const auto &row = page.sameOperatorsDetails.front();
+    EXPECT_EQ(row.id, "3");
+    EXPECT_EQ(row.pid, "gpu");
+    EXPECT_EQ(row.tid, "stream-nvtx:0");
+    EXPECT_EQ(row.timestamp, 45u);
+    EXPECT_EQ(row.duration, 55u);
+    selection.startTime = 52;
+    selection.endTime = 54;
+    selection.metadataList.resize(1);
+    UnitThreadsBody nested;
+    ASSERT_TRUE(db->QueryThreads(selection, nested, 100, {}));
+    ASSERT_EQ(nested.data.size(), 1u);
+    EXPECT_EQ(nested.data[0].occurrences, 2u);
+    EXPECT_EQ(nested.data[0].wallDuration, 65u);
+    EXPECT_EQ(nested.data[0].selfTime, 65u);
 }

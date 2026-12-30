@@ -23,6 +23,8 @@
 #include "ThreadTable.h"
 #include "KernelDetailTable.h"
 #include "TrackInfoManager.h"
+#include "DataBaseManager.h"
+#include "NsysQuery.h"
 #include "TextRepository.h"
 #include "TimeRangeUtils.h"
 
@@ -270,7 +272,7 @@ void TextRepository::QueryAllFlagSlice(
 
 bool TextRepository::QuerySliceDetailInfo(const SliceQuery &sliceQuery, CompeteSliceDomain &competeSliceDomain) {
     bool success = QuerySliceDetailById(sliceQuery, competeSliceDomain);
-    if (success) {
+    if (success && !DataBaseManager::Instance().IsNsysReport(sliceQuery.rankId)) {
         QueryShapeInfoBySlice(sliceQuery, competeSliceDomain);
         competeSliceDomain.isCommunicationGroup = IsCommunicationGroupTrack(sliceQuery);
     }
@@ -342,7 +344,7 @@ bool TextRepository::QuerySliceDetailById(const SliceQuery &sliceQuery, CompeteS
     std::vector<SlicePO> slicePOVec;
     sliceTable.Select(SliceColumn::ID, SliceColumn::TIMESTAMP)
         .Select(SliceColumn::ENDTIME, SliceColumn::NAME)
-        .Select(SliceColumn::ARGS, SliceColumn::DEPTH)
+        .Select(SliceColumn::ARGS, SliceColumn::DEPTH, SliceColumn::TRACKID)
         .Eq(SliceColumn::ID, sliceQuery.sliceId)
         .ExcuteQuery(sliceQuery.rankId, slicePOVec);
     if (std::empty(slicePOVec)) {
@@ -356,6 +358,10 @@ bool TextRepository::QuerySliceDetailById(const SliceQuery &sliceQuery, CompeteS
     competeSliceDomain.timestamp = slicePo.timestamp;
     competeSliceDomain.depth = slicePo.depth;
     competeSliceDomain.args = slicePo.args;
+    if (DataBaseManager::Instance().IsNsysReport(sliceQuery.rankId)) {
+        auto db = DataBaseManager::Instance().GetTraceDatabaseByRankId(sliceQuery.rankId);
+        return db && ExpandNsysArgs(*db, slicePo.trackId, competeSliceDomain.args);
+    }
     return true;
 }
 

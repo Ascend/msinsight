@@ -28,6 +28,7 @@ import { InsightUnit } from '../entity/insight';
 import { getOperatorSource, isOperatorMetadata } from './operatorUnit';
 import { getSelectedThreadId } from './selectionContext';
 import { getOffsetSide } from '../insight/units/offset';
+import { NSYS_GPU_NVTX } from './cardCapabilities';
 
 /**
  * 在泳道中选中特定算子
@@ -96,6 +97,7 @@ const jumpToUnitOperator = (opDetail: OpDetail): void => {
                 };
             },
             showDetail: false,
+            tuneToSelectedSlice: metaType !== NSYS_GPU_NVTX,
         };
     });
 };

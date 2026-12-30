@@ -303,7 +303,7 @@ SliceQuery VirtualTraceDatabase::CreateSliceQueryWithTimeRange(const SliceBaseIn
     if (metaTypeEnum.has_value()) {
         sliceQuery.metaType = metaTypeEnum.value();
     }
-    sliceQuery.minTimestamp = TraceTime::Instance().GetStartTime();
+    sliceQuery.minTimestamp = TraceTime::Instance().GetStartTime(sliceInfo.rankId);
     sliceQuery.startTime = sliceInfo.startTime;
     sliceQuery.endTime = sliceInfo.startTime + sliceInfo.duration;
     SliceQuery newSliceQuery = SliceCacheManager::GetSlicePagedQueryForDb(sliceQuery);

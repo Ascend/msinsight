@@ -26,6 +26,7 @@
 #include <set>
 #include <unordered_set>
 #include "DBConnectionPool.h"
+#include "GlobalDefs.h"
 #include "TextTraceDatabase.h"
 #include "DbTraceDataBase.h"
 #include "TextClusterDatabase.h"
@@ -63,8 +64,11 @@ class DataBaseManager {
     bool CreateTraceConnectionPool(const std::string &rankId, const std::string &dbPath);
     bool CreateDerivedTraceConnectionPool(
         const std::string &fileId, const std::string &dbPath, bool sharedMemory = false);
-    bool PublishDerivedTextTraceConnectionPool(
-        const std::string &fileId, const std::string &rankId, const std::string &dbPath);
+    bool PublishDerivedTextTraceConnectionPool(const std::string &fileId, const std::string &rankId,
+        const std::string &dbPath, const std::shared_ptr<void> &lease = nullptr,
+        ProjectTypeEnum sourceType = ProjectTypeEnum::OTHER);
+    ProjectTypeEnum GetDerivedSourceType(const std::string &rankId);
+    bool IsNsysReport(const std::string &rankId) { return GetDerivedSourceType(rankId) == ProjectTypeEnum::NSYS_REP; }
     bool AliasDerivedTextTraceConnectionPool(
         const std::string &aliasFileId, const std::string &aliasRankId, const std::string &existingFileId);
     std::shared_ptr<VirtualTraceDatabase> GetTraceDatabaseByRankId(const std::string &rankId);
@@ -171,6 +175,8 @@ class DataBaseManager {
     std::map<std::string, std::shared_ptr<std::recursive_mutex>> dbMutexMap;
     std::map<RankId, DbPath> dbFilePathMap;
     std::map<RankId, FileId> rankId2FileIdMap;
+    // Keep source capabilities with the database, including when TraceTime rebuilds its ranges.
+    std::unordered_map<RankId, ProjectTypeEnum> derivedSourceTypes;
     std::map<RankId, std::map<std::string, FileId>> rankId2SourceFileIdsMap;
     std::map<FileId, RankId> fileIdToRankIdMap;
     std::map<ClusterProjectPath, ClusterDbPath> clusterProject2DbPathMap;

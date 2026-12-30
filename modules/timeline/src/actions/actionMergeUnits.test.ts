@@ -16,8 +16,9 @@
  * -------------------------------------------------------------------------
  */
 
+import { message } from 'antd';
 import type { ThreadMetaData } from '../entity/data';
-import { chart, type InsightUnit, unit, UnitHeight } from '../entity/insight';
+import { chart, type InsightUnit, ProjectType, unit, UnitHeight } from '../entity/insight';
 import { MergedThreadData, type ThreadGroup } from '../entity/mergedThreadData';
 import type { Session } from '../entity/session';
 import {
@@ -29,6 +30,7 @@ import {
     unmergeAutoMergedGroup,
 } from './actionMergeUnits';
 
+jest.mock('antd', () => ({ message: { warning: jest.fn(), error: jest.fn() } }));
 jest.mock('@insight/lib/i18n', () => ({
     __esModule: true,
     default: { t: (key: string): string => key },
@@ -188,6 +190,43 @@ describe('manual stream merging', () => {
         expect((mergedUnit.metadata as ThreadMetaData).threadSourceList?.map(source => source.dbPath))
             .toEqual(['first.db', 'second.db']);
         expect(sourceUnits.every(unit => unit.isMerged)).toBe(true);
+    });
+});
+
+describe('Nsight lane merge availability', () => {
+    const setup = (): { session: Session; gpuStreams: InsightUnit[]; npuStreams: InsightUnit[] } => {
+        const npuStreams = [createThreadUnit('1'), createThreadUnit('2')];
+        const session = createSession(npuStreams);
+        session.units[0].metadata.cardId = '0';
+        const gpuStreams = [createThreadUnit('1'), createThreadUnit('2')];
+        gpuStreams.forEach(stream => Object.assign(stream.metadata, { cardId: 'gpu', processName: 'CUDA Hardware' }));
+        const gpuCard = new ProcessTestUnit({ cardId: 'gpu', dataSource: DATA_SOURCE });
+        gpuCard.projectType = ProjectType.NSYS_REP;
+        gpuCard.children = gpuStreams;
+        session.units.push(gpuCard);
+        return { session, gpuStreams, npuStreams };
+    };
+
+    it.each([false, true])('warns when a GPU lane is selected, including mixed selections: %s', mixed => {
+        const { session, gpuStreams, npuStreams } = setup();
+        const selection = mixed ? [npuStreams[0], gpuStreams[0]] : gpuStreams;
+        session.selectedUnits = selection;
+        expect(actionMergeUnits.visible(session)).toBe(true);
+        actionMergeUnits.perform(session);
+        expect(message.warning).toHaveBeenCalledWith('timeline:MergeNpuProfilingOnly');
+        expect(session.mergedThreadData.mergedThreadGroupList).toEqual([]);
+        expect(session.selectedUnits).toEqual(selection);
+        expect(selection.every(unit => !unit.isMerged)).toBe(true);
+    });
+
+    it('discards saved CUDA groups and restores NPU groups in the same project', () => {
+        const { session, gpuStreams, npuStreams } = setup();
+        const npuGroup = createGroup(['1', '2']);
+        session.mergedThreadData.mergedThreadGroupList = [npuGroup, { ...npuGroup, cardId: 'gpu', processId: 'gpu0' }];
+        mergeUnitsWhenLoadProject(session);
+        expect(gpuStreams.every(unit => !unit.isMerged)).toBe(true);
+        expect(npuStreams.every(unit => unit.isMerged)).toBe(true);
+        expect(session.mergedThreadData.mergedThreadGroupList).toEqual([npuGroup]);
     });
 });
 

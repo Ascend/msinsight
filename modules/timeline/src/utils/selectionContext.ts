@@ -19,10 +19,35 @@
 import type { InsightUnit } from '../entity/insight';
 import type { Session } from '../entity/session';
 import type { ThreadMetaData } from '../entity/data';
+import type { StackStatusData } from '../entity/chart';
+import { NSYS_ALL_STREAMS, NSYS_GPU_NVTX } from './cardCapabilities';
+import { findOperatorUnit } from './operatorUnit';
 
 /** Keep virtual lane identity; merged lanes have no threadId and use each slice's source thread. */
 export const getSelectedThreadId = (metadata: Pick<ThreadMetaData, 'threadId'>, sliceThreadId?: string): string => {
     return metadata.threadId || (sliceThreadId ?? '');
+};
+
+export const getSliceSelection = (metadata: ThreadMetaData, slice: StackStatusData): StackStatusData & {
+    processId: string; threadId: string; metaType: string;
+} => ({
+    ...slice,
+    processId: metadata.processId ?? '',
+    threadId: getSelectedThreadId(metadata, slice.threadId),
+    metaType: metadata.metaType ?? '',
+    ...slice.source,
+});
+
+export const getSliceSourceUnit = (unit: InsightUnit, slice: StackStatusData): InsightUnit => {
+    if (slice.source === undefined || slice.source.metaType === NSYS_GPU_NVTX) { return unit; }
+    const context = unit.parent?.metadata.metaType === NSYS_ALL_STREAMS ? unit.parent.parent : unit.parent;
+    return findOperatorUnit(context?.children ?? [], {
+        cardId: unit.metadata.cardId as string,
+        dbPath: unit.metadata.dbPath as string,
+        pid: slice.source.processId,
+        tid: slice.source.threadId,
+        metaType: slice.source.metaType,
+    }) ?? unit;
 };
 
 /**

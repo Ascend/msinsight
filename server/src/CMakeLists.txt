@@ -48,6 +48,8 @@ include_directories(${SRC_HOME_DIR}/modules/timeline/core/database/helper)
 include_directories(${SRC_HOME_DIR}/modules/timeline/core/analyze)
 include_directories(${SRC_HOME_DIR}/modules/timeline/core/cache)
 include_directories(${SRC_HOME_DIR}/modules/timeline/core/parser)
+include_directories(${SRC_HOME_DIR}/modules/timeline/core/nsys)
+include_directories(${LZ4_LIB_DIR})
 include_directories(${SRC_HOME_DIR}/modules/timeline/core/table)
 include_directories(${SRC_HOME_DIR}/modules/timeline/core/dataEngine)
 include_directories(${SRC_HOME_DIR}/modules/timeline/core/kernelE2E)
@@ -149,6 +151,8 @@ list(APPEND DIC_MODULES_TIMELINE_CORE_ANALYZE_SRC
 list(REMOVE_DUPLICATES DIC_MODULES_TIMELINE_CORE_ANALYZE_SRC)
 aux_source_directory(${SRC_HOME_DIR}/modules/timeline/core/cache DIC_MODULES_TIMELINE_CORE_CACHE_SRC)
 aux_source_directory(${SRC_HOME_DIR}/modules/timeline/core/parser DIC_MODULES_TIMELINE_CORE_PARSER_SRC)
+aux_source_directory(${SRC_HOME_DIR}/modules/timeline/core/nsys DIC_MODULES_TIMELINE_NSYS_SRC)
+list(APPEND DIC_MODULES_TIMELINE_NSYS_SRC ${LZ4_LIB_DIR}/lz4.c)
 aux_source_directory(${SRC_HOME_DIR}/modules/timeline/core/table DIC_MODULES_TIMELINE_CORE_TABLE_SRC)
 aux_source_directory(${SRC_HOME_DIR}/modules/timeline/core/dataEngine DIC_MODULES_TIMELINE_CORE_DATAENGINE_SRC)
 aux_source_directory(${SRC_HOME_DIR}/modules/timeline/core/kernelE2E DIC_MODULES_TIMELINE_CORE_KERNELE2E_SRC)
@@ -283,6 +287,7 @@ list(APPEND DIC_MODULES_SRC_LIST
         ${DIC_MODULES_TIMELINE_CORE_ANALYZE_SRC}
         ${DIC_MODULES_TIMELINE_CORE_CACHE_SRC}
         ${DIC_MODULES_TIMELINE_CORE_PARSER_SRC}
+        ${DIC_MODULES_TIMELINE_NSYS_SRC}
         ${DIC_MODULES_TIMELINE_CORE_TABLE_SRC}
         ${DIC_MODULES_TIMELINE_CORE_DATAENGINE_SRC}
         ${DIC_MODULES_TIMELINE_CORE_KERNELE2E_SRC}

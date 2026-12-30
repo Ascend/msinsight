@@ -645,6 +645,7 @@ struct UnitThreadsOperatorsParams {
     std::string rankId;
     std::string dbPath;
     std::vector<SimpleProcess> processes;
+    std::vector<Metadata> selectionMetadataList;
     std::vector<std::string> metaTypeList;
     bool isPythonStack = false;
     uint64_t startTime = 0;

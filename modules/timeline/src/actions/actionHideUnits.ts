@@ -20,8 +20,7 @@ import { register } from './register';
 import type { Session } from '../entity/session';
 import { runInAction } from 'mobx';
 import { InsightUnit } from '../entity/insight';
-import { EmptyMetaData } from '../entity/data';
-import { EmptyUnit } from '../components/ContextMenu';
+import { hideSiblingUnits } from '../insight/units/hiddenUnits';
 import { isPinned, switchPinned } from '../components/ChartContainer/unitPin';
 
 const MAX_RECURSIVE_COUNT = 10;
@@ -46,22 +45,6 @@ function unpinUnitIfPinned(session: Session, insightUnit: InsightUnit): void {
     }
 }
 
-const setChildrenUnitHide = (units: InsightUnit[]): void => {
-    const hideChildrenUnit = (insightUnit: InsightUnit, count = 1): void => {
-        runInAction(() => {
-            insightUnit.isUnitVisible = false;
-        });
-        if (insightUnit.children && count <= MAX_RECURSIVE_COUNT) {
-            for (const child of insightUnit.children) {
-                hideChildrenUnit(child, count + 1);
-            }
-        }
-    };
-    for (const insightUnit of units) {
-        hideChildrenUnit(insightUnit);
-    }
-};
-
 const hideUnits = (session: Session, selectUnits: InsightUnit[]): void => {
     const hideEveryUnit = (insightUnit: InsightUnit, ancestorsIsVisible: boolean = true, count = 1): void => {
         /**
@@ -83,36 +66,8 @@ const hideUnits = (session: Session, selectUnits: InsightUnit[]): void => {
     };
 
     const hideSelectUnit = (insightUnit: InsightUnit): void => {
-        runInAction(() => {
-            insightUnit.isUnitVisible = false;
-            session.selectedUnits = [];
-            updateEmptyUnits(insightUnit);
-        });
-
-        if (insightUnit.children) {
-            setChildrenUnitHide(insightUnit.children);
-        }
-    };
-
-    const updateEmptyUnits = (insightUnit: InsightUnit): void => {
-        if (insightUnit.parent === undefined) {
-            const rankEmptyUnit = session.units.find(item => item.name === 'Empty');
-            if (rankEmptyUnit !== undefined) {
-                (rankEmptyUnit.metadata as EmptyMetaData).count++;
-            } else {
-                session.units.push(new EmptyUnit({
-                    count: 1,
-                    dataSource: insightUnit.metadata.dataSource,
-                } as EmptyMetaData));
-            }
-        } else {
-            const emptyUnit = insightUnit.parent.children?.find(item => item.name === 'Empty');
-            if (emptyUnit !== undefined) {
-                (emptyUnit.metadata as EmptyMetaData).count++;
-            } else {
-                insightUnit.parent.children?.push(new EmptyUnit({ count: 1 } as EmptyMetaData));
-            }
-        }
+        hideSiblingUnits(insightUnit.parent?.children ?? session.units, [insightUnit]);
+        runInAction(() => { session.selectedUnits = []; });
     };
 
     for (const sessionUnit of session.units) {
@@ -121,43 +76,24 @@ const hideUnits = (session: Session, selectUnits: InsightUnit[]): void => {
 };
 
 const showAllHidedUnits = (session: Session): void => {
-    const setUnitNotHide = (insightUnit: InsightUnit): void => {
-        runInAction(() => {
-            insightUnit.isUnitVisible = true;
-            if (insightUnit.name === 'Empty') {
-                insightUnit.parent?.children?.pop();
+    const restoreLanes = (siblings: InsightUnit[]): void => {
+        const placeholder = siblings.findIndex(lane => lane.name === 'Empty');
+        if (placeholder !== -1) {
+            siblings.splice(placeholder, 1);
+        }
+        siblings.forEach(lane => {
+            lane.isUnitVisible = true;
+            if (lane.children) {
+                restoreLanes(lane.children);
             }
         });
-
-        if (insightUnit.children) {
-            insightUnit.children.forEach(child => setUnitNotHide(child));
-        }
     };
 
-    const handleEmptyUnit = (selectUnit: InsightUnit): void => {
-        if (selectUnit.parent) {
-            setUnitNotHide(selectUnit.parent);
-        } else {
-            // 顶层 EmptyUnit 的处理方式
-            session.units.forEach(cardUnit => setUnitNotHide(cardUnit));
-            runInAction(() => {
-                session.units.pop();
-            });
-        }
-    };
-
-    const showChildrenUnits = (insightUnit: InsightUnit): void => {
-        if (insightUnit.children) {
-            insightUnit.children.forEach(child => setUnitNotHide(child));
-        }
-    };
-
-    session.selectedUnits.forEach((selectUnit): void => {
-        if (selectUnit !== undefined) {
-            if (selectUnit.name === 'Empty') {
-                handleEmptyUnit(selectUnit);
-            } else {
-                showChildrenUnits(selectUnit);
+    runInAction(() => {
+        for (const unit of session.selectedUnits) {
+            const siblings = unit.name === 'Empty' ? unit.parent?.children ?? session.units : unit.children;
+            if (siblings) {
+                restoreLanes(siblings);
             }
         }
     });

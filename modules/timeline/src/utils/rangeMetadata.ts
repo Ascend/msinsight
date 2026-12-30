@@ -19,7 +19,7 @@
 import type { ThreadMetaData, ThreadSource } from '../entity/data';
 import type { InsightUnit } from '../entity/insight';
 import type { Session } from '../entity/session';
-import { buildCardIdIndex, type OffsetSide } from '../insight/units/offset';
+import { buildCardIdIndex, type OffsetSide, resolveShiftedTimeRange } from '../insight/units/offset';
 import { getTimeOffset } from '../insight/units/utils';
 
 /**
@@ -79,14 +79,16 @@ const buildMetadataList = (
             continue;
         }
         const offset = getTimeOffset(session, lane, session.units, timestampOffset, cardIdIndex);
+        const shifted = resolveShiftedTimeRange(range, offset);
+        if (shifted.kind === 'empty') { continue; }
         const metadata: RangeMetadata = {
             tid: lane.threadId,
             pid: lane.processId,
             metaType: lane.metaType,
             rankId: lane.cardId,
             dbPath: lane.dbPath,
-            lockStartTime: Math.floor(range[0] + offset),
-            lockEndTime: Math.ceil(range[1] + offset),
+            lockStartTime: shifted.startTime,
+            lockEndTime: shifted.endTime,
         };
         const key = [metadata.rankId, metadata.dbPath, metadata.pid, metadata.tid, metadata.metaType,
             metadata.lockStartTime, metadata.lockEndTime].join('\u001f');
@@ -123,6 +125,16 @@ export const getTimeAnalysisRangeMetadataList = (session: Session): RangeMetadat
     return buildMetadataList(session, identities, session.timeAnalysisRange);
 };
 
+export const getSearchRangeMetadataList = (session: Session): RangeMetadata[] => {
+    if (isTimeAnalysisRangeRestricted(session)) {
+        return getTimeAnalysisRangeMetadataList(session);
+    }
+    if (session.lockRange === undefined) {
+        return [];
+    }
+    return buildMetadataList(session, session.lockUnit.flatMap(getLaneIdentities), session.lockRange);
+};
+
 /** One existing flow request per distinct lane time boundary, not per lane. */
 export const getTimeAnalysisFlowRanges = (
     metadataList: RangeMetadata[], cardId: string, sourceDbPath: string,
@@ -146,11 +158,11 @@ export const getTimeAnalysisFlowRanges = (
                 lockEndTime,
                 // Boundaries already include floor/ceil rounding. Applying their shifts
                 // also to the viewport adds at most 1 ns to normal floor/ceil padding.
-                startTime: Math.floor(domainStart + lockStartTime - analysisRange[0]),
-                endTime: Math.ceil(domainEnd + lockEndTime - analysisRange[1]),
+                startTime: Math.max(0, Math.floor(domainStart + lockEndTime - Math.ceil(analysisRange[1]))),
+                endTime: Math.max(0, Math.ceil(domainEnd + lockEndTime - analysisRange[1])),
             });
         }
         groups.get(key)?.metadataList.push({ tid, pid, metaType, rankId: cardId });
     }
-    return [...groups.values()];
+    return [...groups.values()].filter(({ startTime, endTime }) => startTime < endTime);
 };

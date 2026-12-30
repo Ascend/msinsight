@@ -14,7 +14,7 @@ import React from 'react';
 import { ThemeProvider } from '@emotion/react';
 // eslint-disable-next-line import/named
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { CategorySearch } from './CategorySearch';
+import { calculateDomainRange, CategorySearch } from './CategorySearch';
 import type { Session } from '../entity/session';
 import jumpToUnitOperator from '../utils/jumpToUnitOperator';
 
@@ -68,6 +68,12 @@ const search = (): void => {
 
 describe('time analysis search', () => {
     beforeEach(() => { jest.clearAllMocks(); });
+
+    it('keeps jumps within the shifted bounds on both ends of the timeline', () => {
+        const session = { domain: { startTimeAll: -100 }, endTimeAll: 200 } as Session;
+        expect(calculateDomainRange(session, -99, 10)[0]).toBe(-100);
+        expect(calculateDomainRange(session, 190, 10)[1]).toBe(200);
+    });
 
     it('keeps the original locked selection parameters when time analysis is disabled', async () => {
         const session = makeSession();

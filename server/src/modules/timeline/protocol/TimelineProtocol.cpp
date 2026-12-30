@@ -794,6 +794,15 @@ std::unique_ptr<Request> TimelineProtocol::ToUnitThreadsOperatorsRequest(const D
             reqPtr->params.processes.emplace_back(p);
         }
     }
+    const auto &params = json["params"];
+    if (params.HasMember("selectionMetadataList") && params["selectionMetadataList"].IsArray()) {
+        for (const auto &lane : params["selectionMetadataList"].GetArray()) {
+            if (lane.IsObject()) {
+                reqPtr->params.selectionMetadataList.push_back({JsonUtil::GetString(lane, "tid"),
+                    JsonUtil::GetString(lane, "pid"), JsonUtil::GetString(lane, "metaType")});
+            }
+        }
+    }
     if (json["params"].HasMember("metaTypeList") && json["params"]["metaTypeList"].IsArray()) {
         for (const auto &metaType : json["params"]["metaTypeList"].GetArray()) {
             if (metaType.IsString()) {

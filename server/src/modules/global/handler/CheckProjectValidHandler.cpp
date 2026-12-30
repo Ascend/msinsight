@@ -32,8 +32,8 @@ namespace {
 constexpr long long CSV_SIZE = 2ULL * 1024 * 1024 * 1024;
 constexpr long long JSON_AND_BIN_SIZE = 10ULL * 1024 * 1024 * 1024;
 constexpr uint64_t PATH_COUNT_LIMIT = 1000000; // 遍历路径数和待校验队列长度上限
-std::unordered_map<std::string, long long> FILE_MAX_SIZE = {
-    {".csv", CSV_SIZE}, {".json", JSON_AND_BIN_SIZE}, {".bin", JSON_AND_BIN_SIZE}, {".db", JSON_AND_BIN_SIZE}};
+std::unordered_map<std::string, long long> FILE_MAX_SIZE = {{".csv", CSV_SIZE}, {".json", JSON_AND_BIN_SIZE},
+    {".bin", JSON_AND_BIN_SIZE}, {".db", JSON_AND_BIN_SIZE}, {NSYS_REPORT_SUFFIX, JSON_AND_BIN_SIZE}};
 
 struct PathCheckQueueItem {
     std::string path;
@@ -65,6 +65,9 @@ void UpdatePrimaryError(ProjectErrorType &error, const std::vector<ProjectCheckB
 
 std::string GetFileExtension(const std::string &filePath) {
     std::string fileName = FileUtil::GetFileName(filePath);
+    if (FileUtil::HasNsysReportSuffix(fileName)) {
+        return NSYS_REPORT_SUFFIX;
+    }
     if (fileName.empty() || fileName == "." || fileName == "..") {
         return "";
     }

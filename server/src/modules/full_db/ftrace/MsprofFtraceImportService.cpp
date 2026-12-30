@@ -658,6 +658,15 @@ bool MsprofFtraceImportService::Build(const std::shared_ptr<Entry> &entry, std::
     return success;
 }
 
+void MsprofFtraceImportService::SetImportCompletion(
+    const std::string &resourceId, const std::shared_ptr<std::atomic_bool> &completion) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto entry = resources_.find(resourceId);
+    if (entry != resources_.end()) {
+        entry->second->importCompletion = completion;
+    }
+}
+
 void MsprofFtraceImportService::Schedule(const std::string &source) {
     auto entry = FindEntry(ResourceId(source));
     if (!entry && Discover(source)) {
@@ -682,7 +691,7 @@ void MsprofFtraceImportService::Schedule(const std::string &source) {
     status.ClearParserStatus(rankId);
     status.SetParserStatus(rankId, ParserStatus::INIT);
     worker_->pool.AddTask(
-        [this, entry, rankId]() {
+        [this, entry, rankId, completion = entry->importCompletion.lock()]() {
             if (ParserStatusManager::Instance().WaitStartParse([entry] { return entry->cancelled.load(); })) {
                 ParserStatusManager::Instance().SetRunningStatus(rankId);
                 std::string error;
@@ -691,7 +700,7 @@ void MsprofFtraceImportService::Schedule(const std::string &source) {
             entry->scheduled = false;
             ParserStatusManager::Instance().SetFinishStatus(rankId);
             if (!entry->cancelled) {
-                ProjectParserBase::SendAllParseSuccessIfReady();
+                ProjectParserBase::SendAllParseSuccessIfReady(completion);
             }
         },
         "msprof-ftrace");

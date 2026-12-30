@@ -184,6 +184,47 @@ TEST_F(SliceCacheManagerTest, AColdResultFromBeforeClearCannotOverwriteTheNewGen
     EXPECT_EQ(cache.curCapacity, 1);
 }
 
+TEST_F(SliceCacheManagerTest, InvalidatingOneSourceRetiresBothIdsAndOnlyItsPendingLoads) {
+    auto &cache = SliceCacheManager::Instance();
+    SliceQuery query;
+    query.rankId = "nsys:report";
+    query.dbPath = "folder@user/report.db";
+    query.endTime = 100;
+    auto byRank = query;
+    byRank.dbPath.clear();
+    auto other = query;
+    other.dbPath += "@another.db";
+    const auto stack = SliceCacheManager::BuildSliceLaneCacheKey(7, true);
+    const std::vector<SliceDomain> rows{SliceDomain{1, 0, 10, 3, "old"}};
+    cache.UpdateSliceCache("7", rows, query);
+    cache.UpdateSliceCache(stack, rows, byRank);
+    cache.UpdateSliceCache("7", rows, other);
+    auto pinned = cache.GetSliceSnapshot("7", query.dbPath, query);
+    ASSERT_NE(pinned, nullptr);
+    uint64_t oldGeneration;
+    uint64_t otherGeneration;
+    EXPECT_EQ(cache.GetSliceSnapshot("8", query.dbPath, query, &oldGeneration), nullptr);
+    EXPECT_EQ(cache.GetSliceSnapshot("8", other.dbPath, other, &otherGeneration), nullptr);
+
+    cache.InvalidateSliceSource(query.dbPath, query.rankId);
+    EXPECT_EQ(cache.GetSliceSnapshot("7", query.dbPath, query), nullptr);
+    EXPECT_EQ(cache.GetSliceSnapshot(stack, query.rankId, byRank), nullptr);
+    EXPECT_NE(cache.GetSliceSnapshot("7", other.dbPath, other), nullptr);
+    EXPECT_EQ(pinned->front().depth, 3);
+    EXPECT_EQ(cache.curCapacity, 1u);
+    EXPECT_EQ(cache.used.size(), 1u);
+    EXPECT_EQ(cache.cacheDuration.size(), 1u);
+
+    cache.UpdateSliceCache("8", {SliceDomain{2, 20, 40, 0, "new"}}, query);
+    cache.UpdateSliceCache("8", rows, query, oldGeneration);
+    cache.UpdateSliceCache("8", rows, other, otherGeneration);
+    auto fresh = cache.GetSliceSnapshot("8", query.dbPath, query);
+    ASSERT_NE(fresh, nullptr);
+    EXPECT_EQ(fresh->front().id, 2u);
+    EXPECT_NE(cache.GetSliceSnapshot("8", other.dbPath, other), nullptr);
+    EXPECT_EQ(cache.curCapacity, 3u);
+}
+
 TEST_F(SliceCacheManagerTest, SnapshotCoverageAndEmptyPublicationKeepExistingMissRules) {
     auto &cache = SliceCacheManager::Instance();
     SliceQuery page;
