@@ -1,0 +1,13 @@
+--- a/csrc/jit_kernels/heuristics.hpp
++++ b/csrc/jit_kernels/heuristics.hpp
+@@ -208,6 +208,10 @@
+     const int num_n_blocks = ceil_div(d.n, block_n);
+     c.l2_ctrl_a = num_n_blocks <= 2 && num_m_blocks > num_n_blocks ? asc_load_l2_cache_mode::NOTALLOC_KEEP : asc_load_l2_cache_mode::NORMAL_FIRST_VICTIM;
+     c.l2_ctrl_b = num_m_blocks <= (is_m_grouped(d.gemm_type) ? 1 : 2) && num_n_blocks > num_m_blocks ? asc_load_l2_cache_mode::NOTALLOC_KEEP : asc_load_l2_cache_mode::NORMAL_FIRST_VICTIM;
++    // Probe weight L2 reuse for the fixed BF16 MoE projections, changing only the B load hint.
++    if (is_m_grouped(d.gemm_type) && dtype.elem_bits == 16 && !dtype.has_sf && d.num_groups == 64 &&
++        ((d.n == 1408 && d.k == 2048) || (d.n == 2048 && d.k == 1408)))
++        c.l2_ctrl_b = asc_load_l2_cache_mode::NOTALLOC_KEEP;
+
+     return c;
+ }
